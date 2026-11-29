@@ -132,17 +132,28 @@ describe('inspection rules', () => {
   });
 });
 
-/** PNG signature plus an IHDR chunk declaring the given size (enough for the size check). */
+/** A chunk: length, type, data, and a CRC (not checked by the size rule, so zeros). */
+function chunk(type: string, data: Buffer = Buffer.alloc(0)): Buffer {
+  const head = Buffer.alloc(8);
+  head.writeUInt32BE(data.length, 0);
+  head.write(type, 4, 'latin1');
+  return Buffer.concat([head, data, Buffer.alloc(4)]);
+}
+
+function ihdr(width: number, height: number): Buffer {
+  const d = Buffer.alloc(13);
+  d.writeUInt32BE(width, 0);
+  d.writeUInt32BE(height, 4);
+  d[8] = 8; // bit depth
+  d[9] = 6; // RGBA
+  return chunk('IHDR', d);
+}
+
+const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+/** A structurally valid PNG declaring the given size (enough for the size check). */
 function pngHeader(width: number, height: number): Buffer {
-  const b = Buffer.alloc(33);
-  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(b, 0);
-  b.writeUInt32BE(13, 8);
-  b.write('IHDR', 12, 'latin1');
-  b.writeUInt32BE(width, 16);
-  b.writeUInt32BE(height, 20);
-  b[24] = 8; // bit depth
-  b[25] = 6; // RGBA
-  return b;
+  return Buffer.concat([PNG_SIG, ihdr(width, height), chunk('IEND')]);
 }
 
 describe('decodeSignaturePng', () => {
@@ -159,6 +170,21 @@ describe('decodeSignaturePng', () => {
     expect(decodeSignaturePng(pngHeader(800, 801).toString('base64'))).toHaveProperty('error');
     expect(decodeSignaturePng(pngHeader(0, 100).toString('base64'))).toHaveProperty('error');
     expect(Buffer.isBuffer(decodeSignaturePng(pngHeader(800, 200).toString('base64')))).toBe(true);
+  });
+
+  it('refuses a second, huge IHDR after a small one (the renderer would use the last)', () => {
+    const twoHeaders = Buffer.concat([PNG_SIG, ihdr(1, 1), ihdr(20_000, 20_000), chunk('IEND')]);
+    expect(decodeSignaturePng(twoHeaders.toString('base64'))).toHaveProperty('error');
+  });
+
+  it('refuses chunks out of order, overrunning the file, or a missing IEND', () => {
+    const idatFirst = Buffer.concat([PNG_SIG, chunk('IDAT'), ihdr(10, 10), chunk('IEND')]);
+    expect(decodeSignaturePng(idatFirst.toString('base64'))).toHaveProperty('error');
+    const noEnd = Buffer.concat([PNG_SIG, ihdr(10, 10)]);
+    expect(decodeSignaturePng(noEnd.toString('base64'))).toHaveProperty('error');
+    const overrun = Buffer.concat([PNG_SIG, ihdr(10, 10), chunk('IEND')]);
+    overrun.writeUInt32BE(9999, 8 + 25); // IEND claims more data than the file has
+    expect(decodeSignaturePng(overrun.toString('base64'))).toHaveProperty('error');
   });
 
   it('refuses the PNG signature without an IHDR chunk', () => {

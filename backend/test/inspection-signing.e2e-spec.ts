@@ -363,15 +363,42 @@ describe('Inspection signing on the phone (e2e)', () => {
     const x = await seedTenancyWithInspection('MOVE_IN');
     await post(owner, `/tenancies/${x.ty.id}/inspections/MOVE_IN/sign/code`, {}, 202);
     const code = lastCode('+254711000801');
-    // PNG signature + IHDR declaring 20000x20000 RGBA: tiny file, ~1.6 GB if decoded.
-    const bomb = Buffer.alloc(33);
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(bomb, 0);
-    bomb.writeUInt32BE(13, 8);
-    bomb.write('IHDR', 12, 'latin1');
-    bomb.writeUInt32BE(20_000, 16);
-    bomb.writeUInt32BE(20_000, 20);
-    bomb[24] = 8;
-    bomb[25] = 6;
+    // A well-formed PNG declaring 20000x20000 RGBA: tiny file, ~1.6 GB if decoded. Also the
+    // bypass form: a 1x1 IHDR first and the huge one second (the renderer uses the last).
+    const chunk = (type: string, data: Buffer = Buffer.alloc(0)) => {
+      const head = Buffer.alloc(8);
+      head.writeUInt32BE(data.length, 0);
+      head.write(type, 4, 'latin1');
+      return Buffer.concat([head, data, Buffer.alloc(4)]);
+    };
+    const ihdr = (w: number, h: number) => {
+      const d = Buffer.alloc(13);
+      d.writeUInt32BE(w, 0);
+      d.writeUInt32BE(h, 4);
+      d[8] = 8;
+      d[9] = 6;
+      return chunk('IHDR', d);
+    };
+    const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const bomb = Buffer.concat([sig, ihdr(20_000, 20_000), chunk('IEND')]);
+    const doubled = Buffer.concat([sig, ihdr(1, 1), ihdr(20_000, 20_000), chunk('IEND')]);
+    for (const png of [doubled]) {
+      const res = await post(
+        owner,
+        `/tenancies/${x.ty.id}/inspections/MOVE_IN/sign`,
+        {
+          code,
+          typedName: 'Ivy Tenant',
+          consent: true,
+          baseVersion: x.saved.updatedAt,
+          drawnSignature: png.toString('base64'),
+        },
+        422,
+      );
+      expect(res.error.details).toEqual(
+        expect.arrayContaining([expect.objectContaining({ field: 'drawnSignature' })]),
+      );
+    }
     const refused = await post(
       owner,
       `/tenancies/${x.ty.id}/inspections/MOVE_IN/sign`,
