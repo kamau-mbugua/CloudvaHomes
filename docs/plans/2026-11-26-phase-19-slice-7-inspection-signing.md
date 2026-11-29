@@ -349,6 +349,11 @@ Report any check you could not run and why.
   unpacks every pixel of a PNG with transparency, so a 100 KB file claiming 20000×20000 could
   exhaust the API's memory. `decodeSignaturePng` now reads the IHDR size first and refuses
   anything over 1600×800 (422 on `drawnSignature`).
+  Two follow-up reviews showed header checks can't be trusted here: png-js (pdfkit's parser)
+  takes the size from the last IHDR, doesn't consume `tRNS` data for RGBA images (so a header
+  hidden inside it is parsed), and allocates per claimed byte. The drawing is now re-encoded by
+  sharp with a 1600×800 pixel limit (`signature-image.ts`), and only sharp's output is stored and
+  embedded in the PDF; the hand-written chunk walk was removed.
 - **Security review: staff control the tenant's phone number.** A staff member could put their
   own number on the tenant, receive the code and sign as the tenant. Changing the number also
   re-links the tenant to the user with that number, so the portal number is no safer. Now:

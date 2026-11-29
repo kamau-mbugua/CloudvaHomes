@@ -14,6 +14,7 @@ import { UploadsService } from '../../files/uploads.service.js';
 import { NotificationsService } from '../../notifications/notifications.service.js';
 import { tenancyScope } from '../property-scope.js';
 import { renderInspectionPdf } from './inspection-pdf.js';
+import { normalizeSignaturePng } from './signature-image.js';
 import {
   checkItems,
   decodeSignaturePng,
@@ -21,6 +22,8 @@ import {
   inspectionContentHash,
   type InspectionItem,
   maskPhoneForSignature,
+  MAX_SIGNATURE_HEIGHT,
+  MAX_SIGNATURE_WIDTH,
   PHONE_COOLING_OFF_DAYS,
   phoneSignableFrom,
   photoIdsOf,
@@ -373,7 +376,14 @@ export class InspectionsService {
       if ('error' in decoded) {
         throw AppError.fieldInvalid('drawnSignature', decoded.error);
       }
-      drawnPng = decoded;
+      // Only sharp's re-encoded copy is stored or embedded in the PDF (see signature-image.ts).
+      drawnPng = await normalizeSignaturePng(decoded);
+      if (!drawnPng) {
+        throw AppError.fieldInvalid(
+          'drawnSignature',
+          `Must be a PNG image of at most ${MAX_SIGNATURE_WIDTH}×${MAX_SIGNATURE_HEIGHT} pixels.`,
+        );
+      }
     }
 
     let verifiedOtp: { id: string; userId: string | null };

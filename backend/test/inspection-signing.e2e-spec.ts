@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import sharp from 'sharp';
 import { FieldCipher } from '../src/common/crypto/field-cipher.js';
 import { todayInNairobi } from '../src/modules/billing/billing-math.js';
 import { outbox } from '../src/modules/notifications/senders.js';
@@ -572,7 +573,8 @@ describe('Inspection signing on the phone (e2e)', () => {
     expect(listed[0].signature.hasDrawing).toBe(true);
     expect(JSON.stringify(listed)).not.toContain(pngB64);
 
-    // 7. Encrypted column does not contain PNG bytes and decrypts back to VALID_PNG.
+    // 7. Encrypted column does not contain PNG bytes and decrypts to the drawing, re-encoded
+    //    by sharp (the bytes sent from the phone are never stored or rendered as-is).
     const sig1 = await t.prisma.signature.findFirstOrThrow({
       where: { subjectId: x.saved.id },
     });
@@ -582,7 +584,9 @@ describe('Inspection signing on the phone (e2e)', () => {
     expect(rawCiphertext.includes(Buffer.from([0x89, 0x50, 0x4e, 0x47]))).toBe(false);
     const cipher = t.app.get(FieldCipher);
     const decrypted = decryptSignatureDrawing(cipher, sig1.drawnSignatureEnc!, orgId);
-    expect(Buffer.compare(decrypted, VALID_PNG)).toBe(0);
+    const stored = await sharp(decrypted).metadata();
+    expect([stored.format, stored.width, stored.height]).toEqual(['png', 1, 1]);
+    expect(rawCiphertext.includes(decrypted)).toBe(false);
 
     // 8. Already signed -> requesting another code gets 409 INSPECTION_SIGNED.
     const dupCode = await post(

@@ -55,7 +55,8 @@ export interface HashableInspection {
 export const MAX_AREAS = 30;
 export const MAX_PHOTOS = 6;
 export const MAX_SIGNATURE_PNG_BYTES = 100 * 1024;
-/** The app exports at most 800 px wide; generous bounds, far below what could exhaust memory. */
+/** The app exports at most 800 px wide; generous bounds, far below what could exhaust
+ * memory. Enforced when the drawing is re-encoded (`normalizeSignaturePng`). */
 export const MAX_SIGNATURE_WIDTH = 1600;
 export const MAX_SIGNATURE_HEIGHT = 800;
 /** Days after a staff change of the tenant's phone before they can sign on the phone. */
@@ -152,46 +153,8 @@ export function decodeSignaturePng(raw: string): Buffer | { error: string } {
   if (buf.length < PNG_MAGIC.length || !buf.subarray(0, PNG_MAGIC.length).equals(PNG_MAGIC)) {
     return { error: 'Must be a PNG image.' };
   }
-  // Check the declared size before anything decodes it: a small file can declare huge
-  // dimensions, and the PDF renderer unpacks every pixel of an image with transparency, which
-  // could exhaust the server's memory.
-  const size = pngDimensions(buf);
-  if (!size) return { error: 'Must be a PNG image.' };
-  const { width, height } = size;
-  if (width < 1 || height < 1 || width > MAX_SIGNATURE_WIDTH || height > MAX_SIGNATURE_HEIGHT) {
-    return {
-      error: `Signature image must be at most ${MAX_SIGNATURE_WIDTH}×${MAX_SIGNATURE_HEIGHT} pixels.`,
-    };
-  }
+  // The pixel size is enforced by re-encoding (signature-image.ts), not by reading headers.
   return buf;
-}
-
-/**
- * Width and height of a PNG, read by walking every chunk the way the PDF renderer's parser
- * (png-js) does, or null when the structure is not one we accept. png-js takes the size from
- * the *last* IHDR it meets, so reading only the first one could be bypassed with a second,
- * huge IHDR later in the file. Accepted: exactly one IHDR, first, 13 bytes long; every chunk
- * inside the file; an IEND at the end.
- */
-export function pngDimensions(buf: Buffer): { width: number; height: number } | null {
-  let pos = PNG_MAGIC.length;
-  let size: { width: number; height: number } | null = null;
-  while (pos + 8 <= buf.length) {
-    const length = buf.readUInt32BE(pos);
-    const type = buf.toString('latin1', pos + 4, pos + 8);
-    const dataStart = pos + 8;
-    const next = dataStart + length + 4; // data + CRC
-    if (next > buf.length) return null;
-    if (type === 'IHDR') {
-      if (size || pos !== PNG_MAGIC.length || length !== 13) return null;
-      size = { width: buf.readUInt32BE(dataStart), height: buf.readUInt32BE(dataStart + 4) };
-    } else if (!size) {
-      return null; // IHDR must come first
-    }
-    if (type === 'IEND') return next === buf.length ? size : null;
-    pos = next;
-  }
-  return null; // no IEND
 }
 
 /**
