@@ -24,6 +24,7 @@ export type PlatformSmsType =
   | 'step_up'
   | 'security_alert'
   | 'admin_2fa'
+  | 'inspection_sign'
   | 'invitation'
   | 'operator_welcome'
   | 'owner_portal_access'

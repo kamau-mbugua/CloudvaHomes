@@ -542,15 +542,27 @@ class TenantInspection {
     required this.kind,
     required this.inspectedOn,
     required this.acknowledged,
+    this.signedAt,
   });
   final String kind;
   final String inspectedOn;
   final bool acknowledged;
-  factory TenantInspection.fromJson(Map<String, dynamic> j) => TenantInspection(
-    kind: j['kind'] as String,
-    inspectedOn: j['inspectedOn'] as String? ?? '',
-    acknowledged: j['tenantAcknowledgedAt'] != null,
-  );
+  final String? signedAt;
+
+  bool get signed => signedAt != null && signedAt!.isNotEmpty;
+
+  factory TenantInspection.fromJson(Map<String, dynamic> j) {
+    final sig = j['signature'];
+    final signedAt = sig is Map<String, dynamic>
+        ? sig['signedAt'] as String?
+        : null;
+    return TenantInspection(
+      kind: j['kind'] as String,
+      inspectedOn: j['inspectedOn'] as String? ?? '',
+      acknowledged: j['tenantAcknowledgedAt'] != null || signedAt != null,
+      signedAt: signedAt,
+    );
+  }
 }
 
 class Page<T> {

@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 /**
  * Move-in / move-out inspections (phase 13): a checklist of areas, each with a condition,
  * an optional note and up to 6 photos. Pure rules shared by the service and its tests;
@@ -20,6 +22,13 @@ export const DEFAULT_AREAS = [
 export const CONDITIONS = ['GOOD', 'FAIR', 'POOR', 'DAMAGED'] as const;
 export type ItemCondition = (typeof CONDITIONS)[number];
 
+const CONDITION_RANK: Record<string, number> = {
+  GOOD: 0,
+  FAIR: 1,
+  POOR: 2,
+  DAMAGED: 3,
+};
+
 export interface InspectionItem {
   area: string;
   condition: string;
@@ -27,8 +36,26 @@ export interface InspectionItem {
   photoUploadIds: string[];
 }
 
+export interface CompareRow {
+  area: string;
+  before?: string;
+  after?: string;
+  worse: boolean;
+}
+
+export interface HashableInspection {
+  tenancyId: string;
+  kind: 'MOVE_IN' | 'MOVE_OUT';
+  inspectedOn: string;
+  items: readonly InspectionItem[];
+  notes: string | null;
+  inspectorName: string | null;
+}
+
 export const MAX_AREAS = 30;
 export const MAX_PHOTOS = 6;
+export const MAX_SIGNATURE_PNG_BYTES = 100 * 1024;
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 /** Null when fine, else the first problem in words. */
 export function checkItems(items: readonly InspectionItem[]): string | null {
@@ -47,4 +74,78 @@ export function checkItems(items: readonly InspectionItem[]): string | null {
 
 export function photoIdsOf(items: readonly InspectionItem[]): string[] {
   return [...new Set(items.flatMap((i) => i.photoUploadIds))];
+}
+
+/** Move-in against move-out, area by area (matched case-insensitively), in move-in order. */
+export function compareItems(
+  moveIn: readonly InspectionItem[],
+  moveOut: readonly InspectionItem[],
+): CompareRow[] {
+  const key = (a: string) => a.trim().toLowerCase();
+  const out = new Map(moveOut.map((i) => [key(i.area), i]));
+  const rows: CompareRow[] = moveIn.map((i) => {
+    const after = out.get(key(i.area));
+    out.delete(key(i.area));
+    const rBefore = CONDITION_RANK[i.condition] ?? 0;
+    const rAfter = after ? (CONDITION_RANK[after.condition] ?? 0) : 0;
+    return {
+      area: i.area,
+      before: i.condition,
+      after: after?.condition,
+      worse: Boolean(after && rAfter > rBefore),
+    };
+  });
+  for (const i of out.values()) {
+    rows.push({ area: i.area, before: undefined, after: i.condition, worse: false });
+  }
+  return rows;
+}
+
+/**
+ * Deterministic SHA-256 over the exact inspection content shown to the tenant, with fixed
+ * property order so input key ordering never affects the digest.
+ */
+export function inspectionContentHash(i: HashableInspection): string {
+  const canonical = {
+    tenancyId: i.tenancyId,
+    kind: i.kind,
+    inspectedOn: i.inspectedOn,
+    items: i.items.map((item) => ({
+      area: item.area.trim(),
+      condition: item.condition,
+      note: item.note?.trim() ? item.note.trim() : null,
+      photoUploadIds: [...item.photoUploadIds],
+    })),
+    notes: i.notes?.trim() ? i.notes.trim() : null,
+    inspectorName: i.inspectorName?.trim() ? i.inspectorName.trim() : null,
+  };
+  return createHash('sha256').update(JSON.stringify(canonical), 'utf8').digest('hex');
+}
+
+/** Masks an E.164 phone as `+2547•••••123` (never returning the full number). */
+export function maskPhoneForSignature(phone: string): string {
+  const trimmed = phone.trim();
+  if (trimmed.length <= 7) {
+    const tail = trimmed.slice(-3);
+    return `•••••${tail}`;
+  }
+  const prefix = trimmed.slice(0, 5);
+  const suffix = trimmed.slice(-3);
+  return `${prefix}•••••${suffix}`;
+}
+
+/** Decodes and validates an optional base64 PNG drawn signature (at most 100 KB, PNG magic). */
+export function decodeSignaturePng(raw: string): Buffer | { error: string } {
+  const cleaned = raw.trim();
+  if (!cleaned || !/^[A-Za-z0-9+/]+={0,2}$/.test(cleaned) || cleaned.length % 4 !== 0) {
+    return { error: 'Must be a valid PNG image (base64).' };
+  }
+  const buf = Buffer.from(cleaned, 'base64');
+  if (buf.length > MAX_SIGNATURE_PNG_BYTES) {
+    return { error: 'Signature image must be 100 KB or smaller.' };
+  }
+  if (buf.length < PNG_MAGIC.length || !buf.subarray(0, PNG_MAGIC.length).equals(PNG_MAGIC)) {
+    return { error: 'Must be a PNG image.' };
+  }
+  return buf;
 }

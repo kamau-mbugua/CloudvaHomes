@@ -219,10 +219,25 @@ export class NotificationsService {
 
   async sendCode(
     to: Recipient,
-    purpose: 'login' | 'reset' | 'step-up' | 'admin-2fa',
+    purpose: 'login' | 'reset' | 'step-up' | 'admin-2fa' | 'inspection-sign',
     code: string,
     minutes: number,
+    inspection?: { kind: 'MOVE_IN' | 'MOVE_OUT'; unitNumber: string },
   ): Promise<void> {
+    if (purpose === 'inspection-sign') {
+      const kindWord = inspection?.kind === 'MOVE_OUT' ? 'move-out' : 'move-in';
+      const unitNumber = inspection?.unitNumber ?? '';
+      const smsText =
+        `Your KodiHQ code to sign the ${kindWord} inspection of unit ${unitNumber} is ${code}. ` +
+        `Give it to the inspector only if you agree with the inspection. It expires in ${minutes} minutes.`;
+      if (to.phone) {
+        await this.dispatchSms({ kind: 'platform', type: 'inspection_sign' }, to.phone, smsText, {
+          value: code,
+          label: 'Code',
+        });
+      }
+      return;
+    }
     const what = {
       login: 'sign-in code',
       reset: 'password reset code',

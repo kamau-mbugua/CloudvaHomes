@@ -55,6 +55,31 @@ class InspectionItem {
   };
 }
 
+class InspectionSignature {
+  const InspectionSignature({
+    required this.typedName,
+    required this.signedAt,
+    required this.sentTo,
+    required this.hasDrawing,
+    required this.witnessedBy,
+  });
+
+  final String typedName;
+  final String signedAt;
+  final String sentTo;
+  final bool hasDrawing;
+  final String witnessedBy;
+
+  factory InspectionSignature.fromJson(Map<String, dynamic> j) =>
+      InspectionSignature(
+        typedName: j['typedName'] as String? ?? '',
+        signedAt: j['signedAt'] as String? ?? '',
+        sentTo: j['sentTo'] as String? ?? '',
+        hasDrawing: j['hasDrawing'] == true,
+        witnessedBy: j['witnessedBy'] as String? ?? '',
+      );
+}
+
 class Inspection {
   Inspection({
     required this.id,
@@ -64,6 +89,7 @@ class Inspection {
     this.notes,
     this.inspectorName,
     this.tenantAcknowledgedAt,
+    this.signature,
     this.updatedAt,
   });
 
@@ -74,6 +100,7 @@ class Inspection {
   final String? notes;
   final String? inspectorName;
   final String? tenantAcknowledgedAt;
+  final InspectionSignature? signature;
 
   /// The version a save starts from (`baseVersion`), so a stale edit can't overwrite it.
   final String? updatedAt;
@@ -89,6 +116,9 @@ class Inspection {
     notes: j['notes'] as String?,
     inspectorName: j['inspectorName'] as String?,
     tenantAcknowledgedAt: j['tenantAcknowledgedAt'] as String?,
+    signature: j['signature'] is Map<String, dynamic>
+        ? InspectionSignature.fromJson(j['signature'] as Map<String, dynamic>)
+        : null,
     updatedAt: j['updatedAt'] as String?,
   );
 }

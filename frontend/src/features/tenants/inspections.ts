@@ -1,6 +1,8 @@
+import { formatDay, todayInNairobi } from '../../lib/dates';
+
 /**
- * Move-in / move-out inspections (phase 13), web side. DEFAULT_AREAS must match
- * backend/src/modules/portfolio/inspections/inspection-rules.ts and the mobile app.
+ * Move-in / move-out inspections (phase 13 & phase 19 signing), web side. DEFAULT_AREAS must
+ * match backend/src/modules/portfolio/inspections/inspection-rules.ts and the mobile app.
  */
 
 export const DEFAULT_AREAS = [
@@ -29,6 +31,14 @@ export interface InspectionItem {
   photoUploadIds: string[];
 }
 
+export interface InspectionSignature {
+  typedName: string;
+  signedAt: string;
+  sentTo: string;
+  hasDrawing: boolean;
+  witnessedBy: string;
+}
+
 export interface Inspection {
   id: string;
   kind: InspectionKind;
@@ -37,6 +47,37 @@ export interface Inspection {
   notes: string | null;
   inspectorName: string | null;
   tenantAcknowledgedAt: string | null;
+  signature?: InspectionSignature | null;
+}
+
+export interface InspectionSignatureLabels {
+  staffSignedText: string | null;
+  reopenWarning: string | null;
+  tenantSignedText: string | null;
+}
+
+function nairobiDateOf(iso: string): string {
+  const parsed = new Date(iso);
+  return Number.isNaN(parsed.getTime()) ? iso.slice(0, 10) : todayInNairobi(parsed);
+}
+
+/**
+ * Status copy for a signed, acknowledged, or unsigned/superseded inspection on staff and
+ * tenant screens. When a signature was superseded (`signature: null`), returns nulls.
+ */
+export function inspectionSignatureLabels(
+  i: Pick<Inspection, 'signature'> | null | undefined,
+): InspectionSignatureLabels {
+  const sig = i?.signature;
+  if (!sig) {
+    return { staffSignedText: null, reopenWarning: null, tenantSignedText: null };
+  }
+  const date = formatDay(nairobiDateOf(sig.signedAt));
+  return {
+    staffSignedText: `Signed on the phone by ${sig.typedName} on ${date} (code sent to ${sig.sentTo}), witnessed by ${sig.witnessedBy}`,
+    reopenWarning: "Reopening withdraws the tenant's signature.",
+    tenantSignedText: `You signed this on ${date}`,
+  };
 }
 
 export interface CompareRow {
@@ -70,7 +111,12 @@ export interface InspectionDraft {
  * The form's starting point: the saved inspection, else the move-in areas (for a move-out),
  * else the default checklist — every area "Good" until someone says otherwise.
  */
-export function draftFromInspection(saved: Inspection | undefined, today: string, moveInItems?: readonly InspectionItem[]): InspectionDraft {
+export function draftFromInspection(
+  saved: Inspection | undefined,
+  today: string,
+  moveInItems?: readonly InspectionItem[],
+  inheritedAreas?: readonly string[],
+): InspectionDraft {
   if (saved) {
     return {
       inspectedOn: saved.inspectedOn,
@@ -79,7 +125,11 @@ export function draftFromInspection(saved: Inspection | undefined, today: string
       items: saved.items.map((i) => ({ area: i.area, condition: i.condition, note: i.note ?? '', photoUploadIds: [...i.photoUploadIds] })),
     };
   }
-  const areas = moveInItems?.length ? moveInItems.map((i) => i.area) : [...DEFAULT_AREAS];
+  const areas = moveInItems?.length
+    ? moveInItems.map((i) => i.area)
+    : inheritedAreas?.length
+      ? [...inheritedAreas]
+      : [...DEFAULT_AREAS];
   return {
     inspectedOn: today,
     inspectorName: '',

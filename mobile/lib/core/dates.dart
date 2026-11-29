@@ -33,3 +33,11 @@ String formatPeriodShort(String? period) {
 /// Today in Nairobi (UTC+3, no daylight saving) as "YYYY-MM-DD".
 String todayIso([DateTime? now]) =>
     toDay((now ?? DateTime.now()).toUtc().add(const Duration(hours: 3)));
+
+/// ISO-8601 timestamp → Nairobi calendar day formatted as "26 Nov 2026".
+String formatNairobiDay(String? iso) {
+  if (iso == null || iso.isEmpty) return '—';
+  final parsed = DateTime.tryParse(iso);
+  if (parsed == null) return formatDay(iso);
+  return formatDay(todayIso(parsed));
+}

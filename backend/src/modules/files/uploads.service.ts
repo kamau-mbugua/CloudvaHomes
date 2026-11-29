@@ -21,6 +21,7 @@ const UPLOAD_PERMS: Record<UploadPurpose, string[]> = {
   MAINTENANCE_PHOTO: ['maintenance:create', 'maintenance:update'],
   LEASE_DOCUMENT: ['tenancies:create', 'tenancies:update', 'tenants:create', 'tenants:update'],
   INSPECTION_PHOTO: ['tenancies:update'],
+  INSPECTION_REPORT: ['tenancies:update'],
   LISTING_PHOTO: ['listings:create', 'listings:update'],
   SITE_LOGO: ['site:update'],
 };
@@ -75,6 +76,34 @@ export class UploadsService {
       },
     });
     return toUpload(row);
+  }
+
+  /**
+   * Stores a server-generated document (such as a signed inspection PDF) unattached before the
+   * owning transaction runs. If the transaction rolls back, daily clean-up deletes it.
+   */
+  async storeGenerated(
+    purpose: UploadPurpose,
+    contentType: string,
+    buffer: Buffer,
+  ): Promise<{ id: string; sha256: string }> {
+    const ctx = orgContext();
+    const id = randomUUID();
+    const key = `org/${ctx.orgId}/${purpose.toLowerCase()}/${id}`;
+    const sha256 = createHash('sha256').update(buffer).digest('hex');
+    await this.storage.put(key, buffer, contentType);
+    const row = await this.db.upload.create({
+      data: {
+        orgId: ctx.orgId,
+        purpose,
+        key,
+        contentType,
+        size: buffer.length,
+        sha256,
+        uploadedById: ctx.userId,
+      },
+    });
+    return { id: row.id, sha256 };
   }
 
   /** Unauthenticated upload for a vendor holding a valid job link token (phase 19). */
@@ -227,6 +256,12 @@ export class UploadsService {
       if (!perms.has('tenancies:view') && !perms.has('tenants:view')) return false;
       return !!(await this.db.inspection.count({
         where: { photoUploadIds: { has: u.id }, tenancy: { unit: unitScope() } },
+      }));
+    }
+    if (u.purpose === 'INSPECTION_REPORT') {
+      if (!perms.has('tenancies:view') && !perms.has('tenants:view')) return false;
+      return !!(await this.db.signature.count({
+        where: { documentUploadId: u.id, tenancy: { unit: unitScope() } },
       }));
     }
     if (u.purpose === 'LEASE_DOCUMENT') {

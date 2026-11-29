@@ -5,7 +5,7 @@ import { formatDay } from '../../lib/dates';
 import { saveBlob } from '../../lib/files';
 import { useToast } from '../../lib/useToast';
 import { unwrap } from '../payments/rules';
-import { CONDITION_LABEL, type Inspection } from '../tenants/inspections';
+import { CONDITION_LABEL, type Inspection, inspectionSignatureLabels } from '../tenants/inspections';
 
 const path = (tenantId: string, tenancyId: string) =>
   `/tenant/accounts/${encodeURIComponent(tenantId)}/tenancies/${encodeURIComponent(tenancyId)}/inspections`;
@@ -41,30 +41,35 @@ export function TenantInspections({ tenantId, tenancyId }: { tenantId: string; t
   if (!list.data?.length) return null;
   return (
     <div className="tp__inspections">
-      {list.data.map((i) => (
-        <details key={i.id} className="tp__inspection">
-          <summary>
-            {i.kind === 'MOVE_IN' ? 'Move-in' : 'Move-out'} inspection · {formatDay(i.inspectedOn)}
-            {i.tenantAcknowledgedAt ? <span className="ad__badge ad__badge--ok">Checked</span> : <span className="ad__badge ad__badge--alert">Please check</span>}
-          </summary>
-          <ul className="tp__rows">
-            {i.items.map((item) => (
-              <li key={item.area}>
-                <span>{item.area}</span>
-                <span>{CONDITION_LABEL[item.condition]}{item.note ? ` · ${item.note}` : ''}</span>
-              </li>
-            ))}
-          </ul>
-          <div className="pf__actions">
-            <button type="button" className="nx-btn nx-btn--sm" onClick={() => void pdf(i.kind)}>PDF</button>
-            {!i.tenantAcknowledgedAt ? (
-              <button type="button" className="nx-btn nx-btn--sm nx-btn--primary" disabled={ack.isPending} onClick={() => ack.mutate(i.kind)}>
-                I’ve checked this
-              </button>
-            ) : null}
-          </div>
-        </details>
-      ))}
+      {list.data.map((i) => {
+        const sigLabels = inspectionSignatureLabels(i);
+        return (
+          <details key={i.id} className="tp__inspection">
+            <summary>
+              {i.kind === 'MOVE_IN' ? 'Move-in' : 'Move-out'} inspection · {formatDay(i.inspectedOn)}
+              {i.tenantAcknowledgedAt ? <span className="ad__badge ad__badge--ok">Checked</span> : <span className="ad__badge ad__badge--alert">Please check</span>}
+            </summary>
+            <ul className="tp__rows">
+              {i.items.map((item) => (
+                <li key={item.area}>
+                  <span>{item.area}</span>
+                  <span>{CONDITION_LABEL[item.condition]}{item.note ? ` · ${item.note}` : ''}</span>
+                </li>
+              ))}
+            </ul>
+            <div className="pf__actions">
+              <button type="button" className="nx-btn nx-btn--sm" onClick={() => void pdf(i.kind)}>PDF</button>
+              {sigLabels.tenantSignedText ? (
+                <span className="ad__muted">{sigLabels.tenantSignedText}</span>
+              ) : !i.tenantAcknowledgedAt ? (
+                <button type="button" className="nx-btn nx-btn--sm nx-btn--primary" disabled={ack.isPending} onClick={() => ack.mutate(i.kind)}>
+                  I’ve checked this
+                </button>
+              ) : null}
+            </div>
+          </details>
+        );
+      })}
     </div>
   );
 }

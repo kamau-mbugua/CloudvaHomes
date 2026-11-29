@@ -393,6 +393,42 @@ class StaffApi {
     ),
   );
 
+  Future<List<String>> inspectionAreas(String tenancyId, String kind) async {
+    final data = _data(
+      await _api.get(
+        '/tenancies/$tenancyId/inspections/areas',
+        query: {'kind': kind},
+      ),
+    );
+    return [for (final a in data['areas'] as List? ?? const []) a as String];
+  }
+
+  Future<({String sentTo, int expiresInMinutes})> sendInspectionSignCode(
+    String tenancyId,
+    String kind,
+  ) async {
+    final data = _data(
+      await _api.post('/tenancies/$tenancyId/inspections/$kind/sign/code'),
+    );
+    return (
+      sentTo: data['sentTo'] as String,
+      expiresInMinutes: (data['expiresInMinutes'] as num?)?.toInt() ?? 10,
+    );
+  }
+
+  Future<Inspection> signInspection(
+    String tenancyId,
+    String kind,
+    Json body,
+  ) async => Inspection.fromJson(
+    _data(
+      await _api.post(
+        '/tenancies/$tenancyId/inspections/$kind/sign',
+        body: body,
+      ),
+    ),
+  );
+
   // ── expenses
   Future<Page<Expense>> expenses({required int page, String? q}) async =>
       Page.from(

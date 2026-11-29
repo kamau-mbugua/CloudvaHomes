@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/api/api_error.dart';
+import '../../../core/dates.dart';
 import '../../../core/widgets/common.dart';
 import '../inspections.dart';
 import '../more/inspection_queue.dart';
@@ -11,11 +12,24 @@ import '../more/reading_queue.dart' show currentQueueOwner;
 import '../more/photo.dart';
 import '../staff_api.dart';
 import '../staff_widgets.dart';
+import 'inspection_sign_screen.dart';
 
 final _inspectionsProvider = FutureProvider.autoDispose
     .family<List<Inspection>, String>(
       (ref, tenancyId) => ref.watch(staffApiProvider).inspections(tenancyId),
     );
+
+final _inspectionAreasProvider = FutureProvider.autoDispose
+    .family<List<String>, String>((ref, tenancyId) async {
+      try {
+        final areas = await ref
+            .watch(staffApiProvider)
+            .inspectionAreas(tenancyId, 'MOVE_IN');
+        return areas.isEmpty ? defaultAreas : areas;
+      } on ApiError {
+        return defaultAreas;
+      }
+    });
 
 /// A move-in or move-out inspection on the phone (phase 13): the same checklist as the web
 /// — condition, note and up to 6 camera photos per area. A move-out shows the move-in
@@ -34,6 +48,9 @@ class InspectionScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final list = ref.watch(_inspectionsProvider(tenancyId));
+    final inheritedAreas = kind == 'MOVE_IN'
+        ? ref.watch(_inspectionAreasProvider(tenancyId)).valueOrNull
+        : null;
     return Scaffold(
       appBar: AppBar(
         title: Text(
@@ -62,13 +79,19 @@ class InspectionScreen extends ConsumerWidget {
             return null;
           }
 
+          final saved = find(kind);
           return _InspectionForm(
-            key: ValueKey(find(kind)?.id ?? 'new'),
+            key: ValueKey(
+              saved?.id ?? 'new-${inheritedAreas?.join(',') ?? ''}',
+            ),
             tenancyId: tenancyId,
             kind: kind,
             title: title,
-            saved: find(kind),
+            saved: saved,
             moveIn: kind == 'MOVE_OUT' ? find('MOVE_IN') : null,
+            initialAreas: kind == 'MOVE_IN' && saved == null
+                ? inheritedAreas
+                : null,
           );
         },
       ),
@@ -84,6 +107,7 @@ class _InspectionForm extends ConsumerStatefulWidget {
     required this.title,
     this.saved,
     this.moveIn,
+    this.initialAreas,
     this.offline = false,
   });
   final String tenancyId;
@@ -91,6 +115,7 @@ class _InspectionForm extends ConsumerStatefulWidget {
   final String title;
   final Inspection? saved;
   final Inspection? moveIn;
+  final List<String>? initialAreas;
 
   /// Opened without a connection: any saved inspection couldn't be loaded.
   final bool offline;
@@ -116,7 +141,9 @@ class _InspectionFormState extends ConsumerState<_InspectionForm> {
     super.initState();
     final saved = widget.saved;
     final areas =
-        widget.moveIn?.items.map((i) => i.area).toList() ?? defaultAreas;
+        widget.moveIn?.items.map((i) => i.area).toList() ??
+        widget.initialAreas ??
+        defaultAreas;
     _items = saved != null
         ? [
             for (final i in saved.items)
@@ -177,7 +204,10 @@ class _InspectionFormState extends ConsumerState<_InspectionForm> {
 
   Future<void> _saveOffline(String inspectedOn) async {
     final owner = await currentQueueOwner(ref);
-    final queue = await ref.read(inspectionQueueProvider.future);
+    final queueState = ref.read(inspectionQueueProvider);
+    final queue = queueState.hasValue
+        ? queueState.requireValue
+        : await ref.read(inspectionQueueProvider.future);
     final pending = PendingInspection(
       tenancyId: widget.tenancyId,
       kind: widget.kind,
@@ -269,6 +299,22 @@ class _InspectionFormState extends ConsumerState<_InspectionForm> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final canUpdate = can(ref, 'tenancies:update');
+    final saved = widget.saved;
+    final sig = saved?.signature;
+    final pendingList =
+        ref.watch(pendingInspectionsProvider).valueOrNull ??
+        const <PendingInspection>[];
+    final waitingInQueue = pendingList.any(
+      (p) => p.tenancyId == widget.tenancyId && p.kind == widget.kind,
+    );
+    final canSignNow =
+        canUpdate &&
+        saved != null &&
+        !widget.offline &&
+        !waitingInQueue &&
+        sig == null;
+
     final before = {
       for (final i in widget.moveIn?.items ?? <InspectionItem>[])
         i.area.trim().toLowerCase(): i.condition,
@@ -280,7 +326,38 @@ class _InspectionFormState extends ConsumerState<_InspectionForm> {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        Text(widget.title, style: Theme.of(context).textTheme.titleMedium),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                widget.title,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+            if (canSignNow)
+              OutlinedButton.icon(
+                key: const Key('inspection-sign-button'),
+                icon: const Icon(Icons.draw_outlined, size: 18),
+                label: const Text('Tenant signs'),
+                onPressed: () async {
+                  final signed = await Navigator.of(context).push<bool>(
+                    MaterialPageRoute<bool>(
+                      builder: (_) => InspectionSignScreen(
+                        tenancyId: widget.tenancyId,
+                        inspection: saved,
+                        moveIn: widget.moveIn,
+                        title: widget.title,
+                      ),
+                    ),
+                  );
+                  if (signed == true && mounted) {
+                    ref.invalidate(_inspectionsProvider(widget.tenancyId));
+                    ref.invalidate(todayProvider);
+                  }
+                },
+              ),
+          ],
+        ),
         if (widget.offline) ...[
           const SizedBox(height: 8),
           const Text(
@@ -290,7 +367,42 @@ class _InspectionFormState extends ConsumerState<_InspectionForm> {
             key: Key('inspection-offline-note'),
           ),
         ],
-        if (_acknowledged) ...[
+        if (waitingInQueue) ...[
+          const SizedBox(height: 8),
+          const Card(
+            child: Padding(
+              padding: EdgeInsets.all(12),
+              child: Text('Upload the inspection before the tenant signs.'),
+            ),
+          ),
+        ],
+        if (sig != null) ...[
+          const SizedBox(height: 8),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Signed by ${sig.typedName} on ${formatNairobiDay(sig.signedAt)}',
+                    key: const Key('inspection-signed'),
+                  ),
+                  if (canUpdate)
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: _reopen,
+                      onChanged: (v) => setState(() => _reopen = v ?? false),
+                      title: const Text('Reopen to make changes'),
+                      subtitle: const Text(
+                        "Reopening withdraws the tenant's signature.",
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ] else if (_acknowledged) ...[
           const SizedBox(height: 8),
           Card(
             child: Padding(
@@ -299,7 +411,7 @@ class _InspectionFormState extends ConsumerState<_InspectionForm> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text('The tenant has acknowledged this inspection.'),
-                  if (can(ref, 'tenancies:update'))
+                  if (canUpdate)
                     CheckboxListTile(
                       contentPadding: EdgeInsets.zero,
                       value: _reopen,

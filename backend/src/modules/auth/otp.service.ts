@@ -13,6 +13,7 @@ export const OTP_TTL_MINUTES: Record<OtpPurpose, number> = {
   PASSWORD_RESET: 15,
   ADMIN_2FA: 15,
   GUEST_BOOKING: 10,
+  INSPECTION_SIGN: 10,
 };
 
 /**
@@ -49,6 +50,19 @@ export class OtpService {
 
   /** Consumes the code if correct; otherwise throws 401 INVALID_CODE. Returns the code's userId. */
   async verify(target: string, purpose: OtpPurpose, code: string): Promise<string | null> {
+    const verified = await this.verifyWithId(target, purpose, code);
+    return verified.userId;
+  }
+
+  /**
+   * Same verification and single-use consumption as `verify`, returning both the consumed
+   * `otp_codes.id` (for signature evidence) and `userId`.
+   */
+  async verifyWithId(
+    target: string,
+    purpose: OtpPurpose,
+    code: string,
+  ): Promise<{ id: string; userId: string | null }> {
     const invalid = () =>
       AppError.unauthenticated(
         'INVALID_CODE',
@@ -80,6 +94,6 @@ export class OtpService {
       data: { usedAt: new Date() },
     });
     if (consumed.count === 0) throw invalid(); // used by a concurrent request
-    return otp.userId;
+    return { id: otp.id, userId: otp.userId };
   }
 }

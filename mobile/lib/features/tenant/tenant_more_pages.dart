@@ -197,7 +197,8 @@ class _HomeDocuments extends ConsumerWidget {
                         MaterialPageRoute<void>(
                           builder: (_) => DocumentPreviewScreen(
                             doc: d,
-                            onChecked: d.inspection == null
+                            onChecked:
+                                d.inspection == null || d.inspection!.signed
                                 ? null
                                 : () async {
                                     await api.acknowledgeInspection(
@@ -287,10 +288,20 @@ class _DocTile extends ConsumerWidget {
                       ),
                       if (doc.inspection != null) ...[
                         const SizedBox(height: 8),
-                        DetailPill(
-                          toCheck ? 'Please check' : 'Checked',
-                          tone: toCheck ? 'warn' : 'ok',
-                        ),
+                        if (doc.inspection!.signed)
+                          Text(
+                            'You signed this on ${formatNairobiDay(doc.inspection!.signedAt)}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: cs.onSurfaceVariant,
+                            ),
+                          )
+                        else
+                          DetailPill(
+                            toCheck ? 'Please check' : 'Checked',
+                            tone: toCheck ? 'warn' : 'ok',
+                          ),
                       ],
                     ],
                   ),
@@ -428,7 +439,21 @@ class _DocumentPreviewScreenState extends ConsumerState<DocumentPreviewScreen> {
           ),
         ),
       ),
-      bottomNavigationBar: widget.onChecked == null || _checked
+      bottomNavigationBar: widget.doc.inspection?.signed == true
+          ? SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                child: Text(
+                  'You signed this on ${formatNairobiDay(widget.doc.inspection!.signedAt)}',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            )
+          : widget.onChecked == null || _checked
           ? null
           : SafeArea(
               child: Padding(

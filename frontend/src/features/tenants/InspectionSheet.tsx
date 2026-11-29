@@ -19,8 +19,9 @@ import {
   type Inspection,
   type InspectionDraft,
   type InspectionKind,
-  type ItemCondition,
   inspectionKeys,
+  inspectionSignatureLabels,
+  type ItemCondition,
 } from './inspections';
 
 const MAX_PHOTOS = 6;
@@ -41,11 +42,22 @@ export function InspectionSheet({ tenancyId, kind, who, onClose }: {
     queryKey: inspectionKeys(tenancyId),
     queryFn: () => api.get<unknown>(`/tenancies/${tenancyId}/inspections`).then((b) => unwrap<Inspection[]>(b)),
   });
+  const saved = list.data?.find((i) => i.kind === kind);
+  const moveIn = list.data?.find((i) => i.kind === 'MOVE_IN');
+  const needAreas = Boolean(list.data && kind === 'MOVE_IN' && !saved);
+  const areasQuery = useQuery({
+    queryKey: [...inspectionKeys(tenancyId), 'areas', kind],
+    enabled: needAreas,
+    queryFn: () =>
+      api
+        .get<unknown>(`/tenancies/${tenancyId}/inspections/areas?kind=MOVE_IN`)
+        .then((b) => unwrap<{ areas: string[]; source: string }>(b)),
+  });
   const title = `${kind === 'MOVE_IN' ? 'Move-in' : 'Move-out'} inspection — ${who}`;
-  if (list.isPending) return <Sheet title={title} onClose={onClose}><CardSkeleton count={2} /></Sheet>;
+  if (list.isPending || (needAreas && areasQuery.isPending)) {
+    return <Sheet title={title} onClose={onClose}><CardSkeleton count={2} /></Sheet>;
+  }
   if (list.isError) return <Sheet title={title} onClose={onClose}><p className="ad__error" role="alert">{portfolioErrorMessage(list.error)}</p></Sheet>;
-  const saved = list.data.find((i) => i.kind === kind);
-  const moveIn = list.data.find((i) => i.kind === 'MOVE_IN');
   return (
     <InspectionForm
       key={saved?.id ?? 'new'}
@@ -54,23 +66,27 @@ export function InspectionSheet({ tenancyId, kind, who, onClose }: {
       title={title}
       saved={saved}
       moveIn={kind === 'MOVE_OUT' ? moveIn : undefined}
+      inheritedAreas={areasQuery.data?.areas}
       onClose={onClose}
     />
   );
 }
 
-function InspectionForm({ tenancyId, kind, title, saved, moveIn, onClose }: {
+function InspectionForm({ tenancyId, kind, title, saved, moveIn, inheritedAreas, onClose }: {
   tenancyId: string;
   kind: InspectionKind;
   title: string;
   saved?: Inspection;
   moveIn?: Inspection;
+  inheritedAreas?: readonly string[];
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const canEdit = useCan('tenancies:update');
-  const [draft, setDraft] = useState<InspectionDraft>(() => draftFromInspection(saved, todayInNairobi(), moveIn?.items));
+  const [draft, setDraft] = useState<InspectionDraft>(() =>
+    draftFromInspection(saved, todayInNairobi(), moveIn?.items, inheritedAreas),
+  );
   const [uploading, setUploading] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const acknowledged = Boolean(saved?.tenantAcknowledgedAt);
@@ -142,17 +158,23 @@ function InspectionForm({ tenancyId, kind, title, saved, moveIn, onClose }: {
         </>
       )}
     >
-      {acknowledged ? (
-        <p className="lf__notice" role="status">
-          The tenant acknowledged this inspection on {formatDay(saved!.tenantAcknowledgedAt!.slice(0, 10))}.
-          {canEdit ? (
-            <label className="fld__check ins__reopen">
-              <input type="checkbox" checked={reopen} onChange={(e) => setReopen(e.target.checked)} />
-              Reopen to make changes (the tenant will need to acknowledge it again)
-            </label>
-          ) : null}
-        </p>
-      ) : null}
+      {acknowledged ? (() => {
+        const sigLabels = inspectionSignatureLabels(saved);
+        return (
+          <p className="lf__notice" role="status">
+            {sigLabels.staffSignedText ??
+              `The tenant acknowledged this inspection on ${formatDay(saved!.tenantAcknowledgedAt!.slice(0, 10))}.`}
+            {canEdit ? (
+              <label className="fld__check ins__reopen">
+                <input type="checkbox" checked={reopen} onChange={(e) => setReopen(e.target.checked)} />
+                {sigLabels.reopenWarning
+                  ? `Reopen to make changes — ${sigLabels.reopenWarning}`
+                  : 'Reopen to make changes (the tenant will need to acknowledge it again)'}
+              </label>
+            ) : null}
+          </p>
+        );
+      })() : null}
       {kind === 'MOVE_OUT' && !moveIn ? <p className="ad__muted">There is no move-in inspection to compare with.</p> : null}
       <div className="fm__grid">
         <Field id="ins-date" label="Inspected on">

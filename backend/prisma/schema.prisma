@@ -53,6 +53,7 @@ model User {
   refreshTokens          RefreshToken[]
   invitationsSent        Invitation[]   @relation("InvitedBy")
   onboardedOrganizations Organization[] @relation("OnboardedBy")
+  witnessedSignatures    Signature[]    @relation("WitnessedSignatures")
 
   @@map("users")
 }
@@ -245,6 +246,7 @@ enum OtpPurpose {
   STEP_UP
   ADMIN_2FA
   GUEST_BOOKING
+  INSPECTION_SIGN
 }
 
 // ───────────────────────────── Portfolio ─────────────────────────────
@@ -478,6 +480,7 @@ model Tenant {
   tenancies           Tenancy[]
   payments            Payment[]
   maintenanceRequests MaintenanceRequest[]
+  signatures          Signature[]
 
   @@unique([orgId, code])
   @@unique([orgId, phone])
@@ -521,6 +524,7 @@ model Tenancy {
   deposits    DepositTransaction[]
   rentChanges RentChange[]
   inspections Inspection[]
+  signatures  Signature[]
 
   @@index([orgId, status])
   @@index([unitId])
@@ -577,6 +581,47 @@ model Inspection {
 enum InspectionKind {
   MOVE_IN
   MOVE_OUT
+}
+
+enum SignatureSubject {
+  INSPECTION
+}
+
+enum SignatureMethod {
+  SMS_OTP
+}
+
+/// Evidence of a tenant e-signature (phase 19 inspections; reused by phase 17 leases).
+/// `otpCodeId` has no foreign key so account purge can delete expired `otp_codes` rows cleanly.
+model Signature {
+  id                String           @id @default(uuid(7)) @db.Uuid
+  orgId             String           @db.Uuid
+  subjectType       SignatureSubject
+  subjectId         String           @db.Uuid
+  tenancyId         String           @db.Uuid
+  signerTenantId    String           @db.Uuid
+  typedName         String
+  method            SignatureMethod
+  otpCodeId         String           @db.Uuid
+  sentTo            String // masked phone, e.g. "+2547•••••123"
+  drawnSignatureEnc Bytes?
+  contentSha256     String
+  documentUploadId  String           @unique @db.Uuid
+  documentSha256    String
+  witnessedById     String           @db.Uuid
+  ip                String?
+  userAgent         String?
+  signedAt          DateTime         @default(now())
+  supersededAt      DateTime?
+
+  tenancy        Tenancy @relation(fields: [tenancyId], references: [id], onDelete: Cascade)
+  signerTenant   Tenant  @relation(fields: [signerTenantId], references: [id], onDelete: Restrict)
+  documentUpload Upload  @relation(fields: [documentUploadId], references: [id], onDelete: Restrict)
+  witnessedBy    User    @relation("WitnessedSignatures", fields: [witnessedById], references: [id], onDelete: Restrict)
+
+  // + partial unique index (raw migration): at most one current (supersededAt IS NULL) signature per subject
+  @@index([orgId, subjectType, subjectId])
+  @@map("signatures")
 }
 
 enum TenancyStatus {
@@ -1078,6 +1123,8 @@ model Upload {
   attachedAt   DateTime?
   createdAt    DateTime      @default(now())
 
+  signature Signature?
+
   @@index([attachedAt, createdAt])
   @@map("uploads")
 }
@@ -1088,6 +1135,7 @@ enum UploadPurpose {
   MAINTENANCE_PHOTO
   LEASE_DOCUMENT
   INSPECTION_PHOTO
+  INSPECTION_REPORT
   LISTING_PHOTO
   SITE_LOGO
 }
