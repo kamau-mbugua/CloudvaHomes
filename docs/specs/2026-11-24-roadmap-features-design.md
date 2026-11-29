@@ -158,7 +158,8 @@ item on the dashboard should lead somewhere.
   a "Moving out" filter.
 - [x] Dashboard: `MOVE_OUTS_THIS_WEEK` and `DEPOSIT_REFUNDS_PENDING`.
 - [ ] Final billing: a final meter reading, with the caretaker asked on move-out day.
-- [ ] Exit inspection compared with the move-in one, with photos; tenant acknowledges it.
+- [x] Exit inspection compared with the move-in one (app, web and PDF), with photos; the tenant
+  acknowledges it in the portal or signs it on the caretaker's phone.
 - [ ] Deposit settlement (`DepositSettlement`, `DepositDeduction`, tenant agrees or disputes,
   approval, refund payout).
 - [ ] Close: final statement PDF; portal read-only for 12 months.
@@ -318,6 +319,7 @@ just a new `leaseEndDate`.
 ### Progress (2026-11-25)
 - [ ] Lease templates with merge fields.
 - [ ] Signing by SMS OTP, with evidence and a locked final PDF (Legal to confirm first).
+  The evidence model (`Signature`) and OTP signing exist for inspections (phase 19); leases not yet.
 - [ ] Renewal offers and reminders.
 - [ ] Addenda.
 
@@ -415,7 +417,8 @@ Smart meters and prepaid tokens (deferred, §15).
 - [x] Reading checks: below the last reading, or more than 3× the usual use, asks before
   saving (app, including offline, and web). Readings record `ocrUsed` / `ocrEdited`.
 - [x] OCR suggestion from the meter photo (on-device ML Kit; the caretaker confirms it).
-- [ ] Inspections with photos and the tenant's signature.
+- [x] Inspections with photos and the tenant's signature: signed on the caretaker's phone with
+  an SMS code for that inspection, typed name and optional drawing; signed PDF kept unchanged.
 - [x] Unit status: ready, needs cleaning or under repair (app sets it, web shows it). Vacancy photos wait for phase 15.
 - [x] Push for tasks: meter readings due, final reading on move-out day, repair late.
 
