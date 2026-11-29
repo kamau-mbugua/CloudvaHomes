@@ -345,5 +345,18 @@ Report any check you could not run and why.
   `pendingInspectionsProvider` instead of reading real files under the widget-test clock.
 - **Signing raced a save.** Marking the inspection signed is now an update conditional on the
   version checked in the same transaction (409 `INSPECTION_CHANGED` if it moved).
+- **Security review (after commit): a small drawing could declare huge dimensions.** pdfkit
+  unpacks every pixel of a PNG with transparency, so a 100 KB file claiming 20000×20000 could
+  exhaust the API's memory. `decodeSignaturePng` now reads the IHDR size first and refuses
+  anything over 1600×800 (422 on `drawnSignature`).
+- **Security review: staff control the tenant's phone number.** A staff member could put their
+  own number on the tenant, receive the code and sign as the tenant. Changing the number also
+  re-links the tenant to the user with that number, so the portal number is no safer. Now:
+  - `Tenant.phoneChangedAt` is set when staff change the number (backfilled from the audit log);
+  - signing on the phone waits 7 days after a change (409 `TENANT_PHONE_RECENTLY_CHANGED`, before
+    any code is sent); the tenant can still acknowledge in the portal;
+  - each signature keeps `phoneHash` (a keyed hash of the full number) and `phoneOnFileSince`,
+    and the PDF says how long the number had been on the tenant's record.
+  - Migration `20261129090000_signature_phone_evidence`.
 - Compliance note: the drawing is field-encrypted in the database, and is also embedded in the
   signed PDF in private storage (inherent to a signed document).

@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_AREAS,
   checkItems,
+  decodeSignaturePng,
   inspectionContentHash,
+  phoneSignableFrom,
   photoIdsOf,
 } from './inspection-rules.js';
 
@@ -127,5 +129,53 @@ describe('inspection rules', () => {
         items: [{ ...first.items[0]!, photoUploadIds: ['p1', 'p3'] }, first.items[1]!],
       }),
     ).not.toBe(baseHash);
+  });
+});
+
+/** PNG signature plus an IHDR chunk declaring the given size (enough for the size check). */
+function pngHeader(width: number, height: number): Buffer {
+  const b = Buffer.alloc(33);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(b, 0);
+  b.writeUInt32BE(13, 8);
+  b.write('IHDR', 12, 'latin1');
+  b.writeUInt32BE(width, 16);
+  b.writeUInt32BE(height, 20);
+  b[24] = 8; // bit depth
+  b[25] = 6; // RGBA
+  return b;
+}
+
+describe('decodeSignaturePng', () => {
+  it('accepts a real small PNG', () => {
+    const onePixel =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    expect(Buffer.isBuffer(decodeSignaturePng(onePixel))).toBe(true);
+  });
+
+  it('refuses a small file that declares huge dimensions, before anything decodes it', () => {
+    const bomb = decodeSignaturePng(pngHeader(20_000, 20_000).toString('base64'));
+    expect(bomb).toEqual({ error: expect.stringContaining('1600') });
+    expect(decodeSignaturePng(pngHeader(1601, 100).toString('base64'))).toHaveProperty('error');
+    expect(decodeSignaturePng(pngHeader(800, 801).toString('base64'))).toHaveProperty('error');
+    expect(decodeSignaturePng(pngHeader(0, 100).toString('base64'))).toHaveProperty('error');
+    expect(Buffer.isBuffer(decodeSignaturePng(pngHeader(800, 200).toString('base64')))).toBe(true);
+  });
+
+  it('refuses the PNG signature without an IHDR chunk', () => {
+    const magicOnly = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+    expect(decodeSignaturePng(magicOnly.toString('base64'))).toHaveProperty('error');
+  });
+});
+
+describe('phoneSignableFrom', () => {
+  const now = new Date('2026-11-29T10:00:00Z');
+  it('allows signing when the phone was never changed or changed over 7 days ago', () => {
+    expect(phoneSignableFrom(null, now)).toBeNull();
+    expect(phoneSignableFrom(new Date('2026-11-21T09:00:00Z'), now)).toBeNull();
+  });
+  it('returns when signing opens for a change in the last 7 days', () => {
+    expect(phoneSignableFrom(new Date('2026-11-28T10:00:00Z'), now)).toEqual(
+      new Date('2026-12-05T10:00:00Z'),
+    );
   });
 });

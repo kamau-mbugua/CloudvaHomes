@@ -359,6 +359,101 @@ describe('Inspection signing on the phone (e2e)', () => {
     expect(sig.subjectId).toBe(x.saved.id);
   });
 
+  it('refuses a small drawing that declares huge dimensions (memory exhaustion)', async () => {
+    const x = await seedTenancyWithInspection('MOVE_IN');
+    await post(owner, `/tenancies/${x.ty.id}/inspections/MOVE_IN/sign/code`, {}, 202);
+    const code = lastCode('+254711000801');
+    // PNG signature + IHDR declaring 20000x20000 RGBA: tiny file, ~1.6 GB if decoded.
+    const bomb = Buffer.alloc(33);
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(bomb, 0);
+    bomb.writeUInt32BE(13, 8);
+    bomb.write('IHDR', 12, 'latin1');
+    bomb.writeUInt32BE(20_000, 16);
+    bomb.writeUInt32BE(20_000, 20);
+    bomb[24] = 8;
+    bomb[25] = 6;
+    const refused = await post(
+      owner,
+      `/tenancies/${x.ty.id}/inspections/MOVE_IN/sign`,
+      {
+        code,
+        typedName: 'Ivy Tenant',
+        consent: true,
+        baseVersion: x.saved.updatedAt,
+        drawnSignature: bomb.toString('base64'),
+      },
+      422,
+    );
+    expect(refused.error.details).toEqual(
+      expect.arrayContaining([expect.objectContaining({ field: 'drawnSignature' })]),
+    );
+    expect(await t.prisma.signature.count()).toBe(0);
+  });
+
+  it('waits 7 days after staff change the tenant phone, and records the number as evidence', async () => {
+    const x = await seedTenancyWithInspection('MOVE_IN');
+
+    // Saving the same number is not a change.
+    await t
+      .http()
+      .patch(`/api/v1/tenants/${x.tenantId}`)
+      .set(auth(owner))
+      .send({ phone: '0711000801' })
+      .expect(200);
+    expect(
+      (await t.prisma.tenant.findUniqueOrThrow({ where: { id: x.tenantId } })).phoneChangedAt,
+    ).toBeNull();
+
+    // A new number blocks signing on the phone for 7 days, before any code is sent.
+    await t
+      .http()
+      .patch(`/api/v1/tenants/${x.tenantId}`)
+      .set(auth(owner))
+      .send({ phone: '0711000802' })
+      .expect(200);
+    outbox.length = 0;
+    const blocked = await post(
+      owner,
+      `/tenancies/${x.ty.id}/inspections/MOVE_IN/sign/code`,
+      {},
+      409,
+    );
+    expect(blocked.error.code).toBe('TENANT_PHONE_RECENTLY_CHANGED');
+    expect(blocked.error.message).toContain('portal');
+    expect(outbox).toHaveLength(0);
+    const signBlocked = await post(
+      owner,
+      `/tenancies/${x.ty.id}/inspections/MOVE_IN/sign`,
+      { code: '123456', typedName: 'Ivy Tenant', consent: true, baseVersion: x.saved.updatedAt },
+      409,
+    );
+    expect(signBlocked.error.code).toBe('TENANT_PHONE_RECENTLY_CHANGED');
+
+    // Eight days later the tenant can sign; the evidence names the number and its age.
+    const changedAt = new Date(Date.now() - 8 * 24 * 3_600_000);
+    await t.prisma.tenant.update({
+      where: { id: x.tenantId },
+      data: { phoneChangedAt: changedAt },
+    });
+    await post(owner, `/tenancies/${x.ty.id}/inspections/MOVE_IN/sign/code`, {}, 202);
+    await post(
+      owner,
+      `/tenancies/${x.ty.id}/inspections/MOVE_IN/sign`,
+      {
+        code: lastCode('+254711000802'),
+        typedName: 'Ivy Tenant',
+        consent: true,
+        baseVersion: x.saved.updatedAt,
+      },
+      200,
+    );
+    const sig = await t.prisma.signature.findFirstOrThrow();
+    expect(sig.phoneOnFileSince?.getTime()).toBe(changedAt.getTime());
+    expect(sig.phoneHash).toBeTruthy();
+    expect(sig.phoneHash).not.toContain('711000802');
+    expect(sig.sentTo).toBe('+2547•••••802');
+  });
+
   it('6. validates consent, typedName length, and drawnSignature PNG header and 100 KB limit with 422 on each field', async () => {
     const x = await seedTenancyWithInspection('MOVE_IN');
     await post(owner, `/tenancies/${x.ty.id}/inspections/MOVE_IN/sign/code`, {}, 202);

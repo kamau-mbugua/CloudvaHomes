@@ -21,6 +21,8 @@ import {
   inspectionContentHash,
   type InspectionItem,
   maskPhoneForSignature,
+  PHONE_COOLING_OFF_DAYS,
+  phoneSignableFrom,
   photoIdsOf,
 } from './inspection-rules.js';
 import type { SaveInspectionDto, SignInspectionDto } from './inspections.dto.js';
@@ -91,7 +93,15 @@ export class InspectionsService {
       where: { AND: [{ id: tenancyId }, tenancyScope()] },
       include: {
         tenant: {
-          select: { id: true, firstName: true, lastName: true, phone: true, userId: true },
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            phone: true,
+            userId: true,
+            phoneChangedAt: true,
+            createdAt: true,
+          },
         },
         unit: { select: { id: true, number: true, property: { select: { name: true } } } },
       },
@@ -259,6 +269,22 @@ export class InspectionsService {
     return i;
   }
 
+  /**
+   * Refuses signing while the tenant's phone was changed by staff in the last 7 days: staff
+   * control that number, so a recent change could route the tenant's code to someone else.
+   */
+  private assertPhoneSettled(tenant: { phoneChangedAt: Date | null }) {
+    const from = phoneSignableFrom(tenant.phoneChangedAt);
+    if (!from) return;
+    const day = formatDateOnly(from);
+    throw AppError.conflict(
+      `The tenant's phone number was changed in the last ${PHONE_COOLING_OFF_DAYS} days. ` +
+        `To protect them, they can sign on the phone from ${day}, or acknowledge the inspection ` +
+        'in their portal.',
+      'TENANT_PHONE_RECENTLY_CHANGED',
+    );
+  }
+
   async sendSignCode(tenancyId: string, kind: InspectionKind) {
     const ctx = orgContext();
     const t = await this.tenancy(tenancyId);
@@ -274,6 +300,7 @@ export class InspectionsService {
         'INSPECTION_SIGNED',
       );
     }
+    this.assertPhoneSettled(t.tenant);
 
     await this.rateLimit.hit(
       { key: `inspection-sign:insp:${i.id}`, limit: 5, windowSeconds: 600 },
@@ -319,6 +346,7 @@ export class InspectionsService {
         'INSPECTION_SIGNED',
       );
     }
+    this.assertPhoneSettled(t.tenant);
 
     const base = Date.parse(dto.baseVersion);
     if (Number.isNaN(base)) {
@@ -393,6 +421,10 @@ export class InspectionsService {
     });
     const signedAt = new Date();
     const sentTo = maskPhoneForSignature(t.tenant.phone);
+    // Evidence of the exact number the code went to (keyed hash, not the number itself) and
+    // how long it had been on the tenant's record.
+    const phoneHash = this.cipher.blindIndex(t.tenant.phone, `signature:phone:${ctx.orgId}`);
+    const phoneOnFileSince = t.tenant.phoneChangedAt ?? t.tenant.createdAt;
     const reqCtx = currentContext();
     const ip = reqCtx?.ip ?? null;
     const userAgent = reqCtx?.userAgent ?? null;
@@ -418,6 +450,7 @@ export class InspectionsService {
           witnessedBy,
           ip,
           contentSha256,
+          phoneOnFileSince,
           drawnSignaturePng: drawnPng,
         },
       });
@@ -460,6 +493,8 @@ export class InspectionsService {
             method: 'SMS_OTP',
             otpCodeId: verifiedOtp.id,
             sentTo,
+            phoneHash,
+            phoneOnFileSince,
             drawnSignatureEnc,
             contentSha256,
             documentUploadId: uploadedPdf.id,

@@ -460,6 +460,9 @@ model Tenant {
   firstName             String
   lastName              String
   phone                 String // E.164
+  /// Last time staff changed `phone` (null = never since created). Signing on the phone waits
+  /// 7 days after a change, so a number swapped by staff can't receive the tenant's code.
+  phoneChangedAt        DateTime?
   email                 String?
   kraPin                String?
   idNumberEnc           Bytes? // national ID / passport — field-encrypted
@@ -604,6 +607,8 @@ model Signature {
   method            SignatureMethod
   otpCodeId         String           @db.Uuid
   sentTo            String // masked phone, e.g. "+2547•••••123"
+  phoneHash         String? // keyed hash (blind index) of the full phone the code went to
+  phoneOnFileSince  DateTime? // when that number was put on the tenant's record
   drawnSignatureEnc Bytes?
   contentSha256     String
   documentUploadId  String           @unique @db.Uuid
@@ -1256,20 +1261,20 @@ model Vendor {
 
 /// A maintenance or repair request raised by a tenant or recorded by staff for a unit.
 model MaintenanceRequest {
-  id             String              @id @default(uuid(7)) @db.Uuid
-  orgId          String              @db.Uuid
-  propertyId     String              @db.Uuid
-  unitId         String              @db.Uuid
-  tenancyId      String?             @db.Uuid
-  tenantId       String?             @db.Uuid
-  number         String // "MNT-2026-000001"
-  category       MaintenanceCategory @default(OTHER)
-  priority       MaintenancePriority @default(MEDIUM)
-  status         MaintenanceStatus   @default(OPEN)
-  title          String
-  description    String
-  photoUploadIds String[]            @db.Uuid
-  resolutionNote String?
+  id                   String              @id @default(uuid(7)) @db.Uuid
+  orgId                String              @db.Uuid
+  propertyId           String              @db.Uuid
+  unitId               String              @db.Uuid
+  tenancyId            String?             @db.Uuid
+  tenantId             String?             @db.Uuid
+  number               String // "MNT-2026-000001"
+  category             MaintenanceCategory @default(OTHER)
+  priority             MaintenancePriority @default(MEDIUM)
+  status               MaintenanceStatus   @default(OPEN)
+  title                String
+  description          String
+  photoUploadIds       String[]            @db.Uuid
+  resolutionNote       String?
   /// Phase 18 (first step): the vendor doing the job, and when they were assigned.
   vendorId             String?             @db.Uuid
   assignedAt           DateTime?
@@ -1281,11 +1286,11 @@ model MaintenanceRequest {
   vendorPhotoUploadIds String[]            @db.Uuid
   vendorCompletedAt    DateTime?
   expenseId            String?             @unique @db.Uuid
-  createdById    String?             @db.Uuid
-  resolvedById   String?             @db.Uuid
-  resolvedAt     DateTime?
-  createdAt      DateTime            @default(now())
-  updatedAt      DateTime            @updatedAt
+  createdById          String?             @db.Uuid
+  resolvedById         String?             @db.Uuid
+  resolvedAt           DateTime?
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @updatedAt
 
   property Property @relation(fields: [propertyId], references: [id], onDelete: Restrict)
   unit     Unit     @relation(fields: [unitId], references: [id], onDelete: Restrict)

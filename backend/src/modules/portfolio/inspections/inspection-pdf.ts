@@ -52,6 +52,8 @@ export interface InspectionSignaturePdf {
   witnessedBy: string;
   ip: string | null;
   contentSha256: string;
+  /** When the number the code went to was put on the tenant's record. */
+  phoneOnFileSince?: Date | null;
   drawnSignaturePng?: Buffer | null;
 }
 
@@ -245,6 +247,14 @@ export async function renderInspectionPdf(i: InspectionPdfInput): Promise<Buffer
       doc.y,
       { width: right - left },
     );
+    if (sig.phoneOnFileSince) {
+      doc.text(
+        `That number has been on the tenant's record since ${formatNairobiDateTime(sig.phoneOnFileSince).slice(0, 10)}`,
+        left,
+        doc.y,
+        { width: right - left },
+      );
+    }
     doc.text(winAnsi(`Witnessed by ${sig.witnessedBy}`), left, doc.y, { width: right - left });
     doc.text(winAnsi(`Device IP: ${sig.ip ?? 'unknown'}`), left, doc.y, { width: right - left });
     doc.fontSize(8.5).text(`Content SHA-256: ${sig.contentSha256}`, left, doc.y, {

@@ -442,6 +442,8 @@ export class TenantsService {
           ...(dto.firstName !== undefined ? { firstName: dto.firstName.trim() } : {}),
           ...(dto.lastName !== undefined ? { lastName: dto.lastName.trim() } : {}),
           ...(phone !== undefined ? { phone } : {}),
+          // Signing an inspection waits 7 days after a number change (inspection signing).
+          ...(phone !== undefined && phone !== before.phone ? { phoneChangedAt: new Date() } : {}),
           ...(dto.email !== undefined ? { email: optionalEmail('email', dto.email) } : {}),
           ...(dto.kraPin !== undefined ? { kraPin: upper(dto.kraPin) } : {}),
           ...(idNumber !== undefined ? this.ids.seal(idNumber, orgId, 'tenant') : {}),

@@ -55,6 +55,11 @@ export interface HashableInspection {
 export const MAX_AREAS = 30;
 export const MAX_PHOTOS = 6;
 export const MAX_SIGNATURE_PNG_BYTES = 100 * 1024;
+/** The app exports at most 800 px wide; generous bounds, far below what could exhaust memory. */
+export const MAX_SIGNATURE_WIDTH = 1600;
+export const MAX_SIGNATURE_HEIGHT = 800;
+/** Days after a staff change of the tenant's phone before they can sign on the phone. */
+export const PHONE_COOLING_OFF_DAYS = 7;
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 /** Null when fine, else the first problem in words. */
@@ -147,5 +152,28 @@ export function decodeSignaturePng(raw: string): Buffer | { error: string } {
   if (buf.length < PNG_MAGIC.length || !buf.subarray(0, PNG_MAGIC.length).equals(PNG_MAGIC)) {
     return { error: 'Must be a PNG image.' };
   }
+  // Read the declared size from the IHDR chunk (always first) before anything decodes it: a
+  // small file can declare huge dimensions, and the PDF renderer unpacks every pixel of an
+  // image with transparency, which could exhaust the server's memory.
+  if (buf.length < 24 || buf.toString('latin1', 12, 16) !== 'IHDR') {
+    return { error: 'Must be a PNG image.' };
+  }
+  const width = buf.readUInt32BE(16);
+  const height = buf.readUInt32BE(20);
+  if (width < 1 || height < 1 || width > MAX_SIGNATURE_WIDTH || height > MAX_SIGNATURE_HEIGHT) {
+    return {
+      error: `Signature image must be at most ${MAX_SIGNATURE_WIDTH}×${MAX_SIGNATURE_HEIGHT} pixels.`,
+    };
+  }
   return buf;
+}
+
+/**
+ * When a tenant whose phone staff changed at [changedAt] may sign on the phone, or null when
+ * they may sign now. The wait stops a number swapped by staff from receiving the tenant's code.
+ */
+export function phoneSignableFrom(changedAt: Date | null, now = new Date()): Date | null {
+  if (!changedAt) return null;
+  const from = new Date(changedAt.getTime() + PHONE_COOLING_OFF_DAYS * 24 * 3_600_000);
+  return from > now ? from : null;
 }
