@@ -222,9 +222,17 @@ class _Hero extends ConsumerWidget {
     final button = payButton(rows);
     final owing = rows.where((r) => r.owed > 0).toList();
     final next = ([for (final h in homes) ?h.nextDueDate]..sort()).firstOrNull;
+    final endedHomes = [
+      for (final h in o.homes)
+        if (h.status == 'ENDED') h,
+    ];
     final where = homes.length > 1
         ? 'Across ${homes.length} homes'
-        : (homes.isEmpty ? 'No current home' : homeLabel(homes.first));
+        : homes.isNotEmpty
+        ? homeLabel(homes.first)
+        : endedHomes.isNotEmpty
+        ? '${homeLabel(endedHomes.first)} · ${movedOutReadOnlyLabel(endedHomes.first.endDate)}'
+        : 'No current home';
     const light = TextStyle(color: Colors.white70);
     return CurvedHeroCard(
       kicker: total > 0 ? 'To pay' : 'Nothing to pay',

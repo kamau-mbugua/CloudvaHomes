@@ -9,6 +9,8 @@ import { useToast } from '../../lib/useToast';
 import { ConfirmDialog } from '../../components/ConfirmDelete';
 import { MoreMenu, type MoreMenuItem } from '../../components/MoreMenu';
 import { tenancyActionLayout, type TenancyAction } from './actionLayout';
+import { FinalBillSheet } from './FinalBillSheet';
+import { checkOwnNoticeDays } from './leaseTerms';
 import { RenewLeaseSheet, RentChangeSheet } from './LeaseSheets';
 import { InspectionSheet } from './InspectionSheet';
 import { Sheet } from '../../components/Sheet';
@@ -32,7 +34,22 @@ import { uploadErrorMessage, uploadFile } from '../uploads/api';
  * change moves occupancy, so units, properties, tenants and tenancies are all refreshed.
  */
 
-type TenancyLike = Pick<Tenancy, 'id' | 'status' | 'startDate' | 'endDate' | 'hasSignedLease' | 'leaseEndDate' | 'rentChanges' | 'noticeEndsOn'> & {
+type TenancyLike = Pick<
+  Tenancy,
+  | 'id'
+  | 'status'
+  | 'startDate'
+  | 'endDate'
+  | 'hasSignedLease'
+  | 'leaseEndDate'
+  | 'rentChanges'
+  | 'noticeEndsOn'
+  | 'noticeDays'
+  | 'orgNoticeDays'
+  | 'finalBillInvoiceId'
+  | 'finalBillInvoiceNumber'
+  | 'finalBillSkippedReason'
+> & {
   tenant: Pick<Tenancy['tenant'], 'firstName' | 'lastName'>;
   unit?: Pick<Tenancy['unit'], 'number'> & { property?: { id: string; code?: string } };
   /** For listing the move-in charges; taken from `unit.property` when absent. */
@@ -47,7 +64,7 @@ export function TenancyActions({ tenancy, size = 'sm' }: { tenancy: TenancyLike;
   const canUpdate = useCan('tenancies:update');
   const canDelete = useCan('tenancies:delete');
   const canInvoice = useCan('invoices:create');
-  const [dialog, setDialog] = useState<'notice' | 'moveOut' | 'moveInInvoice' | 'signedLease' | 'withdraw' | 'waive' | 'delete' | 'renew' | 'rentChange' | 'inspectIn' | 'inspectOut' | null>(null);
+  const [dialog, setDialog] = useState<'notice' | 'noticePeriod' | 'moveOut' | 'finalBill' | 'moveInInvoice' | 'signedLease' | 'withdraw' | 'waive' | 'delete' | 'renew' | 'rentChange' | 'inspectIn' | 'inspectOut' | null>(null);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
 
   const who = personName(tenancy.tenant);
@@ -102,14 +119,21 @@ export function TenancyActions({ tenancy, size = 'sm' }: { tenancy: TenancyLike;
   const layout = tenancyActionLayout(
     tenancy.status,
     { view: canView, update: canUpdate, delete: canDelete, invoice: canInvoice },
-    { hasSignedLease: tenancy.hasSignedLease, pendingRentChanges: tenancy.rentChanges?.length ?? 0, shortNotice: Boolean(tenancy.noticeEndsOn) },
+    {
+      hasSignedLease: tenancy.hasSignedLease,
+      pendingRentChanges: tenancy.rentChanges?.length ?? 0,
+      shortNotice: Boolean(tenancy.noticeEndsOn),
+      finalBillDone: Boolean(tenancy.finalBillInvoiceId || tenancy.finalBillSkippedReason),
+    },
   );
   const ACTIONS: Record<TenancyAction, MoreMenuItem> = {
     notice: { label: 'Give notice', onSelect: () => setDialog('notice') },
     changeNotice: { label: 'Change notice', onSelect: () => setDialog('notice') },
     withdrawNotice: { label: 'Withdraw notice', onSelect: () => setDialog('withdraw') },
     waiveShortNotice: { label: 'Waive short-notice rent', onSelect: () => setDialog('waive') },
+    noticePeriod: { label: 'Notice period', onSelect: () => setDialog('noticePeriod') },
     moveOut: { label: 'Move out', onSelect: () => setDialog('moveOut') },
+    finalBill: { label: 'Final bill', onSelect: () => setDialog('finalBill') },
     leasePdf: { label: downloadingPdf ? 'Preparing lease PDF…' : 'Lease PDF', onSelect: () => void downloadLeasePdf(), disabled: downloadingPdf },
     attachLease: { label: tenancy.hasSignedLease ? 'Signed lease' : 'Attach signed lease', onSelect: () => setDialog('signedLease') },
     moveInInvoice: { label: 'Issue move-in invoice', onSelect: () => setDialog('moveInInvoice') },
@@ -167,6 +191,8 @@ export function TenancyActions({ tenancy, size = 'sm' }: { tenancy: TenancyLike;
         />
       ) : null}
       {dialog === 'notice' ? <NoticeDialog tenancy={tenancy} who={who} onClose={() => setDialog(null)} onDone={refresh} /> : null}
+      {dialog === 'noticePeriod' ? <NoticePeriodDialog tenancy={tenancy} who={who} onClose={() => setDialog(null)} onDone={refresh} /> : null}
+      {dialog === 'finalBill' ? <FinalBillSheet tenancyId={tenancy.id} who={who} onClose={() => setDialog(null)} /> : null}
       {dialog === 'moveInInvoice' ? (
         <MoveInInvoiceDialog
           tenancyId={tenancy.id}
@@ -440,4 +466,109 @@ function SignedLeaseDialog({
     </Sheet>
   );
 }
+
+/** Own notice period (0–365 days), or empty to clear back to the organisation default. */
+function NoticePeriodDialog({
+  tenancy,
+  who,
+  onClose,
+  onDone,
+}: {
+  tenancy: TenancyLike;
+  who: string;
+  onClose: () => void;
+  onDone: () => Promise<unknown>;
+}) {
+  const toast = useToast();
+  const orgDays = tenancy.orgNoticeDays ?? 30;
+  const form = useForm<'noticeDays'>({
+    noticeDays:
+      tenancy.noticeDays !== null && tenancy.noticeDays !== undefined
+        ? String(tenancy.noticeDays)
+        : '',
+  });
+
+  const save = useMutation({
+    mutationFn: (noticeDays: number | null) =>
+      api.patch(`/tenancies/${tenancy.id}`, { noticeDays }),
+    onSuccess: async (_r, noticeDays) => {
+      toast.saved(
+        noticeDays === null
+          ? `${who}’s notice period now uses the organisation’s (${orgDays} days).`
+          : `${who}’s notice period is now ${noticeDays} ${noticeDays === 1 ? 'day' : 'days'}.`,
+      );
+      await onDone();
+      onClose();
+    },
+    onError: (error) => {
+      const { fieldErrors, general } = splitFormError(error, {
+        fields: ['noticeDays'],
+        describe: portfolioErrorMessage,
+      });
+      form.setErrors(fieldErrors);
+      form.setGeneral(general);
+    },
+  });
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const checked = checkOwnNoticeDays(form.values.noticeDays);
+    if (!checked.ok) {
+      form.setErrors({ noticeDays: checked.error });
+      form.setGeneral(null);
+      return;
+    }
+    form.setErrors({});
+    form.setGeneral(null);
+    save.mutate(checked.noticeDays);
+  };
+
+  return (
+    <Sheet
+      title={`Notice period — ${who}`}
+      busy={save.isPending}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="nx-btn" onClick={onClose} disabled={save.isPending}>
+            Cancel
+          </button>
+          <button
+            type="submit"
+            form="notice-period-form"
+            className="nx-btn nx-btn--primary"
+            disabled={save.isPending}
+          >
+            {save.isPending ? 'Saving…' : 'Save'}
+          </button>
+        </>
+      }
+    >
+      <form id="notice-period-form" className="pf__dialogform" onSubmit={submit} noValidate>
+        <p className="ad__muted">
+          Set a minimum notice period for this tenancy, or leave it blank to use the organisation’s
+          default ({orgDays} {orgDays === 1 ? 'day' : 'days'}).
+        </p>
+        <Field id="np-days" label="Notice period (days)" error={form.errors.noticeDays} optional>
+          <input
+            id="np-days"
+            type="text"
+            inputMode="numeric"
+            maxLength={3}
+            value={form.values.noticeDays}
+            placeholder={`Use the organisation’s (${orgDays} ${orgDays === 1 ? 'day' : 'days'})`}
+            onChange={(e) => form.set('noticeDays', e.target.value)}
+            aria-invalid={Boolean(form.errors.noticeDays)}
+          />
+        </Field>
+        {form.general ? (
+          <p className="nx-sheet__error" role="alert">
+            {form.general}
+          </p>
+        ) : null}
+      </form>
+    </Sheet>
+  );
+}
+
 

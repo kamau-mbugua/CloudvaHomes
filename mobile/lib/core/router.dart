@@ -202,29 +202,41 @@ class _Offline extends ConsumerWidget {
   }
 }
 
-/// Signed in, but nothing the app shows (e.g. only a landlord-owner or a platform admin).
+/// Signed in, but nothing the app shows (e.g. archived tenant homes, or web-only admin).
 class _NoAccess extends ConsumerWidget {
   const _NoAccess();
   @override
-  Widget build(BuildContext context, WidgetRef ref) => Scaffold(
-    body: SafeArea(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          const EmptyState(
-            icon: Icons.web_outlined,
-            title: 'Use KodiHQ on the web',
-            body:
-                'This account has nothing to show in the app yet. Owners and KodiHQ admins use the web app.',
-          ),
-          TextButton(
-            onPressed: () => ref.read(sessionProvider.notifier).signOut(),
-            child: const Text('Sign out'),
-          ),
-        ],
+  Widget build(BuildContext context, WidgetRef ref) {
+    final archived =
+        ref.watch(sessionProvider).valueOrNull?.hasArchivedTenancies == true;
+    return Scaffold(
+      body: SafeArea(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (archived)
+              const EmptyState(
+                icon: Icons.home_outlined,
+                title: 'You have no current homes on KodiHQ',
+                body:
+                    'Homes you moved out of more than 12 months ago are archived. Contact your former landlord or agency if you need past records.',
+              )
+            else
+              const EmptyState(
+                icon: Icons.web_outlined,
+                title: 'Use KodiHQ on the web',
+                body:
+                    'This account has nothing to show in the app yet. Owners and KodiHQ admins use the web app.',
+              ),
+            TextButton(
+              onPressed: () => ref.read(sessionProvider.notifier).signOut(),
+              child: const Text('Sign out'),
+            ),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _MustChangePasswordScreen extends ConsumerStatefulWidget {

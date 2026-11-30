@@ -8,6 +8,7 @@ import { PortfolioModule } from '../portfolio/portfolio.module.js';
 import { TenanciesService } from '../portfolio/tenancies/tenancies.service.js';
 import { ChargesController } from './charges/charges.controller.js';
 import { ChargesService } from './charges/charges.service.js';
+import { FinalBillsService } from './invoices/final-bills.service.js';
 import { InvoiceBuilder } from './invoices/invoice-builder.js';
 import { InvoiceIssuer } from './invoices/invoice-issuer.js';
 import { InvoiceRunService } from './invoices/invoice-run.service.js';
@@ -31,6 +32,7 @@ import { MetersService } from './meters/meters.service.js';
     InvoiceIssuer,
     InvoicesService,
     InvoiceRunService,
+    FinalBillsService,
     LateFeesService,
     JobTokenVerifier,
     JobsGuard,

@@ -468,6 +468,30 @@ export class ReportsService {
           where: { status: 'DISPUTED', tenancy: { AND: [tenancyScope(), inProperty] } },
         })
       : 0;
+    const finalBillsPending = perms?.has('tenancies:view')
+      ? await this.db.tenancy.count({
+          where: {
+            AND: [
+              tenancyScope(),
+              inProperty,
+              { status: 'ENDED' },
+              { endDate: { gte: addDays(day, -60) } },
+              { finalBillInvoiceId: null },
+              { finalBillSkippedReason: null },
+              {
+                unit: {
+                  meters: {
+                    some: {
+                      status: 'ACTIVE',
+                      chargeType: { status: 'ACTIVE', kind: 'METERED' },
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        })
+      : 0;
     const unmatched = perms?.has('reconciliation:view')
       ? await this.db.inboundTransaction.count({ where: { matchStatus: 'UNMATCHED' } })
       : 0;
@@ -496,6 +520,7 @@ export class ReportsService {
       overdueAmount: arrears.totals.total - arrears.totals.current,
       moveOutsIn7Days: moveOuts,
       noticeEndingIn14Days: noticeEnding,
+      finalBillsPending,
       depositRefundsPending: deposits?._count._all ?? 0,
       depositRefundsAmount: deposits?._sum.depositHeld ?? 0n,
       depositSettlementsToApprove,

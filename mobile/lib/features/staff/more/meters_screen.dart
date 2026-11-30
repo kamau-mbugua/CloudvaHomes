@@ -321,7 +321,7 @@ class ReadingScreen extends ConsumerStatefulWidget {
 class _ReadingScreenState extends ConsumerState<ReadingScreen> {
   final _current = TextEditingController();
   final _note = TextEditingController();
-  final _period = nairobiPeriod();
+  late String _period = nairobiPeriod();
   Uint8List? _photo;
   String? _photoUploadId;
   int _ocrRunId = 0;
@@ -605,11 +605,26 @@ class _ReadingScreenState extends ConsumerState<ReadingScreen> {
               ],
             ),
             const SizedBox(height: 12),
-            if (existing?.billed == true)
+            if (existing?.billed == true) ...[
               const ErrorBox(
                 'This month’s reading is already on an invoice, so it can’t be changed.',
-              )
-            else if (!widget.canSave)
+              ),
+              if (widget.canSave && _period == nairobiPeriod()) ...[
+                const SizedBox(height: 12),
+                OutlinedButton(
+                  key: const Key('reading-next-month'),
+                  onPressed: () => setState(() {
+                    _period = shiftPeriod(nairobiPeriod(), 1);
+                    _current.clear();
+                    _errors = {};
+                    _general = null;
+                  }),
+                  child: Text(
+                    'Record move-out reading for ${formatPeriod(shiftPeriod(nairobiPeriod(), 1))}',
+                  ),
+                ),
+              ],
+            ] else if (!widget.canSave)
               const Text('Your role can see readings but not enter them.')
             else ...[
               TextField(

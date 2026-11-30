@@ -28,6 +28,7 @@ export const SMS_TYPE_LABEL: Record<string, string> = {
   broadcast: 'Notice to tenants',
   rent_change: 'Rent change',
   tenant_notice: 'Tenant notice',
+  tenant_phone_changed: 'Tenant phone changed',
   vendor_job: 'Job sent to a vendor',
   deposit_settlement: 'Deposit statement',
 };
@@ -57,6 +58,7 @@ export const ORG_TYPES = [
   'broadcast',
   'rent_change',
   'tenant_notice',
+  'tenant_phone_changed',
   'vendor_job',
   'deposit_settlement',
 ];

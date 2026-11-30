@@ -1,8 +1,16 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { formatDateOnly } from '../../../common/dates/date-only.js';
 import { rentForPeriod } from '../../portfolio/tenancies/rent-changes.js';
 import type { LineKind } from '../../../generated/prisma/client.js';
 import { DB, type Db, type Tx } from '../../../prisma/prisma.module.js';
-import { billingDate, fromMilli, meteredAmount, moveInAmount, toMilli } from '../billing-math.js';
+import {
+  billingDate,
+  fromMilli,
+  meteredAmount,
+  moveInAmount,
+  todayInNairobi,
+  toMilli,
+} from '../billing-math.js';
 
 export interface DraftLine {
   kind: LineKind;
@@ -27,6 +35,8 @@ export interface BillableTenancy {
   unitId: string;
   rentAmount: bigint;
   unit: { propertyId: string };
+  /** Move-in date: readings taken on or before this day close the previous tenancy (phase 14). */
+  startDate?: Date;
   /** Scheduled, not-yet-applied rent changes (phase 13). */
   rentChanges?: { effectivePeriod: string; newRent: bigint }[];
   /** Move-out date and billing day: a month billed after move-out is rent in lieu only. */
@@ -127,6 +137,7 @@ export class InvoiceBuilder {
           );
         }
       } else if (c.kind === 'METERED') {
+        const startDay = t.startDate ? formatDateOnly(t.startDate) : null;
         for (const m of c.meters) {
           const r = m.readings[0];
           if (!r) {
@@ -134,6 +145,11 @@ export class InvoiceBuilder {
             const billed = await client.meterReading.count({ where: { meterId: m.id, period } });
             if (!billed)
               missingReadings.push({ meterId: m.id, serialNo: m.serialNo, chargeName: c.name });
+            continue;
+          }
+          // A reading taken on or before this tenancy's move-in day belongs to the previous
+          // occupant (including a same-day changeover): don't bill it here and don't mark missing.
+          if (startDay && todayInNairobi(r.readAt) <= startDay) {
             continue;
           }
           const used = toMilli(r.current.toFixed(3)) - toMilli(r.previous.toFixed(3));

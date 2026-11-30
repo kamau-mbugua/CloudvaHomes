@@ -6,7 +6,7 @@ import type { DataEnvelope, PageEnvelope } from '../../lib/api/types';
 import { useCan } from '../../lib/auth/useAuth';
 import { formatDateTime } from '../../lib/dates';
 import { formatKES } from '../../lib/money';
-import { currentPeriod, formatPeriod } from '../../lib/periods';
+import { currentPeriod, formatPeriod, shiftPeriod } from '../../lib/periods';
 import { calculateReading, formatQuantity, parseQuantity, trimQuantity } from '../../lib/quantity';
 import { useToast } from '../../lib/useToast';
 import { ConfirmDelete, ConfirmDialog } from '../../components/ConfirmDelete';
@@ -112,7 +112,7 @@ function ReadingsTab({ propertyId }: { propertyId: string }) {
         <select className="ad__select" aria-label="Metered charge" value={charge.id} onChange={(e) => filters.setFilter({ chargeTypeId: e.target.value })}>
           {choices.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
-        <MonthPicker value={period} max={thisMonth} onChange={(p) => filters.setFilter({ period: p })} />
+        <MonthPicker value={period} max={shiftPeriod(thisMonth, 1)} onChange={(p) => filters.setFilter({ period: p })} />
         <span className="ad__muted num">{charge.unitRate !== null ? `${formatKES(charge.unitRate)} per ${charge.unitLabel || 'unit'}` : ''}</span>
       </div>
       <ReadingSheet propertyId={propertyId} charge={charge} period={period} />

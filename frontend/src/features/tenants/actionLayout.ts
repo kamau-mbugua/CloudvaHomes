@@ -11,7 +11,9 @@ export type TenancyAction =
   | 'changeNotice'
   | 'withdrawNotice'
   | 'waiveShortNotice'
+  | 'noticePeriod'
   | 'moveOut'
+  | 'finalBill'
   | 'leasePdf'
   | 'attachLease'
   | 'moveInInvoice'
@@ -31,7 +33,12 @@ export interface ActionPermissions {
 export function tenancyActionLayout(
   status: TenancyStatus,
   can: ActionPermissions,
-  opts: { hasSignedLease?: boolean; pendingRentChanges?: number; shortNotice?: boolean } = {},
+  opts: {
+    hasSignedLease?: boolean;
+    pendingRentChanges?: number;
+    shortNotice?: boolean;
+    finalBillDone?: boolean;
+  } = {},
 ): { buttons: TenancyAction[]; menu: TenancyAction[] } {
   const live = status === 'ACTIVE' || status === 'NOTICE';
   const buttons: TenancyAction[] = [];
@@ -41,6 +48,9 @@ export function tenancyActionLayout(
   if (can.update && status === 'NOTICE') {
     buttons.push('moveOut', 'changeNotice');
     menu.push('withdrawNotice');
+  }
+  if (can.invoice && status === 'ENDED' && !opts.finalBillDone) {
+    buttons.push('finalBill');
   }
   // Short notice (phase 14): rent in lieu runs on, even after move-out, until waived.
   if (can.update && status !== 'ACTIVE' && opts.shortNotice) menu.push('waiveShortNotice');
@@ -53,6 +63,7 @@ export function tenancyActionLayout(
   // change scheduled earlier.
   if (can.update && status === 'ACTIVE') menu.push('renew', 'rentChange');
   if (can.update && status === 'NOTICE' && (opts.pendingRentChanges ?? 0) > 0) menu.push('rentChange');
+  if (can.update && live) menu.push('noticePeriod');
   if (can.invoice && live) menu.push('moveInInvoice');
   if (can.delete) menu.push('delete');
 

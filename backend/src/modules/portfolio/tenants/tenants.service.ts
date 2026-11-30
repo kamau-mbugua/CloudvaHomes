@@ -12,6 +12,7 @@ import { AuditService } from '../../audit/audit.service.js';
 import { orgContext } from '../../auth/decorators.js';
 import { normalizeEmail, normalizePhone } from '../../auth/identifiers.js';
 import { NotificationsService } from '../../notifications/notifications.service.js';
+import { maskPhoneForSignature } from '../inspections/inspection-rules.js';
 import { KRA_PIN } from '../../organizations/organizations.dto.js';
 import { nextCode } from '../codes.js';
 import { optionalEmail, optionalPhone, optionalText, requiredPhone, upper } from '../fields.js';
@@ -433,7 +434,9 @@ export class TenantsService {
     const { orgId } = orgContext();
     const before = await this.find(id);
     const phone = dto.phone !== undefined ? requiredPhone('phone', dto.phone) : undefined;
+    const phoneChanged = phone !== undefined && phone !== before.phone;
     const idNumber = dto.idNumber !== undefined ? this.ids.normalize(dto.idNumber) : undefined;
+    let portalUserId: string | null = before.userId;
     await this.write(async (tx) => {
       await this.assertUnique(tx, phone, idNumber ?? null, id);
       const updated = await tx.tenant.update({
@@ -443,7 +446,7 @@ export class TenantsService {
           ...(dto.lastName !== undefined ? { lastName: dto.lastName.trim() } : {}),
           ...(phone !== undefined ? { phone } : {}),
           // Signing an inspection waits 7 days after a number change (inspection signing).
-          ...(phone !== undefined && phone !== before.phone ? { phoneChangedAt: new Date() } : {}),
+          ...(phoneChanged ? { phoneChangedAt: new Date() } : {}),
           ...(dto.email !== undefined ? { email: optionalEmail('email', dto.email) } : {}),
           ...(dto.kraPin !== undefined ? { kraPin: upper(dto.kraPin) } : {}),
           ...(idNumber !== undefined ? this.ids.seal(idNumber, orgId, 'tenant') : {}),
@@ -463,6 +466,11 @@ export class TenantsService {
         },
       });
       await this.ensurePortalUserInTx(tx, updated);
+      const afterPortal = await tx.tenant.findUnique({
+        where: { id },
+        select: { userId: true },
+      });
+      portalUserId = afterPortal?.userId ?? before.userId;
       await this.audit.record(
         {
           action: 'tenant.update',
@@ -474,7 +482,56 @@ export class TenantsService {
         tx,
       );
     });
+    if (phoneChanged && phone) {
+      await this.notifyOldPhoneChanged(orgId, {
+        tenantId: id,
+        oldPhone: before.phone,
+        newPhone: phone,
+        userId: portalUserId,
+      });
+    }
     return this.get(id);
+  }
+
+  private async notifyOldPhoneChanged(
+    orgId: string,
+    p: { tenantId: string; oldPhone: string; newPhone: string; userId: string | null },
+  ): Promise<void> {
+    if (!this.notifications) return;
+    const org = await this.db.organization.findUnique({
+      where: { id: orgId },
+      select: { name: true, phone: true },
+    });
+    const orgName = org?.name ?? 'KodiHQ';
+    const orgPhone = org?.phone ?? '';
+    const maskedNew = maskPhoneForSignature(p.newPhone);
+    const text =
+      `${orgName}: the phone number on your tenant account was changed to ${maskedNew}. ` +
+      `If you didn't ask for this, contact ${orgName} on ${orgPhone}.`;
+    try {
+      await this.notifications.sendSms(
+        { kind: 'org', orgId, type: 'tenant_phone_changed' },
+        p.oldPhone,
+        text,
+      );
+    } catch (err) {
+      this.logger.warn({ err, tenantId: p.tenantId }, 'Could not send tenant phone-changed SMS');
+    }
+    if (p.userId) {
+      await this.notifications
+        .notifyUser({
+          userId: p.userId,
+          orgId,
+          tenantId: p.tenantId,
+          kind: 'TENANT_PHONE_CHANGED',
+          title: 'Your phone number on file was changed',
+          body: text,
+          actionUrl: '/tenant/profile',
+        })
+        .catch((err) =>
+          this.logger.warn({ err, tenantId: p.tenantId }, 'Could not create phone-changed notice'),
+        );
+    }
   }
 
   async remove(id: string) {

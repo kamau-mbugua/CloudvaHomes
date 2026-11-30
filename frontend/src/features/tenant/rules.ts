@@ -1,3 +1,4 @@
+import { formatDay } from '../../lib/dates';
 import { checkStkAmount, checkStkPhone } from '../mpesa/rules';
 import type { HowToPay, PortalTenancy, PropertyLike, UnitLike } from './types';
 
@@ -116,4 +117,9 @@ export function addDaysToDay(day: string, days: number): string {
   const d = new Date(`${day}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
+}
+
+/** Label shown on an ended home during its 12-month read-only window (phase 14, slice 4). */
+export function movedOutReadOnlyLabel(endDate: string | null | undefined): string {
+  return endDate ? `Moved out ${formatDay(endDate)} · read only` : 'Moved out · read only';
 }

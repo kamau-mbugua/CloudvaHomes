@@ -52,6 +52,7 @@ export type ActionKind =
   | 'OVERDUE_TENANTS'
   | 'MOVE_OUTS_THIS_WEEK'
   | 'NOTICE_ENDING'
+  | 'FINAL_BILLS_PENDING'
   | 'DEPOSIT_REFUNDS_PENDING'
   | 'DEPOSIT_SETTLEMENTS_TO_APPROVE'
   | 'DEPOSIT_DISPUTES'
@@ -75,6 +76,8 @@ export interface ActionInput {
   moveOutsIn7Days?: number;
   /** Under notice, moving out 8 to 14 days from now. */
   noticeEndingIn14Days: number;
+  /** Phase 14: ended in the last 60 days, unit has a metered charge, no final bill or skip yet. */
+  finalBillsPending?: number;
   /** Phase 14: ended tenancies still holding a deposit, and how much. */
   depositRefundsPending?: number;
   depositRefundsAmount?: bigint;
@@ -96,6 +99,7 @@ export function buildActionItems(i: ActionInput): ActionItem[] {
     { kind: 'OVERDUE_TENANTS', count: i.overdueTenants, amount: i.overdueAmount },
     { kind: 'MOVE_OUTS_THIS_WEEK', count: i.moveOutsIn7Days ?? 0 },
     { kind: 'NOTICE_ENDING', count: i.noticeEndingIn14Days },
+    { kind: 'FINAL_BILLS_PENDING', count: i.finalBillsPending ?? 0 },
     {
       kind: 'DEPOSIT_REFUNDS_PENDING',
       count: i.depositRefundsPending ?? 0,

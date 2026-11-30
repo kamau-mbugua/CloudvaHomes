@@ -120,6 +120,8 @@ export interface SessionPayload {
   ownerOf?: OwnerOf[];
   /** Phase 7. Absent from older servers; read as none. */
   tenantOf?: TenantOf[];
+  /** Phase 14: true when the user had tenant tenancies and all of them are now archived. */
+  hasArchivedTenancies?: boolean;
 }
 
 /** What the app keeps in state: the session minus its credentials (those stay in the client). */
@@ -135,6 +137,7 @@ export interface Session {
   permissions: string[];
   ownerOf: OwnerOf[];
   tenantOf: TenantOf[];
+  hasArchivedTenancies?: boolean;
 }
 
 export type AuthStatus = 'loading' | 'signedOut' | 'signedIn';

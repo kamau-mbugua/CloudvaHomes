@@ -6,7 +6,7 @@ import type { Tenancy } from '../portfolio/types';
 import { Badge } from '../portfolio/ui';
 import { TenancyActions } from './TenancyActions';
 import { todayInNairobi } from '../../lib/dates';
-import { leaseEndText, pendingChangeText } from './leaseTerms';
+import { leaseEndText, noticePeriodText, pendingChangeText } from './leaseTerms';
 
 /**
  * Tenancies as a table — the tenancies list, a unit's history and a tenant's history.
@@ -67,6 +67,19 @@ export function TenancyTable({
                 ) : null}
                 {t.forwardingPhone && t.status !== 'ACTIVE' ? <span className="ad__sub">Reach them on {t.forwardingPhone}</span> : null}
                 {t.status === 'ENDED' && t.moveOutReason ? <span className="ad__sub">{t.moveOutReason}</span> : null}
+                {t.status === 'ENDED' && t.finalBillInvoiceId ? (
+                  <span className="ad__sub">
+                    Final bill:{' '}
+                    <Link className="ad__link" to={`/app/invoices/${t.finalBillInvoiceId}`}>
+                      {t.finalBillInvoiceNumber ?? 'View invoice'}
+                    </Link>
+                  </span>
+                ) : t.status === 'ENDED' && t.finalBillSkippedReason && t.finalBillSkippedReason !== 'No metered charges' ? (
+                  <span className="ad__sub">Final bill skipped: {t.finalBillSkippedReason}</span>
+                ) : null}
+                {t.status !== 'ENDED' ? (
+                  <span className="ad__sub">Notice period: {noticePeriodText(t.noticeDays, t.orgNoticeDays)}</span>
+                ) : null}
                 {t.status !== 'ENDED' ? <LeaseEnd leaseEndDate={t.leaseEndDate} /> : null}
               </td>
               <td className="num">{formatKES(t.depositHeld)}</td>

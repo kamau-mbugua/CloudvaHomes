@@ -133,11 +133,15 @@ export interface Tenancy {
   /** Phase 14: who gave notice; a short notice's rent-in-lieu end; a forwarding number. */
   noticeSource?: 'TENANT' | 'STAFF' | null;
   noticeDays?: number | null;
+  orgNoticeDays?: number;
   noticeEndsOn?: string | null;
   forwardingPhone?: string | null;
   depositHeld: number;
   moveOutReason: string | null;
   hasSignedLease?: boolean;
+  finalBillInvoiceId?: string | null;
+  finalBillInvoiceNumber?: string | null;
+  finalBillSkippedReason?: string | null;
   /** Phase 13: when the lease runs out (not a move-out). */
   leaseEndDate?: string | null;
   /** Phase 13: scheduled rent changes not applied yet, earliest first. */

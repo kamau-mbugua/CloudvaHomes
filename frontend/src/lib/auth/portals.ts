@@ -204,3 +204,20 @@ export function menuPlaces(
     list: false,
   };
 }
+
+/** Empty-state heading & copy when a signed-in user has no active org or portal to open. */
+export function noAccessEmptyState(
+  session: Pick<Session, 'hasArchivedTenancies'>,
+  userDisplayName: string,
+): { title: string; detail: string } {
+  if (session.hasArchivedTenancies) {
+    return {
+      title: 'You have no current homes on KodiHQ',
+      detail: `Signed in as ${userDisplayName}. Homes you moved out of more than 12 months ago are archived — contact your former landlord or agency if you need past records.`,
+    };
+  }
+  return {
+    title: 'Your account isn’t linked to an organisation yet',
+    detail: `Signed in as ${userDisplayName}. Ask the organisation that uses KodiHQ to invite you — the invitation link signs you straight in.`,
+  };
+}

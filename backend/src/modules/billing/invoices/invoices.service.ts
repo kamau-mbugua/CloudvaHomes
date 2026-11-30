@@ -120,7 +120,7 @@ export class InvoicesService {
     private readonly issuer: InvoiceIssuer,
   ) {}
 
-  async list(q: ListInvoicesQueryDto) {
+  async list(q: ListInvoicesQueryDto & { excludeTenancyIds?: string[] }) {
     const term = q.q?.trim();
     const today = todayInNairobi();
     const where: Prisma.InvoiceWhereInput = {
@@ -132,6 +132,7 @@ export class InvoicesService {
         q.propertyId ? { propertyId: q.propertyId } : {},
         q.tenantId ? { tenantId: q.tenantId } : {},
         q.tenancyId ? { tenancyId: q.tenancyId } : {},
+        q.excludeTenancyIds?.length ? { tenancyId: { notIn: q.excludeTenancyIds } } : {},
         q.unitId ? { unitId: q.unitId } : {},
         q.overdue
           ? { status: { in: ['ISSUED', 'PARTIALLY_PAID'] }, dueDate: { lt: parseDateOnly(today) } }

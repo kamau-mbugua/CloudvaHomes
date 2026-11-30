@@ -22,6 +22,7 @@ import {
 } from './api';
 import {
   DEDUCTION_KIND,
+  NEEDS_FINAL_BILL_HINT,
   NOTICE_APPROVE_HINT,
   REFUND_DESTINATION_LABEL,
   REFUND_METHOD,
@@ -152,6 +153,9 @@ export function DepositSettlementSection({
           ) : (
             <span className="ad__sub">List what is kept from the deposit, then send it to the tenant to agree.</span>
           )}
+          {env.needsFinalBill && isEditable(s) ? (
+            <span className="ad__sub ls__soon">{NEEDS_FINAL_BILL_HINT}</span>
+          ) : null}
         </div>
         <div className="py__settleactions">
           {canDownloadSettlementPdf(s) ? (

@@ -143,6 +143,11 @@ const ACTION_LINKS: Record<ActionKind, { to: string; permission: string; label: 
     permission: 'tenancies:view',
     label: (n) => (n === 1 ? '1 tenancy ends within 14 days' : `${n} tenancies end within 14 days`),
   },
+  FINAL_BILLS_PENDING: {
+    to: '/app/tenancies?finalBill=pending',
+    permission: 'tenancies:view',
+    label: (n) => (n === 1 ? '1 final meter bill to issue after move-out' : `${n} final meter bills to issue after move-out`),
+  },
   DEPOSIT_REFUNDS_PENDING: {
     to: '/app/tenancies?depositHeld=true',
     permission: 'tenancies:view',

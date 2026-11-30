@@ -141,3 +141,20 @@ export class RunQueryDto {
   @IsOptional()
   date?: string;
 }
+
+export class IssueFinalBillDto {
+  @ApiPropertyOptional({
+    description: 'Skip missing readings (records finalBillSkippedReason)',
+  })
+  @IsOptional()
+  @IsBoolean()
+  skip?: boolean;
+
+  @ApiPropertyOptional({
+    description: 'Why the final bill or missing meter reading is skipped (10–300 characters)',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(350)
+  reason?: string;
+}

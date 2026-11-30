@@ -7,16 +7,22 @@ describe('tenancyActionLayout', () => {
   it('shows notice and move-out for an active tenancy, everything else in More, delete last', () => {
     const { buttons, menu } = tenancyActionLayout('ACTIVE', ALL);
     expect(buttons).toEqual(['notice', 'moveOut']);
-    expect(menu).toEqual(['leasePdf', 'attachLease', 'inspectIn', 'renew', 'rentChange', 'moveInInvoice', 'delete']);
+    expect(menu).toEqual(['leasePdf', 'attachLease', 'inspectIn', 'renew', 'rentChange', 'noticePeriod', 'moveInInvoice', 'delete']);
   });
 
   it('shows move-out and change-notice while on notice; withdrawing notice goes in More', () => {
     const { buttons, menu } = tenancyActionLayout('NOTICE', ALL);
     expect(buttons).toEqual(['moveOut', 'changeNotice']);
     // No renewal or rent change for someone leaving: withdraw the notice first.
-    expect(menu).toEqual(['withdrawNotice', 'leasePdf', 'attachLease', 'inspectIn', 'inspectOut', 'moveInInvoice', 'delete']);
+    expect(menu).toEqual(['withdrawNotice', 'leasePdf', 'attachLease', 'inspectIn', 'inspectOut', 'noticePeriod', 'moveInInvoice', 'delete']);
     // …but a change scheduled before the notice can still be opened to cancel it.
     expect(tenancyActionLayout('NOTICE', ALL, { pendingRentChanges: 1 }).menu).toContain('rentChange');
+  });
+
+  it('offers finalBill on an ended tenancy until issued or skipped', () => {
+    expect(tenancyActionLayout('ENDED', ALL).buttons).toEqual(['finalBill']);
+    expect(tenancyActionLayout('ENDED', ALL, { finalBillDone: true }).buttons).toEqual([]);
+    expect(tenancyActionLayout('ENDED', { ...ALL, invoice: false }).buttons).toEqual([]);
   });
 
   it('offers waiving short-notice rent while it applies, even after move-out', () => {

@@ -148,3 +148,22 @@ describe('addDaysToDay', () => {
     expect(addDaysToDay('2026-12-20', 15)).toBe('2027-01-04');
   });
 });
+
+describe('portal after move-out (phase 14, slice 4 #12)', () => {
+  it('formats the read-only move-out label', async () => {
+    const { movedOutReadOnlyLabel } = await import('./rules');
+    expect(movedOutReadOnlyLabel('2026-08-31')).toBe('Moved out 31 Aug 2026 · read only');
+    expect(movedOutReadOnlyLabel(null)).toBe('Moved out · read only');
+  });
+
+  it('keeps the TENANCY_ARCHIVED message instead of the generic 404 wording', () => {
+    const archived = err(
+      404,
+      'TENANCY_ARCHIVED',
+      'This home was archived 12 months after you moved out. Contact Sunrise Homes for your records.',
+    );
+    expect(tenantErrorMessage(archived, 'Sunrise Homes')).toBe(
+      'This home was archived 12 months after you moved out. Contact Sunrise Homes for your records.',
+    );
+  });
+});

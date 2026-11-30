@@ -41,3 +41,16 @@ String formatNairobiDay(String? iso) {
   if (parsed == null) return formatDay(iso);
   return formatDay(todayIso(parsed));
 }
+
+/// "2026-11" + 1 → "2026-12".
+String shiftPeriod(String period, int months) {
+  final parts = period.split('-');
+  if (parts.length != 2) return period;
+  final y = int.tryParse(parts[0]);
+  final m = int.tryParse(parts[1]);
+  if (y == null || m == null) return period;
+  final total = y * 12 + (m - 1) + months;
+  final ny = total ~/ 12;
+  final nm = (total % 12) + 1;
+  return '$ny-${nm.toString().padLeft(2, '0')}';
+}

@@ -9,6 +9,11 @@ import { randomToken, sha256 } from './crypto.js';
 import { TokensService } from './tokens.service.js';
 import { describeDevice } from './devices.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
+import { todayInNairobi } from '../billing/billing-math.js';
+import {
+  hasVisiblePortalTenancy,
+  tenantAccountBalances,
+} from '../tenant-portal/tenancy-visibility.js';
 
 export const REFRESH_TTL_DAYS = 30;
 /**
@@ -81,6 +86,8 @@ export interface SessionPayload {
       propertyName: string;
     }[];
   }[];
+  /** True when the user had tenant tenancies and every one of them is archived (>12 months, nothing owed). */
+  hasArchivedTenancies?: boolean;
 }
 
 export interface SessionScopeInput {
@@ -599,7 +606,7 @@ export class SessionsService {
       });
     }
 
-    const tenancies = await this.prisma.tenant.findMany({
+    const rawTenants = await this.prisma.tenant.findMany({
       where: { userId, organization: { status: { not: 'CLOSED' } } },
       select: {
         id: true,
@@ -607,9 +614,10 @@ export class SessionsService {
         lastName: true,
         organization: { select: { id: true, name: true } },
         tenancies: {
-          where: { status: { not: 'ENDED' } },
           select: {
             id: true,
+            status: true,
+            endDate: true,
             unit: {
               select: {
                 id: true,
@@ -623,6 +631,18 @@ export class SessionsService {
       },
       orderBy: { createdAt: 'asc' },
     });
+    const today = todayInNairobi();
+    const tenantBalances = await tenantAccountBalances(
+      this.prisma,
+      rawTenants.map((t) => t.id),
+    );
+    const tenancies = rawTenants.filter((t) =>
+      hasVisiblePortalTenancy(t.tenancies, today, tenantBalances.get(t.id) ?? 0n),
+    );
+    const hasArchivedTenancies =
+      rawTenants.length > 0 &&
+      tenancies.length === 0 &&
+      rawTenants.some((t) => t.tenancies.length > 0);
 
     const wantedTenantId =
       scope !== undefined ? scope.tenantId : (liveToken?.tenantId ?? user.defaultTenantId ?? null);
@@ -730,14 +750,17 @@ export class SessionsService {
         tenantId: t.id,
         name: `${t.firstName} ${t.lastName}`,
         organization: t.organization,
-        units: t.tenancies.map((tc) => ({
-          tenancyId: tc.id,
-          unitId: tc.unit.id,
-          unitNumber: tc.unit.number,
-          propertyId: tc.unit.property.id,
-          propertyName: tc.unit.property.name,
-        })),
+        units: t.tenancies
+          .filter((tc) => tc.status !== 'ENDED')
+          .map((tc) => ({
+            tenancyId: tc.id,
+            unitId: tc.unit.id,
+            unitNumber: tc.unit.number,
+            propertyId: tc.unit.property.id,
+            propertyName: tc.unit.property.name,
+          })),
       })),
+      ...(hasArchivedTenancies ? { hasArchivedTenancies: true } : {}),
     };
   }
 

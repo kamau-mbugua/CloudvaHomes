@@ -32,20 +32,21 @@ export function TenanciesPage() {
   const depositHeld = filters.get('depositHeld') === 'true' ? 'true' : '';
   const depositDispute = filters.get('depositDispute') === 'true' ? 'true' : '';
   const depositToApprove = filters.get('depositToApprove') === 'true' ? 'true' : '';
+  const finalBill = filters.get('finalBill') === 'pending' ? 'pending' : '';
   const canMoveIn = useCan('tenancies:create');
   const canSeeProperties = useCan('properties:view');
   const [movingIn, setMovingIn] = useState(false);
   const [importingCsv, setImportingCsv] = useState(false);
 
   const list = useQuery({
-    queryKey: [...keys.tenancies, { q, status, propertyId, expiring, leaving, depositHeld, depositDispute, depositToApprove, page }],
-    queryFn: () => api.get<PageEnvelope<Tenancy>>('/tenancies', { page, pageSize: PAGE_SIZE, q, status, propertyId, expiring, leaving, depositHeld, depositDispute, depositToApprove }),
+    queryKey: [...keys.tenancies, { q, status, propertyId, expiring, leaving, depositHeld, depositDispute, depositToApprove, finalBill, page }],
+    queryFn: () => api.get<PageEnvelope<Tenancy>>('/tenancies', { page, pageSize: PAGE_SIZE, q, status, propertyId, expiring, leaving, depositHeld, depositDispute, depositToApprove, finalBill }),
     placeholderData: keepPreviousData,
   });
   const properties = usePropertyOptions(canSeeProperties);
 
   const rows = list.data?.data ?? [];
-  const filtered = Boolean(q || status || propertyId || expiring || leaving || depositHeld || depositDispute || depositToApprove);
+  const filtered = Boolean(q || status || propertyId || expiring || leaving || depositHeld || depositDispute || depositToApprove || finalBill);
 
   return (
     <div className="pg">
@@ -60,15 +61,17 @@ export function TenanciesPage() {
           <option value="">Any lease end</option>
           <option value="60">Lease ends within 60 days</option>
         </select>
-        <select className="ad__select" aria-label="Moving out" value={leaving ? 'leaving' : depositHeld ? 'deposit' : depositToApprove ? 'approve' : depositDispute ? 'dispute' : ''}
+        <select className="ad__select" aria-label="Moving out" value={leaving ? 'leaving' : finalBill ? 'finalBill' : depositHeld ? 'deposit' : depositToApprove ? 'approve' : depositDispute ? 'dispute' : ''}
           onChange={(e) => filters.setFilter({
             leaving: e.target.value === 'leaving' ? '7' : '',
+            finalBill: e.target.value === 'finalBill' ? 'pending' : '',
             depositHeld: e.target.value === 'deposit' ? 'true' : '',
             depositToApprove: e.target.value === 'approve' ? 'true' : '',
             depositDispute: e.target.value === 'dispute' ? 'true' : '',
           })}>
           <option value="">Any move-out</option>
           <option value="leaving">Moving out this week</option>
+          <option value="finalBill">Final meter bill pending</option>
           <option value="deposit">Deposit to settle</option>
           <option value="approve">Deposit settlement to approve</option>
           <option value="dispute">Deposit statement disputed</option>

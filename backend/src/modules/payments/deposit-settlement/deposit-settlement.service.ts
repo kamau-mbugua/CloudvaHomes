@@ -246,12 +246,22 @@ export class DepositSettlementService {
       forwardingPhone: string | null;
       tenant: { phone: string; phoneChangedAt: Date | null };
     },
+    settlement?: { approvedAt: Date | null } | null,
     now = new Date(),
   ): RefundDestinationOption[] {
     const signableFrom = phoneSignableFrom(t.tenant.phoneChangedAt, now);
+    const changedAfterApproval = Boolean(
+      settlement?.approvedAt &&
+      t.tenant.phoneChangedAt &&
+      t.tenant.phoneChangedAt > settlement.approvedAt,
+    );
     let tenantAllowed = true;
     let tenantReason: string | null = null;
-    if (signableFrom && t.tenant.phoneChangedAt) {
+    if (changedAfterApproval) {
+      tenantAllowed = false;
+      tenantReason =
+        "The tenant's phone was changed after this refund was approved. Record the refund by hand after confirming the number with the tenant.";
+    } else if (signableFrom && t.tenant.phoneChangedAt) {
       tenantAllowed = false;
       tenantReason = `Changed by staff on ${todayInNairobi(t.tenant.phoneChangedAt)}; available from ${todayInNairobi(signableFrom)}`;
     } else if (!isKenyanMpesaMobile(t.tenant.phone)) {
@@ -296,9 +306,20 @@ export class DepositSettlementService {
       tenant: { phone: string; phoneChangedAt: Date | null };
     },
     to: RefundDestinationKind,
+    settlement?: { approvedAt: Date | null } | null,
     now = new Date(),
   ): string {
     if (to === 'TENANT_PHONE') {
+      if (
+        settlement?.approvedAt &&
+        t.tenant.phoneChangedAt &&
+        t.tenant.phoneChangedAt > settlement.approvedAt
+      ) {
+        throw AppError.conflict(
+          "The tenant's phone was changed after this refund was approved. Record the refund by hand after confirming the number with the tenant.",
+          'TENANT_PHONE_CHANGED_AFTER_APPROVAL',
+        );
+      }
       const from = phoneSignableFrom(t.tenant.phoneChangedAt, now);
       if (from) {
         const day = todayInNairobi(from);
@@ -377,7 +398,7 @@ export class DepositSettlementService {
   /** Staff: the statement (or null) and what to build it from. */
   async get(tenancyId: string) {
     const t = await this.tenancy(tenancyId);
-    const [s, damage, open, org, b2cAccount] = await Promise.all([
+    const [s, damage, open, org, b2cAccount, meteredMeters] = await Promise.all([
       this.load(tenancyId),
       this.damageSuggestions(tenancyId),
       this.ledger.openInvoices(this.db, t.tenantId),
@@ -388,6 +409,17 @@ export class DepositSettlementService {
       this.db.payoutAccount.findFirst({
         where: { kind: 'MPESA_B2C' },
         select: { id: true, secretsEnc: true },
+      }),
+      this.db.meter.count({
+        where: {
+          unitId: t.unit.id,
+          status: 'ACTIVE',
+          chargeType: {
+            status: 'ACTIVE',
+            kind: 'METERED',
+            OR: [{ unitIds: { isEmpty: true } }, { unitIds: { has: t.unit.id } }],
+          },
+        },
       }),
     ]);
     const latestPayout = s
@@ -402,6 +434,7 @@ export class DepositSettlementService {
       depositHeld: t.depositHeld,
       depositRefundSecondApprover: org.depositRefundSecondApprover,
       payoutAccount: Boolean(b2cAccount && b2cAccount.secretsEnc.length > 0),
+      needsFinalBill: meteredMeters > 0 && !t.finalBillInvoiceId && !t.finalBillSkippedReason,
       refundPayout: latestPayout
         ? {
             state: latestPayout.state,
@@ -412,7 +445,7 @@ export class DepositSettlementService {
             createdAt: latestPayout.createdAt,
           }
         : null,
-      refundDestinations: this.refundDestinationsFor(t),
+      refundDestinations: this.refundDestinationsFor(t, s),
       suggestions: {
         damage,
         unpaidInvoices: open.map((i) => ({

@@ -151,6 +151,7 @@ export function paymentsErrorMessage(error: unknown, overrides: Record<string, s
       case 'NO_PAYOUT_ACCOUNT':
         return 'Set up M-Pesa payouts in Settings to send refunds.';
       case 'TENANT_PHONE_RECENTLY_CHANGED':
+      case 'TENANT_PHONE_CHANGED_AFTER_APPROVAL':
       case 'FORWARDING_PHONE_NOT_FROM_TENANT':
       case 'NO_FORWARDING_PHONE':
       case 'DARAJA_ERROR':

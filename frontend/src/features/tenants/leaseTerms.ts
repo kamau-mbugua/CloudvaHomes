@@ -75,3 +75,32 @@ export function leaseEndText(leaseEndDate: string | null | undefined, today: str
 export function pendingChangeText(c: { effectivePeriod: string; newRent: number }): string {
   return `Rent changes to ${formatKES(c.newRent)} from ${formatPeriod(c.effectivePeriod)}`;
 }
+
+/** "60 days (this tenancy)" when overridden, or "30 days (organisation)" when inheriting. */
+export function noticePeriodText(
+  noticeDays: number | null | undefined,
+  orgNoticeDays = 30,
+): string {
+  if (noticeDays !== null && noticeDays !== undefined) {
+    return `${noticeDays} ${noticeDays === 1 ? 'day' : 'days'} (this tenancy)`;
+  }
+  return `${orgNoticeDays} ${orgNoticeDays === 1 ? 'day' : 'days'} (organisation)`;
+}
+
+export type CheckedOwnNoticeDays =
+  | { ok: true; noticeDays: number | null }
+  | { ok: false; error: string };
+
+/** Empty clears to null (organisation default); otherwise an integer 0–365. */
+export function checkOwnNoticeDays(raw: string): CheckedOwnNoticeDays {
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: true, noticeDays: null };
+  if (!/^\d+$/.test(trimmed)) {
+    return { ok: false, error: 'Enter a whole number of days from 0 to 365, or leave blank.' };
+  }
+  const days = Number(trimmed);
+  if (days < 0 || days > 365) {
+    return { ok: false, error: 'Notice period must be between 0 and 365 days.' };
+  }
+  return { ok: true, noticeDays: days };
+}

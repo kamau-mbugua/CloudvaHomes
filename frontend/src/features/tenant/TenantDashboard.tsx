@@ -17,7 +17,7 @@ import { PayChooser } from './PayChooser';
 import { MoveOutSheet } from './MoveOutSheet';
 import { PaySheet } from './PaySheet';
 import { TenantDepositStatements } from './TenantDepositStatement';
-import { homeText } from './rules';
+import { homeText, movedOutReadOnlyLabel } from './rules';
 import { accountsInScope } from './scope';
 import { useTenantContext } from './tenantContext';
 import type { ConsolidatedTenancy } from './types';
@@ -46,6 +46,7 @@ export function TenantDashboard() {
 
   const ids = accountsInScope(o, scope);
   const homes = o.tenancies.filter((t) => (t.status === 'ACTIVE' || t.status === 'NOTICE') && (!tenancyId || t.id === tenancyId));
+  const endedHomes = o.tenancies.filter((t) => t.status === 'ENDED' && (!tenancyId || t.id === tenancyId));
   const requests = useQueries({
     queries: ids.map((id) => ({
       queryKey: [...keys.account(id), 'requests', { page: 1 }],
@@ -89,7 +90,13 @@ export function TenantDashboard() {
         <span className="tp__duelabel">{total > 0 ? 'To pay' : 'Nothing to pay'}</span>
         <strong className="tp__dueamt num">{formatKES(total)}</strong>
         <span className="tp__duenote">
-          {homes.length > 1 ? `Across ${homes.length} homes` : homes[0] ? homeText(homes[0]) : 'No current home'}
+          {homes.length > 1
+            ? `Across ${homes.length} homes`
+            : homes[0]
+              ? homeText(homes[0])
+              : endedHomes[0]
+                ? `${homeText(endedHomes[0])} · ${movedOutReadOnlyLabel(endedHomes[0].endDate)}`
+                : 'No current home'}
           {next ? ` · next due ${formatDay(next)}` : ''}
         </span>
         {owing.length > 1 ? (

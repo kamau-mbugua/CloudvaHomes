@@ -4,6 +4,7 @@ import { AuthLayout } from './AuthLayout';
 import { authErrorMessage } from './authErrors';
 import { logout, switchOrganization } from '../../lib/auth/session';
 import { displayName } from '../../lib/auth/permissions';
+import { noAccessEmptyState } from '../../lib/auth/portals';
 import type { Session } from '../../lib/auth/types';
 
 /**
@@ -62,14 +63,15 @@ export function NoOrganizationPage({ session }: { session: Session }) {
             </div>
           </>
         ) : (
-          <>
-            <h1>Your account isn’t linked to an organisation yet</h1>
-            <p className="au__lede">
-              Signed in as {displayName(session.user)}. Ask the organisation that uses KodiHQ to invite
-              you — the invitation link signs you straight in.
-            </p>
-
-          </>
+          (() => {
+            const empty = noAccessEmptyState(session, displayName(session.user));
+            return (
+              <>
+                <h1>{empty.title}</h1>
+                <p className="au__lede">{empty.detail}</p>
+              </>
+            );
+          })()
         )}
 
         {session.user.isPlatformAdmin ? (

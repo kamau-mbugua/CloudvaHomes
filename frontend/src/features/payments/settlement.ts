@@ -88,6 +88,7 @@ export interface SettlementEnvelope {
   depositHeld: number;
   depositRefundSecondApprover?: boolean;
   payoutAccount?: boolean;
+  needsFinalBill?: boolean;
   refundPayout?: RefundPayout | null;
   refundDestinations?: RefundDestination[];
   suggestions: { damage: DamageSuggestion[]; unpaidInvoices: UnpaidInvoiceSuggestion[] };
@@ -100,6 +101,8 @@ export const UNCERTAIN_PAYOUT_WARNING =
   'M-Pesa didn’t confirm. Check the B2C statement before doing anything.';
 export const WHOLE_SHILLINGS_ONLY_HINT = 'M-Pesa sends whole shillings only.';
 export const NO_PAYOUT_ACCOUNT_HINT = 'Set up M-Pesa payouts in Settings to send refunds.';
+export const NEEDS_FINAL_BILL_HINT =
+  'Issue the final bill first, so its charges can be deducted.';
 
 /** An ISO timestamp as the Nairobi calendar day, e.g. "26 Nov 2026". */
 export function nairobiDay(iso: string | null | undefined): string {

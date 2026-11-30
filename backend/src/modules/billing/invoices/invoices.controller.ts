@@ -15,10 +15,12 @@ import type { Response } from 'express';
 import { ok } from '../../../common/http/response.js';
 import { RequirePermission } from '../../auth/decorators.js';
 import { renderInvoicePdf } from './invoice-pdf.js';
+import { FinalBillsService } from './final-bills.service.js';
 import { InvoiceRunService } from './invoice-run.service.js';
 import {
   CreateAdhocInvoiceDto,
   CreateCreditNoteDto,
+  IssueFinalBillDto,
   ListInvoicesQueryDto,
   RunQueryDto,
   VoidInvoiceDto,
@@ -32,6 +34,7 @@ export class InvoicesController {
   constructor(
     private readonly invoices: InvoicesService,
     private readonly runs: InvoiceRunService,
+    private readonly finalBills: FinalBillsService,
   ) {}
 
   @Get('invoices')
@@ -96,5 +99,18 @@ export class InvoicesController {
   @RequirePermission('invoices:create')
   async moveIn(@Param('id', ParseUUIDPipe) id: string) {
     return ok(await this.invoices.createMoveIn(id));
+  }
+
+  @Get('tenancies/:id/final-bill/preview')
+  @RequirePermission('invoices:view')
+  async finalBillPreview(@Param('id', ParseUUIDPipe) id: string) {
+    return ok(await this.finalBills.preview(id));
+  }
+
+  @Post('tenancies/:id/final-bill')
+  @HttpCode(200)
+  @RequirePermission('invoices:create')
+  async issueFinalBill(@Param('id', ParseUUIDPipe) id: string, @Body() dto: IssueFinalBillDto) {
+    return ok(await this.finalBills.issue(id, dto));
   }
 }

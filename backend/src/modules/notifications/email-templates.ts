@@ -7,6 +7,7 @@ export const EMAIL_TEMPLATE_KEYS = [
   'verification_code',
   'owner_portal_access',
   'payout_changed',
+  'landlord_tenancy_notice',
   'tenant_welcome',
   'tenant_added_to_org',
   'tenant_unit_assigned',
@@ -295,6 +296,40 @@ export const DEFAULT_EMAIL_TEMPLATES: Record<EmailTemplateKey, EmailTemplateDefi
         description:
           'Masked destination account or removal notice (e.g. "to ****4321" or "were removed")',
         sample: 'to ****4321',
+      },
+    ],
+  },
+  landlord_tenancy_notice: {
+    key: 'landlord_tenancy_notice',
+    name: 'Landlord Notice to Vacate',
+    category: 'Tenant Communications',
+    description:
+      'Sent to a property owner (landlord) in an agency when a tenant gives notice to vacate or withdraws their notice.',
+    defaultSubject: '{{title}}',
+    defaultBody:
+      '{{organizationName}}\n\n' +
+      '{{body}}\n\n' +
+      'View your properties on KodiHQ: {{portalLink}}',
+    variables: [
+      {
+        key: 'organizationName',
+        description: 'Managing agency name',
+        sample: 'Kilimani Crest Estates',
+      },
+      {
+        key: 'title',
+        description: 'Notice subject line ("Notice to vacate · A1, Sunrise Court")',
+        sample: 'Notice to vacate · A1, Sunrise Court',
+      },
+      {
+        key: 'body',
+        description: 'Notice message ("Jane Wanjiku plans to move out on 2026-12-31.")',
+        sample: 'Jane Wanjiku plans to move out on 2026-12-31.',
+      },
+      {
+        key: 'portalLink',
+        description: 'Link to the landlord owner portal',
+        sample: 'https://app.kodihq.co.ke/owner',
       },
     ],
   },

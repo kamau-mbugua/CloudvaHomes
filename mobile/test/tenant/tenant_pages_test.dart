@@ -1,5 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hodi/core/auth/session.dart';
+import 'package:hodi/core/auth/session_controller.dart';
+import 'package:hodi/core/router.dart';
+import 'package:hodi/core/theme.dart';
 import 'package:hodi/features/tenant/tenant_more_pages.dart';
 
 import '../helpers/app_harness.dart';
@@ -310,5 +315,84 @@ void main() {
       expect(find.byType(DocumentPreviewScreen), findsOneWidget);
       expect(find.byKey(const Key('doc-checked')), findsOneWidget);
     });
+
+    testWidgets(
+      'phase 14 slice 4 #12: an ended home shows "Moved out {date} · read only" and lists its documents',
+      (tester) async {
+        _bigPhone(tester);
+        fakePrinting();
+        final adapter = FakeAdapter(
+          (c) => switch (c.path) {
+            '/tenant/accounts/overview' => (
+              200,
+              {
+                'data': {
+                  'balance': 0,
+                  'credit': 0,
+                  'depositHeld': 0,
+                  'homes': 0,
+                  'tenancies': [
+                    {
+                      ...tenancy('ty1', 't1', 'A1', 'Ivory Breeze'),
+                      'status': 'ENDED',
+                      'endDate': '2026-08-31',
+                    },
+                  ],
+                  'openInvoices': [],
+                  'accounts': [],
+                },
+              },
+            ),
+            final p when p.endsWith('/inspections') => (200, {'data': []}),
+            _ => (200, 'not-a-pdf'),
+          },
+        );
+        await pumpWithApi(
+          tester,
+          const TenantDocumentsScreen(),
+          adapter: adapter,
+          session: session(),
+        );
+        expect(find.text('A1, Acacia Heights'), findsOneWidget);
+        expect(
+          find.text('Ivory Breeze · Moved out 31 Aug 2026 · read only'),
+          findsOneWidget,
+        );
+        expect(find.text('Lease agreement'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'phase 14 slice 4: a person whose tenant accounts are all archived sees the clear empty state',
+      (tester) async {
+        _bigPhone(tester);
+        final s = Map<String, Object?>.from(session());
+        s['tenantOf'] = const <Object?>[];
+        s['hasArchivedTenancies'] = true;
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              sessionProvider.overrideWith(
+                () => FixedSession(Session.fromJson(s)),
+              ),
+            ],
+            child: Consumer(
+              builder: (_, ref, _) => MaterialApp.router(
+                theme: hodiTheme(Brightness.light),
+                routerConfig: ref.watch(routerProvider),
+              ),
+            ),
+          ),
+        );
+        await settle(tester);
+
+        expect(
+          find.text('You have no current homes on KodiHQ'),
+          findsOneWidget,
+        );
+        expect(find.text('Sign out'), findsOneWidget);
+      },
+    );
   });
 }

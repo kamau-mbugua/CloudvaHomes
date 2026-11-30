@@ -14,6 +14,7 @@ import '../../core/widgets/common.dart';
 import '../../core/widgets/profile_sheets.dart';
 import '../account/delete_account_screen.dart';
 import '../host/detail_ui.dart';
+import 'dashboard_rules.dart';
 import 'home_scope.dart';
 import 'move_out_sheet.dart';
 import 'tenant_api.dart';
@@ -132,9 +133,8 @@ class TenantDocumentsScreen extends ConsumerWidget {
         data: (o) {
           final homes = [
             for (final h in o.homes)
-              if ((h.status == 'ACTIVE' || h.status == 'NOTICE') &&
-                  (scope is AllHomes ||
-                      (scope is OneHome && scope.tenancyId == h.id)))
+              if (scope is AllHomes ||
+                  (scope is OneHome && scope.tenancyId == h.id))
                 h,
           ];
           if (homes.isEmpty) {
@@ -178,7 +178,12 @@ class _HomeDocuments extends ConsumerWidget {
           homeLabel(home),
           style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
         ),
-        Text(home.orgName, style: TextStyle(fontSize: 13, color: muted)),
+        Text(
+          home.status == 'ENDED'
+              ? '${home.orgName} · ${movedOutReadOnlyLabel(home.endDate)}'
+              : home.orgName,
+          style: TextStyle(fontSize: 13, color: muted),
+        ),
         const SizedBox(height: 12),
         LayoutBuilder(
           builder: (context, c) {
@@ -1090,7 +1095,6 @@ class _MyHomesCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final homes = (ref.watch(allHomesProvider).valueOrNull?.homes ?? const [])
-        .where((h) => h.status == 'ACTIVE' || h.status == 'NOTICE')
         .toList();
     if (homes.isEmpty) return const SizedBox.shrink();
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
@@ -1110,7 +1114,9 @@ class _MyHomesCard extends ConsumerWidget {
                       style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
                     Text(
-                      h.status == 'NOTICE' && h.endDate != null
+                      h.status == 'ENDED'
+                          ? '${h.orgName} · ${movedOutReadOnlyLabel(h.endDate)}'
+                          : h.status == 'NOTICE' && h.endDate != null
                           ? 'Moving out ${formatDay(h.endDate)}${h.noticeEndsOn != null ? ' · rent due until ${formatDay(h.noticeEndsOn)}' : ''}'
                           : h.orgName,
                       style: TextStyle(fontSize: 12.5, color: muted),

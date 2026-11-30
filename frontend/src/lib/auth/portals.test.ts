@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { landingFor, menuPlaces, pickTenantAccount, platformLinkLabel, portalsOf } from './portals';
+import {
+  landingFor,
+  menuPlaces,
+  noAccessEmptyState,
+  pickTenantAccount,
+  platformLinkLabel,
+  portalsOf,
+} from './portals';
 import { toSession } from './session';
 import type { OwnerOf, SessionPayload, TenantOf } from './types';
 
@@ -213,5 +220,36 @@ describe('menuPlaces', () => {
       tenantId: null,
       homeId: null,
     });
+  });
+
+  it('shows the archived-homes empty state when all tenant tenancies are archived, without affecting staff or landlord roles', () => {
+    const archivedOnly = toSession(payload({ tenantOf: [], hasArchivedTenancies: true }));
+    expect(archivedOnly.hasArchivedTenancies).toBe(true);
+    expect(landingFor(archivedOnly)).toBeNull();
+    expect(noAccessEmptyState(archivedOnly, 'Jane Wanjiku')).toEqual({
+      title: 'You have no current homes on KodiHQ',
+      detail:
+        'Signed in as Jane Wanjiku. Homes you moved out of more than 12 months ago are archived — contact your former landlord or agency if you need past records.',
+    });
+
+    const unlinked = toSession(payload({ tenantOf: [] }));
+    expect(noAccessEmptyState(unlinked, 'Jane Wanjiku').title).toBe(
+      'Your account isn’t linked to an organisation yet',
+    );
+
+    // Same person who is also a landlord or staff keeps their portal/org landing unaffected.
+    const alsoOwner = toSession(payload({ tenantOf: [], ownerOf: owners, hasArchivedTenancies: true }));
+    expect(landingFor(alsoOwner)).toBe('/owner');
+
+    const alsoStaff = toSession(
+      payload({
+        tenantOf: [],
+        organizations: [membership],
+        activeOrganization: { id: 'org-1', name: 'Sample Agency', kind: 'AGENCY', status: 'ACTIVE' },
+        hasArchivedTenancies: true,
+      }),
+    );
+    expect(landingFor(alsoStaff)).toBeNull();
+    expect(portalsOf(alsoStaff)).toEqual({ staff: true, owner: false, tenant: false });
   });
 });

@@ -518,14 +518,18 @@ model Tenancy {
   forwardingPhone String?
   depositHeld     BigInt        @default(0)
   status          TenancyStatus @default(ACTIVE)
-  moveOutReason   String?
-  leaseUploadId   String?       @unique @db.Uuid
-  createdAt       DateTime      @default(now())
-  updatedAt       DateTime      @updatedAt
+  moveOutReason          String?
+  leaseUploadId          String?       @unique @db.Uuid
+  /// Phase 14: final metered bill after move-out, or why staff skipped it.
+  finalBillInvoiceId     String?       @unique @db.Uuid
+  finalBillSkippedReason String?
+  createdAt              DateTime      @default(now())
+  updatedAt              DateTime      @updatedAt
 
   tenant            Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   unit              Unit                 @relation(fields: [unitId], references: [id], onDelete: Restrict)
   invoices          Invoice[]
+  finalBillInvoice  Invoice?             @relation("TenancyFinalBill", fields: [finalBillInvoiceId], references: [id], onDelete: SetNull)
   deposits          DepositTransaction[]
   rentChanges       RentChange[]
   inspections       Inspection[]
@@ -800,8 +804,9 @@ model Invoice {
   createdAt      DateTime          @default(now())
   updatedAt      DateTime          @updatedAt
 
-  tenancy     Tenancy             @relation(fields: [tenancyId], references: [id], onDelete: Restrict)
-  lines       InvoiceLine[]
+  tenancy        Tenancy             @relation(fields: [tenancyId], references: [id], onDelete: Restrict)
+  finalBillFor   Tenancy?            @relation("TenancyFinalBill")
+  lines          InvoiceLine[]
   creditNotes CreditNote[]
   allocations PaymentAllocation[]
 

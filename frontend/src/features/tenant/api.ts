@@ -193,6 +193,12 @@ export const payStatusPath = (tenantId: string, stkId: string) => `${base(tenant
  */
 export function tenantErrorMessage(error: unknown, orgName = 'your landlord'): string {
   if (error instanceof ApiError) {
+    if (error.code === 'TENANCY_ARCHIVED') {
+      return (
+        error.message ||
+        `This home was archived 12 months after you moved out. Contact ${orgName} for your records.`
+      );
+    }
     if (error.status === 404 || error.code === 'NOT_FOUND') {
       return `We couldn’t find this for your account. If you think it should be here, contact ${orgName}.`;
     }

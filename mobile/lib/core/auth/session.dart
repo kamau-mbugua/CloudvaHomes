@@ -13,6 +13,7 @@ class Session {
     required this.permissions,
     required this.tenantOf,
     required this.ownerOf,
+    this.hasArchivedTenancies = false,
     this.offline = false,
   });
 
@@ -28,6 +29,7 @@ class Session {
   final Set<String> permissions;
   final List<TenantAccountRef> tenantOf;
   final List<({String landlordId, String name, String orgName})> ownerOf;
+  final bool hasArchivedTenancies;
 
   /// True when opened from a stored snapshot at launch without signal; cleared once
   /// `/auth/refresh` succeeds.
@@ -75,6 +77,7 @@ class Session {
     permissions: permissions,
     tenantOf: tenantOf,
     ownerOf: ownerOf,
+    hasArchivedTenancies: hasArchivedTenancies,
     offline: offline ?? this.offline,
   );
 
@@ -117,6 +120,7 @@ class Session {
             orgName: (o['organization'] as Map)['name'] as String,
           ),
       ],
+      hasArchivedTenancies: j['hasArchivedTenancies'] == true,
     );
   }
 }

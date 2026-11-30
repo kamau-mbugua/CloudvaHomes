@@ -9,7 +9,7 @@ import { PasswordSection, ProfileSection } from '../account/AccountPage';
 import { DeleteAccountSection } from '../account/DeleteAccount';
 import { DevicesSection } from '../account/Devices';
 import { downloadPaymentCertificate, downloadTenantLeasePdf, downloadTenantSignedLease, tenantErrorMessage, useTenantNotices } from './api';
-import { homeText, noticeLink } from './rules';
+import { homeText, movedOutReadOnlyLabel, noticeLink } from './rules';
 import { useTenantContext } from './tenantContext';
 import { TenantInspections } from './TenantInspections';
 import type { ConsolidatedTenancy } from './types';
@@ -21,8 +21,7 @@ import type { ConsolidatedTenancy } from './types';
 
 export function TenantDocumentsPage() {
   const { overview, scope } = useTenantContext();
-  const homes = overview.tenancies.filter((t) =>
-    (t.status === 'ACTIVE' || t.status === 'NOTICE') && (scope.kind === 'all' || t.id === scope.tenancyId));
+  const homes = overview.tenancies.filter((t) => scope.kind === 'all' || t.id === scope.tenancyId);
   return (
     <div className="ow__stack">
       <h1 className="ow__h1">Documents</h1>
@@ -47,7 +46,14 @@ function HomeDocuments({ home }: { home: ConsolidatedTenancy }) {
   };
   return (
     <section className="ag__card" aria-label={homeText(home)}>
-      <div className="tp__cardhead"><h3>{homeText(home)}</h3><span className="ad__sub">{home.orgName}</span></div>
+      <div className="tp__cardhead">
+        <h3>{homeText(home)}</h3>
+        <span className="ad__sub">
+          {home.status === 'ENDED'
+            ? `${home.orgName} · ${movedOutReadOnlyLabel(home.endDate)}`
+            : home.orgName}
+        </span>
+      </div>
       <dl className="tp__facts">
         <div><dt>Since</dt><dd>{formatDay(home.startDate)}</dd></div>
         {home.leaseEndDate ? <div><dt>Lease ends</dt><dd>{formatDay(home.leaseEndDate)}</dd></div> : null}

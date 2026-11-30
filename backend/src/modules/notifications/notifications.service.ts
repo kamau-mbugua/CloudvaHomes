@@ -520,6 +520,27 @@ export class NotificationsService {
   }
 
   /**
+   * Agency landlord notice (phase 14): tells the landlord by email when a tenant gives or
+   * withdraws notice to vacate. No SMS (avoids spending the agency's SMS units).
+   */
+  async sendLandlordTenancyNotice(
+    email: string,
+    p: { organizationName: string; title: string; body: string },
+  ): Promise<void> {
+    const portalLink = `${this.env.APP_URL.replace(/\/$/, '')}/owner`;
+    const rendered = await this.renderSystemEmailTemplate('landlord_tenancy_notice', {
+      organizationName: p.organizationName,
+      title: p.title,
+      body: p.body,
+      portalLink,
+    });
+    await this.dispatchEmail(
+      { to: email, subject: rendered.subject, text: rendered.text },
+      'landlord_tenancy_notice',
+    );
+  }
+
+  /**
    * Sent ONLY when a brand-new tenant/user who did not previously exist on KodiHQ is created.
    */
   async sendTenantWelcome(

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { checkRenewal, checkRentChange, leaseEndText, pendingChangeText } from './leaseTerms';
+import {
+  checkOwnNoticeDays,
+  checkRenewal,
+  checkRentChange,
+  leaseEndText,
+  noticePeriodText,
+  pendingChangeText,
+} from './leaseTerms';
 
 describe('checkRentChange', () => {
   it('turns KES into cents and keeps the month', () => {
@@ -41,5 +48,27 @@ describe('leaseEndText', () => {
 describe('pendingChangeText', () => {
   it('reads like a sentence', () => {
     expect(pendingChangeText({ effectivePeriod: '2027-01', newRent: 3_000_000 })).toBe('Rent changes to KES 30,000.00 from Jan 2027');
+  });
+});
+
+describe('noticePeriodText & checkOwnNoticeDays (phase 14, slice 4 #3)', () => {
+  it('labels a tenancy override vs the organisation default', () => {
+    expect(noticePeriodText(60, 30)).toBe('60 days (this tenancy)');
+    expect(noticePeriodText(0, 30)).toBe('0 days (this tenancy)');
+    expect(noticePeriodText(1, 30)).toBe('1 day (this tenancy)');
+    expect(noticePeriodText(null, 30)).toBe('30 days (organisation)');
+    expect(noticePeriodText(undefined, 45)).toBe('45 days (organisation)');
+    expect(noticePeriodText(null, 1)).toBe('1 day (organisation)');
+  });
+
+  it('validates 0–365 days or blank to clear', () => {
+    expect(checkOwnNoticeDays('')).toEqual({ ok: true, noticeDays: null });
+    expect(checkOwnNoticeDays('   ')).toEqual({ ok: true, noticeDays: null });
+    expect(checkOwnNoticeDays('60')).toEqual({ ok: true, noticeDays: 60 });
+    expect(checkOwnNoticeDays('0')).toEqual({ ok: true, noticeDays: 0 });
+    expect(checkOwnNoticeDays('365')).toEqual({ ok: true, noticeDays: 365 });
+    expect(checkOwnNoticeDays('366').ok).toBe(false);
+    expect(checkOwnNoticeDays('-5').ok).toBe(false);
+    expect(checkOwnNoticeDays('abc').ok).toBe(false);
   });
 });

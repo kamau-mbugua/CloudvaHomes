@@ -32,7 +32,16 @@ import type {
 } from './tenancies.dto.js';
 
 const INCLUDE = {
-  tenant: { select: { id: true, code: true, firstName: true, lastName: true, phone: true } },
+  tenant: {
+    select: {
+      id: true,
+      code: true,
+      firstName: true,
+      lastName: true,
+      phone: true,
+      organization: { select: { noticeDays: true } },
+    },
+  },
   unit: {
     select: { id: true, number: true, property: { select: { id: true, code: true, name: true } } },
   },
@@ -41,6 +50,7 @@ const INCLUDE = {
     orderBy: { effectivePeriod: 'asc' },
     select: { id: true, effectivePeriod: true, newRent: true, note: true, createdAt: true },
   },
+  finalBillInvoice: { select: { id: true, number: true } },
 } satisfies Prisma.TenancyInclude;
 
 type TenancyRow = Prisma.TenancyGetPayload<{ include: typeof INCLUDE }>;
@@ -51,6 +61,7 @@ export function defaultBillingDay(start: Date): number {
 }
 
 function toTenancy(t: TenancyRow) {
+  const { organization, ...tenant } = t.tenant;
   return {
     id: t.id,
     status: t.status,
@@ -65,12 +76,16 @@ function toTenancy(t: TenancyRow) {
     /** Phase 14: who gave notice, this tenancy's own minimum, rent in lieu, forwarding number. */
     noticeSource: t.noticeSource,
     noticeDays: t.noticeDays,
+    orgNoticeDays: organization.noticeDays,
     noticeEndsOn: formatDateOnlyOrNull(t.noticeEndsOn),
     forwardingPhone: t.forwardingPhone,
     depositHeld: t.depositHeld,
     moveOutReason: t.moveOutReason,
     hasSignedLease: Boolean(t.leaseUploadId),
-    tenant: t.tenant,
+    finalBillInvoiceId: t.finalBillInvoiceId,
+    finalBillInvoiceNumber: t.finalBillInvoice?.number ?? null,
+    finalBillSkippedReason: t.finalBillSkippedReason,
+    tenant,
     unit: t.unit,
     createdAt: t.createdAt,
     updatedAt: t.updatedAt,
@@ -159,6 +174,22 @@ export class TenanciesService {
         q.depositHeld ? { status: 'ENDED', depositHeld: { gt: 0n } } : {},
         q.depositDispute ? { depositSettlement: { status: 'DISPUTED' } } : {},
         q.depositToApprove ? { status: 'ENDED', depositSettlement: { status: 'AGREED' } } : {},
+        q.finalBill === 'pending'
+          ? {
+              status: 'ENDED',
+              endDate: { gte: addDays(parseDateOnly(todayInNairobi()), -60) },
+              finalBillInvoiceId: null,
+              finalBillSkippedReason: null,
+              unit: {
+                meters: {
+                  some: {
+                    status: 'ACTIVE',
+                    chargeType: { status: 'ACTIVE', kind: 'METERED' },
+                  },
+                },
+              },
+            }
+          : {},
         q.expiring
           ? {
               status: { in: ['ACTIVE', 'NOTICE'] },
@@ -454,7 +485,7 @@ export class TenanciesService {
 
   async giveNotice(id: string, dto: NoticeDto) {
     const end = parseDateOnly(dto.endDate);
-    return this.transition(id, ['ACTIVE', 'NOTICE'], 'tenancy.notice', (t) => {
+    const updated = await this.transition(id, ['ACTIVE', 'NOTICE'], 'tenancy.notice', (t) => {
       assertNotBefore(end, t.startDate);
       return {
         status: 'NOTICE',
@@ -463,10 +494,12 @@ export class TenanciesService {
         noticeSource: t.noticeSource ?? 'STAFF',
       };
     });
+    await this.notifyLandlordNotice(orgContext().orgId, updated, 'given');
+    return updated;
   }
 
   async withdrawNotice(id: string) {
-    return this.transition(id, ['NOTICE'], 'tenancy.notice_withdraw', () => ({
+    const updated = await this.transition(id, ['NOTICE'], 'tenancy.notice_withdraw', () => ({
       status: 'ACTIVE',
       endDate: null,
       noticeGivenAt: null,
@@ -474,6 +507,8 @@ export class TenanciesService {
       noticeEndsOn: null,
       forwardingPhone: null,
     }));
+    await this.notifyLandlordNotice(orgContext().orgId, updated, 'withdrawn');
+    return updated;
   }
 
   /**
@@ -563,7 +598,74 @@ export class TenanciesService {
         actionUrl: '/app/tenancies?status=NOTICE',
       })
       .catch(() => undefined);
+    await this.notifyLandlordNotice(before.orgId, updated, 'given');
     return updated;
+  }
+
+  /**
+   * Agency landlord notice (phase 14): when notice is given or withdrawn on a property with a
+   * landlord in an `AGENCY` organisation, notify the landlord's owner-portal account (in-app +
+   * push) and send an email if set. No SMS. Never fails the notice.
+   */
+  private async notifyLandlordNotice(
+    orgId: string,
+    tenancy: ReturnType<typeof toTenancy>,
+    event: 'given' | 'withdrawn',
+  ): Promise<void> {
+    if (!this.notifications) return;
+    try {
+      const [org, property] = await Promise.all([
+        this.db.organization.findUnique({
+          where: { id: orgId },
+          select: { name: true, kind: true },
+        }),
+        this.db.property.findFirst({
+          where: { id: tenancy.unit.property.id },
+          select: {
+            name: true,
+            landlord: { select: { id: true, userId: true, email: true } },
+          },
+        }),
+      ]);
+      if (!org || org.kind !== 'AGENCY' || !property?.landlord) return;
+      const landlord = property.landlord;
+      if (!landlord.userId && !landlord.email) return;
+
+      const tenantName = `${tenancy.tenant.firstName} ${tenancy.tenant.lastName}`.trim();
+      const title = `Notice to vacate · ${tenancy.unit.number}, ${tenancy.unit.property.name}`;
+      const body =
+        event === 'given'
+          ? `${tenantName} plans to move out on ${tenancy.endDate ?? ''}.`
+          : `${tenantName} withdrew their notice.`;
+
+      if (landlord.userId) {
+        await this.notifications
+          .notifyUser({
+            userId: landlord.userId,
+            orgId,
+            kind: 'TENANCY_NOTICE',
+            title,
+            body,
+            actionUrl: '/owner',
+          })
+          .catch((err) =>
+            this.logger.warn({ err, landlordId: landlord.id }, 'Landlord portal notice failed'),
+          );
+      }
+      if (landlord.email) {
+        await this.notifications
+          .sendLandlordTenancyNotice(landlord.email, {
+            organizationName: org.name,
+            title,
+            body,
+          })
+          .catch((err) =>
+            this.logger.warn({ err, landlordId: landlord.id }, 'Landlord notice email failed'),
+          );
+      }
+    } catch (err) {
+      this.logger.warn({ err, tenancyId: tenancy.id }, 'Could not notify landlord of notice');
+    }
   }
 
   /** Staff let a tenant off the rent in lieu of short notice (phase 14). Audited. */

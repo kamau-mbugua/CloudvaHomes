@@ -43,6 +43,7 @@ export type OrgSmsType =
   | 'broadcast'
   | 'rent_change'
   | 'tenant_notice'
+  | 'tenant_phone_changed'
   | 'vendor_job'
   | 'deposit_settlement';
 

@@ -88,6 +88,14 @@ export class ListTenanciesQueryDto extends PaginationQueryDto {
   @IsOptional()
   @IsIn(['true'])
   depositToApprove?: 'true';
+
+  @ApiPropertyOptional({
+    description:
+      'Phase 14: ended tenancies in the last 60 days on units with metered charges and no final bill yet',
+  })
+  @IsOptional()
+  @IsIn(['pending'])
+  finalBill?: 'pending';
 }
 
 class BillingFieldsDto {

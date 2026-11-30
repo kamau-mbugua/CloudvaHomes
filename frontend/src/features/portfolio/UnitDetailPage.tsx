@@ -16,6 +16,7 @@ import { DepositPanel } from '../payments/DepositPanel';
 import { MoveInSheet } from '../tenants/MoveInSheet';
 import { TenancyActions } from '../tenants/TenancyActions';
 import { TenancyTable } from '../tenants/TenancyTable';
+import { noticePeriodText } from '../tenants/leaseTerms';
 import { keys, portfolioErrorMessage } from './api';
 import { OCCUPANCY, RECORD_STATUS, TENANCY_STATUS, personName } from './labels';
 import type { Tenancy, Unit } from './types';
@@ -189,11 +190,23 @@ export function UnitDetailPage() {
                     {current.status === 'NOTICE' && current.endDate ? ` · leaving ${formatDay(current.endDate)}` : ''}
                     {currentFull ? ` · ${formatKES(currentFull.rentAmount)} due on day ${currentFull.billingDay}` : ''}
                   </span>
+                  {currentFull ? (
+                    <span className="ad__sub">
+                      Notice period: {noticePeriodText(currentFull.noticeDays, currentFull.orgNoticeDays)}
+                    </span>
+                  ) : null}
                 </div>
                 <div className="ad__rowactions">
                   <div>
                     <TenancyActions
-                      tenancy={{ ...current, unit: { number: u.number }, propertyId: u.property.id, rentAmount: currentFull?.rentAmount }}
+                      tenancy={{
+                        ...current,
+                        unit: { number: u.number },
+                        propertyId: u.property.id,
+                        rentAmount: currentFull?.rentAmount,
+                        noticeDays: currentFull?.noticeDays,
+                        orgNoticeDays: currentFull?.orgNoticeDays,
+                      }}
                       size="md"
                     />
                   </div>

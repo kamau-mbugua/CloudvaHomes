@@ -324,7 +324,7 @@ export class PayoutsService {
       throw AppError.conflict('Set up the M-Pesa payout account first', 'NO_PAYOUT_ACCOUNT');
     }
     const { target, secrets } = this.target(account);
-    const phone = this.settlements.resolveRefundDestinationPhone(t, dto.to);
+    const phone = this.settlements.resolveRefundDestinationPhone(t, dto.to, s);
     await this.settlements.assertNoOpenRefundPayout(this.db, s.id);
 
     const amount = s.refundAmount;
@@ -346,7 +346,12 @@ export class PayoutsService {
         }
         const liveTenancy = await tx.tenancy.findUniqueOrThrow({
           where: { id: tenancyId },
-          select: { depositHeld: true },
+          select: {
+            depositHeld: true,
+            noticeSource: true,
+            forwardingPhone: true,
+            tenant: { select: { phone: true, phoneChangedAt: true } },
+          },
         });
         if (liveTenancy.depositHeld !== fresh.refundAmount) {
           throw AppError.conflict(
@@ -354,6 +359,11 @@ export class PayoutsService {
             'DEPOSIT_SETTLEMENT_STALE',
           );
         }
+        const verifiedPhone = this.settlements.resolveRefundDestinationPhone(
+          liveTenancy,
+          dto.to,
+          fresh,
+        );
         await this.settlements.assertNoOpenRefundPayout(tx, fresh.id);
         const p = await tx.payout.create({
           data: {
@@ -362,7 +372,7 @@ export class PayoutsService {
             depositSettlementId: fresh.id,
             accountId: account.id,
             amount,
-            phone,
+            phone: verifiedPhone,
             originatorConversationId: ourRef,
             idempotencyKey: idempotencyKey ?? null,
             requestedById: ctx.userId,

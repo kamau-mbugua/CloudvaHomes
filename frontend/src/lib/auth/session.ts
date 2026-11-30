@@ -44,6 +44,7 @@ export function toSession(payload: SessionPayload): Session {
     permissions: payload.permissions ?? [],
     ownerOf: Array.isArray(payload.ownerOf) ? payload.ownerOf : [],
     tenantOf: Array.isArray(payload.tenantOf) ? payload.tenantOf : [],
+    ...(payload.hasArchivedTenancies ? { hasArchivedTenancies: true } : {}),
   };
 }
 

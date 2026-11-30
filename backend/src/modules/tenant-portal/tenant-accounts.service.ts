@@ -30,6 +30,7 @@ import {
   readReminders,
   reminderText,
 } from './reminders.js';
+import { isTenancyArchived, tenantAccountBalances } from './tenancy-visibility.js';
 
 type ReminderPlan = Plan | { kind: 'REMINDER_MANUAL'; amount: bigint };
 
@@ -107,11 +108,17 @@ export class TenantAccountsService {
   }
 
   async propertiesOf(tenantId: string): Promise<string[]> {
-    const rows = await this.db.tenancy.findMany({
-      where: { tenantId, status: { in: ['ACTIVE', 'NOTICE'] } },
-      select: { unit: { select: { propertyId: true } } },
-    });
-    return [...new Set(rows.map((r) => r.unit.propertyId))];
+    const [rows, balances] = await Promise.all([
+      this.db.tenancy.findMany({
+        where: { tenantId },
+        select: { status: true, endDate: true, unit: { select: { propertyId: true } } },
+      }),
+      tenantAccountBalances(this.db, [tenantId]),
+    ]);
+    const today = todayInNairobi();
+    const balance = balances.get(tenantId) ?? 0n;
+    const visible = rows.filter((r) => !isTenancyArchived(r, today, balance));
+    return [...new Set(visible.map((r) => r.unit.propertyId))];
   }
 
   // ── Portal access ──

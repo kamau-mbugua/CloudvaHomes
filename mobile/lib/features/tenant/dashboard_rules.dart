@@ -1,3 +1,4 @@
+import '../../core/dates.dart';
 import '../../core/money.dart';
 import 'home_scope.dart';
 import 'tenant_api.dart';
@@ -33,6 +34,12 @@ List<LandlordToPay> toPayByLandlord(ConsolidatedOverview o, HomeScope s) {
 
 int heroTotal(List<LandlordToPay> rows) =>
     rows.fold(0, (sum, r) => sum + r.owed);
+
+/// Label shown on an ended home during its 12-month read-only window (phase 14, slice 4).
+String movedOutReadOnlyLabel(String? endDate) =>
+    endDate != null && endDate.isNotEmpty
+    ? 'Moved out ${formatDay(endDate)} · read only'
+    : 'Moved out · read only';
 
 class TodoItem {
   const TodoItem(this.kind, this.text, this.route);

@@ -30,6 +30,12 @@ import { TenanciesService } from '../portfolio/tenancies/tenancies.service.js';
 import { TenantsService } from '../portfolio/tenants/tenants.service.js';
 import { TenantAccountsService } from './tenant-accounts.service.js';
 import { PaymentCertificatesService } from './payment-certificates.service.js';
+import {
+  hasVisiblePortalTenancy,
+  isTenancyArchived,
+  tenancyArchivedError,
+  tenantAccountBalances,
+} from './tenancy-visibility.js';
 import type { TenantInvoicesQueryDto, TenantPayDto } from './tenant-portal.dto.js';
 import { toSkipTake, type PaginationQueryDto } from '../../common/http/pagination.js';
 import { paginated } from '../../common/http/response.js';
@@ -68,15 +74,23 @@ export class TenantPortalService {
         firstName: true,
         lastName: true,
         organization: { select: { id: true, name: true } },
+        tenancies: { select: { status: true, endDate: true } },
       },
       orderBy: { createdAt: 'asc' },
     });
-    return rows.map((r) => ({
-      tenantId: r.id,
-      code: r.code,
-      name: `${r.firstName} ${r.lastName}`,
-      organization: r.organization,
-    }));
+    const today = todayInNairobi();
+    const balances = await tenantAccountBalances(
+      this.prisma,
+      rows.map((r) => r.id),
+    );
+    return rows
+      .filter((r) => hasVisiblePortalTenancy(r.tenancies, today, balances.get(r.id) ?? 0n))
+      .map((r) => ({
+        tenantId: r.id,
+        code: r.code,
+        name: `${r.firstName} ${r.lastName}`,
+        organization: r.organization,
+      }));
   }
 
   /** Runs `fn` as the tenant's organisation; 404 unless the tenant is linked to me. */
@@ -128,10 +142,15 @@ export class TenantPortalService {
           },
         },
       });
-      const current = tenancies.filter((x) => x.status !== 'ENDED');
-      const openInvoices = await this.payments.openInvoices(tenantId);
       const today = todayInNairobi();
-      const propertyIds = [...new Set(current.map((x) => x.unit.property.id))];
+      const visible = tenancies.filter((x) => !isTenancyArchived(x, today, tenant.balance));
+      const archivedIds = new Set(
+        tenancies.filter((x) => isTenancyArchived(x, today, tenant.balance)).map((x) => x.id),
+      );
+      const openInvoices = (await this.payments.openInvoices(tenantId)).filter(
+        (i) => !i.tenancyId || !archivedIds.has(i.tenancyId),
+      );
+      const propertyIds = [...new Set(visible.map((x) => x.unit.property.id))];
       const channels = await this.tenantAccounts.channelsFor(propertyIds);
       const org = await this.db.organization.findUniqueOrThrow({
         where: { id: currentContext()!.orgId! },
@@ -148,8 +167,8 @@ export class TenantPortalService {
         organization: org,
         balance: tenant.balance,
         credit: tenant.creditBalance,
-        depositHeld: tenancies.reduce((s, x) => s + x.depositHeld, 0n),
-        tenancies: (current.length ? current : tenancies.slice(0, 1)).map((x) => ({
+        depositHeld: visible.reduce((s, x) => s + x.depositHeld, 0n),
+        tenancies: visible.map((x) => ({
           id: x.id,
           unit: { id: x.unit.id, number: x.unit.number },
           property: x.unit.property,
@@ -212,24 +231,61 @@ export class TenantPortalService {
 
   /**
    * My tenant accounts, or — with `tenancyId` — only the account that home belongs to.
-   * 404 when the home isn't one of mine. Every query below filters by these tenant ids.
+   * 404 when the home isn't one of mine, or `404 TENANCY_ARCHIVED` when >12 months past move-out.
    */
-  private async inScope(tenancyId?: string) {
+  private async inScope(tenancyId?: string): Promise<{
+    accounts: { tenantId: string; organization: { id: string; name: string } }[];
+    archivedTenancyIds: string[];
+  }> {
+    const { userId } = authContext();
+    const today = todayInNairobi();
+    if (tenancyId) {
+      const allAccounts = await this.prisma.tenant.findMany({
+        where: { userId, organization: { status: { not: 'CLOSED' } } },
+        select: { id: true, organization: { select: { id: true, name: true } } },
+      });
+      const t = await this.prisma.tenancy.findFirst({
+        where: { id: tenancyId, tenantId: { in: allAccounts.map((a) => a.id) } },
+        select: { tenantId: true, status: true, endDate: true },
+      });
+      if (!t) throw AppError.notFound('Home');
+      const account = allAccounts.find((a) => a.id === t.tenantId)!;
+      const balances = await tenantAccountBalances(this.prisma, [t.tenantId]);
+      if (isTenancyArchived(t, today, balances.get(t.tenantId) ?? 0n)) {
+        throw tenancyArchivedError(account.organization.name);
+      }
+      return {
+        accounts: [{ tenantId: account.id, organization: account.organization }],
+        archivedTenancyIds: [],
+      };
+    }
+
     const accounts = await this.mine();
-    if (!tenancyId) return accounts;
-    const t = await this.prisma.tenancy.findFirst({
-      where: { id: tenancyId, tenantId: { in: accounts.map((a) => a.tenantId) } },
-      select: { tenantId: true },
-    });
-    if (!t) throw AppError.notFound('Home');
-    return accounts.filter((a) => a.tenantId === t.tenantId);
+    const ids = accounts.map((a) => a.tenantId);
+    if (!ids.length) return { accounts: [], archivedTenancyIds: [] };
+    const [tenancies, balances] = await Promise.all([
+      this.prisma.tenancy.findMany({
+        where: { tenantId: { in: ids }, status: 'ENDED' },
+        select: { id: true, tenantId: true, status: true, endDate: true },
+      }),
+      tenantAccountBalances(this.prisma, ids),
+    ]);
+    const archivedTenancyIds = tenancies
+      .filter((t) => isTenancyArchived(t, today, balances.get(t.tenantId) ?? 0n))
+      .map((t) => t.id);
+    return { accounts, archivedTenancyIds };
   }
 
   /** Billed vs paid per month for my homes (or one), oldest first. */
   async monthly(q: { months: number; tenancyId?: string }) {
-    const ids = (await this.inScope(q.tenancyId)).map((a) => a.tenantId);
+    const { accounts, archivedTenancyIds } = await this.inScope(q.tenancyId);
+    const ids = accounts.map((a) => a.tenantId);
     const months = lastMonths(todayInNairobi(), q.months);
-    const home = q.tenancyId ? { tenancyId: q.tenancyId } : {};
+    const home = q.tenancyId
+      ? { tenancyId: q.tenancyId }
+      : archivedTenancyIds.length
+        ? { tenancyId: { notIn: archivedTenancyIds } }
+        : {};
     const [invoices, allocations] = await Promise.all([
       this.prisma.invoice.findMany({
         where: { tenantId: { in: ids }, status: { not: 'VOID' }, period: { in: months }, ...home },
@@ -255,16 +311,23 @@ export class TenantPortalService {
 
   /** The latest payments, invoices, rent changes and notices across my homes (or one). */
   async activity(q: { limit: number; tenancyId?: string }) {
-    const accounts = await this.inScope(q.tenancyId);
+    const { accounts, archivedTenancyIds } = await this.inScope(q.tenancyId);
     const ids = accounts.map((a) => a.tenantId);
     const orgOf = new Map(accounts.map((a) => [a.tenantId, a.organization.name]));
     const take = q.limit;
     const home = q.tenancyId;
+    const notArchived = archivedTenancyIds.length ? { notIn: archivedTenancyIds } : undefined;
     const [payments, invoices, changes, notices] = await Promise.all([
       this.prisma.payment.findMany({
         where: {
           tenantId: { in: ids },
-          ...(home ? { allocations: { some: { invoice: { tenancyId: home } } } } : {}),
+          ...(home
+            ? { allocations: { some: { invoice: { tenancyId: home } } } }
+            : notArchived
+              ? {
+                  OR: [{ tenancyId: null }, { tenancyId: notArchived }],
+                }
+              : {}),
         },
         orderBy: { createdAt: 'desc' },
         take,
@@ -281,7 +344,7 @@ export class TenantPortalService {
         where: {
           tenantId: { in: ids },
           status: { not: 'VOID' },
-          ...(home ? { tenancyId: home } : {}),
+          ...(home ? { tenancyId: home } : notArchived ? { tenancyId: notArchived } : {}),
         },
         orderBy: { createdAt: 'desc' },
         take,
@@ -290,7 +353,10 @@ export class TenantPortalService {
       this.prisma.rentChange.findMany({
         where: {
           appliedAt: null,
-          tenancy: { tenantId: { in: ids }, ...(home ? { id: home } : {}) },
+          tenancy: {
+            tenantId: { in: ids },
+            ...(home ? { id: home } : notArchived ? { id: notArchived } : {}),
+          },
         },
         orderBy: { createdAt: 'desc' },
         take,
@@ -405,20 +471,44 @@ export class TenantPortalService {
   }
 
   invoicesList(tenantId: string, q: TenantInvoicesQueryDto) {
-    return this.as(tenantId, () =>
-      this.invoices.list({
+    return this.as(tenantId, async () => {
+      if (q.tenancyId) {
+        await this.ownTenancy(tenantId, q.tenancyId);
+      }
+      const [tenancies, balances] = await Promise.all([
+        this.db.tenancy.findMany({
+          where: { tenantId },
+          select: { id: true, status: true, endDate: true },
+        }),
+        tenantAccountBalances(this.db, [tenantId]),
+      ]);
+      const today = todayInNairobi();
+      const balance = balances.get(tenantId) ?? 0n;
+      const archivedIds = tenancies
+        .filter((t) => isTenancyArchived(t, today, balance))
+        .map((t) => t.id);
+      if (!q.tenancyId && tenancies.length > 0 && archivedIds.length === tenancies.length) {
+        const org = await this.db.organization.findUniqueOrThrow({
+          where: { id: currentContext()!.orgId! },
+          select: { name: true },
+        });
+        throw tenancyArchivedError(org.name);
+      }
+      return this.invoices.list({
         page: q.page,
         pageSize: q.pageSize,
         status: q.status,
         tenantId,
         tenancyId: q.tenancyId,
-      }),
-    );
+        excludeTenancyIds: archivedIds,
+      });
+    });
   }
 
   private async ownInvoice(tenantId: string, invoiceId: string) {
     const i = await this.invoices.get(invoiceId);
     if (i.tenant.id !== tenantId) throw AppError.notFound('Invoice');
+    if (i.tenancyId) await this.ownTenancy(tenantId, i.tenancyId);
     return i;
   }
 
@@ -433,22 +523,47 @@ export class TenantPortalService {
     });
   }
 
+  private async assertAccountNotAllArchived(tenantId: string) {
+    const [tenancies, balances] = await Promise.all([
+      this.db.tenancy.findMany({
+        where: { tenantId },
+        select: { status: true, endDate: true },
+      }),
+      tenantAccountBalances(this.db, [tenantId]),
+    ]);
+    if (!hasVisiblePortalTenancy(tenancies, todayInNairobi(), balances.get(tenantId) ?? 0n)) {
+      const org = await this.db.organization.findUniqueOrThrow({
+        where: { id: currentContext()!.orgId! },
+        select: { name: true },
+      });
+      throw tenancyArchivedError(org.name);
+    }
+  }
+
   statement(tenantId: string, q: { from?: string; to?: string }) {
-    return this.as(tenantId, () => this.accounts.statement(tenantId, q));
+    return this.as(tenantId, async () => {
+      await this.assertAccountNotAllArchived(tenantId);
+      return this.accounts.statement(tenantId, q);
+    });
   }
 
   statementPdf(tenantId: string, q: { from?: string; to?: string }) {
-    return this.as(tenantId, () => this.accounts.forStatementPdf(tenantId, q));
+    return this.as(tenantId, async () => {
+      await this.assertAccountNotAllArchived(tenantId);
+      return this.accounts.forStatementPdf(tenantId, q);
+    });
   }
 
   paymentsList(tenantId: string, q: PaginationQueryDto) {
-    return this.as(tenantId, () =>
-      this.payments.list({ page: q.page, pageSize: q.pageSize, tenantId }),
-    );
+    return this.as(tenantId, async () => {
+      await this.assertAccountNotAllArchived(tenantId);
+      return this.payments.list({ page: q.page, pageSize: q.pageSize, tenantId });
+    });
   }
 
   receipt(tenantId: string, paymentId: string) {
     return this.as(tenantId, async () => {
+      await this.assertAccountNotAllArchived(tenantId);
       const data = await this.payments.forReceipt(paymentId);
       if (data.payment.tenant.id !== tenantId) throw AppError.notFound('Payment');
       return data;
@@ -489,7 +604,18 @@ export class TenantPortalService {
   }
 
   uploadMaintenancePhoto(tenantId: string, file?: { buffer: Buffer; size: number }) {
-    return this.as(tenantId, () => this.uploads.create('MAINTENANCE_PHOTO', file));
+    return this.as(tenantId, async () => {
+      const active = await this.db.tenancy.count({
+        where: { tenantId, status: { in: ['ACTIVE', 'NOTICE'] } },
+      });
+      if (!active) {
+        throw AppError.conflict(
+          'You need an active unit tenancy to submit a maintenance request.',
+          'NO_ACTIVE_TENANCY',
+        );
+      }
+      return this.uploads.create('MAINTENANCE_PHOTO', file);
+    });
   }
 
   requestPhoto(tenantId: string, requestId: string, uploadId: string) {
@@ -500,13 +626,22 @@ export class TenantPortalService {
     });
   }
 
-  /** The tenant's own tenancy, or 404. */
+  /** The tenant's own non-archived tenancy, or 404 (`TENANCY_ARCHIVED` after 12 months with nothing owed). */
   private async ownTenancy(tenantId: string, tenancyId: string) {
     const t = await this.db.tenancy.findFirst({
       where: { id: tenancyId, tenantId },
-      select: { id: true },
+      select: { id: true, orgId: true, status: true, endDate: true },
     });
     if (!t) throw AppError.notFound('Tenancy');
+    const balances = await tenantAccountBalances(this.db, [tenantId]);
+    if (isTenancyArchived(t, todayInNairobi(), balances.get(tenantId) ?? 0n)) {
+      const org = await this.db.organization.findUniqueOrThrow({
+        where: { id: t.orgId },
+        select: { name: true },
+      });
+      throw tenancyArchivedError(org.name);
+    }
+    return t;
   }
 
   inspections(tenantId: string, tenancyId: string) {
@@ -566,7 +701,10 @@ export class TenantPortalService {
 
   noticePreview(tenantId: string, tenancyId: string, moveOutDate: string) {
     return this.as(tenantId, async () => {
-      await this.ownTenancy(tenantId, tenancyId);
+      const t = await this.ownTenancy(tenantId, tenancyId);
+      if (t.status === 'ENDED') {
+        throw AppError.conflict('This tenancy has ended and can no longer change', 'TENANCY_ENDED');
+      }
       return this.tenancies.noticePreview(tenancyId, moveOutDate);
     });
   }
@@ -589,6 +727,7 @@ export class TenantPortalService {
 
   leasePdf(tenantId: string, tenancyId: string) {
     return this.as(tenantId, async () => {
+      await this.ownTenancy(tenantId, tenancyId);
       const data = await this.tenancies.forLeasePdf(tenancyId);
       if (data.tenancy.tenant.id !== tenantId) throw AppError.notFound('Tenancy');
       return data;
@@ -597,6 +736,7 @@ export class TenantPortalService {
 
   leaseDocument(tenantId: string, tenancyId: string) {
     return this.as(tenantId, async () => {
+      await this.ownTenancy(tenantId, tenancyId);
       const t = await this.tenancies.get(tenancyId);
       if (t.tenant.id !== tenantId) throw AppError.notFound('Tenancy');
       return this.tenancies.leaseDocument(tenancyId);
