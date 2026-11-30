@@ -1,7 +1,7 @@
 /**
  * Phase 14: the move-out deposit statement (`/tenancies/:id/deposit-settlement`, and the tenant
- * portal's copy). Types, labels, approval previews and validation helpers shared across web views.
- * Amounts are integer minor units.
+ * portal's copy). Types, labels, approval previews, M-Pesa refund payout state helpers, and
+ * validation shared across web views. Amounts are integer minor units.
  */
 import { formatDay, todayInNairobi } from '../../lib/dates';
 import { formatKES, parseAmount } from '../../lib/money';
@@ -9,6 +9,8 @@ import { formatKES, parseAmount } from '../../lib/money';
 export type SettlementStatus = 'DRAFT' | 'SENT_TO_TENANT' | 'AGREED' | 'DISPUTED' | 'APPROVED' | 'PAID';
 export type DeductionKind = 'DAMAGE' | 'CLEANING' | 'UNPAID_INVOICE' | 'OTHER';
 export type RefundMethod = 'MPESA' | 'BANK' | 'CASH' | 'CHEQUE';
+export type RefundPayoutState = 'PENDING' | 'SUCCESS' | 'FAILED' | 'UNCERTAIN';
+export type RefundDestinationKind = 'TENANT_PHONE' | 'FORWARDING_PHONE';
 
 export interface Deduction {
   id: string;
@@ -50,6 +52,22 @@ export interface DepositSettlement {
   refundReference?: string | null;
 }
 
+export interface RefundPayout {
+  state: RefundPayoutState;
+  amount: number;
+  phoneMasked: string;
+  receipt: string | null;
+  resultDesc: string | null;
+  createdAt: string;
+}
+
+export interface RefundDestination {
+  to: RefundDestinationKind;
+  phoneMasked: string | null;
+  allowed: boolean;
+  reason: string | null;
+}
+
 export interface DamageSuggestion {
   area: string;
   moveInCondition: string | null;
@@ -69,12 +87,19 @@ export interface SettlementEnvelope {
   settlement: DepositSettlement | null;
   depositHeld: number;
   depositRefundSecondApprover?: boolean;
+  payoutAccount?: boolean;
+  refundPayout?: RefundPayout | null;
+  refundDestinations?: RefundDestination[];
   suggestions: { damage: DamageSuggestion[]; unpaidInvoices: UnpaidInvoiceSuggestion[] };
 }
 
 export const MAX_DEDUCTIONS = 50;
 export const NOTICE_APPROVE_HINT = 'Approve after the tenant moves out.';
 export const SECOND_APPROVER_BLOCK_TEXT = 'Someone else must record this refund.';
+export const UNCERTAIN_PAYOUT_WARNING =
+  'M-Pesa didn’t confirm. Check the B2C statement before doing anything.';
+export const WHOLE_SHILLINGS_ONLY_HINT = 'M-Pesa sends whole shillings only.';
+export const NO_PAYOUT_ACCOUNT_HINT = 'Set up M-Pesa payouts in Settings to send refunds.';
 
 /** An ISO timestamp as the Nairobi calendar day, e.g. "26 Nov 2026". */
 export function nairobiDay(iso: string | null | undefined): string {
@@ -106,6 +131,11 @@ export const REFUND_METHOD: Record<RefundMethod, string> = {
   CHEQUE: 'Cheque',
 };
 
+export const REFUND_DESTINATION_LABEL: Record<RefundDestinationKind, string> = {
+  TENANT_PHONE: 'Tenant’s phone on file',
+  FORWARDING_PHONE: 'Forwarding phone from move-out notice',
+};
+
 /** Statuses in which the statement is with the tenant (awaiting agreement or under review). */
 export function isOpenWithTenant(s: Pick<DepositSettlement, 'status'> | null | undefined): boolean {
   return !!s && (s.status === 'SENT_TO_TENANT' || s.status === 'AGREED' || s.status === 'DISPUTED');
@@ -119,6 +149,79 @@ export function blocksOneStepSettle(s: Pick<DepositSettlement, 'status'> | null 
 /** Staff can still change it (approved and paid ones are final). */
 export function isEditable(s: Pick<DepositSettlement, 'status'> | null | undefined): boolean {
   return !s || s.status === 'DRAFT' || isOpenWithTenant(s);
+}
+
+/** Move-out statement PDF is available once approved or paid. */
+export function canDownloadSettlementPdf(
+  s: Pick<DepositSettlement, 'status'> | null | undefined,
+): boolean {
+  return s?.status === 'APPROVED' || s?.status === 'PAID';
+}
+
+/** True while an M-Pesa refund payout is in flight (`PENDING`) or unconfirmed (`UNCERTAIN`). */
+export function isRefundPayoutOpen(
+  p: Pick<RefundPayout, 'state'> | null | undefined,
+): boolean {
+  return p?.state === 'PENDING' || p?.state === 'UNCERTAIN';
+}
+
+/** Status line for an M-Pesa refund payout (`PENDING`, `UNCERTAIN`, `FAILED`). */
+export function refundPayoutStatusText(
+  p: Pick<RefundPayout, 'state' | 'amount' | 'phoneMasked' | 'resultDesc'> | null | undefined,
+): string | null {
+  if (!p) return null;
+  switch (p.state) {
+    case 'PENDING':
+      return `Sending ${formatKES(p.amount)} to ${p.phoneMasked}…`;
+    case 'UNCERTAIN':
+      return UNCERTAIN_PAYOUT_WARNING;
+    case 'FAILED':
+      return p.resultDesc || 'M-Pesa didn’t send the refund.';
+    case 'SUCCESS':
+      return null;
+  }
+}
+
+/** Reason why a destination choice is disabled, or null when allowed. */
+export function destinationReasonText(d: Pick<RefundDestination, 'allowed' | 'reason'>): string | null {
+  return d.allowed ? null : d.reason || 'Not available for M-Pesa refunds.';
+}
+
+/**
+ * Decides whether **Send refund by M-Pesa** is shown on an approved settlement, and if hidden
+ * because of whole-shilling or missing-B2C-account rules, returns the explanation line to show.
+ */
+export function mpesaRefundAvailability(
+  env: {
+    settlement: Pick<DepositSettlement, 'status' | 'refundDue' | 'approvedById'> | null;
+    payoutAccount?: boolean;
+    depositRefundSecondApprover?: boolean;
+    refundPayout?: Pick<RefundPayout, 'state'> | null;
+  },
+  viewerUserId: string | null | undefined,
+): { canSend: boolean; reason: string | null } {
+  const s = env.settlement;
+  if (!s || s.status !== 'APPROVED' || s.refundDue <= 0) {
+    return { canSend: false, reason: null };
+  }
+  if (isRefundPayoutOpen(env.refundPayout)) {
+    return { canSend: false, reason: null };
+  }
+  if (
+    needsAnotherRefundRecorder(s, {
+      depositRefundSecondApprover: Boolean(env.depositRefundSecondApprover),
+      viewerUserId,
+    })
+  ) {
+    return { canSend: false, reason: null };
+  }
+  if (s.refundDue % 100 !== 0) {
+    return { canSend: false, reason: WHOLE_SHILLINGS_ONLY_HINT };
+  }
+  if (!env.payoutAccount) {
+    return { canSend: false, reason: NO_PAYOUT_ACCOUNT_HINT };
+  }
+  return { canSend: true, reason: null };
 }
 
 /** The bottom line, as staff and the tenant read it. */
@@ -302,6 +405,37 @@ export function checkRefundForm(
   }
   if (errors.reference || errors.paidOn) return { ok: false, errors };
   return { ok: true, body: { method: draft.method, reference, paidOn: draft.paidOn } };
+}
+
+/** Resolve form check for an `UNCERTAIN` M-Pesa refund payout. */
+export function checkResolveRefundPayout(draft: {
+  outcome: '' | 'PAID' | 'NOT_PAID';
+  receipt: string;
+  note: string;
+}):
+  | { ok: true; body: { outcome: 'PAID' | 'NOT_PAID'; receipt?: string; note: string } }
+  | { ok: false; errors: { outcome?: string; receipt?: string; note?: string } } {
+  const errors: { outcome?: string; receipt?: string; note?: string } = {};
+  if (!draft.outcome) {
+    errors.outcome = 'Choose whether the money was sent.';
+  }
+  const receipt = draft.receipt.trim().toUpperCase();
+  if (draft.outcome === 'PAID' && !/^[A-Z0-9]{8,12}$/.test(receipt)) {
+    errors.receipt = 'Enter the M-Pesa receipt, e.g. SJR4XK2L9P.';
+  }
+  const note = draft.note.trim();
+  if (note.length < 3 || note.length > 300) {
+    errors.note = 'Add a short note (3 to 300 characters).';
+  }
+  if (errors.outcome || errors.receipt || errors.note) return { ok: false, errors };
+  return {
+    ok: true,
+    body: {
+      outcome: draft.outcome as 'PAID' | 'NOT_PAID',
+      ...(draft.outcome === 'PAID' ? { receipt } : {}),
+      note,
+    },
+  };
 }
 
 /** A line being edited: the amount is still text. */

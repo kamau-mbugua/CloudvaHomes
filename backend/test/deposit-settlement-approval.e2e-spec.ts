@@ -276,7 +276,7 @@ describe('Deposit settlement approval & refund (phase 14, slice 2, e2e)', () => 
     const refundSms = outbox.filter((m) => m.to === x.e164);
     expect(refundSms).toHaveLength(1);
     expect(refundSms[0]!.text).toBe(
-      'Approval Org: your deposit refund of KES 30,000 was paid (M-Pesa QWE998877).',
+      'Approval Org: your deposit refund of KES 30,000 was paid (M-Pesa QWE998877). Your move-out statement is in your KodiHQ portal.',
     );
 
     // Tenant view includes refundPaidAt and refundReference, NOT refundPaidById.

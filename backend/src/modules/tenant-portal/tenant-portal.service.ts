@@ -524,6 +524,13 @@ export class TenantPortalService {
     });
   }
 
+  depositSettlementPdf(tenantId: string, tenancyId: string) {
+    return this.as(tenantId, async () => {
+      await this.ownTenancy(tenantId, tenancyId);
+      return this.settlements.pdf(tenancyId);
+    });
+  }
+
   respondToDepositSettlement(
     tenantId: string,
     tenancyId: string,

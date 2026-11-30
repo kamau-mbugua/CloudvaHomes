@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_error.dart';
 import '../../core/dates.dart';
+import '../../core/files.dart';
 import '../../core/money.dart';
 import '../../core/providers.dart';
 import '../../core/widgets/common.dart';
@@ -228,9 +229,32 @@ class _DepositStatementCardState extends ConsumerState<DepositStatementCard> {
           Text(s.note!),
         ],
         const SizedBox(height: 10),
-        if (status != null)
-          Text(status, key: const Key('deposit-statement-status'))
-        else if (!_raising)
+        if (status != null) ...[
+          Text(status, key: const Key('deposit-statement-status')),
+          if (s.status == 'APPROVED' || s.status == 'PAID') ...[
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              key: const Key('deposit-statement-pdf'),
+              onPressed: () {
+                final api = ref.read(tenantApiProvider);
+                openApiPdf(
+                  ref.read(apiClientProvider),
+                  '${api.depositStatementPath(h.tenantId, h.id)}/pdf',
+                  'Move-out-statement-${h.unit}.pdf',
+                ).catchError((Object _) {
+                  if (context.mounted) {
+                    showMessage(
+                      context,
+                      'Couldn’t open the move-out statement.',
+                    );
+                  }
+                });
+              },
+              icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+              label: const Text('Download move-out statement'),
+            ),
+          ],
+        ] else if (!_raising)
           Wrap(
             spacing: 8,
             runSpacing: 8,

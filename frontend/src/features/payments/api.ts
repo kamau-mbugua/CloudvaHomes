@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { ApiError, api } from '../../lib/api/client';
+import { saveBlob } from '../../lib/files';
 import { keys as billingKeys, billingErrorMessage } from '../billing/api';
 import { keys as portfolioKeys } from '../portfolio/api';
 import { unwrap, unwrapList } from './rules';
@@ -59,11 +60,16 @@ export function useDeposit(tenancyId: string, enabled = true) {
 }
 
 /** Phase 14: the move-out deposit statement, with what to build it from. */
-export function useDepositSettlement(tenancyId: string, enabled = true) {
+export function useDepositSettlement(
+  tenancyId: string,
+  enabled = true,
+  refetchInterval?: (data: SettlementEnvelope | undefined) => number | false,
+) {
   return useQuery({
     queryKey: [...keys.deposits, tenancyId, 'settlement'],
     queryFn: () => api.get<unknown>(`/tenancies/${tenancyId}/deposit-settlement`).then((body) => unwrap<SettlementEnvelope>(body)),
     enabled,
+    refetchInterval: refetchInterval ? (q) => refetchInterval(q.state.data) : undefined,
   });
 }
 
@@ -89,6 +95,13 @@ export async function downloadStatementPdf(tenant: { id: string; code: string },
   const blob = await api.blob(`/tenants/${tenant.id}/statement/pdf`, range);
   const span = range.from || range.to ? `-${range.from ?? 'start'}-to-${range.to ?? 'today'}` : '';
   save(blob, `Statement-${tenant.code || 'tenant'}${span}.pdf`);
+}
+
+/** The move-out deposit statement PDF (`APPROVED` or `PAID`), saved via `saveBlob`. */
+export async function downloadDepositSettlementPdf(tenancyId: string, unitLabel?: string): Promise<void> {
+  const blob = await api.blob(`/tenancies/${encodeURIComponent(tenancyId)}/deposit-settlement/pdf`);
+  const suffix = unitLabel ? `-${unitLabel.replace(/[^A-Za-z0-9_-]/g, '_')}` : '';
+  saveBlob(blob, `Move-out-statement${suffix}.pdf`, 'application/pdf');
 }
 
 /**
@@ -131,6 +144,17 @@ export function paymentsErrorMessage(error: unknown, overrides: Record<string, s
         return 'Only an approved deposit settlement has a refund waiting to be recorded.';
       case 'DEPOSIT_SETTLEMENT_OPEN':
         return 'Finish the deposit settlement instead.';
+      case 'DEPOSIT_REFUND_PAYOUT_OPEN':
+        return 'An M-Pesa refund payout is already in progress or awaiting confirmation.';
+      case 'WHOLE_SHILLINGS':
+        return 'M-Pesa sends whole shillings only. Record this refund by hand.';
+      case 'NO_PAYOUT_ACCOUNT':
+        return 'Set up M-Pesa payouts in Settings to send refunds.';
+      case 'TENANT_PHONE_RECENTLY_CHANGED':
+      case 'FORWARDING_PHONE_NOT_FROM_TENANT':
+      case 'NO_FORWARDING_PHONE':
+      case 'DARAJA_ERROR':
+        return error.message;
       default:
         return billingErrorMessage(error);
     }

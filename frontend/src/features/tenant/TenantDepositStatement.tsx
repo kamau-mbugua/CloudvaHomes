@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query';
 import { ApiError, api } from '../../lib/api/client';
+import { saveBlob } from '../../lib/files';
 import { formatKES } from '../../lib/money';
 import { unwrap } from '../payments/rules';
-import { DEDUCTION_KIND, checkDisputeReason, settlementOutcome, tenantStatusText } from '../payments/settlement';
+import { DEDUCTION_KIND, canDownloadSettlementPdf, checkDisputeReason, settlementOutcome, tenantStatusText } from '../payments/settlement';
 import type { DepositSettlement } from '../payments/settlement';
 import { PrivateFilePreview } from '../uploads/ui';
 import { tenantErrorMessage } from './api';
@@ -44,7 +45,23 @@ function StatementCard({ tenancy, s }: { tenancy: ConsolidatedTenancy; s: Deposi
   const [concern, setConcern] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState(false);
   const status = tenantStatusText(s, tenancy.orgName);
+
+  const downloadPdf = async () => {
+    setDownloading(true);
+    setMessage(null);
+    try {
+      const blob = await api.blob(`${path(tenancy)}/pdf`);
+      const unitLabel = typeof tenancy.unit === 'string' ? tenancy.unit : tenancy.unit?.number ?? tenancy.id.slice(0, 8);
+      const safeUnit = (unitLabel || tenancy.id.slice(0, 8)).replace(/[^A-Za-z0-9_-]/g, '_');
+      saveBlob(blob, `Move-out-statement-${safeUnit}.pdf`, 'application/pdf');
+    } catch (e) {
+      setMessage(tenantErrorMessage(e, tenancy.orgName));
+    } finally {
+      setDownloading(false);
+    }
+  };
 
   const answer = useMutation({
     mutationFn: (body: { kind: 'agree' | 'dispute'; reason?: string }) =>
@@ -110,7 +127,23 @@ function StatementCard({ tenancy, s }: { tenancy: ConsolidatedTenancy; s: Deposi
       <p className="td__big">{settlementOutcome(s)}</p>
       {s.note ? <p className="ad__muted">{s.note}</p> : null}
 
-      {status ? <p className="ad__muted" role="status">{status}</p> : concern === null ? (
+      {status ? (
+        <>
+          <p className="ad__muted" role="status">{status}</p>
+          {canDownloadSettlementPdf(s) ? (
+            <div className="tp__actions">
+              <button
+                type="button"
+                className="nx-btn nx-btn--sm"
+                disabled={downloading}
+                onClick={() => void downloadPdf()}
+              >
+                {downloading ? 'Downloading…' : 'Download move-out statement'}
+              </button>
+            </div>
+          ) : null}
+        </>
+      ) : concern === null ? (
         <div className="tp__actions">
           <button type="button" className="nx-btn nx-btn--primary" disabled={answer.isPending} onClick={() => answer.mutate({ kind: 'agree' })}>
             I agree

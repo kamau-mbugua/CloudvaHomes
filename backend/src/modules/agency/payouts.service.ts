@@ -3,6 +3,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { FieldCipher } from '../../common/crypto/field-cipher.js';
 import { emptyContext, runWithContext } from '../../common/context/request-context.js';
 import { AppError } from '../../common/errors/app-error.js';
+import { smsKes } from '../../common/money/money.js';
 import { ENV } from '../../config/config.module.js';
 import type { Env } from '../../config/env.js';
 import type { PayoutAccount } from '../../generated/prisma/client.js';
@@ -15,7 +16,17 @@ import { todayInNairobi } from '../billing/billing-math.js';
 import { payoutHookUrls } from '../banks/urls.js';
 import { DarajaClient, type DarajaTarget } from '../mpesa/daraja.client.js';
 import { parseB2cResult, toMsisdn } from '../mpesa/daraja.js';
-import type { BulkFileQueryDto, ResolvePayoutDto, SetB2cAccountDto } from './payouts.dto.js';
+import {
+  DepositSettlementService,
+  maskMpesaPhone,
+} from '../payments/deposit-settlement/deposit-settlement.service.js';
+import { LedgerService } from '../payments/ledger.service.js';
+import type {
+  BulkFileQueryDto,
+  ResolvePayoutDto,
+  SendDepositRefundDto,
+  SetB2cAccountDto,
+} from './payouts.dto.js';
 import { RemittancesService } from './remittances.service.js';
 
 interface B2cSecrets {
@@ -32,8 +43,9 @@ const secretContext = (a: Pick<PayoutAccount, 'orgId' | 'id'>) =>
   `${a.orgId}:payout.${a.id}.secrets`;
 
 /**
- * Money out (design §5.3, phase 10): M-Pesa B2C remittance payouts and bank bulk files.
- * A payout is never retried automatically; anything unclear waits for a person.
+ * Money out (design §5.3, phase 10 & phase 14): M-Pesa B2C remittance and deposit-refund payouts,
+ * plus bank bulk files for remittances. A payout is never retried automatically; anything unclear
+ * waits for a person.
  */
 @Injectable()
 export class PayoutsService {
@@ -47,6 +59,8 @@ export class PayoutsService {
     private readonly audit: AuditService,
     private readonly daraja: DarajaClient,
     private readonly remittances: RemittancesService,
+    private readonly settlements: DepositSettlementService,
+    private readonly ledger: LedgerService,
   ) {}
 
   // ── Payout accounts ──
@@ -254,21 +268,186 @@ export class PayoutsService {
       throw e;
     }
 
-    const urls = payoutHookUrls(this.env, account.callbackToken);
+    await this.dispatchB2c({
+      payoutId,
+      account,
+      target,
+      secrets,
+      phone: details.phone,
+      amount: r.net,
+      remarks: `${r.number} ${r.period}`.slice(0, 100),
+      occasion: r.number,
+    });
+    return this.remittances.get(remittanceId);
+  }
+
+  // ── Sending a deposit refund (phase 14, slice 3) ──
+
+  async sendDepositRefund(tenancyId: string, dto: SendDepositRefundDto, idempotencyKey?: string) {
+    requireStepUp();
+    const ctx = orgContext();
+    const {
+      tenancy: t,
+      settlement: s,
+      org,
+    } = await this.settlements.loadForRefundPayout(tenancyId);
+
+    if (idempotencyKey) {
+      const done = await this.db.payout.findFirst({ where: { idempotencyKey } });
+      if (done) {
+        if (!s || done.depositSettlementId !== s.id) {
+          throw AppError.conflict(
+            'This Idempotency-Key was already used for another payout',
+            'IDEMPOTENCY_MISMATCH',
+          );
+        }
+        return this.settlements.get(tenancyId);
+      }
+    }
+
+    if (!s || s.status !== 'APPROVED' || s.refundAmount === null || s.refundAmount <= 0n) {
+      throw AppError.conflict(
+        'Only an approved deposit settlement with a refund due can be sent.',
+        'DEPOSIT_SETTLEMENT_NOT_APPROVED',
+      );
+    }
+    this.settlements.assertNotSameApprover(org, s, ctx.userId);
+    if (s.refundAmount % 100n !== 0n) {
+      throw new AppError(
+        422,
+        'WHOLE_SHILLINGS',
+        'M-Pesa sends whole shillings only. Record this refund by hand.',
+      );
+    }
+    const account = await this.db.payoutAccount.findFirst({ where: { kind: 'MPESA_B2C' } });
+    if (!account) {
+      throw AppError.conflict('Set up the M-Pesa payout account first', 'NO_PAYOUT_ACCOUNT');
+    }
+    const { target, secrets } = this.target(account);
+    const phone = this.settlements.resolveRefundDestinationPhone(t, dto.to);
+    await this.settlements.assertNoOpenRefundPayout(this.db, s.id);
+
+    const amount = s.refundAmount;
+    const ourRef = `HODI-${randomUUID()}`;
+    let payoutId: string;
     try {
-      const accepted = await this.daraja.b2c(target, {
-        initiatorName: account.initiatorName,
-        securityCredential: secrets.securityCredential,
-        shortcode: account.shortcode,
-        phone: toMsisdn(details.phone),
-        amountKes: Number(r.net / 100n),
-        remarks: `${r.number} ${r.period}`.slice(0, 100),
-        occasion: r.number,
+      payoutId = await this.db.$transaction(async (tx) => {
+        await this.ledger.lockTenant(tx, t.tenantId);
+        const fresh = await tx.depositSettlement.findUniqueOrThrow({ where: { id: s.id } });
+        if (
+          fresh.status !== 'APPROVED' ||
+          fresh.refundAmount === null ||
+          fresh.refundAmount <= 0n
+        ) {
+          throw AppError.conflict(
+            'Only an approved deposit settlement with a refund due can be sent.',
+            'DEPOSIT_SETTLEMENT_NOT_APPROVED',
+          );
+        }
+        const liveTenancy = await tx.tenancy.findUniqueOrThrow({
+          where: { id: tenancyId },
+          select: { depositHeld: true },
+        });
+        if (liveTenancy.depositHeld !== fresh.refundAmount) {
+          throw AppError.conflict(
+            `The deposit held (${smsKes(liveTenancy.depositHeld)}) no longer matches the approved refund (${smsKes(fresh.refundAmount)}).`,
+            'DEPOSIT_SETTLEMENT_STALE',
+          );
+        }
+        await this.settlements.assertNoOpenRefundPayout(tx, fresh.id);
+        const p = await tx.payout.create({
+          data: {
+            orgId: ctx.orgId,
+            remittanceId: null,
+            depositSettlementId: fresh.id,
+            accountId: account.id,
+            amount,
+            phone,
+            originatorConversationId: ourRef,
+            idempotencyKey: idempotencyKey ?? null,
+            requestedById: ctx.userId,
+          },
+        });
+        await this.audit.record(
+          {
+            action: 'deposit_refund.payout_send',
+            entity: 'tenancy',
+            entityId: tenancyId,
+            after: {
+              settlementId: fresh.id,
+              payoutId: p.id,
+              amount,
+              to: maskMpesaPhone(phone),
+              destination: dto.to,
+            },
+          },
+          tx,
+        );
+        return p.id;
+      });
+    } catch (e) {
+      if (idempotencyKey && violatesUnique(e, 'idempotencyKey')) {
+        return this.settlements.get(tenancyId);
+      }
+      if (
+        violatesUnique(e, 'payouts_one_open_per_deposit_settlement') ||
+        violatesUnique(e, 'depositSettlementId')
+      ) {
+        throw AppError.conflict(
+          'An M-Pesa refund payout is already in progress or awaiting confirmation.',
+          'DEPOSIT_REFUND_PAYOUT_OPEN',
+        );
+      }
+      throw e;
+    }
+
+    await this.dispatchB2c({
+      payoutId,
+      account,
+      target,
+      secrets,
+      phone,
+      amount,
+      remarks: `Deposit refund ${t.unit.number}`.slice(0, 100),
+      occasion: s.id.slice(0, 8),
+    });
+
+    await this.settlements.notifyRefundSending({
+      orgId: ctx.orgId,
+      orgName: org.name,
+      tenancyId,
+      tenant: { id: t.tenant.id, phone: t.tenant.phone, userId: t.tenant.userId },
+      amount,
+      destinationPhone: phone,
+    });
+    return this.settlements.get(tenancyId);
+  }
+
+  private async dispatchB2c(p: {
+    payoutId: string;
+    account: PayoutAccount;
+    target: DarajaTarget;
+    secrets: B2cSecrets;
+    phone: string;
+    amount: bigint;
+    remarks: string;
+    occasion: string;
+  }) {
+    const urls = payoutHookUrls(this.env, p.account.callbackToken);
+    try {
+      const accepted = await this.daraja.b2c(p.target, {
+        initiatorName: p.account.initiatorName,
+        securityCredential: p.secrets.securityCredential,
+        shortcode: p.account.shortcode,
+        phone: toMsisdn(p.phone),
+        amountKes: Number(p.amount / 100n),
+        remarks: p.remarks,
+        occasion: p.occasion,
         resultUrl: urls.result,
         timeoutUrl: urls.timeout,
       });
       await this.db.payout.update({
-        where: { id: payoutId },
+        where: { id: p.payoutId },
         data: {
           originatorConversationId: accepted.originatorConversationId,
           conversationId: accepted.conversationId,
@@ -276,14 +455,14 @@ export class PayoutsService {
       });
     } catch (e) {
       if (e instanceof AppError) {
-        // Safaricom answered and refused it: nothing was sent, back to APPROVED with the reason.
-        await this.fail(payoutId, r.id, null, e.message);
+        // Safaricom answered and refused it: nothing was sent, mark FAILED with the reason.
+        await this.fail(p.payoutId, null, e.message);
         throw e;
       }
       // No clear answer (network, timeout): M-Pesa may have queued it. Never resend blindly.
-      this.log.error({ err: e, payoutId }, 'B2C request without a clear answer');
+      this.log.error({ err: e, payoutId: p.payoutId }, 'B2C request without a clear answer');
       await this.db.payout.updateMany({
-        where: { id: payoutId, state: 'PENDING' },
+        where: { id: p.payoutId, state: 'PENDING' },
         data: {
           state: 'UNCERTAIN',
           resultDesc:
@@ -291,59 +470,127 @@ export class PayoutsService {
         },
       });
     }
-    return this.remittances.get(remittanceId);
   }
 
-  private async fail(payoutId: string, remittanceId: string, code: string | null, desc: string) {
+  private async fail(payoutId: string, code: string | null, desc: string) {
+    const p = await this.db.payout.findUniqueOrThrow({ where: { id: payoutId } });
     await this.db.$transaction(async (tx) => {
       const { count } = await tx.payout.updateMany({
         where: { id: payoutId, state: { in: ['PENDING', 'UNCERTAIN'] } },
         data: { state: 'FAILED', resultCode: code, resultDesc: desc, completedAt: new Date() },
       });
       if (!count) return;
-      await tx.remittance.updateMany({
-        where: { id: remittanceId, status: 'SENDING' },
-        data: { status: 'APPROVED' },
-      });
-      await this.audit.record(
-        {
-          action: 'payout.failed',
-          entity: 'remittance',
-          entityId: remittanceId,
-          actorId: null,
-          after: { code, desc },
-        },
-        tx,
-      );
+      if (p.remittanceId) {
+        await tx.remittance.updateMany({
+          where: { id: p.remittanceId, status: 'SENDING' },
+          data: { status: 'APPROVED' },
+        });
+        await this.audit.record(
+          {
+            action: 'payout.failed',
+            entity: 'remittance',
+            entityId: p.remittanceId,
+            orgId: p.orgId,
+            actorId: null,
+            after: { code, desc },
+          },
+          tx,
+        );
+      } else if (p.depositSettlementId) {
+        const s = await tx.depositSettlement.findUnique({
+          where: { id: p.depositSettlementId },
+          select: { tenancyId: true },
+        });
+        await this.audit.record(
+          {
+            action: 'deposit_refund.payout_failed',
+            entity: 'tenancy',
+            entityId: s?.tenancyId ?? p.depositSettlementId,
+            orgId: p.orgId,
+            actorId: null,
+            after: { settlementId: p.depositSettlementId, payoutId: p.id, code, desc },
+          },
+          tx,
+        );
+      }
     });
   }
 
   private async succeed(payoutId: string, receipt: string, userId: string | null, note?: string) {
     const p = await this.db.payout.findUniqueOrThrow({ where: { id: payoutId } });
-    const r = await this.db.remittance.findUniqueOrThrow({
-      where: { id: p.remittanceId },
-      include: { landlord: true },
-    });
-    await this.db.$transaction(async (tx) => {
-      const { count } = await tx.payout.updateMany({
-        where: { id: payoutId, state: { in: ['PENDING', 'UNCERTAIN'] } },
-        data: {
-          state: 'SUCCESS',
-          receipt,
-          completedAt: new Date(),
-          ...(userId ? { resolvedById: userId, resolvedNote: note ?? null } : {}),
-        },
+    if (p.remittanceId) {
+      const r = await this.db.remittance.findUniqueOrThrow({
+        where: { id: p.remittanceId },
+        include: { landlord: true },
       });
-      if (!count) return; // a retried callback
-      await this.remittances.markPaid(tx, r, 'SENDING', {
-        method: 'MPESA',
-        reference: receipt,
-        paidAt: todayInNairobi(),
-        // Paid by whoever sent it (or confirmed it by hand), not "someone".
-        userId: userId ?? p.requestedById,
-        masked: r.landlord.payoutHint,
+      await this.db.$transaction(async (tx) => {
+        const { count } = await tx.payout.updateMany({
+          where: { id: payoutId, state: { in: ['PENDING', 'UNCERTAIN'] } },
+          data: {
+            state: 'SUCCESS',
+            receipt,
+            completedAt: new Date(),
+            ...(userId ? { resolvedById: userId, resolvedNote: note ?? null } : {}),
+          },
+        });
+        if (!count) return; // a retried callback
+        await this.remittances.markPaid(tx, r, 'SENDING', {
+          method: 'MPESA',
+          reference: receipt,
+          paidAt: todayInNairobi(),
+          // Paid by whoever sent it (or confirmed it by hand), not "someone".
+          userId: userId ?? p.requestedById,
+          masked: r.landlord.payoutHint,
+        });
       });
-    });
+      return;
+    }
+
+    if (p.depositSettlementId) {
+      let paid: { tenancyId: string; refundAmount: bigint; heldMismatch: bigint | null } | null =
+        null;
+      await this.db.$transaction(async (tx) => {
+        const { count } = await tx.payout.updateMany({
+          where: { id: payoutId, state: { in: ['PENDING', 'UNCERTAIN'] } },
+          data: {
+            state: 'SUCCESS',
+            receipt,
+            completedAt: new Date(),
+            ...(userId ? { resolvedById: userId, resolvedNote: note ?? null } : {}),
+          },
+        });
+        if (!count) return; // a retried callback
+        paid = await this.settlements.markRefundPaid(tx, {
+          orgId: p.orgId,
+          settlementId: p.depositSettlementId!,
+          method: 'MPESA',
+          reference: receipt,
+          paidById: userId ?? p.requestedById,
+          paidOn: todayInNairobi(),
+          payoutId: p.id,
+          actorId: userId,
+        });
+      });
+      if (paid) {
+        const settled: { tenancyId: string; refundAmount: bigint; heldMismatch: bigint | null } =
+          paid;
+        await this.settlements.notifyRefundPaid({
+          orgId: p.orgId,
+          tenancyId: settled.tenancyId,
+          refundAmount: settled.refundAmount,
+          method: 'MPESA',
+          reference: receipt,
+        });
+        if (settled.heldMismatch !== null) {
+          await this.settlements.notifyRefundHeldMismatch({
+            orgId: p.orgId,
+            tenancyId: settled.tenancyId,
+            refundAmount: settled.refundAmount,
+            heldBefore: settled.heldMismatch,
+          });
+        }
+      }
+    }
   }
 
   /** Safaricom's B2C result for a payout account (token + IP already checked by the controller). */
@@ -392,17 +639,12 @@ export class PayoutsService {
         }
         await this.succeed(p.id, res.receipt, null);
       } else {
-        await this.fail(
-          p.id,
-          p.remittanceId,
-          res.resultCode,
-          res.resultDesc || 'M-Pesa declined the payment',
-        );
+        await this.fail(p.id, res.resultCode, res.resultDesc || 'M-Pesa declined the payment');
       }
     });
   }
 
-  /** A person's answer for an UNCERTAIN payout, after checking the M-Pesa statement. */
+  /** A person's answer for an UNCERTAIN remittance payout, after checking the M-Pesa statement. */
   async resolve(remittanceId: string, dto: ResolvePayoutDto) {
     requireStepUp();
     const ctx = orgContext();
@@ -417,12 +659,7 @@ export class PayoutsService {
         where: { id: p.id },
         data: { resolvedById: ctx.userId, resolvedNote: dto.note.trim() },
       });
-      await this.fail(
-        p.id,
-        remittanceId,
-        null,
-        `Not paid (checked by a person): ${dto.note.trim()}`,
-      );
+      await this.fail(p.id, null, `Not paid (checked by a person): ${dto.note.trim()}`);
     }
     await this.audit.record({
       action: 'payout.resolve',
@@ -431,6 +668,47 @@ export class PayoutsService {
       after: { outcome: dto.outcome, receipt: dto.receipt ?? null, note: dto.note.trim() },
     });
     return this.remittances.get(remittanceId);
+  }
+
+  /** A person's answer for an UNCERTAIN deposit-refund payout, after checking the M-Pesa statement. */
+  async resolveDepositRefund(tenancyId: string, dto: ResolvePayoutDto) {
+    requireStepUp();
+    const ctx = orgContext();
+    const { settlement: s, org } = await this.settlements.loadForRefundPayout(tenancyId);
+    if (!s) throw AppError.notFound('Deposit settlement');
+    this.settlements.assertNotSameApprover(org, s, ctx.userId);
+    const p = await this.db.payout.findFirst({
+      where: { depositSettlementId: s.id, state: 'UNCERTAIN' },
+    });
+    if (!p) {
+      throw AppError.conflict(
+        'There is no unconfirmed refund payout to resolve.',
+        'NO_UNCERTAIN_PAYOUT',
+      );
+    }
+    const note = dto.note.trim();
+    if (dto.outcome === 'PAID') {
+      await this.succeed(p.id, dto.receipt!.toUpperCase(), ctx.userId, note);
+    } else {
+      await this.db.payout.update({
+        where: { id: p.id },
+        data: { resolvedById: ctx.userId, resolvedNote: note },
+      });
+      await this.fail(p.id, null, `Not paid (checked by a person): ${note}`);
+    }
+    await this.audit.record({
+      action: 'deposit_refund.payout_resolve',
+      entity: 'tenancy',
+      entityId: tenancyId,
+      after: {
+        settlementId: s.id,
+        payoutId: p.id,
+        outcome: dto.outcome,
+        receipt: dto.receipt?.toUpperCase() ?? null,
+        note,
+      },
+    });
+    return this.settlements.get(tenancyId);
   }
 
   /** Scheduled: PENDING payouts with no answer for 30 minutes become UNCERTAIN. Never resent. */

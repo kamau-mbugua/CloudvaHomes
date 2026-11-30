@@ -1,5 +1,16 @@
-import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Put } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Put,
+  Res,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiProduces, ApiTags } from '@nestjs/swagger';
+import type { Response } from 'express';
 import { ok } from '../../../common/http/response.js';
 import { RequirePermission } from '../../auth/decorators.js';
 import {
@@ -47,5 +58,16 @@ export class DepositSettlementController {
   @RequirePermission('payments:refund')
   async refund(@Param('id', ParseUUIDPipe) id: string, @Body() dto: RecordDepositRefundDto) {
     return ok(await this.settlements.recordRefund(id, dto));
+  }
+
+  @Get(':id/deposit-settlement/pdf')
+  @RequirePermission('payments:view')
+  @ApiProduces('application/pdf')
+  async pdf(@Param('id', ParseUUIDPipe) id: string, @Res({ passthrough: true }) res: Response) {
+    const { buffer, filename } = await this.settlements.pdf(id);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.send(buffer);
   }
 }

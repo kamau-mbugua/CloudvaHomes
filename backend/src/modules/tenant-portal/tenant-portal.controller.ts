@@ -331,6 +331,20 @@ export class TenantPortalController {
     );
   }
 
+  @Get(':id/tenancies/:tenancyId/deposit-settlement/pdf')
+  @ApiProduces('application/pdf')
+  async depositSettlementPdf(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('tenancyId', ParseUUIDPipe) tenancyId: string,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const { buffer, filename } = await this.portal.depositSettlementPdf(id, tenancyId);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.send(buffer);
+  }
+
   /** Phase 23: a payment history certificate PDF (last `months`, default 12). */
   @Get(':id/payment-certificate/pdf')
   @ApiProduces('application/pdf')

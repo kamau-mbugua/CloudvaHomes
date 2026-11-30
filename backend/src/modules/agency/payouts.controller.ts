@@ -32,7 +32,12 @@ import { Public, RequirePermission } from '../auth/decorators.js';
 import { todayInNairobi } from '../billing/billing-math.js';
 import { JobsGuard } from '../jobs/job-auth.js';
 import { ipAllowed, SAFARICOM_CALLBACK_IPS } from '../mpesa/callback-ips.js';
-import { BulkFileQueryDto, ResolvePayoutDto, SetB2cAccountDto } from './payouts.dto.js';
+import {
+  BulkFileQueryDto,
+  ResolvePayoutDto,
+  SendDepositRefundDto,
+  SetB2cAccountDto,
+} from './payouts.dto.js';
 import { PayoutsService } from './payouts.service.js';
 
 function idemKey(raw?: string) {
@@ -95,6 +100,28 @@ export class PayoutsController {
   @RequirePermission('remittances:pay')
   async resolve(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ResolvePayoutDto) {
     return ok(await this.payouts.resolve(id, dto));
+  }
+
+  @Post('tenancies/:id/deposit-settlement/payout')
+  @HttpCode(200)
+  @RequirePermission('payments:refund')
+  @ApiHeader({ name: 'Idempotency-Key', required: false })
+  async sendDepositRefund(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: SendDepositRefundDto,
+    @Headers('idempotency-key') k?: string,
+  ) {
+    return ok(await this.payouts.sendDepositRefund(id, dto, idemKey(k)));
+  }
+
+  @Post('tenancies/:id/deposit-settlement/payout/resolve')
+  @HttpCode(200)
+  @RequirePermission('payments:refund')
+  async resolveDepositRefund(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ResolvePayoutDto,
+  ) {
+    return ok(await this.payouts.resolveDepositRefund(id, dto));
   }
 }
 

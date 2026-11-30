@@ -54,3 +54,11 @@ export class BulkFileQueryDto {
   @Matches(/^[0-9a-f-]{36}(,[0-9a-f-]{36}){0,199}$/i, { message: 'Choose 1–200 remittances' })
   ids!: string;
 }
+
+export const REFUND_PAYOUT_DESTINATIONS = ['TENANT_PHONE', 'FORWARDING_PHONE'] as const;
+
+export class SendDepositRefundDto {
+  @ApiProperty({ enum: REFUND_PAYOUT_DESTINATIONS })
+  @IsIn(REFUND_PAYOUT_DESTINATIONS)
+  to!: (typeof REFUND_PAYOUT_DESTINATIONS)[number];
+}

@@ -9,23 +9,37 @@ import { useToast } from '../../lib/useToast';
 import { ConfirmDialog } from '../../components/ConfirmDelete';
 import { TableSkeleton } from '../../components/Loading';
 import { Sheet } from '../../components/Sheet';
+import { newKey } from '../mpesa/rules';
 import type { TenancyStatus } from '../portfolio/types';
 import { Field } from '../portfolio/ui';
 import { PrivateFilePreview } from '../uploads/ui';
-import { AFTER_PAYMENT_KEYS, keys, paymentsErrorMessage, useDepositSettlement } from './api';
+import {
+  AFTER_PAYMENT_KEYS,
+  downloadDepositSettlementPdf,
+  keys,
+  paymentsErrorMessage,
+  useDepositSettlement,
+} from './api';
 import {
   DEDUCTION_KIND,
   NOTICE_APPROVE_HINT,
+  REFUND_DESTINATION_LABEL,
   REFUND_METHOD,
   SECOND_APPROVER_BLOCK_TEXT,
   SETTLEMENT_STATUS,
   approvePreviewLines,
+  canDownloadSettlementPdf,
   checkDeductions,
   checkRefundForm,
   checkResolutionNote,
+  checkResolveRefundPayout,
+  destinationReasonText,
   draftTotals,
   isEditable,
+  isRefundPayoutOpen,
+  mpesaRefundAvailability,
   needsAnotherRefundRecorder,
+  refundPayoutStatusText,
   settlementOutcome,
   staffStatusText,
 } from './settlement';
@@ -33,14 +47,18 @@ import type {
   DeductionDraft,
   DeductionKind,
   DepositSettlement,
+  RefundDestination,
+  RefundDestinationKind,
   RefundMethod,
+  RefundPayout,
   SettlementEnvelope,
 } from './settlement';
 
 /**
  * Phase 14: the move-out deposit statement for a tenancy on notice or ended. Staff list what is
  * kept, send it for the tenant to agree or dispute, approve it once the tenancy has ended
- * (booking the charges invoice and applying the deposit), and record the refund payout.
+ * (booking the charges invoice and applying the deposit), send the refund by M-Pesa B2C or
+ * record it by hand, and download the move-out statement PDF.
  */
 
 const tone = (s: DepositSettlement['status']) =>
@@ -59,17 +77,24 @@ export function DepositSettlementSection({
   tenancyId: string;
   tenancyStatus: TenancyStatus;
   who: string;
-  /** `payments:refund`: draft, edit, send, approve and record refund. */
+  /** `payments:refund`: draft, edit, send, approve, send M-Pesa refund, and record refund. */
   canEdit: boolean;
 }) {
-  const query = useDepositSettlement(tenancyId);
+  const query = useDepositSettlement(
+    tenancyId,
+    true,
+    (env) => (env?.refundPayout?.state === 'PENDING' ? 3000 : false),
+  );
   const queryClient = useQueryClient();
   const toast = useToast();
   const viewerUserId = useAuthState().session?.user.id ?? null;
   const [editing, setEditing] = useState(false);
   const [confirmSend, setConfirmSend] = useState(false);
   const [approving, setApproving] = useState<'agreed' | 'override' | null>(null);
+  const [sendingMpesa, setSendingMpesa] = useState(false);
+  const [resolvingPayout, setResolvingPayout] = useState(false);
   const [refunding, setRefunding] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
 
   const send = useMutation({
@@ -85,10 +110,23 @@ export function DepositSettlementSection({
     },
   });
 
+  const onDownloadPdf = async () => {
+    setDownloadingPdf(true);
+    setSendError(null);
+    try {
+      await downloadDepositSettlementPdf(tenancyId);
+    } catch (e) {
+      setSendError(paymentsErrorMessage(e));
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
+
   if (query.isPending) return <TableSkeleton rows={2} />;
   if (query.isError) return <p className="ad__error" role="alert">{paymentsErrorMessage(query.error)}</p>;
   const env = query.data;
   const s = env.settlement;
+  const payout = env.refundPayout ?? null;
   const ended = tenancyStatus === 'ENDED';
   const canApproveAgreed = s?.status === 'AGREED';
   const canApproveOverride = s?.status === 'SENT_TO_TENANT' || s?.status === 'DISPUTED';
@@ -99,6 +137,9 @@ export function DepositSettlementSection({
       depositRefundSecondApprover: Boolean(env.depositRefundSecondApprover),
       viewerUserId,
     });
+  const payoutOpen = isRefundPayoutOpen(payout);
+  const mpesa = mpesaRefundAvailability(env, viewerUserId);
+  const payoutLine = s?.status === 'APPROVED' ? refundPayoutStatusText(payout) : null;
 
   return (
     <section className="py__settlement" aria-label="Deposit settlement">
@@ -112,70 +153,118 @@ export function DepositSettlementSection({
             <span className="ad__sub">List what is kept from the deposit, then send it to the tenant to agree.</span>
           )}
         </div>
-        {canEdit ? (
-          <div className="py__settleactions">
-            {isEditable(s) ? (
-              <button type="button" className="nx-btn nx-btn--sm" onClick={() => setEditing(true)}>
-                {!s ? 'Start statement' : s.status === 'DISPUTED' ? 'Edit and resend' : 'Edit'}
-              </button>
-            ) : null}
-            {s?.status === 'DRAFT' ? (
-              <button
-                type="button"
-                className="nx-btn nx-btn--sm nx-btn--primary"
-                onClick={() => {
-                  setSendError(null);
-                  setConfirmSend(true);
-                }}
-              >
-                Send to tenant
-              </button>
-            ) : null}
-            {canApproveAgreed ? (
-              <button
-                type="button"
-                className="nx-btn nx-btn--sm nx-btn--primary"
-                disabled={!ended}
-                onClick={() => {
-                  setSendError(null);
-                  setApproving('agreed');
-                }}
-              >
-                Approve
-              </button>
-            ) : null}
-            {canApproveOverride ? (
-              <button
-                type="button"
-                className="nx-btn nx-btn--sm"
-                disabled={!ended}
-                onClick={() => {
-                  setSendError(null);
-                  setApproving('override');
-                }}
-              >
-                Approve without agreement
-              </button>
-            ) : null}
-            {s?.status === 'APPROVED' ? (
-              blockedBySecondApprover ? (
-                <span className="ad__muted">{SECOND_APPROVER_BLOCK_TEXT}</span>
-              ) : (
+        <div className="py__settleactions">
+          {canDownloadSettlementPdf(s) ? (
+            <button
+              type="button"
+              className="nx-btn nx-btn--sm"
+              disabled={downloadingPdf}
+              onClick={() => void onDownloadPdf()}
+            >
+              {downloadingPdf ? 'Downloading…' : 'Download statement'}
+            </button>
+          ) : null}
+          {canEdit ? (
+            <>
+              {isEditable(s) ? (
+                <button type="button" className="nx-btn nx-btn--sm" onClick={() => setEditing(true)}>
+                  {!s ? 'Start statement' : s.status === 'DISPUTED' ? 'Edit and resend' : 'Edit'}
+                </button>
+              ) : null}
+              {s?.status === 'DRAFT' ? (
                 <button
                   type="button"
                   className="nx-btn nx-btn--sm nx-btn--primary"
-                  onClick={() => setRefunding(true)}
+                  onClick={() => {
+                    setSendError(null);
+                    setConfirmSend(true);
+                  }}
                 >
-                  Record refund
+                  Send to tenant
                 </button>
-              )
-            ) : null}
-          </div>
-        ) : null}
+              ) : null}
+              {canApproveAgreed ? (
+                <button
+                  type="button"
+                  className="nx-btn nx-btn--sm nx-btn--primary"
+                  disabled={!ended}
+                  onClick={() => {
+                    setSendError(null);
+                    setApproving('agreed');
+                  }}
+                >
+                  Approve
+                </button>
+              ) : null}
+              {canApproveOverride ? (
+                <button
+                  type="button"
+                  className="nx-btn nx-btn--sm"
+                  disabled={!ended}
+                  onClick={() => {
+                    setSendError(null);
+                    setApproving('override');
+                  }}
+                >
+                  Approve without agreement
+                </button>
+              ) : null}
+              {s?.status === 'APPROVED' && s.refundDue > 0 ? (
+                blockedBySecondApprover ? (
+                  <span className="ad__muted">{SECOND_APPROVER_BLOCK_TEXT}</span>
+                ) : payout?.state === 'UNCERTAIN' ? (
+                  <button
+                    type="button"
+                    className="nx-btn nx-btn--sm nx-btn--primary"
+                    onClick={() => setResolvingPayout(true)}
+                  >
+                    Resolve
+                  </button>
+                ) : !payoutOpen ? (
+                  <>
+                    {mpesa.canSend ? (
+                      <button
+                        type="button"
+                        className="nx-btn nx-btn--sm nx-btn--primary"
+                        onClick={() => setSendingMpesa(true)}
+                      >
+                        Send refund by M-Pesa
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className={`nx-btn nx-btn--sm${mpesa.canSend ? '' : ' nx-btn--primary'}`}
+                      onClick={() => setRefunding(true)}
+                    >
+                      Record refund
+                    </button>
+                  </>
+                ) : null
+              ) : null}
+            </>
+          ) : null}
+        </div>
       </div>
 
       {canEdit && (canApproveAgreed || canApproveOverride) && !ended ? (
         <p className="ad__muted">{NOTICE_APPROVE_HINT}</p>
+      ) : null}
+
+      {payoutLine ? (
+        <p
+          className={
+            payout?.state === 'UNCERTAIN' || payout?.state === 'FAILED'
+              ? 'ad__callout ad__callout--warn'
+              : 'ad__muted'
+          }
+          role="status"
+        >
+          {payoutLine}
+        </p>
+      ) : null}
+
+      {canEdit && s?.status === 'APPROVED' && s.refundDue > 0 && mpesa.reason ? (
+        <p className="ad__muted">{mpesa.reason}</p>
       ) : null}
 
       {s?.status === 'DISPUTED' && s.disputeReason ? (
@@ -233,10 +322,273 @@ export function DepositSettlementSection({
           onClose={() => setApproving(null)}
         />
       ) : null}
+      {sendingMpesa && s ? (
+        <SendMpesaRefundSheet
+          tenancyId={tenancyId}
+          s={s}
+          destinations={env.refundDestinations ?? []}
+          who={who}
+          onClose={() => setSendingMpesa(false)}
+        />
+      ) : null}
+      {resolvingPayout && s && payout ? (
+        <ResolveRefundPayoutSheet
+          tenancyId={tenancyId}
+          payout={payout}
+          who={who}
+          onClose={() => setResolvingPayout(false)}
+        />
+      ) : null}
       {refunding && s ? (
         <RecordRefundSheet tenancyId={tenancyId} s={s} who={who} onClose={() => setRefunding(false)} />
       ) : null}
     </section>
+  );
+}
+
+function SendMpesaRefundSheet({
+  tenancyId,
+  s,
+  destinations,
+  who,
+  onClose,
+}: {
+  tenancyId: string;
+  s: DepositSettlement;
+  destinations: RefundDestination[];
+  who: string;
+  onClose: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const firstAllowed = destinations.find((d) => d.allowed)?.to ?? null;
+  const [chosen, setChosen] = useState<RefundDestinationKind | null>(firstAllowed);
+  const [attemptKey, setAttemptKey] = useState(newKey);
+  const [general, setGeneral] = useState<string | null>(null);
+
+  const send = useMutation({
+    mutationFn: (to: RefundDestinationKind) =>
+      api.post(
+        `/tenancies/${tenancyId}/deposit-settlement/payout`,
+        { to },
+        { headers: { 'Idempotency-Key': attemptKey } },
+      ),
+    onSuccess: async () => {
+      toast.saved(`Sending ${formatKES(s.refundDue)} to ${who} by M-Pesa.`);
+      await Promise.all(AFTER_PAYMENT_KEYS.map((k) => queryClient.invalidateQueries({ queryKey: k })));
+      onClose();
+    },
+    onError: async (e) => {
+      // A refused request (`DARAJA_ERROR`) marks that payout FAILED on the server; mint a fresh
+      // key so the user can retry if appropriate, while network drops reuse the same key.
+      if (e instanceof ApiError) {
+        setAttemptKey(newKey());
+        await queryClient.invalidateQueries({ queryKey: keys.deposits });
+      }
+      setGeneral(paymentsErrorMessage(e));
+    },
+  });
+
+  const choose = (to: RefundDestinationKind) => {
+    setChosen(to);
+    setAttemptKey(newKey());
+    setGeneral(null);
+  };
+
+  return (
+    <Sheet
+      title={`Send refund by M-Pesa — ${who}`}
+      busy={send.isPending}
+      onClose={onClose}
+      footer={(
+        <>
+          <button type="button" className="nx-btn" onClick={onClose} disabled={send.isPending}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="nx-btn nx-btn--primary"
+            disabled={send.isPending || !chosen}
+            onClick={() => {
+              if (!chosen) return;
+              setGeneral(null);
+              send.mutate(chosen);
+            }}
+          >
+            {send.isPending ? 'Sending…' : `Send ${formatKES(s.refundDue)}`}
+          </button>
+        </>
+      )}
+    >
+      <div className="pf__dialogform">
+        <dl className="pf__facts py__settlefacts">
+          <div><dt>Refund due</dt><dd className="num">{formatKES(s.refundDue)}</dd></div>
+        </dl>
+        <fieldset className="tf__options" disabled={send.isPending}>
+          <legend className="fld__label">Send to</legend>
+          {destinations.map((d) => {
+            const reason = destinationReasonText(d);
+            return (
+              <label
+                key={d.to}
+                className={`tf__option${chosen === d.to && d.allowed ? ' is-on' : ''}`}
+                style={!d.allowed ? { opacity: 0.6 } : undefined}
+              >
+                <input
+                  type="radio"
+                  name="refund-destination"
+                  value={d.to}
+                  checked={chosen === d.to && d.allowed}
+                  disabled={!d.allowed}
+                  onChange={() => choose(d.to)}
+                />
+                <span>
+                  <strong>
+                    {REFUND_DESTINATION_LABEL[d.to]}
+                    {d.phoneMasked ? ` (${d.phoneMasked})` : ''}
+                  </strong>
+                  {reason ? <span className="tf__hint">{reason}</span> : null}
+                </span>
+              </label>
+            );
+          })}
+        </fieldset>
+        <p className="hint">
+          Sending asks for a verification code. The tenant is texted on their phone on file when the
+          refund is sent.
+        </p>
+        {general ? <p className="nx-sheet__error" role="alert">{general}</p> : null}
+      </div>
+    </Sheet>
+  );
+}
+
+function ResolveRefundPayoutSheet({
+  tenancyId,
+  payout,
+  who,
+  onClose,
+}: {
+  tenancyId: string;
+  payout: RefundPayout;
+  who: string;
+  onClose: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const [outcome, setOutcome] = useState<'' | 'PAID' | 'NOT_PAID'>('');
+  const [receipt, setReceipt] = useState('');
+  const [note, setNote] = useState('');
+  const [errors, setErrors] = useState<{ outcome?: string; receipt?: string; note?: string }>({});
+  const [general, setGeneral] = useState<string | null>(null);
+
+  const resolve = useMutation({
+    mutationFn: (body: { outcome: 'PAID' | 'NOT_PAID'; receipt?: string; note: string }) =>
+      api.post(`/tenancies/${tenancyId}/deposit-settlement/payout/resolve`, body),
+    onSuccess: async () => {
+      toast.saved(
+        outcome === 'PAID'
+          ? `Deposit refund marked paid for ${who}.`
+          : `Payout marked not paid for ${who}. You can send again or record it by hand.`,
+      );
+      await Promise.all(AFTER_PAYMENT_KEYS.map((k) => queryClient.invalidateQueries({ queryKey: k })));
+      onClose();
+    },
+    onError: (e) => setGeneral(paymentsErrorMessage(e)),
+  });
+
+  const submit = () => {
+    const checked = checkResolveRefundPayout({ outcome, receipt, note });
+    if (!checked.ok) {
+      setErrors(checked.errors);
+      return;
+    }
+    setErrors({});
+    setGeneral(null);
+    resolve.mutate(checked.body);
+  };
+
+  return (
+    <Sheet
+      title={`Resolve M-Pesa refund — ${who}`}
+      busy={resolve.isPending}
+      onClose={onClose}
+      footer={(
+        <>
+          <button type="button" className="nx-btn" onClick={onClose} disabled={resolve.isPending}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="nx-btn nx-btn--primary"
+            onClick={submit}
+            disabled={resolve.isPending}
+          >
+            {resolve.isPending ? 'Saving…' : 'Resolve'}
+          </button>
+        </>
+      )}
+    >
+      <div className="pf__dialogform">
+        <p>
+          Check the B2C account’s M-Pesa statement for{' '}
+          <strong className="num">{formatKES(payout.amount)}</strong> to{' '}
+          <strong className="num">{payout.phoneMasked}</strong>, then record what you found.
+        </p>
+        <div className={`fld ${errors.outcome ? 'is-bad' : ''}`}>
+          <span className="fld__label">On the B2C statement</span>
+          <div className="pf__radios" role="radiogroup" aria-label="On the B2C statement">
+            <label className="fld__check">
+              <input
+                type="radio"
+                name="rf-resolve-outcome"
+                checked={outcome === 'PAID'}
+                onChange={() => setOutcome('PAID')}
+              />
+              The money was sent
+            </label>
+            <label className="fld__check">
+              <input
+                type="radio"
+                name="rf-resolve-outcome"
+                checked={outcome === 'NOT_PAID'}
+                onChange={() => setOutcome('NOT_PAID')}
+              />
+              It wasn’t sent
+            </label>
+          </div>
+          {errors.outcome ? <span className="fld__err">{errors.outcome}</span> : null}
+        </div>
+        {outcome === 'PAID' ? (
+          <Field
+            id="rf-resolve-receipt"
+            label="M-Pesa receipt"
+            error={errors.receipt}
+            hint="From the B2C statement line, e.g. SJR4XK2L9P."
+          >
+            <input
+              id="rf-resolve-receipt"
+              value={receipt}
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(e) => setReceipt(e.target.value)}
+              aria-invalid={Boolean(errors.receipt)}
+            />
+          </Field>
+        ) : null}
+        <Field id="rf-resolve-note" label="Note" error={errors.note}>
+          <textarea
+            id="rf-resolve-note"
+            rows={2}
+            maxLength={300}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            aria-invalid={Boolean(errors.note)}
+          />
+        </Field>
+        {general ? <p className="nx-sheet__error" role="alert">{general}</p> : null}
+      </div>
+    </Sheet>
   );
 }
 

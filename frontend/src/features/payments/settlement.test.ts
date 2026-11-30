@@ -1,16 +1,24 @@
 import { describe, expect, it } from 'vitest';
 import {
+  NO_PAYOUT_ACCOUNT_HINT,
   SECOND_APPROVER_BLOCK_TEXT,
+  UNCERTAIN_PAYOUT_WARNING,
+  WHOLE_SHILLINGS_ONLY_HINT,
   approvePreviewLines,
   blocksOneStepSettle,
+  canDownloadSettlementPdf,
   checkDeductions,
   checkDisputeReason,
   checkRefundForm,
   checkResolutionNote,
+  checkResolveRefundPayout,
+  destinationReasonText,
   draftTotals,
   isEditable,
   isOpenWithTenant,
+  mpesaRefundAvailability,
   needsAnotherRefundRecorder,
+  refundPayoutStatusText,
   settlementOutcome,
   staffStatusText,
   tenantStatusText,
@@ -269,5 +277,111 @@ describe('draftTotals and checkDisputeReason', () => {
     expect(checkDisputeReason('Too short')).toBeTruthy();
     expect(checkDisputeReason('The tile was cracked before.')).toBeNull();
     expect(checkDisputeReason('x'.repeat(1001))).toBeTruthy();
+  });
+});
+
+describe('slice 3 #12. M-Pesa refund payout states, destination reasons, and button visibility', () => {
+  it('describes sending, unconfirmed, and failed payout states', () => {
+    expect(
+      refundPayoutStatusText({
+        state: 'PENDING',
+        amount: 3_000_000,
+        phoneMasked: '07•••123',
+        resultDesc: null,
+      }),
+    ).toBe('Sending KES 30,000.00 to 07•••123…');
+    expect(
+      refundPayoutStatusText({
+        state: 'UNCERTAIN',
+        amount: 3_000_000,
+        phoneMasked: '07•••123',
+        resultDesc: 'Lost contact',
+      }),
+    ).toBe(UNCERTAIN_PAYOUT_WARNING);
+    expect(
+      refundPayoutStatusText({
+        state: 'FAILED',
+        amount: 3_000_000,
+        phoneMasked: '07•••123',
+        resultDesc: 'The balance is insufficient for the transaction.',
+      }),
+    ).toBe('The balance is insufficient for the transaction.');
+    expect(
+      refundPayoutStatusText({
+        state: 'SUCCESS',
+        amount: 3_000_000,
+        phoneMasked: '07•••123',
+        resultDesc: null,
+      }),
+    ).toBeNull();
+  });
+
+  it('formats destination reasons for disallowed choices and null for allowed ones', () => {
+    expect(destinationReasonText({ allowed: true, reason: null })).toBeNull();
+    expect(
+      destinationReasonText({
+        allowed: false,
+        reason: 'Changed by staff on 2026-11-28; available from 2026-12-05',
+      }),
+    ).toBe('Changed by staff on 2026-11-28; available from 2026-12-05');
+    expect(
+      destinationReasonText({
+        allowed: false,
+        reason: 'Entered by staff, not by the tenant',
+      }),
+    ).toBe('Entered by staff, not by the tenant');
+  });
+
+  it('shows Send refund by M-Pesa only when approved, whole shillings, B2C configured, not open, and allowed by second-approver', () => {
+    const approved = { status: 'APPROVED' as const, refundDue: 3_000_000, approvedById: 'u1' };
+    expect(
+      mpesaRefundAvailability({ settlement: approved, payoutAccount: true }, 'u2'),
+    ).toEqual({ canSend: true, reason: null });
+
+    // Cents -> hidden with whole-shillings hint.
+    expect(
+      mpesaRefundAvailability(
+        { settlement: { ...approved, refundDue: 3_000_050 }, payoutAccount: true },
+        'u2',
+      ),
+    ).toEqual({ canSend: false, reason: WHOLE_SHILLINGS_ONLY_HINT });
+
+    // No B2C account -> hidden with setup hint.
+    expect(
+      mpesaRefundAvailability({ settlement: approved, payoutAccount: false }, 'u2'),
+    ).toEqual({ canSend: false, reason: NO_PAYOUT_ACCOUNT_HINT });
+
+    // Second-approver on and viewer is approver -> hidden (top-level block text replaces buttons).
+    expect(
+      mpesaRefundAvailability(
+        { settlement: approved, payoutAccount: true, depositRefundSecondApprover: true },
+        'u1',
+      ),
+    ).toEqual({ canSend: false, reason: null });
+
+    // Open payout (PENDING / UNCERTAIN) -> hidden while in flight; FAILED -> shown again!
+    expect(
+      mpesaRefundAvailability(
+        { settlement: approved, payoutAccount: true, refundPayout: { state: 'PENDING' } },
+        'u2',
+      ),
+    ).toEqual({ canSend: false, reason: null });
+    expect(
+      mpesaRefundAvailability(
+        { settlement: approved, payoutAccount: true, refundPayout: { state: 'FAILED' } },
+        'u2',
+      ),
+    ).toEqual({ canSend: true, reason: null });
+
+    expect(canDownloadSettlementPdf({ status: 'AGREED' })).toBe(false);
+    expect(canDownloadSettlementPdf({ status: 'APPROVED' })).toBe(true);
+    expect(canDownloadSettlementPdf({ status: 'PAID' })).toBe(true);
+
+    expect(
+      checkResolveRefundPayout({ outcome: 'PAID', receipt: 'bad', note: 'ok note' }),
+    ).toEqual({ ok: false, errors: { receipt: 'Enter the M-Pesa receipt, e.g. SJR4XK2L9P.' } });
+    expect(
+      checkResolveRefundPayout({ outcome: 'PAID', receipt: 'sjr4xk2l9p', note: 'Confirmed' }),
+    ).toEqual({ ok: true, body: { outcome: 'PAID', receipt: 'SJR4XK2L9P', note: 'Confirmed' } });
   });
 });

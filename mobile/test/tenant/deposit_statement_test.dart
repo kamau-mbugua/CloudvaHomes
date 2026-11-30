@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hodi/features/tenant/tenant_dashboard_screen.dart';
@@ -257,6 +259,44 @@ void main() {
         findsOneWidget,
       );
       expect(find.byKey(const Key('deposit-statement-agree')), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'slice 3 #13. APPROVED and PAID cards show Download move-out statement and call the PDF path',
+    (tester) async {
+      var current = statement(
+        status: 'APPROVED',
+        respondedAt: '2026-11-28T10:05:00.000Z',
+      );
+      final adapter = adapterWith((c) {
+        if (c.path == '$_base/pdf') {
+          return (200, Uint8List.fromList('%PDF-1.4\n%%EOF'.codeUnits));
+        }
+        return (200, {'data': current});
+      });
+
+      await pumpDashboard(tester, adapter);
+      await scrollTo(tester, find.byKey(const Key('deposit-statement-pdf')));
+      expect(find.text('Download move-out statement'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('deposit-statement-pdf')));
+      await tester.pumpAndSettle();
+      expect(adapter.calls.where((c) => c.path == '$_base/pdf'), hasLength(1));
+
+      // Also shown on PAID, and calls the PDF path again.
+      current = statement(
+        status: 'PAID',
+        respondedAt: '2026-11-28T10:05:00.000Z',
+        refundPaidAt: '2026-11-30T00:00:00.000Z',
+        refundReference: 'SJR4XK2L9P',
+      );
+      await pumpDashboard(tester, adapter);
+      await scrollTo(tester, find.byKey(const Key('deposit-statement-pdf')));
+      expect(find.text('Download move-out statement'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('deposit-statement-pdf')));
+      await tester.pumpAndSettle();
+      expect(adapter.calls.where((c) => c.path == '$_base/pdf'), hasLength(2));
     },
   );
 }

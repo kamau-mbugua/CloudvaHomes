@@ -1571,11 +1571,12 @@ enum PayoutState {
   UNCERTAIN
 }
 
-/// One attempt to send a remittance by M-Pesa B2C. Never retried automatically.
+/// One attempt to send a remittance or deposit refund by M-Pesa B2C. Never retried automatically.
 model Payout {
   id                       String      @id @default(uuid(7)) @db.Uuid
   orgId                    String      @db.Uuid
-  remittanceId             String      @db.Uuid
+  remittanceId             String?     @db.Uuid
+  depositSettlementId      String?     @db.Uuid
   accountId                String      @db.Uuid
   amount                   BigInt
   phone                    String
@@ -1595,6 +1596,7 @@ model Payout {
   account PayoutAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
 
   @@index([orgId, remittanceId])
+  @@index([orgId, depositSettlementId])
   @@index([state, createdAt])
   @@map("payouts")
 }

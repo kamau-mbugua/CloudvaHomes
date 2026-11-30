@@ -86,7 +86,9 @@ export class RemittancesService {
         })
       : [];
     const latest = new Map<string, Payout>();
-    for (const p of payouts) if (!latest.has(p.remittanceId)) latest.set(p.remittanceId, p);
+    for (const p of payouts) {
+      if (p.remittanceId && !latest.has(p.remittanceId)) latest.set(p.remittanceId, p);
+    }
     const who = (id: string | null) => (id ? (u.get(id) ?? { id, name: 'Unknown user' }) : null);
     return rows.map((r) => {
       const activity = r.collections - r.commission - r.expenses + r.adjustments;

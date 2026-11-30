@@ -1,5 +1,9 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
-import { parseDateOnly } from '../../../common/dates/date-only.js';
+import {
+  formatDateOnly,
+  formatDateOnlyOrNull,
+  parseDateOnly,
+} from '../../../common/dates/date-only.js';
 import { AppError } from '../../../common/errors/app-error.js';
 import { smsKes } from '../../../common/money/money.js';
 import type { Prisma } from '../../../generated/prisma/client.js';
@@ -9,10 +13,16 @@ import { orgContext } from '../../auth/decorators.js';
 import { periodOf, todayInNairobi } from '../../billing/billing-math.js';
 import { InvoiceIssuer } from '../../billing/invoices/invoice-issuer.js';
 import { NotificationsService } from '../../notifications/notifications.service.js';
-import { compareItems, type InspectionItem } from '../../portfolio/inspections/inspection-rules.js';
+import {
+  compareItems,
+  PHONE_COOLING_OFF_DAYS,
+  phoneSignableFrom,
+  type InspectionItem,
+} from '../../portfolio/inspections/inspection-rules.js';
 import { tenancyScope } from '../../portfolio/property-scope.js';
 import { LedgerService } from '../ledger.service.js';
 import { PaymentsService, receiptNumber } from '../payments.service.js';
+import { renderDepositSettlementPdf } from './deposit-settlement-pdf.js';
 import type {
   ApproveDepositSettlementDto,
   RecordDepositRefundDto,
@@ -40,13 +50,32 @@ export const REFUND_METHOD_LABEL: Record<RecordDepositRefundDto['method'], strin
   CHEQUE: 'Cheque',
 };
 
+export type RefundDestinationKind = 'TENANT_PHONE' | 'FORWARDING_PHONE';
+
+export interface RefundDestinationOption {
+  to: RefundDestinationKind;
+  phoneMasked: string | null;
+  allowed: boolean;
+  reason: string | null;
+}
+
+/** "+254712345678" → "07•••678", matching KodiHQ's payout status display. */
+export function maskMpesaPhone(phone: string): string {
+  if (/^\+254\d{9}$/.test(phone)) {
+    return `0${phone[4]}•••${phone.slice(-3)}`;
+  }
+  return `•••• ${phone.slice(-4)}`;
+}
+
+export function isKenyanMpesaMobile(phone: string | null | undefined): phone is string {
+  return Boolean(phone && /^\+254[17]\d{8}$/.test(phone));
+}
+
 const invalid = (field: string, message: string) => AppError.fieldInvalid(field, message);
 
 /**
- * Phase 14: the move-out deposit statement, approval, booking and manual refund recording.
- * Staff list what is kept from the deposit, send it for the tenant to agree or dispute, approve
- * it once the tenancy has ended (invoicing move-out charges and applying the deposit), and record
- * the refund payout with optional separation of duties.
+ * Phase 14: the move-out deposit statement, approval, booking, manual and M-Pesa B2C refund
+ * payouts, and the move-out statement PDF.
  */
 @Injectable()
 export class DepositSettlementService {
@@ -66,7 +95,14 @@ export class DepositSettlementService {
       where: { AND: [{ id: tenancyId }, tenancyScope()] },
       include: {
         tenant: {
-          select: { id: true, firstName: true, lastName: true, phone: true, userId: true },
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            phone: true,
+            phoneChangedAt: true,
+            userId: true,
+          },
         },
         unit: {
           select: {
@@ -203,10 +239,145 @@ export class DepositSettlementService {
     return new Set(out?.photoUploadIds ?? []);
   }
 
+  /** Allowed M-Pesa refund destinations for a tenancy, with masked numbers and block reasons. */
+  refundDestinationsFor(
+    t: {
+      noticeSource: string | null;
+      forwardingPhone: string | null;
+      tenant: { phone: string; phoneChangedAt: Date | null };
+    },
+    now = new Date(),
+  ): RefundDestinationOption[] {
+    const signableFrom = phoneSignableFrom(t.tenant.phoneChangedAt, now);
+    let tenantAllowed = true;
+    let tenantReason: string | null = null;
+    if (signableFrom && t.tenant.phoneChangedAt) {
+      tenantAllowed = false;
+      tenantReason = `Changed by staff on ${todayInNairobi(t.tenant.phoneChangedAt)}; available from ${todayInNairobi(signableFrom)}`;
+    } else if (!isKenyanMpesaMobile(t.tenant.phone)) {
+      tenantAllowed = false;
+      tenantReason = 'Not a Kenyan M-Pesa mobile number';
+    }
+
+    let forwardingAllowed = true;
+    let forwardingReason: string | null = null;
+    if (!t.forwardingPhone) {
+      forwardingAllowed = false;
+      forwardingReason = 'No forwarding phone on file';
+    } else if (t.noticeSource !== 'TENANT') {
+      forwardingAllowed = false;
+      forwardingReason = 'Entered by staff, not by the tenant';
+    } else if (!isKenyanMpesaMobile(t.forwardingPhone)) {
+      forwardingAllowed = false;
+      forwardingReason = 'Not a Kenyan M-Pesa mobile number';
+    }
+
+    return [
+      {
+        to: 'TENANT_PHONE',
+        phoneMasked: t.tenant.phone ? maskMpesaPhone(t.tenant.phone) : null,
+        allowed: tenantAllowed,
+        reason: tenantReason,
+      },
+      {
+        to: 'FORWARDING_PHONE',
+        phoneMasked: t.forwardingPhone ? maskMpesaPhone(t.forwardingPhone) : null,
+        allowed: forwardingAllowed,
+        reason: forwardingReason,
+      },
+    ];
+  }
+
+  /** Resolves and validates the chosen M-Pesa refund destination phone, throwing on disallowed ones. */
+  resolveRefundDestinationPhone(
+    t: {
+      noticeSource: string | null;
+      forwardingPhone: string | null;
+      tenant: { phone: string; phoneChangedAt: Date | null };
+    },
+    to: RefundDestinationKind,
+    now = new Date(),
+  ): string {
+    if (to === 'TENANT_PHONE') {
+      const from = phoneSignableFrom(t.tenant.phoneChangedAt, now);
+      if (from) {
+        const day = todayInNairobi(from);
+        throw AppError.conflict(
+          `The tenant's phone number was changed in the last ${PHONE_COOLING_OFF_DAYS} days. ` +
+            `To protect them, M-Pesa refunds to this number are available from ${day}, or record the refund by hand.`,
+          'TENANT_PHONE_RECENTLY_CHANGED',
+        );
+      }
+      if (!isKenyanMpesaMobile(t.tenant.phone)) {
+        throw invalid('to', 'The tenant’s phone is not a Kenyan M-Pesa mobile number.');
+      }
+      return t.tenant.phone;
+    }
+
+    if (!t.forwardingPhone) {
+      throw AppError.conflict(
+        'This tenancy has no forwarding phone number.',
+        'NO_FORWARDING_PHONE',
+      );
+    }
+    if (t.noticeSource !== 'TENANT') {
+      throw AppError.conflict(
+        'Only a forwarding number entered by the tenant in their portal can receive M-Pesa refunds.',
+        'FORWARDING_PHONE_NOT_FROM_TENANT',
+      );
+    }
+    if (!isKenyanMpesaMobile(t.forwardingPhone)) {
+      throw invalid('to', 'The forwarding phone is not a Kenyan M-Pesa mobile number.');
+    }
+    return t.forwardingPhone;
+  }
+
+  /** Shared second-approver guard for manual `/refund`, M-Pesa `/payout`, and `/payout/resolve`. */
+  assertNotSameApprover(
+    org: { depositRefundSecondApprover: boolean },
+    settlement: { approvedById: string | null },
+    callerUserId: string,
+  ) {
+    if (org.depositRefundSecondApprover && settlement.approvedById === callerUserId) {
+      throw new AppError(
+        403,
+        'SAME_APPROVER',
+        'Someone other than the approver must record this refund.',
+      );
+    }
+  }
+
+  /** Rejects when an M-Pesa B2C payout is already in flight (`PENDING`) or unconfirmed (`UNCERTAIN`). */
+  async assertNoOpenRefundPayout(client: Db | Tx, settlementId: string) {
+    const open = await client.payout.findFirst({
+      where: { depositSettlementId: settlementId, state: { in: ['PENDING', 'UNCERTAIN'] } },
+      select: { id: true },
+    });
+    if (open) {
+      throw AppError.conflict(
+        'An M-Pesa refund payout is already in progress or awaiting confirmation.',
+        'DEPOSIT_REFUND_PAYOUT_OPEN',
+      );
+    }
+  }
+
+  /** Loads the scoped tenancy, its settlement (if any), and the org's second-approver flag for payouts. */
+  async loadForRefundPayout(tenancyId: string) {
+    const t = await this.tenancy(tenancyId);
+    const [s, org] = await Promise.all([
+      this.load(tenancyId),
+      this.db.organization.findUniqueOrThrow({
+        where: { id: t.orgId },
+        select: { id: true, name: true, depositRefundSecondApprover: true },
+      }),
+    ]);
+    return { tenancy: t, settlement: s, org };
+  }
+
   /** Staff: the statement (or null) and what to build it from. */
   async get(tenancyId: string) {
     const t = await this.tenancy(tenancyId);
-    const [s, damage, open, org] = await Promise.all([
+    const [s, damage, open, org, b2cAccount] = await Promise.all([
       this.load(tenancyId),
       this.damageSuggestions(tenancyId),
       this.ledger.openInvoices(this.db, t.tenantId),
@@ -214,11 +385,34 @@ export class DepositSettlementService {
         where: { id: t.orgId },
         select: { depositRefundSecondApprover: true },
       }),
+      this.db.payoutAccount.findFirst({
+        where: { kind: 'MPESA_B2C' },
+        select: { id: true, secretsEnc: true },
+      }),
     ]);
+    const latestPayout = s
+      ? await this.db.payout.findFirst({
+          where: { depositSettlementId: s.id },
+          orderBy: { createdAt: 'desc' },
+        })
+      : null;
+
     return {
       settlement: s ? await this.staffView(s, t.depositHeld) : null,
       depositHeld: t.depositHeld,
       depositRefundSecondApprover: org.depositRefundSecondApprover,
+      payoutAccount: Boolean(b2cAccount && b2cAccount.secretsEnc.length > 0),
+      refundPayout: latestPayout
+        ? {
+            state: latestPayout.state,
+            amount: latestPayout.amount,
+            phoneMasked: maskMpesaPhone(latestPayout.phone),
+            receipt: latestPayout.receipt,
+            resultDesc: latestPayout.resultDesc,
+            createdAt: latestPayout.createdAt,
+          }
+        : null,
+      refundDestinations: this.refundDestinationsFor(t),
       suggestions: {
         damage,
         unpaidInvoices: open.map((i) => ({
@@ -662,6 +856,159 @@ export class DepositSettlementService {
     return this.get(tenancyId);
   }
 
+  /**
+   * Shared transactional booking for a paid deposit refund (called by hand `/refund`, B2C
+   * callback `succeed`, and manual `payout/resolve`). Takes `orgId`, `paidById`, and `actorId`
+   * explicitly so it works inside webhook contexts where there is no signed-in user.
+   */
+  async markRefundPaid(
+    tx: Tx,
+    p: {
+      orgId: string;
+      settlementId: string;
+      method: RecordDepositRefundDto['method'];
+      reference: string;
+      paidById: string;
+      paidOn: string;
+      payoutId?: string | null;
+      actorId: string | null;
+    },
+  ): Promise<{
+    tenancyId: string;
+    refundAmount: bigint;
+    /** The deposit held just before booking, when it didn't equal the refund (payouts only). */
+    heldMismatch: bigint | null;
+  }> {
+    const initial = await tx.depositSettlement.findFirst({
+      where: { id: p.settlementId, orgId: p.orgId },
+      select: { id: true, tenancyId: true, status: true },
+    });
+    if (!initial || initial.status !== 'APPROVED') {
+      throw AppError.conflict(
+        'Only an approved deposit settlement has a refund waiting to be recorded.',
+        'DEPOSIT_SETTLEMENT_NOT_APPROVED',
+      );
+    }
+    const tenancyMeta = await tx.tenancy.findFirstOrThrow({
+      where: { id: initial.tenancyId, orgId: p.orgId },
+      select: { id: true, tenantId: true },
+    });
+    await this.ledger.lockTenant(tx, tenancyMeta.tenantId);
+
+    const fresh = await tx.depositSettlement.findFirstOrThrow({
+      where: { id: p.settlementId, orgId: p.orgId },
+    });
+    if (fresh.status !== 'APPROVED') {
+      throw AppError.conflict(
+        'Only an approved deposit settlement has a refund waiting to be recorded.',
+        'DEPOSIT_SETTLEMENT_NOT_APPROVED',
+      );
+    }
+    if (!p.payoutId) {
+      await this.assertNoOpenRefundPayout(tx, fresh.id);
+    }
+    const liveTenancy = await tx.tenancy.findFirstOrThrow({
+      where: { id: tenancyMeta.id, orgId: p.orgId },
+      select: { depositHeld: true },
+    });
+    // A hand-recorded refund must match the deposit held. An M-Pesa payout (`payoutId`) has
+    // already sent the money: refusing would leave it paid but never booked, so it is booked for
+    // the amount sent and staff are told the deposit had changed (`heldMismatch`).
+    const mismatch = fresh.refundAmount !== null && liveTenancy.depositHeld !== fresh.refundAmount;
+    if (fresh.refundAmount === null || fresh.refundAmount <= 0n || (mismatch && !p.payoutId)) {
+      throw AppError.conflict(
+        `The deposit held (${smsKes(liveTenancy.depositHeld)}) no longer matches the approved refund (${smsKes(fresh.refundAmount ?? 0n)}).`,
+        'DEPOSIT_SETTLEMENT_STALE',
+      );
+    }
+
+    const amount = fresh.refundAmount;
+    await this.ledger.depositEntry(tx, {
+      orgId: p.orgId,
+      tenancyId: tenancyMeta.id,
+      kind: 'REFUNDED',
+      amount: -amount,
+      reference: p.reference,
+      note: 'Deposit settlement refund',
+      userId: p.paidById,
+    });
+    const updated = await tx.depositSettlement.updateMany({
+      where: { id: fresh.id, orgId: p.orgId, status: 'APPROVED' },
+      data: {
+        status: 'PAID',
+        refundPaidAt: parseDateOnly(p.paidOn),
+        refundPaidById: p.paidById,
+        refundMethod: p.method,
+        refundReference: p.reference,
+        ...(p.payoutId ? { payoutId: p.payoutId } : {}),
+      },
+    });
+    if (updated.count === 0) {
+      throw AppError.conflict(
+        'Only an approved deposit settlement has a refund waiting to be recorded.',
+        'DEPOSIT_SETTLEMENT_NOT_APPROVED',
+      );
+    }
+    await this.audit.record(
+      {
+        action: 'deposit_settlement.refund',
+        entity: 'tenancy',
+        entityId: tenancyMeta.id,
+        orgId: p.orgId,
+        actorId: p.actorId,
+        before: { status: 'APPROVED', held: liveTenancy.depositHeld },
+        after: {
+          status: 'PAID',
+          refundAmount: amount,
+          method: p.method,
+          reference: p.reference,
+          paidOn: p.paidOn,
+          ...(p.payoutId ? { payoutId: p.payoutId } : {}),
+          ...(mismatch ? { depositHeldMismatch: true } : {}),
+        },
+      },
+      tx,
+    );
+    return {
+      tenancyId: tenancyMeta.id,
+      refundAmount: amount,
+      heldMismatch: mismatch ? liveTenancy.depositHeld : null,
+    };
+  }
+
+  /**
+   * An M-Pesa refund was confirmed but the deposit held had changed while it was in flight (for
+   * example a reversed deposit payment). The refund is booked; a person must check the deposit.
+   * Runs from the B2C callback, so it takes ids explicitly (no signed-in user).
+   */
+  async notifyRefundHeldMismatch(p: {
+    orgId: string;
+    tenancyId: string;
+    refundAmount: bigint;
+    heldBefore: bigint;
+  }) {
+    if (!this.notifications) return;
+    const t = await this.db.tenancy.findFirst({
+      where: { id: p.tenancyId, orgId: p.orgId },
+      include: {
+        tenant: { select: { id: true, firstName: true, lastName: true } },
+        unit: { select: { number: true, property: { select: { name: true } } } },
+      },
+    });
+    if (!t) return;
+    await this.notifications
+      .notifyOrgStaff(p.orgId, {
+        kind: 'DEPOSIT_REFUND_MISMATCH',
+        title: `Check the deposit · ${t.unit.number}, ${t.unit.property.name}`,
+        body:
+          `A refund of ${smsKes(p.refundAmount)} to ${t.tenant.firstName} ${t.tenant.lastName} was paid by M-Pesa, ` +
+          `but the deposit held had changed to ${smsKes(p.heldBefore)} while it was being sent. ` +
+          'Check the tenancy’s deposit.',
+        actionUrl: `/app/tenants/${t.tenant.id}`,
+      })
+      .catch(() => undefined);
+  }
+
   /** Staff: record that the approved refund was paid out by hand. */
   async recordRefund(tenancyId: string, dto: RecordDepositRefundDto) {
     const ctx = orgContext();
@@ -679,13 +1026,8 @@ export class DepositSettlementService {
       where: { id: ctx.orgId },
       select: { name: true, depositRefundSecondApprover: true },
     });
-    if (org.depositRefundSecondApprover && s.approvedById === ctx.userId) {
-      throw new AppError(
-        403,
-        'SAME_APPROVER',
-        'Someone other than the approver must record this refund.',
-      );
-    }
+    this.assertNotSameApprover(org, s, ctx.userId);
+    await this.assertNoOpenRefundPayout(this.db, s.id);
 
     const reference = dto.reference.trim();
     if (reference.length < 1 || reference.length > 60) {
@@ -700,76 +1042,206 @@ export class DepositSettlementService {
       throw invalid('paidOn', `The payment date can’t be before it was approved (${approvedDay}).`);
     }
 
-    const refundAmount = await this.db.$transaction(async (tx) => {
-      await this.ledger.lockTenant(tx, t.tenantId);
-      const fresh = await tx.depositSettlement.findUniqueOrThrow({ where: { id: s.id } });
-      if (fresh.status !== 'APPROVED') {
-        throw AppError.conflict(
-          'Only an approved deposit settlement has a refund waiting to be recorded.',
-          'DEPOSIT_SETTLEMENT_NOT_APPROVED',
-        );
-      }
-      const liveTenancy = await tx.tenancy.findUniqueOrThrow({
-        where: { id: tenancyId },
-        select: { depositHeld: true },
-      });
-      if (
-        fresh.refundAmount === null ||
-        fresh.refundAmount <= 0n ||
-        liveTenancy.depositHeld !== fresh.refundAmount
-      ) {
-        throw AppError.conflict(
-          `The deposit held (${smsKes(liveTenancy.depositHeld)}) no longer matches the approved refund (${smsKes(fresh.refundAmount ?? 0n)}).`,
-          'DEPOSIT_SETTLEMENT_STALE',
-        );
-      }
-      const amount = fresh.refundAmount;
-      await this.ledger.depositEntry(tx, {
+    const { refundAmount } = await this.db.$transaction((tx) =>
+      this.markRefundPaid(tx, {
         orgId: ctx.orgId,
-        tenancyId,
-        kind: 'REFUNDED',
-        amount: -amount,
+        settlementId: s.id,
+        method: dto.method,
         reference,
-        note: 'Deposit settlement refund',
-        userId: ctx.userId,
-      });
-      const updated = await tx.depositSettlement.updateMany({
-        where: { id: fresh.id, status: 'APPROVED' },
-        data: {
-          status: 'PAID',
-          refundPaidAt: parseDateOnly(dto.paidOn),
-          refundPaidById: ctx.userId,
-          refundMethod: dto.method,
-          refundReference: reference,
+        paidById: ctx.userId,
+        paidOn: dto.paidOn,
+        actorId: ctx.userId,
+      }),
+    );
+
+    await this.notifyRefundPaid({
+      orgId: ctx.orgId,
+      tenancyId: t.id,
+      refundAmount,
+      method: dto.method,
+      reference,
+    });
+    return this.get(tenancyId);
+  }
+
+  /**
+   * Post-commit notice when a deposit refund is paid (hand-recorded or B2C callback/resolve).
+   * Takes explicit `orgId` and `tenancyId` so it works inside webhook contexts without `orgContext()`.
+   */
+  async notifyRefundPaid(p: {
+    orgId: string;
+    tenancyId: string;
+    refundAmount: bigint;
+    method: RecordDepositRefundDto['method'];
+    reference: string;
+  }) {
+    if (!this.notifications) return;
+    const [t, org] = await Promise.all([
+      this.db.tenancy.findFirst({
+        where: { id: p.tenancyId, orgId: p.orgId },
+        include: {
+          tenant: { select: { id: true, phone: true, userId: true } },
+          unit: { select: { number: true } },
         },
-      });
-      if (updated.count === 0) {
-        throw AppError.conflict(
-          'Only an approved deposit settlement has a refund waiting to be recorded.',
-          'DEPOSIT_SETTLEMENT_NOT_APPROVED',
-        );
-      }
-      await this.audit.record(
-        {
-          action: 'deposit_settlement.refund',
-          entity: 'tenancy',
-          entityId: tenancyId,
-          before: { status: 'APPROVED', held: liveTenancy.depositHeld },
-          after: {
-            status: 'PAID',
-            refundAmount: amount,
-            method: dto.method,
-            reference,
-            paidOn: dto.paidOn,
-          },
-        },
-        tx,
+      }),
+      this.db.organization.findUnique({
+        where: { id: p.orgId },
+        select: { name: true },
+      }),
+    ]);
+    if (!t || !org) return;
+    const methodLabel = REFUND_METHOD_LABEL[p.method] ?? p.method;
+    const text =
+      `${org.name}: your deposit refund of ${smsKes(p.refundAmount)} was paid (${methodLabel} ${p.reference}). ` +
+      'Your move-out statement is in your KodiHQ portal.';
+    try {
+      await this.notifications.sendSms(
+        { kind: 'org', orgId: p.orgId, type: 'deposit_settlement' },
+        t.tenant.phone,
+        text,
       );
-      return amount;
+    } catch (err) {
+      this.log.warn({ err, tenancyId: t.id }, 'Deposit refund paid SMS failed');
+    }
+    if (t.tenant.userId) {
+      await this.notifications
+        .notifyUser({
+          userId: t.tenant.userId,
+          orgId: p.orgId,
+          tenantId: t.tenant.id,
+          kind: 'DEPOSIT_SETTLEMENT',
+          title: 'Your deposit refund was paid',
+          body: text,
+          actionUrl: '/tenant',
+        })
+        .catch(() => undefined);
+    }
+  }
+
+  /**
+   * Alerts the tenant on their primary phone on file AND (if different) on the forwarding phone
+   * that their M-Pesa refund is being sent.
+   */
+  async notifyRefundSending(p: {
+    orgId: string;
+    orgName: string;
+    tenancyId: string;
+    tenant: { id: string; phone: string; userId: string | null };
+    amount: bigint;
+    destinationPhone: string;
+  }) {
+    if (!this.notifications) return;
+    const masked = maskMpesaPhone(p.destinationPhone);
+    const text = `${p.orgName}: your deposit refund of ${smsKes(p.amount)} is being sent by M-Pesa to ${masked}.`;
+    const recipients =
+      p.destinationPhone === p.tenant.phone
+        ? [p.tenant.phone]
+        : [p.tenant.phone, p.destinationPhone];
+    for (const phone of recipients) {
+      try {
+        await this.notifications.sendSms(
+          { kind: 'org', orgId: p.orgId, type: 'deposit_settlement' },
+          phone,
+          text,
+        );
+      } catch (err) {
+        this.log.warn({ err, tenancyId: p.tenancyId }, 'Deposit refund sending SMS failed');
+      }
+    }
+    if (p.tenant.userId) {
+      await this.notifications
+        .notifyUser({
+          userId: p.tenant.userId,
+          orgId: p.orgId,
+          tenantId: p.tenant.id,
+          kind: 'DEPOSIT_SETTLEMENT',
+          title: 'Your deposit refund is on its way',
+          body: text,
+          actionUrl: '/tenant',
+        })
+        .catch(() => undefined);
+    }
+  }
+
+  /** Renders the move-out statement PDF on demand for `APPROVED` or `PAID` settlements. */
+  async pdf(tenancyId: string): Promise<{ buffer: Buffer; filename: string }> {
+    const t = await this.tenancy(tenancyId);
+    const s = await this.load(tenancyId);
+    if (!s || (s.status !== 'APPROVED' && s.status !== 'PAID')) {
+      throw AppError.conflict(
+        'The move-out statement PDF is available once the deposit settlement is approved.',
+        'DEPOSIT_SETTLEMENT_NOT_APPROVED',
+      );
+    }
+
+    const invoiceIds = s.deductions.map((d) => d.invoiceId).filter((x): x is string => !!x);
+    const [org, numbers, approver, appliedPayment] = await Promise.all([
+      this.db.organization.findUniqueOrThrow({
+        where: { id: t.orgId },
+        select: { name: true },
+      }),
+      this.invoiceNumbersOf(invoiceIds),
+      s.approvedById
+        ? this.db.user.findUnique({
+            where: { id: s.approvedById },
+            select: { firstName: true, lastName: true },
+          })
+        : Promise.resolve(null),
+      s.appliedPaymentId
+        ? this.db.payment.findUnique({
+            where: { id: s.appliedPaymentId },
+            include: {
+              allocations: {
+                include: { invoice: { select: { number: true } } },
+                orderBy: { createdAt: 'asc' },
+              },
+            },
+          })
+        : Promise.resolve(null),
+    ]);
+
+    const amounts = settlementAmounts(s, t.depositHeld, s.deductions);
+    const withoutAgreement =
+      Boolean(s.resolutionNote) || !s.respondedAt || Boolean(s.disputeReason);
+    const buffer = await renderDepositSettlementPdf({
+      organization: org.name,
+      property: t.unit.property.name,
+      unit: t.unit.number,
+      tenantName: `${t.tenant.firstName} ${t.tenant.lastName}`.trim(),
+      startDate: formatDateOnly(t.startDate),
+      endDate: formatDateOnlyOrNull(t.endDate),
+      status: s.status,
+      heldAtSend: amounts.held,
+      deductions: s.deductions.map((d) => ({
+        kind: d.kind,
+        reason: d.reason,
+        amount: d.amount,
+        invoiceNumber: d.invoiceId ? (numbers.get(d.invoiceId) ?? null) : null,
+        inspectionArea: d.inspectionArea,
+      })),
+      deductionsTotal: amounts.deductionsTotal,
+      note: s.note,
+      appliedPaymentNumber: appliedPayment?.number ?? null,
+      appliedAmount: appliedPayment?.amount ?? 0n,
+      allocations: (appliedPayment?.allocations ?? []).map((a) => ({
+        invoiceNumber: a.invoice.number,
+        amount: a.amount,
+      })),
+      refundAmount: amounts.refundDue,
+      stillOwed: amounts.stillOwed,
+      refundPaidOn: s.refundPaidAt ? todayInNairobi(s.refundPaidAt) : null,
+      refundMethod: s.refundMethod,
+      refundReference: s.refundReference,
+      approvedOn: s.approvedAt ? todayInNairobi(s.approvedAt) : null,
+      approvedByName: approver ? `${approver.firstName} ${approver.lastName}`.trim() : null,
+      withoutAgreement,
+      resolutionNote: s.resolutionNote,
+      respondedOn: s.respondedAt ? todayInNairobi(s.respondedAt) : null,
+      disputeReason: s.disputeReason,
     });
 
-    await this.tellTenantRefundPaid(t, org.name, refundAmount, dto.method, reference);
-    return this.get(tenancyId);
+    const safeUnit = t.unit.number.replace(/[^A-Za-z0-9_-]/g, '_');
+    return { buffer, filename: `Move-out-statement-${safeUnit}.pdf` };
   }
 
   private async tellTenantSent(
@@ -806,19 +1278,6 @@ export class DepositSettlementService {
         : `Refund due: ${smsKes(amounts.refundAmount)}.`;
     const text = `${org.name}: your deposit settlement for unit ${t.unit.number} is approved. ${figure}`;
     await this.sendTenantNotice(t, 'Your deposit settlement is approved', text);
-  }
-
-  private async tellTenantRefundPaid(
-    t: Awaited<ReturnType<DepositSettlementService['tenancy']>>,
-    orgName: string,
-    refundAmount: bigint,
-    method: RecordDepositRefundDto['method'],
-    reference: string,
-  ) {
-    if (!this.notifications) return;
-    const methodLabel = REFUND_METHOD_LABEL[method] ?? method;
-    const text = `${orgName}: your deposit refund of ${smsKes(refundAmount)} was paid (${methodLabel} ${reference}).`;
-    await this.sendTenantNotice(t, 'Your deposit refund was paid', text);
   }
 
   private async sendTenantNotice(
