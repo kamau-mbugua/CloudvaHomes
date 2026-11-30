@@ -177,6 +177,10 @@ void main() {
     final free = addDays(today, 3).startsWith(month)
         ? addDays(today, 3)
         : '$month-01';
+    // Back to the top first: near the month's end `free` is in the grid's first row, and
+    // ensureVisible from further down leaves it under the screen's header, so the tap missed.
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, 3000));
+    await tester.pumpAndSettle();
     await tester.ensureVisible(find.byKey(ValueKey('day-$free')));
     await tester.tap(find.byKey(ValueKey('day-$free')));
     await tester.pumpAndSettle();
