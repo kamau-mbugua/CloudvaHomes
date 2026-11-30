@@ -146,18 +146,20 @@ item on the dashboard should lead somewhere.
 ### Progress (2026-11-25)
 - [x] `Organization.noticeDays` (default 30), set in Settings → Organisation → Billing.
 - [x] A tenancy can have its own notice period (`Tenancy.noticeDays`), through the API.
-- [ ] A screen to set a tenancy's own notice period.
+- [x] A screen to set a tenancy's own notice period (web tenancy actions).
 - [x] Tenants give notice in the portal (web dashboard, app profile), with a preview of the
   notice period and any rent in lieu; reason and forwarding phone kept.
 - [x] Staff can still record notice (`noticeSource` STAFF) and withdraw it (back to `ACTIVE`).
 - [x] Staff get an in-app and push notice when a tenant gives notice.
-- [ ] The landlord is told (agencies).
+- [x] The landlord is told (agencies): in-app/push on the owner portal and by email, not SMS.
 - [x] Short notice: rent in lieu billed up to `noticeEndsOn`, even after move-out (rent only).
 - [x] Staff can waive short-notice rent (audited).
 - [x] Tenancy list shows who gave notice, the short-notice end and the forwarding number, with
   a "Moving out" filter.
 - [x] Dashboard: `MOVE_OUTS_THIS_WEEK` and `DEPOSIT_REFUNDS_PENDING`.
-- [ ] Final billing: a final meter reading, with the caretaker asked on move-out day.
+- [x] Final billing: a final bill for the move-out meter reading (taken up to 7 days after
+  move-out, or until the next tenant moves in); a new tenancy never bills readings taken on or
+  before its start day. The caretaker is asked on move-out day.
 - [x] Exit inspection compared with the move-in one (app, web and PDF), with photos; the tenant
   acknowledges it in the portal or signs it on the caretaker's phone.
 - [x] Deposit settlement statement (`DepositSettlement`, `DepositDeduction`): deductions with
@@ -168,7 +170,7 @@ item on the dashboard should lead somewhere.
 - [x] Refund payout through M-Pesa B2C, with the landlord-payout protections; refunds only to a
   number the tenant gave. Bank refunds stay recorded by hand (slice 3).
 - [x] Move-out statement PDF for staff and the tenant (slice 3).
-- [ ] Portal read-only for 12 months after move-out.
+- [x] Portal read-only for 12 months after move-out, then archived unless money is owed.
 
 *Decision (owner, 2026-11-30):* whether a deposit refund needs a second approver is an
 **organisation setting**, not a fixed rule. It comes before phase 26's general approval rules, and
