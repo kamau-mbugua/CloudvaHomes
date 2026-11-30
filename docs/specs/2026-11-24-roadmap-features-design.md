@@ -165,8 +165,10 @@ item on the dashboard should lead somewhere.
 - [x] Approval and booking: move-out charges invoiced, the deposit applied to the named invoices
   (landlord ledger for agencies), the refund recorded by hand. Optional second approver per
   organisation (slice 2).
-- [ ] Refund payout through M-Pesa B2C or bank (slice 3).
-- [ ] Close: final statement PDF; portal read-only for 12 months.
+- [x] Refund payout through M-Pesa B2C, with the landlord-payout protections; refunds only to a
+  number the tenant gave. Bank refunds stay recorded by hand (slice 3).
+- [x] Move-out statement PDF for staff and the tenant (slice 3).
+- [ ] Portal read-only for 12 months after move-out.
 
 *Decision (owner, 2026-11-30):* whether a deposit refund needs a second approver is an
 **organisation setting**, not a fixed rule. It comes before phase 26's general approval rules, and
