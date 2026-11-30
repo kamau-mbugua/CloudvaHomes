@@ -160,14 +160,19 @@ item on the dashboard should lead somewhere.
 - [ ] Final billing: a final meter reading, with the caretaker asked on move-out day.
 - [x] Exit inspection compared with the move-in one (app, web and PDF), with photos; the tenant
   acknowledges it in the portal or signs it on the caretaker's phone.
-- [ ] Deposit settlement (`DepositSettlement`, `DepositDeduction`, tenant agrees or disputes,
-  approval, refund payout).
+- [x] Deposit settlement statement (`DepositSettlement`, `DepositDeduction`): deductions with
+  reasons and inspection photos, the tenant agrees or disputes in the portal (slice 1).
+- [x] Approval and booking: move-out charges invoiced, the deposit applied to the named invoices
+  (landlord ledger for agencies), the refund recorded by hand. Optional second approver per
+  organisation (slice 2).
+- [ ] Refund payout through M-Pesa B2C or bank (slice 3).
 - [ ] Close: final statement PDF; portal read-only for 12 months.
 
 *Decision (owner, 2026-11-30):* whether a deposit refund needs a second approver is an
 **organisation setting**, not a fixed rule. It comes before phase 26's general approval rules, and
-should fold into them later. Built in slice 2. Slice 1 (the statement, and the tenant agrees or
-disputes) is done: `2026-11-29-phase-14-slice-1-deposit-settlement.md`.
+should fold into them later. Built in slice 2 (`2026-11-30-phase-14-slice-2-deposit-approval.md`).
+Slice 1 (the statement, and the tenant agrees or disputes):
+`2026-11-29-phase-14-slice-1-deposit-settlement.md`.
 
 ### Data
 - `Tenancy`: add `noticeSource` (TENANT/STAFF), `forwardingPhone`, `noticeDays?`.
