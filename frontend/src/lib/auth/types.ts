@@ -190,6 +190,8 @@ export interface Organization {
   invoiceDueDays?: number;
   /** Minimum notice to vacate in days (phase 14). */
   noticeDays?: number;
+  /** Phase 14: when on, the person who approves a deposit settlement can't record its refund. */
+  depositRefundSecondApprover?: boolean;
   /** Phase 26: who needs a second code after a password sign-in. */
   staffTwoFactor?: 'OFF' | 'MONEY_ROLES' | 'ALL_STAFF';
   /** Organisation-level instructions printed on tenant invoice PDFs. */

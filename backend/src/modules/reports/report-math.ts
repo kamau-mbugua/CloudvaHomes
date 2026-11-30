@@ -53,6 +53,7 @@ export type ActionKind =
   | 'MOVE_OUTS_THIS_WEEK'
   | 'NOTICE_ENDING'
   | 'DEPOSIT_REFUNDS_PENDING'
+  | 'DEPOSIT_SETTLEMENTS_TO_APPROVE'
   | 'DEPOSIT_DISPUTES'
   | 'WORK_ORDERS_OVERDUE'
   | 'REMITTANCES_TO_APPROVE'
@@ -77,6 +78,8 @@ export interface ActionInput {
   /** Phase 14: ended tenancies still holding a deposit, and how much. */
   depositRefundsPending?: number;
   depositRefundsAmount?: bigint;
+  /** Phase 14: ended tenancies whose agreed deposit statement is ready to approve. */
+  depositSettlementsToApprove?: number;
   /** Phase 14: deposit statements the tenant disputed, waiting for staff. */
   depositDisputes?: number;
   /** Phase 18: open maintenance jobs past their priority's response time. */
@@ -98,6 +101,7 @@ export function buildActionItems(i: ActionInput): ActionItem[] {
       count: i.depositRefundsPending ?? 0,
       amount: i.depositRefundsAmount ?? 0n,
     },
+    { kind: 'DEPOSIT_SETTLEMENTS_TO_APPROVE', count: i.depositSettlementsToApprove ?? 0 },
     { kind: 'DEPOSIT_DISPUTES', count: i.depositDisputes ?? 0 },
     { kind: 'WORK_ORDERS_OVERDUE', count: i.lateJobs ?? 0 },
     { kind: 'REMITTANCES_TO_APPROVE', count: i.draftRemittances },

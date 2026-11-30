@@ -81,6 +81,13 @@ export class ListTenanciesQueryDto extends PaginationQueryDto {
   @IsOptional()
   @IsIn(['true'])
   depositDispute?: 'true';
+
+  @ApiPropertyOptional({
+    description: 'Phase 14: ended tenancies whose agreed deposit statement is ready to approve',
+  })
+  @IsOptional()
+  @IsIn(['true'])
+  depositToApprove?: 'true';
 }
 
 class BillingFieldsDto {

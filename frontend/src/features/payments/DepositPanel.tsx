@@ -18,7 +18,7 @@ import { AFTER_PAYMENT_KEYS, paymentsErrorMessage, useDeposit, useDepositSettlem
 import { DepositSettlementSection } from './DepositSettlementSection';
 import { DEPOSIT_KIND } from './labels';
 import { checkSettlement } from './rules';
-import { isOpenWithTenant } from './settlement';
+import { blocksOneStepSettle } from './settlement';
 import type { SettlementDraft } from './rules';
 import { SignedAmount } from './ui';
 
@@ -52,8 +52,8 @@ export function DepositPanel({ tenancy, owed, who }: {
   if (!canView) return null;
 
   const d = deposit.data;
-  // Phase 14: while the deposit statement is with the tenant, it decides what happens.
-  const statementOpen = isOpenWithTenant(statement.data?.settlement);
+  // Phase 14: while the deposit statement is with the tenant or approved, it decides what happens.
+  const statementOpen = blocksOneStepSettle(statement.data?.settlement);
 
   return (
     <div className="py__deposit">
@@ -91,7 +91,9 @@ export function DepositPanel({ tenancy, owed, who }: {
                 </table>
               </div>
             )}
-      {settleable ? <DepositSettlementSection tenancyId={tenancy.id} who={who} canEdit={canRefund} /> : null}
+      {settleable ? (
+        <DepositSettlementSection tenancyId={tenancy.id} tenancyStatus={tenancy.status} who={who} canEdit={canRefund} />
+      ) : null}
       {settling && d ? (
         <SettleDepositDialog tenancyId={tenancy.id} held={d.held} owed={owed ?? null} who={who}
           canApply={canApply} canRefund={canRefund} onClose={() => setSettling(false)} />

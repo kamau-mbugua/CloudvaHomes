@@ -33,6 +33,7 @@ function toOrg(o: Organization) {
     settings: o.settings,
     invoiceDueDays: o.invoiceDueDays,
     noticeDays: o.noticeDays,
+    depositRefundSecondApprover: o.depositRefundSecondApprover,
     staffTwoFactor: o.staffTwoFactor,
     reminders: readReminders(o.settings),
     lateFees: readLateFees(o.settings),
@@ -89,13 +90,19 @@ export class OrganizationsService {
 
   async updateCurrent(dto: UpdateOrganizationDto) {
     const { orgId } = orgContext();
-    if (dto.staffTwoFactor !== undefined) {
+    if (dto.staffTwoFactor !== undefined || dto.depositRefundSecondApprover !== undefined) {
       const current = await this.db.organization.findUniqueOrThrow({
         where: { id: orgId },
-        select: { staffTwoFactor: true },
+        select: { staffTwoFactor: true, depositRefundSecondApprover: true },
       });
-      // Changing who needs a second code is security: confirm it's you (phase 26).
-      if (current.staffTwoFactor !== dto.staffTwoFactor) requireStepUp();
+      // Changing who needs a second code or a second approver is security: confirm it's you.
+      if (
+        (dto.staffTwoFactor !== undefined && current.staffTwoFactor !== dto.staffTwoFactor) ||
+        (dto.depositRefundSecondApprover !== undefined &&
+          current.depositRefundSecondApprover !== dto.depositRefundSecondApprover)
+      ) {
+        requireStepUp();
+      }
     }
     const data: Prisma.OrganizationUpdateInput = {
       ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
@@ -104,6 +111,9 @@ export class OrganizationsService {
       ...(dto.kraPin !== undefined ? { kraPin: dto.kraPin ? dto.kraPin.toUpperCase() : null } : {}),
       ...(dto.invoiceDueDays !== undefined ? { invoiceDueDays: dto.invoiceDueDays } : {}),
       ...(dto.noticeDays !== undefined ? { noticeDays: dto.noticeDays } : {}),
+      ...(dto.depositRefundSecondApprover !== undefined
+        ? { depositRefundSecondApprover: dto.depositRefundSecondApprover }
+        : {}),
       ...(dto.staffTwoFactor !== undefined ? { staffTwoFactor: dto.staffTwoFactor } : {}),
     };
     return this.db

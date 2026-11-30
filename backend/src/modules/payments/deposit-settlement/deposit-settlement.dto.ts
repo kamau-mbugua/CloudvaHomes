@@ -12,10 +12,12 @@ import {
   MinLength,
   ValidateNested,
 } from 'class-validator';
+import { IsDateOnly } from '../../../common/dates/date-only.js';
 import { IsMinorAmount } from '../../portfolio/money.dto.js';
 import { MAX_DEDUCTIONS } from './settlement-math.js';
 
 export const DEDUCTION_KINDS = ['DAMAGE', 'CLEANING', 'UNPAID_INVOICE', 'OTHER'] as const;
+export const REFUND_METHODS = ['MPESA', 'BANK', 'CASH', 'CHEQUE'] as const;
 
 export class DepositDeductionDto {
   @ApiProperty({ enum: DEDUCTION_KINDS })
@@ -74,4 +76,33 @@ export class DisputeDepositSettlementDto extends AgreeDepositSettlementDto {
   @IsString()
   @MaxLength(2000) // trimmed length is checked with a clear message
   reason!: string;
+}
+
+export class ApproveDepositSettlementDto {
+  @ApiProperty({ description: 'The `updatedAt` of the statement the approver saw' })
+  @IsISO8601()
+  updatedAt!: string;
+
+  @ApiPropertyOptional({
+    description: 'Required when approving without the tenant’s agreement (10–1000 characters)',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  resolutionNote?: string;
+}
+
+export class RecordDepositRefundDto {
+  @ApiProperty({ enum: REFUND_METHODS })
+  @IsIn(REFUND_METHODS)
+  method!: (typeof REFUND_METHODS)[number];
+
+  @ApiProperty({ example: 'QWE1234567', description: 'Payment reference (1–60 characters)' })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(120) // trimmed length is checked with a clear message
+  reference!: string;
+
+  @IsDateOnly({ description: 'Date the refund was paid' })
+  paidOn!: string;
 }

@@ -117,6 +117,20 @@ export function paymentsErrorMessage(error: unknown, overrides: Record<string, s
         return 'Another payment channel already has this name. Choose a different one.';
       case 'IN_USE':
         return 'Payments have been recorded on this channel, so it can’t be deleted. Mark it inactive instead.';
+      case 'SAME_APPROVER':
+        return 'Someone other than the approver must record this refund.';
+      case 'TENANCY_NOT_ENDED':
+        return 'Approve after the tenant moves out.';
+      case 'DEPOSIT_SETTLEMENT_CHANGED':
+        return 'This deposit statement was updated. Review the latest version and try again.';
+      case 'DEPOSIT_SETTLEMENT_STALE':
+        return error.message || 'The deposit or invoice balances changed since this statement was sent. Edit and resend it.';
+      case 'DEPOSIT_SETTLEMENT_LOCKED':
+        return 'This deposit settlement has already been approved.';
+      case 'DEPOSIT_SETTLEMENT_NOT_APPROVED':
+        return 'Only an approved deposit settlement has a refund waiting to be recorded.';
+      case 'DEPOSIT_SETTLEMENT_OPEN':
+        return 'Finish the deposit settlement instead.';
       default:
         return billingErrorMessage(error);
     }

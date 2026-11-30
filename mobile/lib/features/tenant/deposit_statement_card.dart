@@ -60,8 +60,21 @@ String? statementStatusText(DepositStatement s, String orgName) {
   return switch (s.status) {
     'AGREED' => 'You agreed on $on.',
     'DISPUTED' => 'You raised a concern on $on. $orgName will be in touch.',
-    'APPROVED' => 'You agreed on $on. Your refund is being prepared.',
-    'PAID' => 'Your refund has been paid.',
+    'APPROVED' =>
+      on.isNotEmpty
+          ? 'You agreed on $on. Your refund is being prepared.'
+          : 'Your deposit settlement is approved. Your refund is being prepared.',
+    'PAID' =>
+      s.refundDue > 0 &&
+              s.refundPaidAt != null &&
+              s.refundPaidAt!.isNotEmpty &&
+              s.refundReference != null &&
+              s.refundReference!.isNotEmpty
+          ? 'Your refund of ${formatKes(s.refundDue)} was paid on '
+                '${formatNairobiDay(s.refundPaidAt)} (${s.refundReference}).'
+          : s.refundDue == 0
+          ? 'Your deposit settlement is complete.'
+          : 'Your refund has been paid.',
     _ => null,
   };
 }

@@ -76,11 +76,15 @@ describe('buildActionItems', () => {
       noticeEndingIn14Days: 1,
       depositRefundsPending: 3,
       depositRefundsAmount: 4_500_000n,
+      depositSettlementsToApprove: 1,
+      depositDisputes: 2,
     });
     expect(items).toEqual([
       { kind: 'MOVE_OUTS_THIS_WEEK', count: 2 },
       { kind: 'NOTICE_ENDING', count: 1 },
       { kind: 'DEPOSIT_REFUNDS_PENDING', count: 3, amount: 4_500_000n },
+      { kind: 'DEPOSIT_SETTLEMENTS_TO_APPROVE', count: 1 },
+      { kind: 'DEPOSIT_DISPUTES', count: 2 },
     ]);
   });
 

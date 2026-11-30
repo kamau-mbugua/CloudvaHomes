@@ -1,6 +1,6 @@
 /**
  * Phase 14: the move-out deposit statement (`/tenancies/:id/deposit-settlement`, and the tenant
- * portal's copy). Types, labels and the arithmetic the staff editor and the tenant card share.
+ * portal's copy). Types, labels, approval previews and validation helpers shared across web views.
  * Amounts are integer minor units.
  */
 import { formatDay, todayInNairobi } from '../../lib/dates';
@@ -8,6 +8,7 @@ import { formatKES, parseAmount } from '../../lib/money';
 
 export type SettlementStatus = 'DRAFT' | 'SENT_TO_TENANT' | 'AGREED' | 'DISPUTED' | 'APPROVED' | 'PAID';
 export type DeductionKind = 'DAMAGE' | 'CLEANING' | 'UNPAID_INVOICE' | 'OTHER';
+export type RefundMethod = 'MPESA' | 'BANK' | 'CASH' | 'CHEQUE';
 
 export interface Deduction {
   id: string;
@@ -34,6 +35,19 @@ export interface DepositSettlement {
   deductionsTotal: number;
   refundDue: number;
   stillOwed: number;
+  approvedById?: string | null;
+  approvedByName?: string | null;
+  approvedAt?: string | null;
+  resolutionNote?: string | null;
+  chargesInvoiceId?: string | null;
+  chargesInvoiceNumber?: string | null;
+  appliedPaymentId?: string | null;
+  appliedPaymentNumber?: string | null;
+  refundAmount?: number | null;
+  refundPaidAt?: string | null;
+  refundPaidById?: string | null;
+  refundMethod?: RefundMethod | null;
+  refundReference?: string | null;
 }
 
 export interface DamageSuggestion {
@@ -54,13 +68,16 @@ export interface UnpaidInvoiceSuggestion {
 export interface SettlementEnvelope {
   settlement: DepositSettlement | null;
   depositHeld: number;
+  depositRefundSecondApprover?: boolean;
   suggestions: { damage: DamageSuggestion[]; unpaidInvoices: UnpaidInvoiceSuggestion[] };
 }
 
 export const MAX_DEDUCTIONS = 50;
+export const NOTICE_APPROVE_HINT = 'Approve after the tenant moves out.';
+export const SECOND_APPROVER_BLOCK_TEXT = 'Someone else must record this refund.';
 
 /** An ISO timestamp as the Nairobi calendar day, e.g. "26 Nov 2026". */
-function nairobiDay(iso: string | null): string {
+export function nairobiDay(iso: string | null | undefined): string {
   if (!iso) return '';
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? '' : formatDay(todayInNairobi(d));
@@ -82,9 +99,21 @@ export const SETTLEMENT_STATUS: Record<SettlementStatus, string> = {
   PAID: 'Paid',
 };
 
-/** While the statement is with the tenant, the one-step "Settle deposit" waits (server 409). */
+export const REFUND_METHOD: Record<RefundMethod, string> = {
+  MPESA: 'M-Pesa',
+  BANK: 'Bank',
+  CASH: 'Cash',
+  CHEQUE: 'Cheque',
+};
+
+/** Statuses in which the statement is with the tenant (awaiting agreement or under review). */
 export function isOpenWithTenant(s: Pick<DepositSettlement, 'status'> | null | undefined): boolean {
   return !!s && (s.status === 'SENT_TO_TENANT' || s.status === 'AGREED' || s.status === 'DISPUTED');
+}
+
+/** While a statement is with the tenant or approved, the one-step "Settle deposit" waits (server 409). */
+export function blocksOneStepSettle(s: Pick<DepositSettlement, 'status'> | null | undefined): boolean {
+  return isOpenWithTenant(s) || s?.status === 'APPROVED';
 }
 
 /** Staff can still change it (approved and paid ones are final). */
@@ -97,32 +126,142 @@ export function settlementOutcome(a: { refundDue: number; stillOwed: number }): 
   return a.stillOwed > 0 ? `Still owed: ${formatKES(a.stillOwed)}` : `Refund due: ${formatKES(a.refundDue)}`;
 }
 
+/** Plain-English list of invoice targets ("INV-001 and the move-out charges invoice"). */
+function joinTargets(items: string[]): string {
+  if (items.length <= 1) return items[0] ?? 'the invoices';
+  return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+}
+
+/**
+ * Confirmation lines shown before approving a deposit settlement:
+ * - "Invoice the move-out charges (KES …)"
+ * - "Use KES … of the deposit to pay {invoice numbers}"
+ * - "Refund due: KES …" or "Still owed: KES …"
+ */
+export function approvePreviewLines(
+  s: Pick<DepositSettlement, 'held' | 'deductionsTotal' | 'refundDue' | 'stillOwed' | 'deductions'>,
+): string[] {
+  const lines: string[] = [];
+  const chargesTotal = s.deductions
+    .filter((d) => d.kind !== 'UNPAID_INVOICE')
+    .reduce((sum, d) => sum + d.amount, 0);
+  if (chargesTotal > 0) {
+    lines.push(`Invoice the move-out charges (${formatKES(chargesTotal)})`);
+  }
+
+  let remaining = Math.max(0, s.held);
+  const targets: string[] = [];
+  for (const d of s.deductions) {
+    if (d.kind !== 'UNPAID_INVOICE') continue;
+    const used = Math.min(remaining, d.amount);
+    if (used > 0) {
+      targets.push(d.invoiceNumber ?? 'unpaid invoice');
+      remaining -= used;
+    }
+  }
+  if (chargesTotal > 0 && remaining > 0) {
+    targets.push('the move-out charges invoice');
+    remaining -= Math.min(remaining, chargesTotal);
+  }
+  const toApply = Math.min(Math.max(0, s.held), s.deductionsTotal);
+  if (toApply > 0) {
+    lines.push(`Use ${formatKES(toApply)} of the deposit to pay ${joinTargets(targets)}`);
+  }
+
+  lines.push(settlementOutcome(s));
+  return lines;
+}
+
+/** True when the org requires a second person for refunds and the viewer approved this settlement. */
+export function needsAnotherRefundRecorder(
+  s: Pick<DepositSettlement, 'approvedById'>,
+  opts: { depositRefundSecondApprover: boolean; viewerUserId: string | null | undefined },
+): boolean {
+  return Boolean(
+    opts.depositRefundSecondApprover &&
+      s.approvedById &&
+      opts.viewerUserId &&
+      s.approvedById === opts.viewerUserId,
+  );
+}
+
 /** Where the statement stands, for staff. */
-export function staffStatusText(s: Pick<DepositSettlement, 'status' | 'sentAt' | 'respondedAt'>): string {
+export function staffStatusText(s: {
+  status: SettlementStatus;
+  sentAt: string | null;
+  respondedAt: string | null;
+  approvedByName?: string | null;
+  approvedAt?: string | null;
+  refundDue?: number;
+  refundPaidAt?: string | null;
+  refundMethod?: RefundMethod | null;
+  refundReference?: string | null;
+}): string {
   const on = nairobiDay;
   switch (s.status) {
-    case 'DRAFT': return 'Draft. The tenant can’t see it until you send it.';
-    case 'SENT_TO_TENANT': return `Sent to the tenant on ${on(s.sentAt)}. Waiting for their answer.`;
-    case 'AGREED': return `Agreed by the tenant on ${on(s.respondedAt)}.`;
-    case 'DISPUTED': return `The tenant raised a concern on ${on(s.respondedAt)}.`;
-    case 'APPROVED': return 'Approved.';
-    case 'PAID': return 'Refund paid.';
+    case 'DRAFT':
+      return 'Draft. The tenant can’t see it until you send it.';
+    case 'SENT_TO_TENANT':
+      return `Sent to the tenant on ${on(s.sentAt)}. Waiting for their answer.`;
+    case 'AGREED':
+      return `Agreed by the tenant on ${on(s.respondedAt)}.`;
+    case 'DISPUTED':
+      return `The tenant raised a concern on ${on(s.respondedAt)}.`;
+    case 'APPROVED': {
+      const day = on(s.approvedAt);
+      if (s.approvedByName && day) return `Approved by ${s.approvedByName} on ${day}.`;
+      if (day) return `Approved on ${day}.`;
+      return 'Approved.';
+    }
+    case 'PAID': {
+      const refundDue = s.refundDue ?? 0;
+      if (refundDue > 0 && s.refundPaidAt && s.refundReference) {
+        const method = s.refundMethod ? `${REFUND_METHOD[s.refundMethod] ?? s.refundMethod} ` : '';
+        return `Refund of ${formatKES(refundDue)} paid on ${on(s.refundPaidAt)} (${method}${s.refundReference}).`;
+      }
+      if (s.refundDue === 0 && s.approvedAt) {
+        const day = on(s.approvedAt);
+        return s.approvedByName
+          ? `Approved by ${s.approvedByName} on ${day}. No refund due.`
+          : `Approved on ${day}. No refund due.`;
+      }
+      return 'Refund paid.';
+    }
   }
 }
 
 /** Where the statement stands, for the tenant. Null when they still need to answer. */
 export function tenantStatusText(
-  s: Pick<DepositSettlement, 'status' | 'respondedAt'>,
+  s: {
+    status: SettlementStatus;
+    respondedAt: string | null;
+    disputeReason?: string | null;
+    refundDue?: number;
+    refundPaidAt?: string | null;
+    refundReference?: string | null;
+  },
   orgName: string,
 ): string | null {
   const on = nairobiDay(s.respondedAt);
   switch (s.status) {
-    case 'SENT_TO_TENANT': return null;
-    case 'AGREED': return `You agreed on ${on}.`;
-    case 'DISPUTED': return `You raised a concern on ${on}. ${orgName} will be in touch.`;
-    case 'APPROVED': return `You agreed on ${on}. Your refund is being prepared.`;
-    case 'PAID': return 'Your refund has been paid.';
-    default: return null;
+    case 'SENT_TO_TENANT':
+      return null;
+    case 'AGREED':
+      return `You agreed on ${on}.`;
+    case 'DISPUTED':
+      return `You raised a concern on ${on}. ${orgName} will be in touch.`;
+    case 'APPROVED':
+      return on && !s.disputeReason
+        ? `You agreed on ${on}. Your refund is being prepared.`
+        : 'Your deposit settlement is approved. Your refund is being prepared.';
+    case 'PAID':
+      if ((s.refundDue ?? 0) > 0 && s.refundPaidAt && s.refundReference) {
+        return `Your refund of ${formatKES(s.refundDue ?? 0)} was paid on ${nairobiDay(s.refundPaidAt)} (${s.refundReference}).`;
+      }
+      if (s.refundDue === 0) return 'Your deposit settlement is complete.';
+      return 'Your refund has been paid.';
+    default:
+      return null;
   }
 }
 
@@ -130,6 +269,39 @@ export function tenantStatusText(
 export function checkDisputeReason(text: string): string | null {
   const n = text.trim().length;
   return n < 10 || n > 1000 ? 'Tell us what you disagree with (10 to 1000 characters).' : null;
+}
+
+/** Resolution note required when approving without the tenant's agreement (10–1000 chars). */
+export function checkResolutionNote(text: string): string | null {
+  const n = text.trim().length;
+  return n < 10 || n > 1000
+    ? 'Explain why you are approving without the tenant’s agreement (10 to 1000 characters).'
+    : null;
+}
+
+/** Manual refund recording form check. */
+export function checkRefundForm(
+  draft: { method: RefundMethod; reference: string; paidOn: string },
+  approvedAt?: string | null,
+): { ok: true; body: { method: RefundMethod; reference: string; paidOn: string } } | { ok: false; errors: { reference?: string; paidOn?: string } } {
+  const errors: { reference?: string; paidOn?: string } = {};
+  const reference = draft.reference.trim();
+  if (reference.length < 1 || reference.length > 60) {
+    errors.reference = 'Enter a reference (1 to 60 characters).';
+  }
+  const today = todayInNairobi();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(draft.paidOn)) {
+    errors.paidOn = 'Choose the date the refund was paid.';
+  } else if (draft.paidOn > today) {
+    errors.paidOn = 'The payment date can’t be in the future.';
+  } else if (approvedAt) {
+    const approvedDay = todayInNairobi(new Date(approvedAt));
+    if (draft.paidOn < approvedDay) {
+      errors.paidOn = `The payment date can’t be before it was approved (${formatDay(approvedDay)}).`;
+    }
+  }
+  if (errors.reference || errors.paidOn) return { ok: false, errors };
+  return { ok: true, body: { method: draft.method, reference, paidOn: draft.paidOn } };
 }
 
 /** A line being edited: the amount is still text. */

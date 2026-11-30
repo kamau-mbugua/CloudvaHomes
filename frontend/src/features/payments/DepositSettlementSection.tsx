@@ -1,41 +1,75 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ApiError, api } from '../../lib/api/client';
-import { formatDay } from '../../lib/dates';
+import { useAuthState } from '../../lib/auth/useAuth';
+import { formatDay, todayInNairobi } from '../../lib/dates';
 import { formatKES, minorToInput } from '../../lib/money';
 import { useToast } from '../../lib/useToast';
 import { ConfirmDialog } from '../../components/ConfirmDelete';
 import { TableSkeleton } from '../../components/Loading';
 import { Sheet } from '../../components/Sheet';
+import type { TenancyStatus } from '../portfolio/types';
 import { Field } from '../portfolio/ui';
 import { PrivateFilePreview } from '../uploads/ui';
-import { keys, paymentsErrorMessage, useDepositSettlement } from './api';
+import { AFTER_PAYMENT_KEYS, keys, paymentsErrorMessage, useDepositSettlement } from './api';
 import {
-  DEDUCTION_KIND, SETTLEMENT_STATUS, checkDeductions, draftTotals, isEditable, settlementOutcome, staffStatusText,
+  DEDUCTION_KIND,
+  NOTICE_APPROVE_HINT,
+  REFUND_METHOD,
+  SECOND_APPROVER_BLOCK_TEXT,
+  SETTLEMENT_STATUS,
+  approvePreviewLines,
+  checkDeductions,
+  checkRefundForm,
+  checkResolutionNote,
+  draftTotals,
+  isEditable,
+  needsAnotherRefundRecorder,
+  settlementOutcome,
+  staffStatusText,
 } from './settlement';
-import type { DeductionDraft, DeductionKind, DepositSettlement, SettlementEnvelope } from './settlement';
+import type {
+  DeductionDraft,
+  DeductionKind,
+  DepositSettlement,
+  RefundMethod,
+  SettlementEnvelope,
+} from './settlement';
 
 /**
  * Phase 14: the move-out deposit statement for a tenancy on notice or ended. Staff list what is
- * kept (damage from the exit inspection, cleaning, unpaid invoices, other) and send it; the
- * tenant agrees or raises a concern in their portal. No money moves here.
+ * kept, send it for the tenant to agree or dispute, approve it once the tenancy has ended
+ * (booking the charges invoice and applying the deposit), and record the refund payout.
  */
 
-
 const tone = (s: DepositSettlement['status']) =>
-  s === 'AGREED' || s === 'APPROVED' || s === 'PAID' ? 'ad__badge--ok' : s === 'DISPUTED' ? 'ad__badge--warn' : 'ad__badge--info';
+  s === 'AGREED' || s === 'APPROVED' || s === 'PAID'
+    ? 'ad__badge--ok'
+    : s === 'DISPUTED'
+      ? 'ad__badge--warn'
+      : 'ad__badge--info';
 
-export function DepositSettlementSection({ tenancyId, who, canEdit }: {
+export function DepositSettlementSection({
+  tenancyId,
+  tenancyStatus,
+  who,
+  canEdit,
+}: {
   tenancyId: string;
+  tenancyStatus: TenancyStatus;
   who: string;
-  /** `payments:refund`: draft, edit and send. */
+  /** `payments:refund`: draft, edit, send, approve and record refund. */
   canEdit: boolean;
 }) {
   const query = useDepositSettlement(tenancyId);
   const queryClient = useQueryClient();
   const toast = useToast();
+  const viewerUserId = useAuthState().session?.user.id ?? null;
   const [editing, setEditing] = useState(false);
   const [confirmSend, setConfirmSend] = useState(false);
+  const [approving, setApproving] = useState<'agreed' | 'override' | null>(null);
+  const [refunding, setRefunding] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
 
   const send = useMutation({
@@ -55,6 +89,16 @@ export function DepositSettlementSection({ tenancyId, who, canEdit }: {
   if (query.isError) return <p className="ad__error" role="alert">{paymentsErrorMessage(query.error)}</p>;
   const env = query.data;
   const s = env.settlement;
+  const ended = tenancyStatus === 'ENDED';
+  const canApproveAgreed = s?.status === 'AGREED';
+  const canApproveOverride = s?.status === 'SENT_TO_TENANT' || s?.status === 'DISPUTED';
+  const blockedBySecondApprover =
+    !!s &&
+    s.status === 'APPROVED' &&
+    needsAnotherRefundRecorder(s, {
+      depositRefundSecondApprover: Boolean(env.depositRefundSecondApprover),
+      viewerUserId,
+    });
 
   return (
     <section className="py__settlement" aria-label="Deposit settlement">
@@ -62,26 +106,104 @@ export function DepositSettlementSection({ tenancyId, who, canEdit }: {
         <div>
           <strong>Deposit settlement</strong>{' '}
           {s ? <span className={`ad__badge ${tone(s.status)}`}>{SETTLEMENT_STATUS[s.status]}</span> : null}
-          {s ? <span className="ad__sub">{staffStatusText(s)}</span> : (
+          {s ? (
+            <span className="ad__sub">{staffStatusText(s)}</span>
+          ) : (
             <span className="ad__sub">List what is kept from the deposit, then send it to the tenant to agree.</span>
           )}
         </div>
-        {canEdit && isEditable(s) ? (
+        {canEdit ? (
           <div className="py__settleactions">
-            <button type="button" className="nx-btn nx-btn--sm" onClick={() => setEditing(true)}>
-              {!s ? 'Start statement' : s.status === 'DISPUTED' ? 'Edit and resend' : 'Edit'}
-            </button>
+            {isEditable(s) ? (
+              <button type="button" className="nx-btn nx-btn--sm" onClick={() => setEditing(true)}>
+                {!s ? 'Start statement' : s.status === 'DISPUTED' ? 'Edit and resend' : 'Edit'}
+              </button>
+            ) : null}
             {s?.status === 'DRAFT' ? (
-              <button type="button" className="nx-btn nx-btn--sm nx-btn--primary" onClick={() => { setSendError(null); setConfirmSend(true); }}>
+              <button
+                type="button"
+                className="nx-btn nx-btn--sm nx-btn--primary"
+                onClick={() => {
+                  setSendError(null);
+                  setConfirmSend(true);
+                }}
+              >
                 Send to tenant
               </button>
+            ) : null}
+            {canApproveAgreed ? (
+              <button
+                type="button"
+                className="nx-btn nx-btn--sm nx-btn--primary"
+                disabled={!ended}
+                onClick={() => {
+                  setSendError(null);
+                  setApproving('agreed');
+                }}
+              >
+                Approve
+              </button>
+            ) : null}
+            {canApproveOverride ? (
+              <button
+                type="button"
+                className="nx-btn nx-btn--sm"
+                disabled={!ended}
+                onClick={() => {
+                  setSendError(null);
+                  setApproving('override');
+                }}
+              >
+                Approve without agreement
+              </button>
+            ) : null}
+            {s?.status === 'APPROVED' ? (
+              blockedBySecondApprover ? (
+                <span className="ad__muted">{SECOND_APPROVER_BLOCK_TEXT}</span>
+              ) : (
+                <button
+                  type="button"
+                  className="nx-btn nx-btn--sm nx-btn--primary"
+                  onClick={() => setRefunding(true)}
+                >
+                  Record refund
+                </button>
+              )
             ) : null}
           </div>
         ) : null}
       </div>
 
+      {canEdit && (canApproveAgreed || canApproveOverride) && !ended ? (
+        <p className="ad__muted">{NOTICE_APPROVE_HINT}</p>
+      ) : null}
+
       {s?.status === 'DISPUTED' && s.disputeReason ? (
         <blockquote className="py__dispute"><strong>The tenant’s concern:</strong> {s.disputeReason}</blockquote>
+      ) : null}
+      {(s?.status === 'APPROVED' || s?.status === 'PAID') && s.resolutionNote ? (
+        <p className="ad__muted"><strong>Approved without agreement:</strong> {s.resolutionNote}</p>
+      ) : null}
+      {(s?.status === 'APPROVED' || s?.status === 'PAID') && (s.chargesInvoiceId || s.appliedPaymentId) ? (
+        <p className="ad__muted">
+          {s.chargesInvoiceId ? (
+            <>
+              Move-out charges:{' '}
+              <Link to={`/app/invoices/${s.chargesInvoiceId}`} className="ad__link">
+                {s.chargesInvoiceNumber ?? 'Invoice'}
+              </Link>
+            </>
+          ) : null}
+          {s.chargesInvoiceId && s.appliedPaymentId ? ' · ' : null}
+          {s.appliedPaymentId ? (
+            <>
+              Deposit applied:{' '}
+              <Link to={`/app/payments/${s.appliedPaymentId}`} className="ad__link">
+                {s.appliedPaymentNumber ?? 'Payment'}
+              </Link>
+            </>
+          ) : null}
+        </p>
       ) : null}
       {sendError ? <p className="ad__error" role="alert">{sendError}</p> : null}
 
@@ -102,7 +224,252 @@ export function DepositSettlementSection({ tenancyId, who, canEdit }: {
           onConfirm={() => send.mutate()}
         />
       ) : null}
+      {approving && s ? (
+        <ApproveSettlementSheet
+          tenancyId={tenancyId}
+          s={s}
+          who={who}
+          withoutAgreement={approving === 'override'}
+          onClose={() => setApproving(null)}
+        />
+      ) : null}
+      {refunding && s ? (
+        <RecordRefundSheet tenancyId={tenancyId} s={s} who={who} onClose={() => setRefunding(false)} />
+      ) : null}
     </section>
+  );
+}
+
+function ApproveSettlementSheet({
+  tenancyId,
+  s,
+  who,
+  withoutAgreement,
+  onClose,
+}: {
+  tenancyId: string;
+  s: DepositSettlement;
+  who: string;
+  withoutAgreement: boolean;
+  onClose: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const [resolutionNote, setResolutionNote] = useState('');
+  const [noteError, setNoteError] = useState<string | null>(null);
+  const [general, setGeneral] = useState<string | null>(null);
+  const preview = approvePreviewLines(s);
+
+  const approve = useMutation({
+    mutationFn: (body: { updatedAt: string; resolutionNote?: string }) =>
+      api.post(`/tenancies/${tenancyId}/deposit-settlement/approve`, body),
+    onSuccess: async () => {
+      toast.saved(`Deposit settlement approved for ${who}.`);
+      await Promise.all(AFTER_PAYMENT_KEYS.map((k) => queryClient.invalidateQueries({ queryKey: k })));
+      onClose();
+    },
+    onError: async (e) => {
+      if (e instanceof ApiError && e.code === 'DEPOSIT_SETTLEMENT_CHANGED') {
+        await queryClient.invalidateQueries({ queryKey: keys.deposits });
+      }
+      const field = e instanceof ApiError ? e.details.find((d) => d.field === 'resolutionNote') : undefined;
+      if (field) {
+        setNoteError(field.message);
+        return;
+      }
+      setGeneral(paymentsErrorMessage(e));
+    },
+  });
+
+  const submit = () => {
+    if (withoutAgreement) {
+      const problem = checkResolutionNote(resolutionNote);
+      if (problem) {
+        setNoteError(problem);
+        return;
+      }
+    }
+    setNoteError(null);
+    setGeneral(null);
+    approve.mutate({
+      updatedAt: s.updatedAt,
+      ...(withoutAgreement ? { resolutionNote: resolutionNote.trim() } : {}),
+    });
+  };
+
+  return (
+    <Sheet
+      title={withoutAgreement ? `Approve without agreement — ${who}` : `Approve deposit settlement — ${who}`}
+      busy={approve.isPending}
+      onClose={onClose}
+      footer={(
+        <>
+          <button type="button" className="nx-btn" onClick={onClose} disabled={approve.isPending}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="nx-btn nx-btn--primary"
+            onClick={submit}
+            disabled={approve.isPending}
+          >
+            {approve.isPending
+              ? 'Approving…'
+              : withoutAgreement
+                ? 'Approve without agreement'
+                : 'Approve'}
+          </button>
+        </>
+      )}
+    >
+      <div className="pf__dialogform">
+        {withoutAgreement ? (
+          <p className="ad__callout ad__callout--warn" role="note">
+            {s.status === 'DISPUTED'
+              ? `${who} disputed this statement and has not agreed to it.`
+              : `${who} has not agreed to this statement yet.`}
+          </p>
+        ) : null}
+        <p className="ad__muted">Approving books the settlement right away:</p>
+        <ul className="tp__rows">
+          {preview.map((line) => (
+            <li key={line} className="tp__row">{line}</li>
+          ))}
+        </ul>
+        {withoutAgreement ? (
+          <Field id="sl-resolution-note" label="Resolution note" error={noteError ?? undefined}>
+            <textarea
+              id="sl-resolution-note"
+              rows={3}
+              maxLength={1000}
+              value={resolutionNote}
+              onChange={(e) => setResolutionNote(e.target.value)}
+              aria-invalid={Boolean(noteError)}
+              placeholder="Explain how the dispute was resolved or why this is approved without a reply (10 to 1,000 characters)."
+            />
+          </Field>
+        ) : null}
+        {general ? <p className="nx-sheet__error" role="alert">{general}</p> : null}
+      </div>
+    </Sheet>
+  );
+}
+
+function RecordRefundSheet({
+  tenancyId,
+  s,
+  who,
+  onClose,
+}: {
+  tenancyId: string;
+  s: DepositSettlement;
+  who: string;
+  onClose: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const [method, setMethod] = useState<RefundMethod>('MPESA');
+  const [reference, setReference] = useState('');
+  const [paidOn, setPaidOn] = useState(() => todayInNairobi());
+  const [errors, setErrors] = useState<{ reference?: string; paidOn?: string }>({});
+  const [general, setGeneral] = useState<string | null>(null);
+
+  const record = useMutation({
+    mutationFn: (body: { method: RefundMethod; reference: string; paidOn: string }) =>
+      api.post(`/tenancies/${tenancyId}/deposit-settlement/refund`, body),
+    onSuccess: async () => {
+      toast.saved(`Deposit refund recorded for ${who}.`);
+      await Promise.all(AFTER_PAYMENT_KEYS.map((k) => queryClient.invalidateQueries({ queryKey: k })));
+      onClose();
+    },
+    onError: (e) => {
+      if (e instanceof ApiError && e.details.length) {
+        const next: { reference?: string; paidOn?: string } = {};
+        let rest: string | null = null;
+        for (const d of e.details) {
+          if (d.field === 'reference' || d.field === 'paidOn') next[d.field] = d.message;
+          else rest = d.message;
+        }
+        setErrors(next);
+        setGeneral(rest);
+        return;
+      }
+      setGeneral(paymentsErrorMessage(e));
+    },
+  });
+
+  const submit = () => {
+    const checked = checkRefundForm({ method, reference, paidOn }, s.approvedAt);
+    if (!checked.ok) {
+      setErrors(checked.errors);
+      return;
+    }
+    setErrors({});
+    setGeneral(null);
+    record.mutate(checked.body);
+  };
+
+  return (
+    <Sheet
+      title={`Record deposit refund — ${who}`}
+      busy={record.isPending}
+      onClose={onClose}
+      footer={(
+        <>
+          <button type="button" className="nx-btn" onClick={onClose} disabled={record.isPending}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="nx-btn nx-btn--primary"
+            onClick={submit}
+            disabled={record.isPending}
+          >
+            {record.isPending ? 'Recording…' : 'Record refund'}
+          </button>
+        </>
+      )}
+    >
+      <div className="pf__dialogform">
+        <dl className="pf__facts py__settlefacts">
+          <div><dt>Refund due</dt><dd className="num">{formatKES(s.refundDue)}</dd></div>
+        </dl>
+        <Field id="rf-method" label="Method">
+          <select
+            id="rf-method"
+            className="ad__select"
+            value={method}
+            onChange={(e) => setMethod(e.target.value as RefundMethod)}
+          >
+            {(Object.keys(REFUND_METHOD) as RefundMethod[]).map((m) => (
+              <option key={m} value={m}>{REFUND_METHOD[m]}</option>
+            ))}
+          </select>
+        </Field>
+        <Field id="rf-reference" label="Reference" error={errors.reference}>
+          <input
+            id="rf-reference"
+            value={reference}
+            maxLength={60}
+            autoComplete="off"
+            onChange={(e) => setReference(e.target.value)}
+            aria-invalid={Boolean(errors.reference)}
+            placeholder={method === 'MPESA' ? 'e.g. QWE1234567' : method === 'CHEQUE' ? 'Cheque number' : 'Receipt or transfer reference'}
+          />
+        </Field>
+        <Field id="rf-paid-on" label="Date paid" error={errors.paidOn}>
+          <input
+            id="rf-paid-on"
+            type="date"
+            value={paidOn}
+            max={todayInNairobi()}
+            onChange={(e) => setPaidOn(e.target.value)}
+            aria-invalid={Boolean(errors.paidOn)}
+          />
+        </Field>
+        {general ? <p className="nx-sheet__error" role="alert">{general}</p> : null}
+      </div>
+    </Sheet>
   );
 }
 

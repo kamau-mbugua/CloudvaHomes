@@ -609,6 +609,8 @@ class DepositStatement {
     required this.deductionsTotal,
     required this.refundDue,
     required this.stillOwed,
+    this.refundPaidAt,
+    this.refundReference,
   });
   final String id;
   final String status;
@@ -622,6 +624,8 @@ class DepositStatement {
   final int deductionsTotal;
   final int refundDue;
   final int stillOwed;
+  final String? refundPaidAt;
+  final String? refundReference;
 
   bool get awaitingAnswer => status == 'SENT_TO_TENANT';
 
@@ -639,6 +643,8 @@ class DepositStatement {
     deductionsTotal: (j['deductionsTotal'] as num?)?.toInt() ?? 0,
     refundDue: (j['refundDue'] as num?)?.toInt() ?? 0,
     stillOwed: (j['stillOwed'] as num?)?.toInt() ?? 0,
+    refundPaidAt: j['refundPaidAt'] as String?,
+    refundReference: j['refundReference'] as String?,
   );
 }
 

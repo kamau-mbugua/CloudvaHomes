@@ -76,31 +76,33 @@ enum UserStatus {
 }
 
 model Organization {
-  id              String         @id @default(uuid(7)) @db.Uuid
-  name            String
-  kind            OrgKind
-  phone           String
-  email           String
-  kraPin          String?
-  status          OrgStatus      @default(TRIAL)
-  settings        Json           @default("{}")
+  id                          String         @id @default(uuid(7)) @db.Uuid
+  name                        String
+  kind                        OrgKind
+  phone                       String
+  email                       String
+  kraPin                      String?
+  status                      OrgStatus      @default(TRIAL)
+  settings                    Json           @default("{}")
   /// Days between an invoice's issue date and its due date.
-  invoiceDueDays  Int            @default(7)
+  invoiceDueDays              Int            @default(7)
   /// Phase 26: a second code after a password sign-in, for staff who handle money or all staff.
-  staffTwoFactor  StaffTwoFactor @default(OFF)
+  staffTwoFactor              StaffTwoFactor @default(OFF)
   /// Minimum notice to vacate, in days (phase 14). A tenancy can set its own.
-  noticeDays      Int            @default(30)
+  noticeDays                  Int            @default(30)
+  /// Phase 14: when on, the person who approves a deposit settlement can't record its refund.
+  depositRefundSecondApprover Boolean        @default(false)
   // ── KodiHub billing (phase 8) ──
-  billingRef      String?        @unique // "H00001": account number when paying KodiHub
-  planId          String?        @db.Uuid
-  priceOverride   BigInt? // per occupied unit; null = the plan's
-  minimumOverride BigInt?
-  trialEndsAt     DateTime?      @db.Date
-  noSuspendUntil  DateTime?      @db.Date
-  platformCredit  BigInt         @default(0)
-  onboardedById   String?        @db.Uuid
-  createdAt       DateTime       @default(now())
-  updatedAt       DateTime       @updatedAt
+  billingRef                  String?        @unique // "H00001": account number when paying KodiHub
+  planId                      String?        @db.Uuid
+  priceOverride               BigInt? // per occupied unit; null = the plan's
+  minimumOverride             BigInt?
+  trialEndsAt                 DateTime?      @db.Date
+  noSuspendUntil              DateTime?      @db.Date
+  platformCredit              BigInt         @default(0)
+  onboardedById               String?        @db.Uuid
+  createdAt                   DateTime       @default(now())
+  updatedAt                   DateTime       @updatedAt
 
   onboardedBy User?        @relation("OnboardedBy", fields: [onboardedById], references: [id], onDelete: SetNull)
   memberships Membership[]
@@ -1036,6 +1038,18 @@ model DepositSettlement {
   disputeReason     String?
   approvedById      String?                 @db.Uuid
   approvedAt        DateTime?
+  /// Required when approving without the tenant's agreement.
+  resolutionNote    String?
+  chargesInvoiceId  String?                 @db.Uuid
+  appliedPaymentId  String?                 @db.Uuid
+  /// Actual refund remaining after approval (= held - applied).
+  refundAmount      BigInt?
+  /// What the tenant still owes after approval (credit and the deposit applied); null until approved.
+  stillOwedAmount   BigInt?
+  refundPaidAt      DateTime?
+  refundPaidById    String?                 @db.Uuid
+  refundMethod      String?
+  refundReference   String?
   payoutId          String?                 @db.Uuid
   createdById       String?                 @db.Uuid
   createdAt         DateTime                @default(now())

@@ -148,6 +148,11 @@ const ACTION_LINKS: Record<ActionKind, { to: string; permission: string; label: 
     permission: 'tenancies:view',
     label: (n) => (n === 1 ? '1 deposit to settle after move-out' : `${n} deposits to settle after move-out`),
   },
+  DEPOSIT_SETTLEMENTS_TO_APPROVE: {
+    to: '/app/tenancies?depositToApprove=true',
+    permission: 'tenancies:view',
+    label: (n) => (n === 1 ? '1 deposit settlement to approve' : `${n} deposit settlements to approve`),
+  },
   DEPOSIT_DISPUTES: {
     to: '/app/tenancies?depositDispute=true',
     permission: 'tenancies:view',

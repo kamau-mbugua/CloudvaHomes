@@ -122,6 +122,14 @@ export class UpdateOrganizationDto {
   noticeDays?: number;
 
   @ApiPropertyOptional({
+    description:
+      'Phase 14: require someone other than the approver to record a deposit settlement refund',
+  })
+  @IsOptional()
+  @IsBoolean()
+  depositRefundSecondApprover?: boolean;
+
+  @ApiPropertyOptional({
     minimum: 0,
     maximum: 60,
     description: 'Invoice due date = issue + N days',

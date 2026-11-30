@@ -2,7 +2,11 @@ import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Put } from
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { ok } from '../../../common/http/response.js';
 import { RequirePermission } from '../../auth/decorators.js';
-import { SaveDepositSettlementDto } from './deposit-settlement.dto.js';
+import {
+  ApproveDepositSettlementDto,
+  RecordDepositRefundDto,
+  SaveDepositSettlementDto,
+} from './deposit-settlement.dto.js';
 import { DepositSettlementService } from './deposit-settlement.service.js';
 
 /** Phase 14: the move-out deposit statement (staff side). */
@@ -29,5 +33,19 @@ export class DepositSettlementController {
   @RequirePermission('payments:refund')
   async send(@Param('id', ParseUUIDPipe) id: string) {
     return ok(await this.settlements.send(id));
+  }
+
+  @Post(':id/deposit-settlement/approve')
+  @HttpCode(200)
+  @RequirePermission('payments:refund')
+  async approve(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ApproveDepositSettlementDto) {
+    return ok(await this.settlements.approve(id, dto));
+  }
+
+  @Post(':id/deposit-settlement/refund')
+  @HttpCode(200)
+  @RequirePermission('payments:refund')
+  async refund(@Param('id', ParseUUIDPipe) id: string, @Body() dto: RecordDepositRefundDto) {
+    return ok(await this.settlements.recordRefund(id, dto));
   }
 }

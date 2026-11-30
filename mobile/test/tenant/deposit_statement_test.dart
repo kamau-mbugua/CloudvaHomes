@@ -14,6 +14,8 @@ Map<String, Object?> statement({
   String sentAt = '2026-11-28T10:00:00.000Z',
   String? respondedAt,
   int damage = 500000,
+  String? refundPaidAt,
+  String? refundReference,
 }) => {
   'id': 'ds1',
   'tenancyId': 'ty1',
@@ -39,6 +41,8 @@ Map<String, Object?> statement({
   'deductionsTotal': damage,
   'refundDue': 4000000 - damage,
   'stillOwed': 0,
+  'refundPaidAt': refundPaidAt,
+  'refundReference': refundReference,
 };
 
 /// One ended home with Ivory Breeze; `onStatement` answers the deposit-settlement calls.
@@ -232,4 +236,27 @@ void main() {
     expect(find.textContaining('Review your deposit statement'), findsNothing);
     expect(adapter.calls.where((c) => c.path == _base), hasLength(1));
   });
+
+  testWidgets(
+    'slice 2 #15. PAID card shows the refund amount, date and reference',
+    (tester) async {
+      final paid = statement(
+        status: 'PAID',
+        respondedAt: '2026-11-28T10:05:00.000Z',
+        refundPaidAt: '2026-11-30T00:00:00.000Z',
+        refundReference: 'QWE998877',
+      );
+      final adapter = adapterWith((_) => (200, {'data': paid}));
+      await pumpDashboard(tester, adapter);
+
+      await scrollTo(tester, find.byKey(const Key('deposit-statement-status')));
+      expect(
+        find.text(
+          'Your refund of KES 35,000.00 was paid on 30 Nov 2026 (QWE998877).',
+        ),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('deposit-statement-agree')), findsNothing);
+    },
+  );
 }
