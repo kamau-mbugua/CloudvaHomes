@@ -14,9 +14,11 @@ import { optional } from '../portfolio/forms';
 import { TENANCY_STATUS } from '../portfolio/labels';
 import type { TenancyStatus } from '../portfolio/types';
 import { Badge, Field } from '../portfolio/ui';
-import { AFTER_PAYMENT_KEYS, paymentsErrorMessage, useDeposit } from './api';
+import { AFTER_PAYMENT_KEYS, paymentsErrorMessage, useDeposit, useDepositSettlement } from './api';
+import { DepositSettlementSection } from './DepositSettlementSection';
 import { DEPOSIT_KIND } from './labels';
 import { checkSettlement } from './rules';
+import { isOpenWithTenant } from './settlement';
 import type { SettlementDraft } from './rules';
 import { SignedAmount } from './ui';
 
@@ -44,11 +46,14 @@ export function DepositPanel({ tenancy, owed, who }: {
   const canApply = useCan('payments:create');
   const canRefund = useCan('payments:refund');
   const deposit = useDeposit(tenancy.id, canView);
+  const settleable = tenancy.status === 'NOTICE' || tenancy.status === 'ENDED';
+  const statement = useDepositSettlement(tenancy.id, canView && settleable);
   const [settling, setSettling] = useState(false);
   if (!canView) return null;
 
   const d = deposit.data;
-  const settleable = tenancy.status === 'NOTICE' || tenancy.status === 'ENDED';
+  // Phase 14: while the deposit statement is with the tenant, it decides what happens.
+  const statementOpen = isOpenWithTenant(statement.data?.settlement);
 
   return (
     <div className="py__deposit">
@@ -57,7 +62,7 @@ export function DepositPanel({ tenancy, owed, who }: {
           {tenancy.label ? <strong>{tenancy.label}</strong> : null} <Badge table={TENANCY_STATUS} value={tenancy.status} />
           <span className="ad__sub">Held <strong className="num">{d ? formatKES(d.held) : '…'}</strong></span>
         </div>
-        {d && settleable && d.held > 0 && (canApply || canRefund) ? (
+        {d && settleable && d.held > 0 && (canApply || canRefund) && !statementOpen ? (
           <button type="button" className="nx-btn nx-btn--sm" onClick={() => setSettling(true)}>Settle deposit</button>
         ) : null}
       </div>
@@ -86,6 +91,7 @@ export function DepositPanel({ tenancy, owed, who }: {
                 </table>
               </div>
             )}
+      {settleable ? <DepositSettlementSection tenancyId={tenancy.id} who={who} canEdit={canRefund} /> : null}
       {settling && d ? (
         <SettleDepositDialog tenancyId={tenancy.id} held={d.held} owed={owed ?? null} who={who}
           canApply={canApply} canRefund={canRefund} onClose={() => setSettling(false)} />

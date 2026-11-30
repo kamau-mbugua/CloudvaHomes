@@ -30,20 +30,21 @@ export function TenanciesPage() {
   // Phase 14 dashboard links: moving out this week; deposits still held after move-out.
   const leaving = filters.get('leaving') === '7' ? '7' : '';
   const depositHeld = filters.get('depositHeld') === 'true' ? 'true' : '';
+  const depositDispute = filters.get('depositDispute') === 'true' ? 'true' : '';
   const canMoveIn = useCan('tenancies:create');
   const canSeeProperties = useCan('properties:view');
   const [movingIn, setMovingIn] = useState(false);
   const [importingCsv, setImportingCsv] = useState(false);
 
   const list = useQuery({
-    queryKey: [...keys.tenancies, { q, status, propertyId, expiring, leaving, depositHeld, page }],
-    queryFn: () => api.get<PageEnvelope<Tenancy>>('/tenancies', { page, pageSize: PAGE_SIZE, q, status, propertyId, expiring, leaving, depositHeld }),
+    queryKey: [...keys.tenancies, { q, status, propertyId, expiring, leaving, depositHeld, depositDispute, page }],
+    queryFn: () => api.get<PageEnvelope<Tenancy>>('/tenancies', { page, pageSize: PAGE_SIZE, q, status, propertyId, expiring, leaving, depositHeld, depositDispute }),
     placeholderData: keepPreviousData,
   });
   const properties = usePropertyOptions(canSeeProperties);
 
   const rows = list.data?.data ?? [];
-  const filtered = Boolean(q || status || propertyId || expiring || leaving || depositHeld);
+  const filtered = Boolean(q || status || propertyId || expiring || leaving || depositHeld || depositDispute);
 
   return (
     <div className="pg">
@@ -58,11 +59,16 @@ export function TenanciesPage() {
           <option value="">Any lease end</option>
           <option value="60">Lease ends within 60 days</option>
         </select>
-        <select className="ad__select" aria-label="Moving out" value={leaving ? 'leaving' : depositHeld ? 'deposit' : ''}
-          onChange={(e) => filters.setFilter({ leaving: e.target.value === 'leaving' ? '7' : '', depositHeld: e.target.value === 'deposit' ? 'true' : '' })}>
+        <select className="ad__select" aria-label="Moving out" value={leaving ? 'leaving' : depositHeld ? 'deposit' : depositDispute ? 'dispute' : ''}
+          onChange={(e) => filters.setFilter({
+            leaving: e.target.value === 'leaving' ? '7' : '',
+            depositHeld: e.target.value === 'deposit' ? 'true' : '',
+            depositDispute: e.target.value === 'dispute' ? 'true' : '',
+          })}>
           <option value="">Any move-out</option>
           <option value="leaving">Moving out this week</option>
           <option value="deposit">Deposit to settle</option>
+          <option value="dispute">Deposit statement disputed</option>
         </select>
         {canSeeProperties ? (
           <select className="ad__select" aria-label="Property" value={propertyId} onChange={(e) => filters.setFilter({ propertyId: e.target.value })}>

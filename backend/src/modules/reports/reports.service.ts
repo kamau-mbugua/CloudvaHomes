@@ -454,6 +454,12 @@ export class ReportsService {
           _sum: { depositHeld: true },
         })
       : null;
+    // Phase 14: deposit statements the tenant disputed.
+    const depositDisputes = perms?.has('tenancies:view')
+      ? await this.db.depositSettlement.count({
+          where: { status: 'DISPUTED', tenancy: { AND: [tenancyScope(), inProperty] } },
+        })
+      : 0;
     const unmatched = perms?.has('reconciliation:view')
       ? await this.db.inboundTransaction.count({ where: { matchStatus: 'UNMATCHED' } })
       : 0;
@@ -484,6 +490,7 @@ export class ReportsService {
       noticeEndingIn14Days: noticeEnding,
       depositRefundsPending: deposits?._count._all ?? 0,
       depositRefundsAmount: deposits?._sum.depositHeld ?? 0n,
+      depositDisputes,
       lateJobs,
       draftRemittances: drafts,
       leasesExpiringIn60Days: leasesExpiring,

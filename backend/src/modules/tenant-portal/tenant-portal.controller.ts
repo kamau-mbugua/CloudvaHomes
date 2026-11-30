@@ -1,3 +1,7 @@
+import {
+  AgreeDepositSettlementDto,
+  DisputeDepositSettlementDto,
+} from '../payments/deposit-settlement/deposit-settlement.dto.js';
 import { inspectionKind } from '../portfolio/inspections/inspections.controller.js';
 import {
   Body,
@@ -287,6 +291,44 @@ export class TenantPortalController {
     @Param('kind') kind: string,
   ) {
     return ok(await this.portal.acknowledgeInspection(id, tenancyId, inspectionKind(kind)));
+  }
+
+  /** Phase 14: the deposit statement after move-out, and the tenant's answer. */
+  @Get(':id/tenancies/:tenancyId/deposit-settlement')
+  async depositSettlement(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('tenancyId', ParseUUIDPipe) tenancyId: string,
+  ) {
+    return ok(await this.portal.depositSettlement(id, tenancyId));
+  }
+
+  @Post(':id/tenancies/:tenancyId/deposit-settlement/agree')
+  @HttpCode(200)
+  async agreeDepositSettlement(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('tenancyId', ParseUUIDPipe) tenancyId: string,
+    @Body() dto: AgreeDepositSettlementDto,
+  ) {
+    return ok(
+      await this.portal.respondToDepositSettlement(id, tenancyId, { kind: 'agree' }, dto.sentAt),
+    );
+  }
+
+  @Post(':id/tenancies/:tenancyId/deposit-settlement/dispute')
+  @HttpCode(200)
+  async disputeDepositSettlement(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('tenancyId', ParseUUIDPipe) tenancyId: string,
+    @Body() dto: DisputeDepositSettlementDto,
+  ) {
+    return ok(
+      await this.portal.respondToDepositSettlement(
+        id,
+        tenancyId,
+        { kind: 'dispute', reason: dto.reason },
+        dto.sentAt,
+      ),
+    );
   }
 
   /** Phase 23: a payment history certificate PDF (last `months`, default 12). */

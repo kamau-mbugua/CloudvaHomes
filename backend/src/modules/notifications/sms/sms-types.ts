@@ -43,7 +43,8 @@ export type OrgSmsType =
   | 'broadcast'
   | 'rent_change'
   | 'tenant_notice'
-  | 'vendor_job';
+  | 'vendor_job'
+  | 'deposit_settlement';
 
 export type OrgSmsSpec = { kind: 'org'; orgId: string; type: OrgSmsType };
 export type SmsSpec = { kind: 'platform'; type: PlatformSmsType } | OrgSmsSpec;

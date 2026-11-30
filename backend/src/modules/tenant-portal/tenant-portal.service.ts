@@ -1,4 +1,5 @@
 import type { InspectionKind } from '../../generated/prisma/client.js';
+import { DepositSettlementService } from '../payments/deposit-settlement/deposit-settlement.service.js';
 import { InspectionsService } from '../portfolio/inspections/inspections.service.js';
 import { Inject, Injectable } from '@nestjs/common';
 import {
@@ -54,6 +55,7 @@ export class TenantPortalService {
     private readonly uploads: UploadsService,
     private readonly inspectionRecords: InspectionsService,
     private readonly certificates: PaymentCertificatesService,
+    private readonly settlements: DepositSettlementService,
   ) {}
 
   async mine() {
@@ -511,6 +513,26 @@ export class TenantPortalService {
     return this.as(tenantId, async () => {
       await this.ownTenancy(tenantId, tenancyId);
       return this.inspectionRecords.list(tenancyId);
+    });
+  }
+
+  /** Phase 14: the tenant's deposit statement (null until it is sent). */
+  depositSettlement(tenantId: string, tenancyId: string) {
+    return this.as(tenantId, async () => {
+      await this.ownTenancy(tenantId, tenancyId);
+      return this.settlements.forTenant(tenancyId);
+    });
+  }
+
+  respondToDepositSettlement(
+    tenantId: string,
+    tenancyId: string,
+    answer: { kind: 'agree' } | { kind: 'dispute'; reason: string },
+    sentAt: string,
+  ) {
+    return this.as(tenantId, async () => {
+      await this.ownTenancy(tenantId, tenancyId);
+      return this.settlements.respond(tenancyId, answer, sentAt);
     });
   }
 

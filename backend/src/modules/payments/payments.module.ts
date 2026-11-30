@@ -5,6 +5,8 @@ import { PortfolioModule } from '../portfolio/portfolio.module.js';
 import { AccountsService } from './accounts.service.js';
 import { ChannelsController } from './channels/channels.controller.js';
 import { ChannelsService } from './channels/channels.service.js';
+import { DepositSettlementController } from './deposit-settlement/deposit-settlement.controller.js';
+import { DepositSettlementService } from './deposit-settlement/deposit-settlement.service.js';
 import { LedgerService } from './ledger.service.js';
 import { PaymentsController } from './payments.controller.js';
 import { PaymentsService } from './payments.service.js';
@@ -15,9 +17,21 @@ import { PaymentsService } from './payments.service.js';
  */
 @Module({
   imports: [PortfolioModule, BillingModule],
-  controllers: [ChannelsController, PaymentsController],
-  providers: [ChannelsService, LedgerService, PaymentsService, AccountsService],
-  exports: [LedgerService, PaymentsService, ChannelsService, AccountsService],
+  controllers: [ChannelsController, PaymentsController, DepositSettlementController],
+  providers: [
+    ChannelsService,
+    LedgerService,
+    PaymentsService,
+    AccountsService,
+    DepositSettlementService,
+  ],
+  exports: [
+    LedgerService,
+    PaymentsService,
+    ChannelsService,
+    AccountsService,
+    DepositSettlementService,
+  ],
 })
 export class PaymentsModule implements OnModuleInit {
   constructor(

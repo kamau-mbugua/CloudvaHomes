@@ -86,6 +86,14 @@
   text-transform: none; letter-spacing: 0; font-size: 13px; color: var(--foreground);
 }
 .py__settlefacts { margin-top: 0; }
+/* Phase 14: the deposit statement under a tenancy's deposit. */
+.py__settlement { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: 1px solid var(--border); }
+.py__settleactions { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.py__dispute { margin: 0; padding: 10px 12px; border-left: 3px solid var(--warning); background: var(--warning-soft); border-radius: var(--radius); }
+.py__settleadd { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.py__settleline { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; }
+.py__settleline > legend { font-weight: 600; padding: 0 4px; }
+.py__settleline > .nx-btn { align-self: flex-start; }
 
 @media (max-width: 640px) {
   .py__daterange { flex: 1 1 140px; }

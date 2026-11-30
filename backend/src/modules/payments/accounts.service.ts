@@ -8,6 +8,7 @@ import { orgContext } from '../auth/decorators.js';
 import { todayInNairobi } from '../billing/billing-math.js';
 import { tenancyScope } from '../portfolio/property-scope.js';
 import { TenantsService } from '../portfolio/tenants/tenants.service.js';
+import { DepositSettlementService } from './deposit-settlement/deposit-settlement.service.js';
 import { LedgerService } from './ledger.service.js';
 import { PaymentsService, receiptNumber } from './payments.service.js';
 import type { SettleDepositDto } from './payments.dto.js';
@@ -40,6 +41,7 @@ export class AccountsService {
     private readonly ledger: LedgerService,
     private readonly tenants: TenantsService,
     private readonly payments: PaymentsService,
+    private readonly settlements: DepositSettlementService,
   ) {}
 
   async statement(tenantId: string, q: { from?: string; to?: string }) {
@@ -169,6 +171,10 @@ export class AccountsService {
     const t = await this.findTenancy(tenancyId);
     if (t.status === 'ACTIVE') {
       throw AppError.conflict('Give notice or move the tenant out first', 'TENANCY_ACTIVE');
+    }
+    // Phase 14: while a deposit statement is with the tenant, it decides what happens.
+    if (await this.settlements.isOpenWithTenant(tenancyId)) {
+      throw AppError.conflict('Finish the deposit settlement instead.', 'DEPOSIT_SETTLEMENT_OPEN');
     }
     const apply = BigInt(dto.applyAmount ?? 0);
     const refund = BigInt(dto.refundAmount ?? 0);

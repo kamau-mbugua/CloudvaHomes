@@ -34,6 +34,9 @@
 /* ---- cards ----------------------------------------------------------------- */
 .tp__cardhead { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .tp__cardhead h3 { margin: 0; font-size: 15px; font-weight: 600; }
+/* Phase 14: the deposit statement's answer buttons. */
+.tp__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.td__statement { gap: 10px; }
 .tp__cardhead a { color: var(--foreground); font-weight: 500; min-height: var(--touch-min); display: inline-flex; align-items: center; }
 .tp__facts { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px 14px; }
 .tp__facts dt { font-size: 12px; color: var(--text-muted); }

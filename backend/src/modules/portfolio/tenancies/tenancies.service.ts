@@ -157,6 +157,7 @@ export class TenanciesService {
             }
           : {},
         q.depositHeld ? { status: 'ENDED', depositHeld: { gt: 0n } } : {},
+        q.depositDispute ? { depositSettlement: { status: 'DISPUTED' } } : {},
         q.expiring
           ? {
               status: { in: ['ACTIVE', 'NOTICE'] },

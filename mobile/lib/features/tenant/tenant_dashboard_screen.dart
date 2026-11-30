@@ -8,6 +8,7 @@ import '../../core/money.dart';
 import '../../core/theme.dart';
 import '../../core/widgets/common.dart';
 import 'dashboard_rules.dart';
+import 'deposit_statement_card.dart';
 import 'home_scope.dart';
 import 'tenant_api.dart';
 import 'tenant_home_screen.dart' show PayWayView, showTenantPaySheet;
@@ -99,16 +100,27 @@ class TenantDashboardScreen extends ConsumerWidget {
         ];
         final rows = toPayByLandlord(o, scope);
         final extras = ref.watch(_extrasProvider).valueOrNull;
+        final statements =
+            ref.watch(depositStatementsProvider).valueOrNull ??
+            const <HomeStatement>[];
         final todo = todoItems(
           o.homes,
           scope,
           extras?.inspections ?? const [],
           todayIso(),
+          depositStatements: [
+            for (final x in statements)
+              (
+                tenancyId: x.home.id,
+                awaitingAnswer: x.statement.awaitingAnswer,
+              ),
+          ],
         );
         return RefreshIndicator(
           onRefresh: () async {
             ref.invalidate(allHomesProvider);
             ref.invalidate(_extrasProvider);
+            ref.invalidate(depositStatementsProvider);
           },
           child: ListView(
             padding: const EdgeInsets.all(16),
@@ -123,6 +135,12 @@ class TenantDashboardScreen extends ConsumerWidget {
                 const SizedBox(height: 8),
                 for (final h in homes) _HomeCard(home: h),
               ],
+              for (final x in statements)
+                DepositStatementCard(
+                  key: ValueKey('statement-${x.statement.id}'),
+                  home: x.home,
+                  statement: x.statement,
+                ),
               const SizedBox(height: 8),
               _BilledVsPaid(tenancyId: _tenancyOf(scope)),
               _Activity(

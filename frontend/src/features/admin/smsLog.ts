@@ -12,6 +12,7 @@ export const SMS_TYPE_LABEL: Record<string, string> = {
   step_up: 'Confirmation code',
   security_alert: 'New sign-in alert',
   admin_2fa: 'Admin sign-in code',
+  inspection_sign: 'Inspection signing code',
   invitation: 'Invitation',
   operator_welcome: 'Operator welcome',
   owner_portal_access: 'Owner portal access',
@@ -28,6 +29,7 @@ export const SMS_TYPE_LABEL: Record<string, string> = {
   rent_change: 'Rent change',
   tenant_notice: 'Tenant notice',
   vendor_job: 'Job sent to a vendor',
+  deposit_settlement: 'Deposit statement',
 };
 
 /** Types KodiHQ sends about people's accounts, then organisations' own (filter order). */
@@ -37,6 +39,7 @@ export const PLATFORM_TYPES = [
   'step_up',
   'security_alert',
   'admin_2fa',
+  'inspection_sign',
   'invitation',
   'operator_welcome',
   'owner_portal_access',
@@ -55,6 +58,7 @@ export const ORG_TYPES = [
   'rent_change',
   'tenant_notice',
   'vendor_job',
+  'deposit_settlement',
 ];
 
 export function smsTypeLabel(type: string): string {

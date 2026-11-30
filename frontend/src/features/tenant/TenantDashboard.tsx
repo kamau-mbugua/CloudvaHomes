@@ -16,6 +16,7 @@ import { heroTotal, payButton, toPayByLandlord, todoItems } from './dashboard';
 import { PayChooser } from './PayChooser';
 import { MoveOutSheet } from './MoveOutSheet';
 import { PaySheet } from './PaySheet';
+import { TenantDepositStatements } from './TenantDepositStatement';
 import { homeText } from './rules';
 import { accountsInScope } from './scope';
 import { useTenantContext } from './tenantContext';
@@ -116,6 +117,8 @@ export function TenantDashboard() {
       ) : null}
 
       {scope.kind === 'home' && homes[0] ? <HomeFacts home={homes[0]} /> : null}
+
+      <TenantDepositStatements tenancies={o.tenancies.filter((t) => !tenancyId || t.id === tenancyId)} />
 
       <div className="td__grid">
         <section className="rp__panel td__chart">

@@ -565,6 +565,83 @@ class TenantInspection {
   }
 }
 
+/// Phase 14: one line kept from the deposit, as the tenant sees it.
+class DepositStatementLine {
+  const DepositStatementLine({
+    required this.id,
+    required this.kind,
+    required this.reason,
+    required this.amount,
+    this.invoiceNumber,
+    this.inspectionArea,
+    this.photoUploadId,
+  });
+  final String id;
+  final String kind;
+  final String reason;
+  final int amount;
+  final String? invoiceNumber;
+  final String? inspectionArea;
+  final String? photoUploadId;
+
+  factory DepositStatementLine.fromJson(Map<String, dynamic> j) =>
+      DepositStatementLine(
+        id: j['id'] as String,
+        kind: j['kind'] as String,
+        reason: j['reason'] as String? ?? '',
+        amount: (j['amount'] as num?)?.toInt() ?? 0,
+        invoiceNumber: j['invoiceNumber'] as String?,
+        inspectionArea: j['inspectionArea'] as String?,
+        photoUploadId: j['photoUploadId'] as String?,
+      );
+}
+
+/// Phase 14: the deposit statement after move-out (only sent ones reach the tenant).
+class DepositStatement {
+  const DepositStatement({
+    required this.id,
+    required this.status,
+    required this.sentAt,
+    this.respondedAt,
+    this.note,
+    required this.lines,
+    required this.held,
+    required this.deductionsTotal,
+    required this.refundDue,
+    required this.stillOwed,
+  });
+  final String id;
+  final String status;
+
+  /// The version the tenant answers to.
+  final String sentAt;
+  final String? respondedAt;
+  final String? note;
+  final List<DepositStatementLine> lines;
+  final int held;
+  final int deductionsTotal;
+  final int refundDue;
+  final int stillOwed;
+
+  bool get awaitingAnswer => status == 'SENT_TO_TENANT';
+
+  factory DepositStatement.fromJson(Map<String, dynamic> j) => DepositStatement(
+    id: j['id'] as String,
+    status: j['status'] as String,
+    sentAt: j['sentAt'] as String? ?? '',
+    respondedAt: j['respondedAt'] as String?,
+    note: j['note'] as String?,
+    lines: [
+      for (final d in (j['deductions'] as List? ?? const []))
+        DepositStatementLine.fromJson(d as Map<String, dynamic>),
+    ],
+    held: (j['held'] as num?)?.toInt() ?? 0,
+    deductionsTotal: (j['deductionsTotal'] as num?)?.toInt() ?? 0,
+    refundDue: (j['refundDue'] as num?)?.toInt() ?? 0,
+    stillOwed: (j['stillOwed'] as num?)?.toInt() ?? 0,
+  );
+}
+
 class Page<T> {
   Page(this.rows, {required this.page, required this.pages});
   final List<T> rows;
@@ -698,6 +775,39 @@ class TenantApi {
     String tenancyId,
     String kind,
   ) => _api.post('${inspectionsPath(id, tenancyId)}/$kind/acknowledge');
+
+  String depositStatementPath(String id, String tenancyId) =>
+      '${_base(id)}/tenancies/${Uri.encodeComponent(tenancyId)}/deposit-settlement';
+
+  /// Phase 14: null until the landlord sends a statement.
+  Future<DepositStatement?> depositStatement(
+    String id,
+    String tenancyId,
+  ) async {
+    final data = (await _api.get(depositStatementPath(id, tenancyId)))['data'];
+    return data is Map<String, dynamic>
+        ? DepositStatement.fromJson(data)
+        : null;
+  }
+
+  Future<void> agreeDepositStatement(
+    String id,
+    String tenancyId,
+    String sentAt,
+  ) => _api.post(
+    '${depositStatementPath(id, tenancyId)}/agree',
+    body: {'sentAt': sentAt},
+  );
+
+  Future<void> disputeDepositStatement(
+    String id,
+    String tenancyId,
+    String sentAt,
+    String reason,
+  ) => _api.post(
+    '${depositStatementPath(id, tenancyId)}/dispute',
+    body: {'sentAt': sentAt, 'reason': reason.trim()},
+  );
 
   Future<Page<T>> _page<T>(
     String path,

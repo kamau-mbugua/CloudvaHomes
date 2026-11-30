@@ -43,15 +43,20 @@ class TodoItem {
 
 typedef InspectionState = ({String tenancyId, String kind, bool acknowledged});
 
+/// Phase 14: a sent deposit statement and whether the tenant still has to answer it.
+typedef DepositStatementState = ({String tenancyId, bool awaitingAnswer});
+
 const _leaseWarningDays = 60;
 
-/// Overdue homes, unchecked inspections and leases ending within 60 days, in scope.
+/// Overdue homes, unchecked inspections, deposit statements to answer and leases ending
+/// within 60 days, in scope.
 List<TodoItem> todoItems(
   List<Home> homes,
   HomeScope s,
   List<InspectionState> inspections,
-  String today,
-) {
+  String today, {
+  List<DepositStatementState> depositStatements = const [],
+}) {
   final inScope = [
     for (final h in homes)
       if ((h.status == 'ACTIVE' || h.status == 'NOTICE') &&
@@ -82,6 +87,22 @@ List<TodoItem> todoItems(
         'INSPECTION',
         'Check your $what inspection for ${names[i.tenancyId]}',
         '/tenant/documents',
+      ),
+    );
+  }
+  // Statements come after move-out, so ended homes count too (still in scope).
+  final allNames = {
+    for (final h in homes)
+      if (s is AllHomes || (s is OneHome && s.tenancyId == h.id))
+        h.id: homeLabel(h),
+  };
+  for (final d in depositStatements) {
+    if (!d.awaitingAnswer || !allNames.containsKey(d.tenancyId)) continue;
+    out.add(
+      TodoItem(
+        'DEPOSIT_STATEMENT',
+        'Review your deposit statement for ${allNames[d.tenancyId]}',
+        '/tenant',
       ),
     );
   }

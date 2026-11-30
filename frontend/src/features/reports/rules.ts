@@ -148,6 +148,11 @@ const ACTION_LINKS: Record<ActionKind, { to: string; permission: string; label: 
     permission: 'tenancies:view',
     label: (n) => (n === 1 ? '1 deposit to settle after move-out' : `${n} deposits to settle after move-out`),
   },
+  DEPOSIT_DISPUTES: {
+    to: '/app/tenancies?depositDispute=true',
+    permission: 'tenancies:view',
+    label: (n) => (n === 1 ? '1 tenant disputed their deposit statement' : `${n} tenants disputed their deposit statement`),
+  },
   WORK_ORDERS_OVERDUE: {
     to: '/app/maintenance?late=true',
     permission: 'maintenance:view',

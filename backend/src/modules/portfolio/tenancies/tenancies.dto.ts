@@ -76,6 +76,11 @@ export class ListTenanciesQueryDto extends PaginationQueryDto {
   @IsOptional()
   @IsIn(['true'])
   depositHeld?: 'true';
+
+  @ApiPropertyOptional({ description: 'Phase 14: the tenant disputed the deposit statement' })
+  @IsOptional()
+  @IsIn(['true'])
+  depositDispute?: 'true';
 }
 
 class BillingFieldsDto {

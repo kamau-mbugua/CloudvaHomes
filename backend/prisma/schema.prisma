@@ -521,13 +521,14 @@ model Tenancy {
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
 
-  tenant      Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  unit        Unit                 @relation(fields: [unitId], references: [id], onDelete: Restrict)
-  invoices    Invoice[]
-  deposits    DepositTransaction[]
-  rentChanges RentChange[]
-  inspections Inspection[]
-  signatures  Signature[]
+  tenant            Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  unit              Unit                 @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  invoices          Invoice[]
+  deposits          DepositTransaction[]
+  rentChanges       RentChange[]
+  inspections       Inspection[]
+  signatures        Signature[]
+  depositSettlement DepositSettlement?
 
   @@index([orgId, status])
   @@index([unitId])
@@ -1016,6 +1017,73 @@ enum DepositKind {
   APPLIED // used to pay the tenant's invoices
   REFUNDED // paid back to the tenant
   REVERSAL // a payment reversal undoing RECEIVED or APPLIED
+}
+
+/// Phase 14: the move-out deposit statement for a tenancy (deductions, then the tenant agrees
+/// or disputes). Slice 1 moves no money; APPROVED and PAID are set by later slices.
+model DepositSettlement {
+  id                String                  @id @default(uuid(7)) @db.Uuid
+  orgId             String                  @db.Uuid
+  tenancyId         String                  @unique @db.Uuid
+  status            DepositSettlementStatus @default(DRAFT)
+  /// Staff's note to the tenant.
+  note              String?
+  /// Frozen when sent: the deposit the tenant is shown, and that version's time.
+  depositHeldAtSend BigInt?
+  sentAt            DateTime?
+  sentById          String?                 @db.Uuid
+  respondedAt       DateTime?
+  disputeReason     String?
+  approvedById      String?                 @db.Uuid
+  approvedAt        DateTime?
+  payoutId          String?                 @db.Uuid
+  createdById       String?                 @db.Uuid
+  createdAt         DateTime                @default(now())
+  updatedAt         DateTime                @updatedAt
+
+  tenancy    Tenancy            @relation(fields: [tenancyId], references: [id], onDelete: Restrict)
+  deductions DepositDeduction[]
+
+  @@index([orgId, status])
+  @@map("deposit_settlements")
+}
+
+enum DepositSettlementStatus {
+  DRAFT
+  SENT_TO_TENANT
+  AGREED
+  DISPUTED
+  APPROVED
+  PAID
+}
+
+/// One line kept from the deposit, with its reason (and evidence).
+model DepositDeduction {
+  id             String               @id @default(uuid(7)) @db.Uuid
+  orgId          String               @db.Uuid
+  settlementId   String               @db.Uuid
+  position       Int
+  kind           DepositDeductionKind
+  reason         String
+  amount         BigInt
+  /// UNPAID_INVOICE only.
+  invoiceId      String?              @db.Uuid
+  /// DAMAGE only: the move-out inspection area it is for.
+  inspectionArea String?
+  /// One of the tenancy's move-out inspection photos.
+  photoUploadId  String?              @db.Uuid
+
+  settlement DepositSettlement @relation(fields: [settlementId], references: [id], onDelete: Cascade)
+
+  @@index([settlementId])
+  @@map("deposit_deductions")
+}
+
+enum DepositDeductionKind {
+  DAMAGE
+  CLEANING
+  UNPAID_INVOICE
+  OTHER
 }
 
 // ───────────────────────────── M-Pesa ─────────────────────────────

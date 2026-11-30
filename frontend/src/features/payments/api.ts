@@ -3,6 +3,7 @@ import { ApiError, api } from '../../lib/api/client';
 import { keys as billingKeys, billingErrorMessage } from '../billing/api';
 import { keys as portfolioKeys } from '../portfolio/api';
 import { unwrap, unwrapList } from './rules';
+import type { SettlementEnvelope } from './settlement';
 import type { Deposit, OpenInvoice, PaymentChannel, Statement } from './types';
 
 /**
@@ -53,6 +54,15 @@ export function useDeposit(tenancyId: string, enabled = true) {
   return useQuery({
     queryKey: [...keys.deposits, tenancyId],
     queryFn: () => api.get<unknown>(`/tenancies/${tenancyId}/deposit`).then((body) => unwrap<Deposit>(body)),
+    enabled,
+  });
+}
+
+/** Phase 14: the move-out deposit statement, with what to build it from. */
+export function useDepositSettlement(tenancyId: string, enabled = true) {
+  return useQuery({
+    queryKey: [...keys.deposits, tenancyId, 'settlement'],
+    queryFn: () => api.get<unknown>(`/tenancies/${tenancyId}/deposit-settlement`).then((body) => unwrap<SettlementEnvelope>(body)),
     enabled,
   });
 }
