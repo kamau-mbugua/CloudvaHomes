@@ -164,6 +164,11 @@ item on the dashboard should lead somewhere.
   approval, refund payout).
 - [ ] Close: final statement PDF; portal read-only for 12 months.
 
+*Decision (owner, 2026-11-30):* whether a deposit refund needs a second approver is an
+**organisation setting**, not a fixed rule. It comes before phase 26's general approval rules, and
+should fold into them later. Built in slice 2. Slice 1 (the statement, and the tenant agrees or
+disputes) is done: `2026-11-29-phase-14-slice-1-deposit-settlement.md`.
+
 ### Data
 - `Tenancy`: add `noticeSource` (TENANT/STAFF), `forwardingPhone`, `noticeDays?`.
 - New `DepositSettlement` (tenancyId unique, status, refundDue, approvedById/At, payoutId?)

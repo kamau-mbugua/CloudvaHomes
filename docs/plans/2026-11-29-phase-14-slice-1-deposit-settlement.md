@@ -251,8 +251,8 @@ Report any check you could not run and why.
 
 - Deploy the migration before the API code.
 - The new SMS uses the organisation's SMS units, like other tenant messages.
-- Slice 2 needs a decision first: should deposit refunds need a second approver before phase 26
-  exists (the spec suggests "deposit refunds always need approval")?
+- Decided 2026-11-30: a second approver for deposit refunds is an **organisation setting**
+  (slice 2).
 
 ## Progress
 
