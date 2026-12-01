@@ -14,6 +14,7 @@ import {
   unitScope,
 } from '../portfolio/property-scope.js';
 import { isOverdue, overdueWhere } from '../maintenance/sla.js';
+import { addDaysIso } from '../applicants/application-rules.js';
 import {
   ageBucket,
   BUCKETS,
@@ -27,6 +28,18 @@ import {
   ratio,
   rentShare,
 } from './report-math.js';
+import {
+  computeAverage,
+  computeMedian,
+  computeVacancyFunnelAndSources,
+  countDaysVacant,
+  isVacancyOpenInPeriod,
+  mergeSourceCounts,
+  spanDaysBetween,
+  sumFunnels,
+  vacancyDaysOpenInReport,
+  vacancyDaysToLet,
+} from './vacancy-report-math.js';
 
 const CATEGORIES = [
   'REPAIRS',
@@ -959,6 +972,290 @@ export class ReportsService {
           r.totals.unavailable,
           pct(r.totals.rate),
           '',
+        ],
+      ],
+    );
+  }
+
+  // ── Vacancy report (phase 15 slice 4) ──
+
+  async vacancies(q: { from?: string; to?: string; propertyId?: string } = {}) {
+    const org = await this.db.organization.findUnique({
+      where: { id: this.org() },
+      select: { kind: true },
+    });
+    if (org?.kind === 'HOST') {
+      throw AppError.conflict("Short-stay hosts don't have vacancies", 'HOST_ORG_NO_VACANCIES');
+    }
+
+    const today = todayInNairobi();
+    const to = q.to ?? today;
+    const from = q.from ?? addDaysIso(to, -89);
+
+    const span = spanDaysBetween(from, to);
+    if (span < 0) {
+      throw AppError.fieldInvalid('from', 'Start date must be on or before end date');
+    }
+    if (span > 366) {
+      throw AppError.fieldInvalid('to', 'Date range cannot exceed 366 days');
+    }
+
+    const props = await this.properties(q.propertyId);
+    const propIds = props.map((p) => p.id);
+    const propMap = new Map(props.map((p) => [p.id, p]));
+
+    if (propIds.length === 0) {
+      const zeroFunnel = sumFunnels([]);
+      return {
+        from,
+        to,
+        units: [],
+        vacancies: [],
+        sources: {},
+        totals: {
+          units: 0,
+          averageDaysVacant: 0,
+          vacancies: 0,
+          medianDaysToLet: null as number | null,
+          funnel: zeroFunnel,
+          sources: {},
+        },
+      };
+    }
+
+    const [units, vacancyRows] = await Promise.all([
+      this.db.unit.findMany({
+        where: { AND: [unitScope(), { propertyId: { in: propIds } }] },
+        select: {
+          id: true,
+          number: true,
+          propertyId: true,
+          status: true,
+          createdAt: true,
+          tenancies: {
+            select: {
+              id: true,
+              status: true,
+              startDate: true,
+              endDate: true,
+              createdAt: true,
+            },
+            orderBy: [{ createdAt: 'asc' }],
+          },
+        },
+        orderBy: [{ property: { name: 'asc' } }, { number: 'asc' }],
+      }),
+      this.db.vacancy.findMany({
+        where: { AND: [{ property: propertyScope() }, { propertyId: { in: propIds } }] },
+        select: {
+          id: true,
+          unitId: true,
+          propertyId: true,
+          title: true,
+          status: true,
+          createdAt: true,
+          closedAt: true,
+          closeReason: true,
+          purgedCounts: true,
+          unit: { select: { id: true, number: true } },
+          applicants: {
+            select: {
+              source: true,
+              status: true,
+              appliedAt: true,
+              approvedAt: true,
+              tenancy: { select: { startDate: true } },
+              viewings: { select: { status: true } },
+            },
+          },
+        },
+        orderBy: [{ createdAt: 'desc' }],
+      }),
+    ]);
+
+    const tenanciesByUnit = new Map(units.map((u) => [u.id, u.tenancies]));
+
+    const unitItems = units.map((u) => {
+      const unitCreatedDay = todayInNairobi(u.createdAt);
+      const daysVacant = countDaysVacant({
+        from,
+        to,
+        unitCreatedDay,
+        tenancies: u.tenancies.map((t) => ({
+          startDate: formatDateOnly(t.startDate),
+          endDate: t.endDate ? formatDateOnly(t.endDate) : null,
+        })),
+      });
+      const hasCurrentTenancy = u.tenancies.some(
+        (t) => t.status === 'ACTIVE' || t.status === 'NOTICE',
+      );
+      const vacantNow = u.status === 'ACTIVE' && !hasCurrentTenancy;
+
+      return {
+        unit: { id: u.id, number: u.number },
+        property: propMap.get(u.propertyId)!,
+        status: u.status,
+        daysVacant,
+        vacantNow,
+      };
+    });
+
+    const filteredVacancies = vacancyRows.filter((v) => {
+      const openedDay = todayInNairobi(v.createdAt);
+      const closedDay = v.closedAt ? todayInNairobi(v.closedAt) : null;
+      return isVacancyOpenInPeriod(openedDay, closedDay, from, to);
+    });
+
+    const sourceMaps: Record<string, number>[] = [];
+
+    const vacancyItems = filteredVacancies.map((v) => {
+      const openedDay = todayInNairobi(v.createdAt);
+      const closedDay = v.closedAt ? todayInNairobi(v.closedAt) : null;
+      const daysOpen = vacancyDaysOpenInReport(openedDay, closedDay, to);
+
+      let tenancyStartDay: string | null = null;
+      if (v.closeReason === 'TENANCY_STARTED') {
+        const convertedWithTenancy = v.applicants.find((a) => a.tenancy?.startDate);
+        if (convertedWithTenancy?.tenancy?.startDate) {
+          tenancyStartDay = formatDateOnly(convertedWithTenancy.tenancy.startDate);
+        } else {
+          const unitTenancies = tenanciesByUnit.get(v.unitId) ?? [];
+          const closedMs = v.closedAt?.getTime() ?? null;
+          const byCloseMoment =
+            closedMs !== null
+              ? unitTenancies
+                  .filter(
+                    (t) =>
+                      t.createdAt.getTime() >= v.createdAt.getTime() - 5_000 &&
+                      t.createdAt.getTime() <= closedMs + 60_000,
+                  )
+                  .sort(
+                    (a, b) =>
+                      Math.abs(a.createdAt.getTime() - closedMs) -
+                      Math.abs(b.createdAt.getTime() - closedMs),
+                  )[0]
+              : undefined;
+          const fallbackByStart = unitTenancies.find(
+            (t) => formatDateOnly(t.startDate) >= openedDay,
+          );
+          const matchedTenancy = byCloseMoment ?? fallbackByStart;
+          if (matchedTenancy) {
+            tenancyStartDay = formatDateOnly(matchedTenancy.startDate);
+          }
+        }
+      }
+
+      const daysToLet = vacancyDaysToLet(openedDay, v.closeReason, tenancyStartDay);
+      const { funnel, sources } = computeVacancyFunnelAndSources(v.applicants, v.purgedCounts);
+      sourceMaps.push(sources);
+
+      return {
+        id: v.id,
+        unit: v.unit,
+        property: propMap.get(v.propertyId)!,
+        title: v.title,
+        status: v.status,
+        opened: openedDay,
+        closed: closedDay,
+        closeReason: v.closeReason,
+        daysOpen,
+        daysToLet,
+        funnel,
+      };
+    });
+
+    const totalFunnel = sumFunnels(vacancyItems.map((v) => v.funnel));
+    const totalSources = mergeSourceCounts(sourceMaps);
+    const daysToLetValues = vacancyItems
+      .map((v) => v.daysToLet)
+      .filter((d): d is number => d !== null);
+
+    return {
+      from,
+      to,
+      units: unitItems,
+      vacancies: vacancyItems,
+      sources: totalSources,
+      totals: {
+        units: unitItems.length,
+        averageDaysVacant: computeAverage(unitItems.map((u) => u.daysVacant)),
+        vacancies: vacancyItems.length,
+        medianDaysToLet: computeMedian(daysToLetValues),
+        funnel: totalFunnel,
+        sources: totalSources,
+      },
+    };
+  }
+
+  vacancyUnitsCsv(r: Awaited<ReturnType<ReportsService['vacancies']>>): string {
+    return toCsv(
+      ['Property', 'Unit', 'Status', 'Days vacant', 'Vacant now'],
+      [
+        ...r.units.map((u) => [
+          `${u.property.name} (${u.property.code})`,
+          u.unit.number,
+          u.status,
+          u.daysVacant,
+          u.vacantNow ? 'Yes' : 'No',
+        ]),
+        ['Average / Total', `${r.totals.units} units`, '', r.totals.averageDaysVacant, ''],
+      ],
+    );
+  }
+
+  vacanciesCsv(r: Awaited<ReturnType<ReportsService['vacancies']>>): string {
+    return toCsv(
+      [
+        'Property',
+        'Unit',
+        'Title',
+        'Status',
+        'Opened',
+        'Closed',
+        'Close reason',
+        'Days open',
+        'Days to let',
+        'Enquiries',
+        'Viewings booked',
+        'Viewings attended',
+        'Applied',
+        'Approved',
+        'Converted',
+      ],
+      [
+        ...r.vacancies.map((v) => [
+          `${v.property.name} (${v.property.code})`,
+          v.unit.number,
+          v.title,
+          v.status,
+          v.opened,
+          v.closed ?? '',
+          v.closeReason ?? '',
+          v.daysOpen,
+          v.daysToLet ?? '',
+          v.funnel.enquiries,
+          v.funnel.viewingsBooked,
+          v.funnel.viewingsAttended,
+          v.funnel.applied,
+          v.funnel.approved,
+          v.funnel.converted,
+        ]),
+        [
+          'Total',
+          '',
+          `${r.totals.vacancies} vacancies`,
+          '',
+          '',
+          '',
+          '',
+          '',
+          r.totals.medianDaysToLet ?? '',
+          r.totals.funnel.enquiries,
+          r.totals.funnel.viewingsBooked,
+          r.totals.funnel.viewingsAttended,
+          r.totals.funnel.applied,
+          r.totals.funnel.approved,
+          r.totals.funnel.converted,
         ],
       ],
     );

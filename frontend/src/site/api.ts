@@ -74,6 +74,8 @@ export interface PublicSiteData {
   theme?: { preset: string; brandColor: string | null };
   legalPages?: { key: string; title: string }[];
   listings: PublicListingSummary[];
+  embedEnabled?: boolean;
+  rentProperties?: { id: string; name: string }[];
 }
 
 export interface PublicVacancyMoveInLine {
@@ -406,6 +408,35 @@ export const publicSiteApi = {
     req<{ submitted: boolean }>(`/applications/${encodeURIComponent(token)}`, {
       method: 'POST',
       body: JSON.stringify(body),
+    }),
+
+  verifyWaitlistPhone: (slug: string, phone: string) =>
+    req<{ sent: boolean }>(`/sites/${encodeURIComponent(slug)}/waitlist/verify`, {
+      method: 'POST',
+      body: JSON.stringify({ phone }),
+    }),
+
+  joinWaitlist: (
+    slug: string,
+    body: {
+      name: string;
+      phone: string;
+      code: string;
+      propertyId?: string;
+      minBedrooms?: number;
+      maxRent?: number;
+      consent: boolean;
+    },
+  ) =>
+    req<{ joined: boolean; expiresAt: string }>(`/sites/${encodeURIComponent(slug)}/waitlist`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  stopWaitlist: (token: string) =>
+    req<{ stopped: boolean; message?: string }>(`/waitlist/${encodeURIComponent(token)}/stop`, {
+      method: 'POST',
+      body: JSON.stringify({}),
     }),
 };
 

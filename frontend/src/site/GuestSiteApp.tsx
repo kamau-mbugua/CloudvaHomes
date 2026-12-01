@@ -5,6 +5,7 @@ import { digitsOnly } from './booking';
 import { ApplyPage } from './ApplyPage';
 import { BookingPage } from './BookingPage';
 import { BookPage } from './BookPage';
+import { EmbedRentPage } from './EmbedRentPage';
 import { HomePage } from './HomePage';
 import { LegalPage } from './LegalPage';
 import { RentDetailPage } from './RentDetailPage';
@@ -108,6 +109,15 @@ export default function GuestSiteApp({ slug }: GuestSiteAppProps) {
 
   const waDigits = digitsOnly(site.whatsappPhone);
   const isHost = (site.kind ?? 'HOST') === 'HOST';
+  const cleanPathname = window.location.pathname.replace(/\/+$/, '') || '/';
+
+  if (!isHost && cleanPathname === '/embed') {
+    return (
+      <div className="site-shell" style={themeVars(site.theme) as React.CSSProperties}>
+        <EmbedRentPage site={site} />
+      </div>
+    );
+  }
 
   return (
     <BrowserRouter>

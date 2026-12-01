@@ -1,4 +1,5 @@
 import { formatDay } from '../../lib/dates';
+import { formatKES } from '../../lib/money';
 import type { Label } from '../portfolio/labels';
 import type {
   ApplicantDocumentKind,
@@ -8,6 +9,7 @@ import type {
   NextViewingSummary,
   ViewingItem,
   ViewingStatus,
+  WaitlistStatus,
 } from './types';
 
 /** Africa/Nairobi is fixed UTC+3 year-round. */
@@ -61,11 +63,34 @@ export const APPLICANT_SOURCE: Record<ApplicantSource, string> = {
   WEBSITE: 'Website',
   WHATSAPP: 'WhatsApp',
   FACEBOOK: 'Facebook',
+  WAITLIST: 'Waitlist',
+  EMBED: 'Website embed',
   WALK_IN: 'Walk-in',
   PHONE: 'Phone call',
   REFERRAL: 'Referral',
   OTHER: 'Other',
 };
+
+export const WAITLIST_STATUS: Record<WaitlistStatus, Label> = {
+  ACTIVE: { label: 'Active', tone: 'ad__badge--ok' },
+  REMOVED: { label: 'Removed', tone: 'ad__badge--off' },
+};
+
+export function formatWaitlistCriteria(entry: {
+  property: { name: string } | null;
+  minBedrooms: number | null;
+  maxRent: number | null;
+}): string {
+  const parts: string[] = [];
+  if (entry.property?.name) parts.push(entry.property.name);
+  if (entry.minBedrooms !== null) {
+    parts.push(entry.minBedrooms === 0 ? 'Studio+' : `${entry.minBedrooms}+ bed`);
+  }
+  if (entry.maxRent !== null && entry.maxRent > 0) {
+    parts.push(`Up to ${formatKES(entry.maxRent)}`);
+  }
+  return parts.length > 0 ? parts.join(' · ') : 'Any home';
+}
 
 export const INCOME_RANGE_LABELS: Record<IncomeRange, string> = {
   UNDER_20K: 'Under KES 20,000',

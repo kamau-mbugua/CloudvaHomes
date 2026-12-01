@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
-import { injectMeta, siteCsp, siteSlugFromHost } from './site-html.js';
+import {
+  cleanEmbedOrigins,
+  injectMeta,
+  isEmbedPath,
+  siteCsp,
+  siteSlugFromHost,
+} from './site-html.js';
 
 describe('site-html — injectMeta and siteSlugFromHost', () => {
   it('escapes HTML characters in title, description, image, and url, and omits og:image when image is null', () => {
@@ -59,5 +65,47 @@ describe('site-html — injectMeta and siteSlugFromHost', () => {
     expect(csp).toContain("object-src 'none'");
     expect(csp).toContain("frame-ancestors 'self'");
     expect(siteCsp('<html><head></head></html>')).toContain("script-src 'self';");
+
+    const embedCsp = siteCsp(html, 'https://agency.example https://two.example');
+    expect(embedCsp).toContain('frame-ancestors https://agency.example https://two.example;');
+    expect(embedCsp).not.toContain("frame-ancestors 'self'");
+    expect(siteCsp(html, "'none'")).toContain("frame-ancestors 'none';");
+  });
+
+  it('validates embedOrigins strictly (up to 5 https:// DNS hosts only) and matches /embed path', () => {
+    expect(
+      cleanEmbedOrigins([
+        ' https://Agency.Example ',
+        'https://www.agency.co.ke',
+        'https://agency.example',
+      ]),
+    ).toEqual(['https://agency.example', 'https://www.agency.co.ke']);
+
+    expect(cleanEmbedOrigins([])).toEqual([]);
+
+    // Rejects http://, path, trailing slash, wildcard, IPv4, IPv6, port, credentials, and > 5 entries.
+    expect(() => cleanEmbedOrigins(['http://agency.example'])).toThrow();
+    expect(() => cleanEmbedOrigins(['https://agency.example/rent'])).toThrow();
+    expect(() => cleanEmbedOrigins(['https://agency.example/'])).toThrow();
+    expect(() => cleanEmbedOrigins(['https://*.agency.example'])).toThrow();
+    expect(() => cleanEmbedOrigins(['https://192.168.1.1'])).toThrow();
+    expect(() => cleanEmbedOrigins(['https://[::1]'])).toThrow();
+    expect(() => cleanEmbedOrigins(['https://agency.example:8443'])).toThrow();
+    expect(() => cleanEmbedOrigins(['https://user@agency.example'])).toThrow();
+    expect(() =>
+      cleanEmbedOrigins([
+        'https://one.example',
+        'https://two.example',
+        'https://three.example',
+        'https://four.example',
+        'https://five.example',
+        'https://six.example',
+      ]),
+    ).toThrow();
+
+    expect(isEmbedPath('/embed')).toBe(true);
+    expect(isEmbedPath('/embed?theme=1')).toBe(true);
+    expect(isEmbedPath('/rent')).toBe(false);
+    expect(isEmbedPath('/embed/extra')).toBe(false);
   });
 });

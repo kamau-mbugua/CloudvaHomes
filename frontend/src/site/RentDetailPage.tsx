@@ -21,10 +21,14 @@ interface RentDetailPageProps {
   site: PublicSiteData;
 }
 
-function sourceFromParam(raw: string | null): 'WEBSITE' | 'WHATSAPP' | 'FACEBOOK' {
+function sourceFromParam(
+  raw: string | null,
+): 'WEBSITE' | 'WHATSAPP' | 'FACEBOOK' | 'WAITLIST' | 'EMBED' {
   const clean = raw?.trim().toLowerCase();
   if (clean === 'whatsapp') return 'WHATSAPP';
   if (clean === 'facebook') return 'FACEBOOK';
+  if (clean === 'waitlist') return 'WAITLIST';
+  if (clean === 'embed') return 'EMBED';
   return 'WEBSITE';
 }
 

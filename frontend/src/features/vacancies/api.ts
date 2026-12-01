@@ -5,6 +5,7 @@ export const vacancyKeys = {
   list: (filters: Record<string, unknown>) => ['vacancies', 'list', filters] as const,
   detail: (id: string) => ['vacancies', 'detail', id] as const,
   share: (id: string) => ['vacancies', 'share', id] as const,
+  waitlistMatches: (id: string) => ['vacancies', 'waitlist-matches', id] as const,
 };
 
 export function vacancyErrorMessage(error: unknown): string {

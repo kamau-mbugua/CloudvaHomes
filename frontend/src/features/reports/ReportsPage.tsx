@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { useCan, useSession } from '../../lib/auth/useAuth';
-import { formatDay, todayInNairobi } from '../../lib/dates';
+import { formatDay, isDay, todayInNairobi } from '../../lib/dates';
 import { formatKES } from '../../lib/money';
 import { currentPeriod, formatPeriod, isPeriod } from '../../lib/periods';
 import { useToast } from '../../lib/useToast';
@@ -14,10 +14,29 @@ import { SignedAmount } from '../payments/ui';
 import { useLandlordOptions, usePropertyOptions } from '../portfolio/api';
 import { useListFilters } from '../portfolio/hooks';
 import { personName } from '../portfolio/labels';
-import { downloadReportCsv, reportsErrorMessage, useReport } from './api';
-import { checkMonthRange, daysBetween, formatRate, mriNotice, mriRate, pnlCategories, readReportTab } from './rules';
+import { Badge } from '../portfolio/ui';
+import { VACANCY_CLOSE_REASON, VACANCY_STATUS } from '../vacancies/rules';
+import {
+  downloadReportCsv,
+  downloadVacancyReportCsv,
+  reportsErrorMessage,
+  useReport,
+} from './api';
+import {
+  buildSourceShareRows,
+  checkMonthRange,
+  checkVacancyDateRange,
+  daysBetween,
+  defaultVacancyReportRange,
+  formatRate,
+  formatReportDays,
+  mriNotice,
+  mriRate,
+  pnlCategories,
+  readReportTab,
+} from './rules';
 import type { ReportTab } from './rules';
-import type { ArrearsReport, OccupancyReport, PnlReport } from './types';
+import type { ArrearsReport, OccupancyReport, PnlReport, VacancyReport } from './types';
 
 /**
  * Reports (`/app/reports`): three tabs, each a table with totals and "Download CSV" for
@@ -30,6 +49,7 @@ const TABS: { id: ReportTab; label: string }[] = [
   { id: 'pnl', label: 'Profit & loss' },
   { id: 'arrears', label: 'Arrears' },
   { id: 'occupancy', label: 'Occupancy' },
+  { id: 'vacancies', label: 'Vacancies' },
   { id: 'mri', label: 'Rental income tax' },
 ];
 
@@ -52,8 +72,9 @@ export function ReportsPage() {
       </div>
       {tab === 'pnl' ? <PnlTab propertyId={propertyId} />
         : tab === 'arrears' ? <ArrearsTab propertyId={propertyId} />
-          : tab === 'mri' ? <MriTab />
-            : <OccupancyTab propertyId={propertyId} />}
+          : tab === 'vacancies' ? <VacanciesTab propertyId={propertyId} />
+            : tab === 'mri' ? <MriTab />
+              : <OccupancyTab propertyId={propertyId} />}
     </div>
   );
 }
@@ -65,7 +86,15 @@ function usePropertyCode(propertyId: string): string | undefined {
   return propertyId ? options.data?.data.find((p) => p.id === propertyId)?.code : undefined;
 }
 
-function DownloadCsv({ onDownload, disabled }: { onDownload: () => Promise<void>; disabled?: boolean }) {
+function DownloadCsv({
+  onDownload,
+  disabled,
+  label = 'Download CSV',
+}: {
+  onDownload: () => Promise<void>;
+  disabled?: boolean;
+  label?: string;
+}) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const run = async () => {
@@ -80,7 +109,7 @@ function DownloadCsv({ onDownload, disabled }: { onDownload: () => Promise<void>
   };
   return (
     <button type="button" className="nx-btn pg-push" disabled={busy || disabled} onClick={run}>
-      {busy ? 'Preparing…' : 'Download CSV'}
+      {busy ? 'Preparing…' : label}
     </button>
   );
 }
@@ -485,5 +514,373 @@ function MriTab() {
         ) : null}
       </ReportState>
     </section>
+  );
+}
+
+// ---------------------------------------------------------------- Vacancies (phase 15 slice 4)
+
+function VacanciesTab({ propertyId }: { propertyId: string }) {
+  const filters = useListFilters();
+  const defaults = defaultVacancyReportRange(todayInNairobi());
+  const from = isDay(filters.get('vfrom')) ? filters.get('vfrom') : defaults.from;
+  const to = isDay(filters.get('vto')) ? filters.get('vto') : defaults.to;
+  const rangeError = checkVacancyDateRange(from, to);
+  const params = { from, to, propertyId: propertyId || undefined };
+  const report = useReport('vacancies', params, !rangeError);
+  const code = usePropertyCode(propertyId);
+
+  const [vacancySortAsc, setVacancySortAsc] = useState(false);
+  const [unitSortAsc, setUnitSortAsc] = useState(false);
+
+  return (
+    <section>
+      <div className="ad__filters">
+        <label className="ad__filterlabel">
+          <span className="ad__muted">From</span>
+          <input
+            type="date"
+            className="ad__select"
+            aria-label="Start date"
+            value={from}
+            max={to}
+            onChange={(e) => filters.setFilter({ vfrom: e.target.value })}
+          />
+        </label>
+        <label className="ad__filterlabel">
+          <span className="ad__muted">to</span>
+          <input
+            type="date"
+            className="ad__select"
+            aria-label="End date"
+            value={to}
+            min={from}
+            onChange={(e) => filters.setFilter({ vto: e.target.value })}
+          />
+        </label>
+        <PropertySelect
+          allowAll
+          value={propertyId}
+          onChange={(id) => filters.setFilter({ propertyId: id })}
+        />
+        <DownloadCsv
+          label="Vacancies CSV"
+          disabled={Boolean(rangeError)}
+          onDownload={() => downloadVacancyReportCsv('vacancies', params, { from, to, extra: code })}
+        />
+        <DownloadCsv
+          label="Units CSV"
+          disabled={Boolean(rangeError)}
+          onDownload={() => downloadVacancyReportCsv('units', params, { from, to, extra: code })}
+        />
+      </div>
+      <p className="ad__muted rp__note">
+        Days vacant per unit and the enquiry → viewing → application → tenant funnel for vacancies
+        open between {formatDay(from)} and {formatDay(to)} (counts are preserved after applicant
+        records pass retention).
+      </p>
+      {rangeError ? (
+        <p className="ad__error" role="alert">
+          {rangeError}
+        </p>
+      ) : (
+        <ReportState query={report} empty={false}>
+          {report.data ? (
+            <VacanciesTables
+              report={report.data}
+              vacancySortAsc={vacancySortAsc}
+              onToggleVacancySort={() => setVacancySortAsc((prev) => !prev)}
+              unitSortAsc={unitSortAsc}
+              onToggleUnitSort={() => setUnitSortAsc((prev) => !prev)}
+            />
+          ) : null}
+        </ReportState>
+      )}
+    </section>
+  );
+}
+
+function VacanciesTables({
+  report,
+  vacancySortAsc,
+  onToggleVacancySort,
+  unitSortAsc,
+  onToggleUnitSort,
+}: {
+  report: VacancyReport;
+  vacancySortAsc: boolean;
+  onToggleVacancySort: () => void;
+  unitSortAsc: boolean;
+  onToggleUnitSort: () => void;
+}) {
+  const { totals } = report;
+  const sourceRows = buildSourceShareRows(report.sources);
+  const sortedVacancies = [...report.vacancies].sort((a, b) =>
+    vacancySortAsc ? a.daysOpen - b.daysOpen : b.daysOpen - a.daysOpen,
+  );
+  const sortedUnits = [...report.units].sort((a, b) =>
+    unitSortAsc ? a.daysVacant - b.daysVacant : b.daysVacant - a.daysVacant,
+  );
+
+  return (
+    <div style={{ display: 'grid', gap: '1.5rem' }}>
+      {/* Totals strip */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(10.5rem, 1fr))',
+          gap: '0.75rem',
+        }}
+      >
+        {[
+          { label: 'Units', value: String(totals.units) },
+          { label: 'Avg days vacant', value: formatReportDays(totals.averageDaysVacant) },
+          { label: 'Vacancies', value: String(totals.vacancies) },
+          { label: 'Median days to let', value: formatReportDays(totals.medianDaysToLet) },
+          { label: 'Enquiries', value: String(totals.funnel.enquiries) },
+          {
+            label: 'Viewings (attended)',
+            value: `${totals.funnel.viewingsBooked} (${totals.funnel.viewingsAttended})`,
+          },
+          {
+            label: 'Applied → Converted',
+            value: `${totals.funnel.applied} → ${totals.funnel.converted}`,
+          },
+        ].map((card) => (
+          <div
+            key={card.label}
+            style={{
+              background: 'var(--card)',
+              border: '1px solid var(--border)',
+              borderRadius: '0.65rem',
+              padding: '0.85rem 1rem',
+            }}
+          >
+            <div className="ad__muted" style={{ fontSize: '0.78rem' }}>
+              {card.label}
+            </div>
+            <div style={{ fontSize: '1.2rem', fontWeight: 700, marginTop: '0.2rem' }}>
+              {card.value}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Sources bar list */}
+      <section
+        style={{
+          background: 'var(--card)',
+          border: '1px solid var(--border)',
+          borderRadius: '0.75rem',
+          padding: '1rem 1.25rem',
+          display: 'grid',
+          gap: '0.65rem',
+        }}
+      >
+        <h2 className="ad__h2" style={{ margin: 0 }}>
+          Where applicants came from
+        </h2>
+        {sourceRows.length === 0 ? (
+          <p className="ad__muted" style={{ margin: 0 }}>
+            No enquiries recorded for vacancies in this period.
+          </p>
+        ) : (
+          <div style={{ display: 'grid', gap: '0.5rem' }}>
+            {sourceRows.map((row) => (
+              <div key={row.source} style={{ display: 'grid', gap: '0.2rem' }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    fontSize: '0.88rem',
+                  }}
+                >
+                  <span>{row.label}</span>
+                  <span>
+                    <strong>{row.count}</strong> ({row.sharePct}%)
+                  </span>
+                </div>
+                <div
+                  style={{
+                    height: '0.45rem',
+                    borderRadius: '999px',
+                    background: 'var(--secondary)',
+                    overflow: 'hidden',
+                  }}
+                >
+                  <div
+                    style={{
+                      width: `${Math.min(100, row.sharePct)}%`,
+                      height: '100%',
+                      background: 'var(--primary)',
+                    }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Per-vacancy table */}
+      <div>
+        <h2 className="ad__h2 rp__subhead">Vacancies in period</h2>
+        {sortedVacancies.length === 0 ? (
+          <div className="ad__tablewrap">
+            <EmptyState
+              title="No vacancies in this period"
+              detail="Vacancies that were open at any point between these dates appear here."
+            />
+          </div>
+        ) : (
+          <div className="ad__tablewrap">
+            <table className="ad__table rp__table">
+              <thead>
+                <tr>
+                  <th scope="col">Vacancy</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Opened / Closed</th>
+                  <th scope="col" className="num">
+                    <button
+                      type="button"
+                      className="nx-btn nx-btn--sm"
+                      onClick={onToggleVacancySort}
+                    >
+                      Days open {vacancySortAsc ? '↑' : '↓'}
+                    </button>
+                  </th>
+                  <th scope="col" className="num">
+                    Days to let
+                  </th>
+                  <th scope="col" className="num">
+                    Enquiries
+                  </th>
+                  <th scope="col" className="num">
+                    Viewings (attended)
+                  </th>
+                  <th scope="col" className="num">
+                    Applied
+                  </th>
+                  <th scope="col" className="num">
+                    Approved
+                  </th>
+                  <th scope="col" className="num">
+                    Converted
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {sortedVacancies.map((v) => (
+                  <tr key={v.id}>
+                    <th scope="row">
+                      <Link className="ad__link" to={`/app/vacancies/${v.id}`}>
+                        {v.title}
+                      </Link>
+                      <span className="ad__sub">
+                        Unit {v.unit.number} · {v.property.name}
+                      </span>
+                    </th>
+                    <td>
+                      <Badge table={VACANCY_STATUS} value={v.status} />
+                      {v.closeReason ? (
+                        <span className="ad__sub">{VACANCY_CLOSE_REASON[v.closeReason]}</span>
+                      ) : null}
+                    </td>
+                    <td>
+                      {formatDay(v.opened)}
+                      <span className="ad__sub">
+                        {v.closed ? `Closed ${formatDay(v.closed)}` : 'Still open'}
+                      </span>
+                    </td>
+                    <td className="num">{v.daysOpen}</td>
+                    <td className="num">{v.daysToLet ?? '—'}</td>
+                    <td className="num">{v.funnel.enquiries}</td>
+                    <td className="num">
+                      {v.funnel.viewingsBooked} ({v.funnel.viewingsAttended})
+                    </td>
+                    <td className="num">{v.funnel.applied}</td>
+                    <td className="num">{v.funnel.approved}</td>
+                    <td className="num">{v.funnel.converted}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <th scope="row">Total ({totals.vacancies})</th>
+                  <td />
+                  <td />
+                  <td />
+                  <th className="num">
+                    {totals.medianDaysToLet !== null ? `Median ${totals.medianDaysToLet}` : '—'}
+                  </th>
+                  <th className="num">{totals.funnel.enquiries}</th>
+                  <th className="num">
+                    {totals.funnel.viewingsBooked} ({totals.funnel.viewingsAttended})
+                  </th>
+                  <th className="num">{totals.funnel.applied}</th>
+                  <th className="num">{totals.funnel.approved}</th>
+                  <th className="num">{totals.funnel.converted}</th>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Per-unit table */}
+      <div>
+        <h2 className="ad__h2 rp__subhead">Days vacant per unit</h2>
+        {sortedUnits.length === 0 ? (
+          <div className="ad__tablewrap">
+            <EmptyState title="No units in scope" detail="Add units to your properties to track vacancy days." />
+          </div>
+        ) : (
+          <div className="ad__tablewrap">
+            <table className="ad__table rp__table">
+              <thead>
+                <tr>
+                  <th scope="col">Unit</th>
+                  <th scope="col">Property</th>
+                  <th scope="col" className="num">
+                    <button
+                      type="button"
+                      className="nx-btn nx-btn--sm"
+                      onClick={onToggleUnitSort}
+                    >
+                      Days vacant {unitSortAsc ? '↑' : '↓'}
+                    </button>
+                  </th>
+                  <th scope="col">Vacant now</th>
+                </tr>
+              </thead>
+              <tbody>
+                {sortedUnits.map((u) => (
+                  <tr key={u.unit.id}>
+                    <th scope="row">
+                      <Link className="ad__link" to={`/app/units/${u.unit.id}`}>
+                        Unit {u.unit.number}
+                      </Link>
+                    </th>
+                    <td>
+                      {u.property.name}
+                      <span className="ad__sub code">{u.property.code}</span>
+                    </td>
+                    <td className="num">{u.daysVacant}</td>
+                    <td>{u.vacantNow ? 'Yes' : 'No'}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <th scope="row">Average ({totals.units} units)</th>
+                  <td />
+                  <th className="num">{totals.averageDaysVacant}</th>
+                  <td />
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
   );
 }

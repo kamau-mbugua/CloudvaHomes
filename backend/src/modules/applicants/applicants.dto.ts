@@ -27,6 +27,8 @@ export const STAFF_APPLICANT_SOURCES = [
   'WEBSITE',
   'WHATSAPP',
   'FACEBOOK',
+  'WAITLIST',
+  'EMBED',
   'WALK_IN',
   'PHONE',
   'REFERRAL',

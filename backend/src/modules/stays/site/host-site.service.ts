@@ -16,6 +16,7 @@ import { DEFAULT_RULES, rulesProblem, type StayRules } from '../rules/terms.js';
 import type { WrapperType } from '../../../common/di/wrapper-type.js';
 import { DarajaConfigService } from '../../mpesa/daraja-config.service.js';
 import { type LegalDocKey, legalTemplate } from '../rules/legal.js';
+import { cleanEmbedOrigins } from '../public/site-html.js';
 import type { UpdateHostSiteDto } from './host-site.dto.js';
 
 /** What guests can use to pay this host. Neither = bookings needing money upfront expire. */
@@ -77,6 +78,7 @@ export class HostSiteService {
       address: s.slug ? `https://${s.slug}.${this.env.SITE_DOMAIN}` : null,
       theme: { preset: s.themePreset, brandColor: s.brandColor },
       legal: this.legalView(s, kind),
+      ...(kind !== 'HOST' ? { embedOrigins: s.embedOrigins } : {}),
     };
   }
 
@@ -188,6 +190,13 @@ export class HostSiteService {
     const before = await this.ensureSite(orgId);
     const now = new Date();
 
+    if (kind === 'HOST' && dto.embedOrigins !== undefined) {
+      throw AppError.fieldInvalid(
+        'embedOrigins',
+        'Embedded vacancy lists only apply to landlord and agency organisations',
+      );
+    }
+
     if (kind !== 'HOST') {
       const hostOnlyField = (
         ['checkInTime', 'checkOutTime', 'houseRules', 'rules', 'termsText'] as const
@@ -199,6 +208,9 @@ export class HostSiteService {
         );
       }
     }
+
+    const nextEmbedOrigins =
+      dto.embedOrigins !== undefined ? cleanEmbedOrigins(dto.embedOrigins) : undefined;
 
     let nextSlug = before.slug;
     if (dto.slug !== undefined) {
@@ -294,6 +306,7 @@ export class HostSiteService {
             ...(dto.privacyText !== undefined
               ? { privacyText: dto.privacyText?.trim() || null }
               : {}),
+            ...(nextEmbedOrigins !== undefined ? { embedOrigins: nextEmbedOrigins } : {}),
           },
         });
 

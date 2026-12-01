@@ -16,6 +16,7 @@ import { RequirePermission } from '../auth/decorators.js';
 import {
   CreateVacancyDto,
   ListVacanciesQueryDto,
+  PublishVacancyDto,
   SaveVacancyPhotosDto,
   UpdateVacancyDto,
 } from './vacancies.dto.js';
@@ -57,11 +58,17 @@ export class VacanciesController {
     return ok(await this.vacancies.savePhotos(id, dto));
   }
 
+  @Get(':id/waitlist-matches')
+  @RequirePermission('vacancies:view')
+  async waitlistMatches(@Param('id', ParseUUIDPipe) id: string) {
+    return ok(await this.vacancies.waitlistMatches(id));
+  }
+
   @Post(':id/publish')
   @HttpCode(200)
   @RequirePermission('vacancies:update')
-  async publish(@Param('id', ParseUUIDPipe) id: string) {
-    return ok(await this.vacancies.publish(id));
+  async publish(@Param('id', ParseUUIDPipe) id: string, @Body() dto: PublishVacancyDto) {
+    return ok(await this.vacancies.publish(id, dto));
   }
 
   @Post(':id/unpublish')

@@ -169,3 +169,10 @@ export class SaveVacancyPhotosDto {
   @IsObject()
   captions?: Record<string, string | null>;
 }
+
+export class PublishVacancyDto {
+  @ApiPropertyOptional({ default: true })
+  @IsOptional()
+  @IsBoolean()
+  notifyWaitlist?: boolean;
+}

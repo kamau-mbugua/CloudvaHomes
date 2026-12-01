@@ -1,4 +1,4 @@
-import { Inject, Injectable, OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { formatDateOnly, parseDateOnly } from '../../common/dates/date-only.js';
 import { AppError, type ErrorDetail } from '../../common/errors/app-error.js';
 import { toSkipTake } from '../../common/http/pagination.js';
@@ -9,6 +9,7 @@ import type { Prisma } from '../../generated/prisma/client.js';
 import { violatesUnique } from '../../prisma/errors.js';
 import { DB, type Db, type Tx } from '../../prisma/prisma.module.js';
 import { ApplicantsService } from '../applicants/applicants.service.js';
+import { WaitlistService } from '../applicants/waitlist.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { orgContext } from '../auth/decorators.js';
 import { addDays, todayInNairobi } from '../billing/billing-math.js';
@@ -21,6 +22,7 @@ import { CURRENT, lockUnit } from '../portfolio/units/units.service.js';
 import type {
   CreateVacancyDto,
   ListVacanciesQueryDto,
+  PublishVacancyDto,
   SaveVacancyPhotosDto,
   UpdateVacancyDto,
 } from './vacancies.dto.js';
@@ -105,6 +107,8 @@ function cleanTitle(raw: string): string {
 
 @Injectable()
 export class VacanciesService implements OnModuleInit {
+  private readonly log = new Logger(VacanciesService.name);
+
   constructor(
     @Inject(DB) private readonly db: Db,
     @Inject(ENV) private readonly env: Env,
@@ -114,6 +118,7 @@ export class VacanciesService implements OnModuleInit {
     private readonly shortLinks: ShortLinksService,
     private readonly tenancies: TenanciesService,
     private readonly applicants: ApplicantsService,
+    private readonly waitlist: WaitlistService,
   ) {}
 
   onModuleInit(): void {
@@ -466,64 +471,124 @@ export class VacanciesService implements OnModuleInit {
     return this.toDetail(updated);
   }
 
-  async publish(id: string) {
+  async waitlistMatches(id: string): Promise<{ count: number }> {
+    await this.assertNotHostOrg();
+    const v = await this.find(id);
+    if (v.status === 'CLOSED') return { count: 0 };
+    const count = await this.waitlist.countMatchesForVacancy({
+      id: v.id,
+      orgId: v.orgId,
+      propertyId: v.propertyId,
+      bedrooms: v.bedrooms,
+      rentAmount: v.rentAmount,
+    });
+    return { count };
+  }
+
+  async publish(id: string, dto?: PublishVacancyDto) {
     await this.assertNotHostOrg();
     const ctx = orgContext();
-    const updated = await this.db.$transaction(async (tx) => {
-      const before = await this.lockForChange(tx, id);
-      if (before.status === 'PUBLISHED') return before;
+    const notifyWaitlist = dto?.notifyWaitlist ?? true;
+    const { updated, wasPublished, siteSlug, businessName } = await this.db.$transaction(
+      async (tx) => {
+        const before = await this.lockForChange(tx, id);
+        if (before.status === 'PUBLISHED') {
+          return {
+            updated: before,
+            wasPublished: true,
+            siteSlug: null as string | null,
+            businessName: '',
+          };
+        }
 
-      if (before.unit.status !== 'ACTIVE') {
-        throw AppError.conflict('This unit is marked unavailable', 'UNIT_INACTIVE');
-      }
-      const activeTenancy = await tx.tenancy.count({
-        where: { unitId: before.unitId, status: 'ACTIVE' },
-      });
-      if (activeTenancy > 0) throw unitOccupied();
-
-      const errors: ErrorDetail[] = [];
-      if (before.title.trim().length < 3 || before.title.trim().length > 100) {
-        errors.push({ field: 'title', message: 'Enter a title between 3 and 100 characters' });
-      }
-      if (before.rentAmount <= 0n) {
-        errors.push({
-          field: 'rentAmount',
-          message: 'Set a monthly rent above zero before publishing',
+        if (before.unit.status !== 'ACTIVE') {
+          throw AppError.conflict('This unit is marked unavailable', 'UNIT_INACTIVE');
+        }
+        const activeTenancy = await tx.tenancy.count({
+          where: { unitId: before.unitId, status: 'ACTIVE' },
         });
-      }
-      if (!before.availableFrom) {
-        errors.push({ field: 'availableFrom', message: 'Choose when the unit is available from' });
-      }
-      if (before.photos.length === 0) {
-        errors.push({ field: 'photos', message: 'Add at least one photo before publishing' });
-      }
-      if (errors.length > 0) throw AppError.validation(errors);
+        if (activeTenancy > 0) throw unitOccupied();
 
-      const site = await tx.hostSite.findUnique({
-        where: { orgId: ctx.orgId },
-        select: { published: true, slug: true },
-      });
-      if (!site || !site.published || !site.slug) {
-        throw siteNotPublished();
-      }
+        const errors: ErrorDetail[] = [];
+        if (before.title.trim().length < 3 || before.title.trim().length > 100) {
+          errors.push({ field: 'title', message: 'Enter a title between 3 and 100 characters' });
+        }
+        if (before.rentAmount <= 0n) {
+          errors.push({
+            field: 'rentAmount',
+            message: 'Set a monthly rent above zero before publishing',
+          });
+        }
+        if (!before.availableFrom) {
+          errors.push({
+            field: 'availableFrom',
+            message: 'Choose when the unit is available from',
+          });
+        }
+        if (before.photos.length === 0) {
+          errors.push({ field: 'photos', message: 'Add at least one photo before publishing' });
+        }
+        if (errors.length > 0) throw AppError.validation(errors);
 
-      const row = await tx.vacancy.update({
-        where: { id },
-        data: { status: 'PUBLISHED', publishedAt: new Date() },
-        include: INCLUDE,
-      });
-      await this.audit.record(
-        {
-          action: 'vacancy.publish',
-          entity: 'vacancy',
-          entityId: id,
-          before: snapshot(before),
-          after: snapshot(row),
-        },
-        tx,
-      );
-      return row;
-    });
+        const [site, org] = await Promise.all([
+          tx.hostSite.findUnique({
+            where: { orgId: ctx.orgId },
+            select: { published: true, slug: true, businessName: true },
+          }),
+          tx.organization.findUnique({
+            where: { id: ctx.orgId },
+            select: { name: true },
+          }),
+        ]);
+        if (!site || !site.published || !site.slug) {
+          throw siteNotPublished();
+        }
+
+        const row = await tx.vacancy.update({
+          where: { id },
+          data: { status: 'PUBLISHED', publishedAt: new Date() },
+          include: INCLUDE,
+        });
+        await this.audit.record(
+          {
+            action: 'vacancy.publish',
+            entity: 'vacancy',
+            entityId: id,
+            before: snapshot(before),
+            after: snapshot(row),
+          },
+          tx,
+        );
+        return {
+          updated: row,
+          wasPublished: false,
+          siteSlug: site.slug,
+          businessName: site.businessName?.trim() || org?.name || 'KodiHQ',
+        };
+      },
+    );
+
+    if (!wasPublished && notifyWaitlist && siteSlug) {
+      // The vacancy is already published: a failure while texting the waitlist is logged and
+      // must not turn the publish into an error (a retry would find it published and text no one).
+      try {
+        await this.waitlist.notifyMatchesForPublishedVacancy({
+          id: updated.id,
+          orgId: updated.orgId,
+          propertyId: updated.propertyId,
+          title: updated.title,
+          bedrooms: updated.bedrooms,
+          rentAmount: updated.rentAmount,
+          siteSlug,
+          businessName,
+        });
+      } catch (err) {
+        this.log.error(
+          { err: err instanceof Error ? err.message : 'unknown', vacancyId: updated.id },
+          'Waitlist texting after publish failed',
+        );
+      }
+    }
 
     return this.toDetail(updated);
   }

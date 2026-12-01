@@ -61,6 +61,7 @@ export interface HostSite {
   guestPayments?: GuestPayments;
   theme?: { preset: string; brandColor: string | null };
   legal?: Partial<Record<'terms' | 'termsOfUse' | 'privacy', HostLegalPage>>;
+  embedOrigins?: string[];
 }
 
 export interface HostLegalPage {

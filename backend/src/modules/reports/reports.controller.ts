@@ -2,6 +2,7 @@ import { Controller, Get, Query, Res } from '@nestjs/common';
 import { ApiBearerAuth, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { IsIn, IsOptional, IsUUID } from 'class-validator';
 import type { Response } from 'express';
+import { IsDateOnly } from '../../common/dates/date-only.js';
 import { sendCsv } from '../../common/http/csv.js';
 import { ok } from '../../common/http/response.js';
 import { RequireAnyPermission, RequirePermission } from '../auth/decorators.js';
@@ -63,6 +64,21 @@ class PnlQueryDto extends FormatDto {
   @IsPeriod({ optional: true })
   @IsOptional()
   to?: string;
+}
+
+class VacancyReportQueryDto extends FormatDto {
+  @IsDateOnly({ optional: true })
+  @IsOptional()
+  from?: string;
+
+  @IsDateOnly({ optional: true })
+  @IsOptional()
+  to?: string;
+
+  @ApiPropertyOptional({ enum: ['units', 'vacancies'] })
+  @IsOptional()
+  @IsIn(['units', 'vacancies'])
+  part?: 'units' | 'vacancies';
 }
 
 @ApiTags('Reports')
@@ -130,5 +146,21 @@ export class ReportsController {
     return q.format === 'csv'
       ? sendCsv(res, `occupancy-${todayInNairobi()}.csv`, this.reports.occupancyCsv(r))
       : ok(r);
+  }
+
+  @Get('vacancies')
+  @RequirePermission('reports:view')
+  async vacancies(@Query() q: VacancyReportQueryDto, @Res({ passthrough: true }) res: Response) {
+    const r = await this.reports.vacancies(q);
+    if (q.format === 'csv') {
+      const part = q.part ?? 'vacancies';
+      const filename =
+        part === 'units'
+          ? `vacancies-units-${r.from}-to-${r.to}.csv`
+          : `vacancies-${r.from}-to-${r.to}.csv`;
+      const csv = part === 'units' ? this.reports.vacancyUnitsCsv(r) : this.reports.vacanciesCsv(r);
+      return sendCsv(res, filename, csv);
+    }
+    return ok(r);
   }
 }

@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
+  IsArray,
   IsBoolean,
   IsIn,
   IsObject,
@@ -117,6 +118,13 @@ export class UpdateHostSiteDto {
   @IsString()
   @MaxLength(20000)
   privacyText?: string | null;
+
+  @ApiPropertyOptional({ type: [String], example: ['https://agency.example'] })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  @MaxLength(255, { each: true })
+  embedOrigins?: string[];
 }
 
 export class SlugCheckQueryDto {

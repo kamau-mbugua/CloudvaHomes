@@ -16,6 +16,7 @@ import type { Tenancy } from '../portfolio/types';
 import { Badge, Fact, RevealId } from '../portfolio/ui';
 import { vacancyKeys } from '../vacancies/api';
 import { applicantErrorMessage, applicantKeys, openUploadInNewTab } from './api';
+import { AddToWaitlistSheet } from './AddToWaitlistSheet';
 import { MakeTenantSheet } from './MakeTenantSheet';
 import {
   APPLICANT_SOURCE,
@@ -69,6 +70,7 @@ export function ApplicantDetailDrawer() {
   const [cancelViewingReason, setCancelViewingReason] = useState('');
   const [closingKind, setClosingKind] = useState<'REJECTED' | 'WITHDRAWN' | null>(null);
   const [closeReason, setCloseReason] = useState('');
+  const [addingToWaitlist, setAddingToWaitlist] = useState(false);
 
   const detail = useQuery({
     queryKey: applicantKeys.detail(applicantId),
@@ -309,6 +311,15 @@ export function ApplicantDetailDrawer() {
           <button type="button" className="nx-btn nx-btn--sm" onClick={() => void handleCopyPhone()}>
             {copiedPhone ? 'Copied ✓' : 'Copy phone'}
           </button>
+          {canUpdate ? (
+            <button
+              type="button"
+              className="nx-btn nx-btn--sm"
+              onClick={() => setAddingToWaitlist(true)}
+            >
+              Add to waitlist
+            </button>
+          ) : null}
         </div>
       </div>
 
@@ -956,6 +967,19 @@ export function ApplicantDetailDrawer() {
             </label>
           </div>
         </Sheet>
+      ) : null}
+      {addingToWaitlist ? (
+        <AddToWaitlistSheet
+          defaults={{
+            name: a.name,
+            phone: a.phone,
+            propertyId: a.property.id,
+            minBedrooms: a.vacancy.bedrooms ?? null,
+            maxRentMinor: a.vacancy.rentAmount,
+            source: a.source,
+          }}
+          onClose={() => setAddingToWaitlist(false)}
+        />
       ) : null}
     </div>
   );

@@ -1271,7 +1271,7 @@ describe('Phase 15 Slice 3 — Applications, approval, Make tenant and applicant
 
     // Second run at same `now` is idempotent -> deletes nothing more.
     const run2 = (await runPurge(new Date('2026-12-02T01:40:00.000+03:00'))).data;
-    expect(run2).toEqual({ applicants: 0, notices: 0 });
+    expect(run2).toEqual({ applicants: 0, notices: 0, waitlist: 0 });
 
     // Now end convRunning's tenancy on 2026-12-10 and run purge 6 months + 1 day later (2027-06-11).
     await post(owner, `/tenancies/${runningTenancy.id}/move-out`, { endDate: '2026-12-10' });
@@ -1305,6 +1305,7 @@ describe('Phase 15 Slice 3 — Applications, approval, Make tenant and applicant
       expect(Object.keys((a.after as Record<string, unknown>) ?? {}).sort()).toEqual([
         'applicants',
         'notices',
+        'waitlist',
       ]);
     }
     const purgeAuditJson = JSON.stringify(purgeAudits);

@@ -18,6 +18,11 @@ import {
   validateStayRules,
 } from './api';
 import { resizeImage } from './resizeImage';
+import {
+  buildEmbedSnippet,
+  MAX_EMBED_ORIGINS,
+  normalizeEmbedOrigin,
+} from './embedSnippet';
 import { RulesFields } from './RulesFields';
 import { LegalFields, type LegalKey, ThemeFields } from './SiteLookAndLegal';
 import type { HostSite, SlugCheckResult, StayRules } from './types';
@@ -67,6 +72,10 @@ function SiteSettingsForm({ site }: { site: HostSite }) {
     termsOfUse: site.legal?.termsOfUse?.text ?? '',
     privacy: site.legal?.privacy?.text ?? '',
   });
+  const [embedOrigins, setEmbedOrigins] = useState<string[]>(() => site.embedOrigins ?? []);
+  const [newOriginInput, setNewOriginInput] = useState('');
+  const [originError, setOriginError] = useState<string | null>(null);
+  const [copiedSnippet, setCopiedSnippet] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
 
   const trimmedSlug = slug.trim().toLowerCase();
@@ -137,7 +146,9 @@ function SiteSettingsForm({ site }: { site: HostSite }) {
             houseRules: houseRules.trim() || null,
             rules: toApiRules(rules),
           }
-        : {}),
+        : {
+            embedOrigins,
+          }),
       themePreset: theme.preset,
       brandColor: theme.brandColor || null,
       ...(site.legal
@@ -257,6 +268,154 @@ function SiteSettingsForm({ site }: { site: HostSite }) {
               : 'Publish my public site (visitors can view published vacancies)'}
           </label>
         </section>
+
+        {!isHost ? (
+          <section
+            style={{
+              marginTop: '1.25rem',
+              background: 'var(--card)',
+              border: '1px solid var(--border)',
+              borderRadius: '0.75rem',
+              padding: '1.25rem',
+              display: 'grid',
+              gap: '1rem',
+            }}
+          >
+            <div>
+              <h2 style={{ margin: 0, fontSize: '1.05rem' }}>Show your homes on your website</h2>
+              <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+                Allow up to {MAX_EMBED_ORIGINS} websites (https:// domain only) to embed your live
+                vacancy list, then paste the snippet onto your page. Remember to save settings after
+                editing this list.
+              </p>
+            </div>
+
+            {embedOrigins.length > 0 ? (
+              <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: '0.4rem' }}>
+                {embedOrigins.map((origin) => (
+                  <li
+                    key={origin}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      padding: '0.45rem 0.7rem',
+                      borderRadius: '0.5rem',
+                      border: '1px solid var(--border)',
+                      background: 'var(--secondary)',
+                    }}
+                  >
+                    <span className="code" style={{ fontSize: '0.88rem' }}>
+                      {origin}
+                    </span>
+                    {canUpdate ? (
+                      <button
+                        type="button"
+                        className="nx-btn nx-btn--sm"
+                        onClick={() =>
+                          setEmbedOrigins((prev) => prev.filter((item) => item !== origin))
+                        }
+                      >
+                        Remove
+                      </button>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="ad__muted" style={{ margin: 0, fontSize: '0.85rem' }}>
+                No websites added yet. Until you add one and save, the embed page stays disabled.
+              </p>
+            )}
+
+            {canUpdate && embedOrigins.length < MAX_EMBED_ORIGINS ? (
+              <div style={{ display: 'grid', gap: '0.35rem' }}>
+                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <input
+                    className="au__input"
+                    style={{ flex: '1 1 16rem' }}
+                    type="url"
+                    aria-label="Allowed website address"
+                    placeholder="https://youragency.co.ke"
+                    value={newOriginInput}
+                    onChange={(e) => {
+                      setNewOriginInput(e.target.value);
+                      if (originError) setOriginError(null);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="nx-btn"
+                    onClick={() => {
+                      const check = normalizeEmbedOrigin(newOriginInput);
+                      if (!check.ok) {
+                        setOriginError(check.error);
+                        return;
+                      }
+                      if (embedOrigins.includes(check.origin)) {
+                        setOriginError('That website is already in the list.');
+                        return;
+                      }
+                      setEmbedOrigins((prev) => [...prev, check.origin]);
+                      setNewOriginInput('');
+                      setOriginError(null);
+                    }}
+                  >
+                    Add website
+                  </button>
+                </div>
+                {originError ? (
+                  <p className="ad__error" role="alert" style={{ margin: 0, fontSize: '0.82rem' }}>
+                    {originError}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+
+            {site.address ? (
+              <div style={{ display: 'grid', gap: '0.5rem' }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: '0.5rem',
+                  }}
+                >
+                  <strong style={{ fontSize: '0.88rem' }}>Embed snippet</strong>
+                  <button
+                    type="button"
+                    className="nx-btn nx-btn--sm"
+                    onClick={async () => {
+                      try {
+                        await copyText(buildEmbedSnippet(site.address!));
+                        setCopiedSnippet(true);
+                        setTimeout(() => setCopiedSnippet(false), 2000);
+                      } catch {
+                        toast.failed('Could not copy automatically. Select the code and copy it.');
+                      }
+                    }}
+                  >
+                    {copiedSnippet ? 'Snippet copied ✓' : 'Copy snippet'}
+                  </button>
+                </div>
+                <textarea
+                  className="au__input code"
+                  readOnly
+                  rows={8}
+                  aria-label="Embed HTML snippet"
+                  value={buildEmbedSnippet(site.address)}
+                  onFocus={(e) => e.currentTarget.select()}
+                  style={{ fontSize: '0.78rem', lineHeight: 1.4 }}
+                />
+              </div>
+            ) : (
+              <p className="ad__muted" style={{ margin: 0, fontSize: '0.84rem' }}>
+                Save a web address (slug) above to generate your embed snippet.
+              </p>
+            )}
+          </section>
+        ) : null}
         </div>
 
         <div hidden={tab !== 'business'}>
@@ -513,7 +672,12 @@ export function SiteSettingsPage() {
   }
 
   const site = siteQuery.data.data;
-  return <SiteSettingsForm key={`${site.slug ?? ''}:${site.published}:${site.businessName}`} site={site} />;
+  return (
+    <SiteSettingsForm
+      key={`${site.slug ?? ''}:${site.published}:${site.businessName}:${(site.embedOrigins ?? []).join(',')}`}
+      site={site}
+    />
+  );
 }
 
 /** The public site's full address, with Copy and Open buttons. */

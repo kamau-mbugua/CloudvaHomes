@@ -50,7 +50,9 @@ export type OrgSmsType =
   | 'viewing_booked'
   | 'viewing_staff'
   | 'viewing_cancelled'
-  | 'application_invite';
+  | 'application_invite'
+  | 'waitlist_joined'
+  | 'waitlist_match';
 
 export type OrgSmsSpec = { kind: 'org'; orgId: string; type: OrgSmsType };
 export type SmsSpec = { kind: 'platform'; type: PlatformSmsType } | OrgSmsSpec;

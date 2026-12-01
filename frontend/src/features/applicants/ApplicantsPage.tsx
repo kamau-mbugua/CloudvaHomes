@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api/client';
 import type { PageEnvelope } from '../../lib/api/types';
 import { useCan } from '../../lib/auth/useAuth';
+import { formatDay } from '../../lib/dates';
+import { useToast } from '../../lib/useToast';
 import { EmptyState } from '../../components/EmptyState';
 import { TableSkeleton } from '../../components/Loading';
 import { usePropertyOptions } from '../portfolio/api';
@@ -11,16 +13,19 @@ import { Badge } from '../portfolio/ui';
 import { vacancyKeys } from '../vacancies/api';
 import type { VacancyListItem } from '../vacancies/types';
 import { AddApplicantSheet } from './AddApplicantSheet';
+import { AddToWaitlistSheet } from './AddToWaitlistSheet';
 import { applicantErrorMessage, applicantKeys } from './api';
 import {
   APPLICANT_SOURCE,
   APPLICANT_STATUS,
   applicantRetentionText,
+  formatWaitlistCriteria,
   nextViewingText,
+  WAITLIST_STATUS,
 } from './rules';
-import type { ApplicantListItem } from './types';
+import type { ApplicantListItem, WaitlistEntryItem, WaitlistStatus } from './types';
 
-type TabKey = 'ENQUIRY' | 'VIEWING' | 'APPLIED' | 'APPROVED' | 'CLOSED' | '';
+type TabKey = 'ENQUIRY' | 'VIEWING' | 'APPLIED' | 'APPROVED' | 'CLOSED' | 'WAITLIST' | '';
 
 const TABS: { key: TabKey; label: string }[] = [
   { key: 'ENQUIRY', label: 'Enquiry' },
@@ -29,13 +34,18 @@ const TABS: { key: TabKey; label: string }[] = [
   { key: 'APPROVED', label: 'Approved' },
   { key: 'CLOSED', label: 'Closed' },
   { key: '', label: 'All' },
+  { key: 'WAITLIST', label: 'Waitlist' },
 ];
 
 export function ApplicantsPage() {
   const canUpdate = useCan('applicants:update');
   const canSeeVacancies = useCan('vacancies:view');
+  const queryClient = useQueryClient();
+  const toast = useToast();
   const [params, setParams] = useSearchParams();
   const [adding, setAdding] = useState(false);
+  const [addingWaitlist, setAddingWaitlist] = useState(false);
+  const [waitlistStatus, setWaitlistStatus] = useState<WaitlistStatus>('ACTIVE');
 
   const rawStatus = params.get('status');
   const tab: TabKey =
@@ -43,6 +53,7 @@ export function ApplicantsPage() {
     rawStatus === 'APPLIED' ||
     rawStatus === 'APPROVED' ||
     rawStatus === 'CLOSED' ||
+    rawStatus === 'WAITLIST' ||
     rawStatus === 'ALL'
       ? rawStatus === 'ALL'
         ? ''
@@ -53,6 +64,7 @@ export function ApplicantsPage() {
           ? ''
           : 'ENQUIRY';
 
+  const isWaitlistTab = tab === 'WAITLIST';
   const propertyId = params.get('propertyId') ?? '';
   const vacancyId = params.get('vacancyId') ?? '';
   const [q, setQ] = useState('');
@@ -65,11 +77,11 @@ export function ApplicantsPage() {
         ...(propertyId ? { propertyId } : {}),
         pageSize: 100,
       }),
-    enabled: canSeeVacancies,
+    enabled: canSeeVacancies && !isWaitlistTab,
   });
 
   const filters: Record<string, string> = {};
-  if (tab) filters.status = tab;
+  if (tab && !isWaitlistTab) filters.status = tab;
   if (propertyId) filters.propertyId = propertyId;
   if (vacancyId) filters.vacancyId = vacancyId;
   if (q.trim()) filters.q = q.trim();
@@ -78,6 +90,30 @@ export function ApplicantsPage() {
     queryKey: applicantKeys.list(filters),
     queryFn: () =>
       api.get<PageEnvelope<ApplicantListItem>>('/applicants', { ...filters, pageSize: 100 }),
+    enabled: !isWaitlistTab,
+  });
+
+  const waitlistFilters: Record<string, string> = { status: waitlistStatus };
+  if (propertyId) waitlistFilters.propertyId = propertyId;
+
+  const waitlistQuery = useQuery({
+    queryKey: applicantKeys.waitlist(waitlistFilters),
+    queryFn: () =>
+      api.get<PageEnvelope<WaitlistEntryItem>>('/waitlist', {
+        ...waitlistFilters,
+        pageSize: 100,
+      }),
+    enabled: isWaitlistTab,
+  });
+
+  const removeWaitlistMutation = useMutation({
+    mutationFn: (id: string) => api.delete(`/waitlist/${id}`),
+    onSuccess: async () => {
+      toast.saved('Removed from waitlist.');
+      await queryClient.invalidateQueries({ queryKey: ['waitlist'] });
+      await queryClient.invalidateQueries({ queryKey: vacancyKeys.all });
+    },
+    onError: (err) => toast.failed(applicantErrorMessage(err)),
   });
 
   const updateParam = (key: string, value: string) => {
@@ -103,13 +139,23 @@ export function ApplicantsPage() {
         </div>
         {canUpdate ? (
           <div className="sl__headactions">
-            <button
-              type="button"
-              className="nx-btn nx-btn--primary"
-              onClick={() => setAdding(true)}
-            >
-              Add applicant
-            </button>
+            {isWaitlistTab ? (
+              <button
+                type="button"
+                className="nx-btn nx-btn--primary"
+                onClick={() => setAddingWaitlist(true)}
+              >
+                Add to waitlist
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="nx-btn nx-btn--primary"
+                onClick={() => setAdding(true)}
+              >
+                Add applicant
+              </button>
+            )}
           </div>
         ) : null}
       </div>
@@ -135,14 +181,26 @@ export function ApplicantsPage() {
       </div>
 
       <div className="ad__filters">
-        <input
-          className="ad__search"
-          type="search"
-          placeholder="Search by name or phone…"
-          aria-label="Search applicants"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-        />
+        {isWaitlistTab ? (
+          <select
+            className="ad__select"
+            aria-label="Waitlist status"
+            value={waitlistStatus}
+            onChange={(e) => setWaitlistStatus(e.target.value as WaitlistStatus)}
+          >
+            <option value="ACTIVE">Active</option>
+            <option value="REMOVED">Removed</option>
+          </select>
+        ) : (
+          <input
+            className="ad__search"
+            type="search"
+            placeholder="Search by name or phone…"
+            aria-label="Search applicants"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+          />
+        )}
         <select
           className="ad__select"
           aria-label="Filter by property"
@@ -160,7 +218,7 @@ export function ApplicantsPage() {
           ))}
         </select>
 
-        {canSeeVacancies ? (
+        {canSeeVacancies && !isWaitlistTab ? (
           <select
             className="ad__select"
             aria-label="Filter by vacancy"
@@ -177,7 +235,73 @@ export function ApplicantsPage() {
         ) : null}
       </div>
 
-      {listQuery.isPending ? (
+      {isWaitlistTab ? (
+        waitlistQuery.isPending ? (
+          <TableSkeleton rows={5} />
+        ) : waitlistQuery.isError ? (
+          <EmptyState
+            title="Could not load waitlist"
+            detail={applicantErrorMessage(waitlistQuery.error)}
+          />
+        ) : (waitlistQuery.data?.data ?? []).length === 0 ? (
+          <EmptyState
+            title="No waitlist entries"
+            detail="People who ask to be notified when a matching home frees up appear here."
+          />
+        ) : (
+          <div className="ad__tablewrap">
+            <table className="ad__table">
+              <thead>
+                <tr>
+                  <th>Person</th>
+                  <th>Criteria</th>
+                  <th>Source</th>
+                  <th>Joined / Expires</th>
+                  <th>Last texted</th>
+                  <th>Status</th>
+                  {canUpdate ? <th /> : null}
+                </tr>
+              </thead>
+              <tbody>
+                {(waitlistQuery.data?.data ?? []).map((w) => (
+                  <tr key={w.id}>
+                    <td>
+                      <strong>{w.name}</strong>
+                      <span className="ad__sub code">{w.phone}</span>
+                    </td>
+                    <td>{formatWaitlistCriteria(w)}</td>
+                    <td>{APPLICANT_SOURCE[w.source]}</td>
+                    <td>
+                      {formatDay(w.createdAt.slice(0, 10))}
+                      <span className="ad__sub">Expires {formatDay(w.expiresAt.slice(0, 10))}</span>
+                    </td>
+                    <td>
+                      {w.lastNotifiedAt ? formatDay(w.lastNotifiedAt.slice(0, 10)) : 'Never'}
+                    </td>
+                    <td>
+                      <Badge table={WAITLIST_STATUS} value={w.status} />
+                    </td>
+                    {canUpdate ? (
+                      <td className="num">
+                        {w.status === 'ACTIVE' ? (
+                          <button
+                            type="button"
+                            className="nx-btn nx-btn--sm"
+                            disabled={removeWaitlistMutation.isPending}
+                            onClick={() => removeWaitlistMutation.mutate(w.id)}
+                          >
+                            Remove
+                          </button>
+                        ) : null}
+                      </td>
+                    ) : null}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )
+      ) : listQuery.isPending ? (
         <TableSkeleton rows={5} />
       ) : listQuery.isError ? (
         <EmptyState
@@ -233,6 +357,7 @@ export function ApplicantsPage() {
       )}
 
       {adding ? <AddApplicantSheet onClose={() => setAdding(false)} /> : null}
+      {addingWaitlist ? <AddToWaitlistSheet onClose={() => setAddingWaitlist(false)} /> : null}
     </div>
   );
 }

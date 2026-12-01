@@ -56,6 +56,7 @@ model User {
   witnessedSignatures    Signature[]     @relation("WitnessedSignatures")
   applicantNotes         ApplicantNote[] @relation("AuthoredApplicantNotes")
   approvedApplicants     Applicant[]     @relation("ApprovedApplicants")
+  createdWaitlistEntries WaitlistEntry[] @relation("CreatedWaitlistEntries")
 
   @@map("users")
 }
@@ -113,6 +114,7 @@ model Organization {
   properties  Property[]
   tenants     Tenant[]
   hostSite    HostSite?
+  waitlist    WaitlistEntry[]
 
   @@index([onboardedById])
   @@map("organizations")
@@ -348,6 +350,7 @@ model Property {
   viewingSlots        ViewingSlot[]
   applicants          Applicant[]
   viewings            Viewing[]
+  waitlistEntries     WaitlistEntry[]
 
   @@unique([orgId, code])
   @@index([orgId, name])
@@ -2014,6 +2017,8 @@ model HostSite {
   termsText         String?
   termsOfUseText    String?
   privacyText       String?
+  /// Phase 15 slice 4: websites allowed to frame `/embed` (landlord and agency sites, up to 5).
+  embedOrigins      String[]  @default([])
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
@@ -2411,15 +2416,18 @@ model Vacancy {
   publishedAt   DateTime?
   closedAt      DateTime?
   closeReason   VacancyCloseReason?
+  /// Phase 15 slice 4: funnel and source counts carried over from purged applicants.
+  purgedCounts  Json                @default("{}")
   createdById   String?             @db.Uuid
   createdAt     DateTime            @default(now())
   updatedAt     DateTime            @updatedAt
 
-  unit       Unit           @relation(fields: [unitId], references: [id], onDelete: Restrict)
-  property   Property       @relation(fields: [propertyId], references: [id], onDelete: Restrict)
-  photos     VacancyPhoto[]
-  applicants Applicant[]
-  viewings   Viewing[]
+  unit            Unit             @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  property        Property         @relation(fields: [propertyId], references: [id], onDelete: Restrict)
+  photos          VacancyPhoto[]
+  applicants      Applicant[]
+  viewings        Viewing[]
+  waitlistNotices WaitlistNotice[]
 
   // + partial unique index `vacancies_one_open_per_unit` (raw migration): one DRAFT/PUBLISHED vacancy per unit
   @@index([orgId, status])
@@ -2447,10 +2455,17 @@ enum ApplicantSource {
   WEBSITE
   WHATSAPP
   FACEBOOK
+  WAITLIST
+  EMBED
   WALK_IN
   PHONE
   REFERRAL
   OTHER
+}
+
+enum WaitlistStatus {
+  ACTIVE
+  REMOVED
 }
 
 enum ApplicantStatus {
@@ -2622,4 +2637,51 @@ model ApplicantNote {
 
   @@index([applicantId, createdAt])
   @@map("applicant_notes")
+}
+
+/// Phase 15 slice 4: someone waiting for a matching home to free up (90-day consent window).
+model WaitlistEntry {
+  id              String          @id @default(uuid(7)) @db.Uuid
+  orgId           String          @db.Uuid
+  name            String
+  phone           String // E.164
+  propertyId      String?         @db.Uuid
+  minBedrooms     Int?
+  maxRent         BigInt?
+  status          WaitlistStatus  @default(ACTIVE)
+  source          ApplicantSource
+  consentAt       DateTime
+  expiresAt       DateTime
+  removeTokenHash String          @unique
+  removeTokenEnc  Bytes
+  lastNotifiedAt  DateTime?
+  createdById     String?         @db.Uuid
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  organization Organization     @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  property     Property?        @relation(fields: [propertyId], references: [id], onDelete: SetNull)
+  createdBy    User?            @relation("CreatedWaitlistEntries", fields: [createdById], references: [id], onDelete: SetNull)
+  notices      WaitlistNotice[]
+
+  // + partial unique index `waitlist_entries_one_active_per_phone_org` (raw migration)
+  @@index([orgId, status])
+  @@index([orgId, propertyId])
+  @@index([status, expiresAt])
+  @@map("waitlist_entries")
+}
+
+model WaitlistNotice {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  orgId     String   @db.Uuid
+  entryId   String   @db.Uuid
+  vacancyId String   @db.Uuid
+  sentAt    DateTime @default(now())
+
+  entry   WaitlistEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  vacancy Vacancy       @relation(fields: [vacancyId], references: [id], onDelete: Cascade)
+
+  @@unique([entryId, vacancyId])
+  @@index([vacancyId])
+  @@map("waitlist_notices")
 }

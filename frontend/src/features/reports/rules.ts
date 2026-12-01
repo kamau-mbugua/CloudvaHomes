@@ -1,5 +1,7 @@
 import { formatDay, isDay } from '../../lib/dates';
 import { isPeriod } from '../../lib/periods';
+import { APPLICANT_SOURCE } from '../applicants/rules';
+import type { ApplicantSource } from '../applicants/types';
 import { CATEGORY_KEYS } from '../expenses/labels';
 import type { ActionKind, PnlFigures } from './types';
 
@@ -89,10 +91,15 @@ export function pnlCategories(report: { rows: readonly Pick<PnlFigures, 'expense
 }
 
 /** The tab on the reports page, from the address. */
-export type ReportTab = 'pnl' | 'arrears' | 'occupancy' | 'mri';
+export type ReportTab = 'pnl' | 'arrears' | 'occupancy' | 'mri' | 'vacancies';
 
 export function readReportTab(value: string): ReportTab {
-  return value === 'arrears' || value === 'occupancy' || value === 'mri' ? value : 'pnl';
+  return value === 'arrears' ||
+    value === 'occupancy' ||
+    value === 'mri' ||
+    value === 'vacancies'
+    ? value
+    : 'pnl';
 }
 
 /**
@@ -199,4 +206,49 @@ export function parseRatePercent(text: string): { ok: true; bps: number } | { ok
   const m = /^(\d{1,2})(?:\.(\d{1,2}))?$/.exec(text.trim());
   const bps = m ? Number(m[1]) * 100 + Number((m[2] ?? '').padEnd(2, '0')) : NaN;
   return m && bps <= 5000 ? { ok: true, bps } : { ok: false, error: 'Enter a rate from 0 to 50, with at most two decimals.' };
+}
+
+// ── Vacancy report helpers (phase 15 slice 4) ──
+
+export function defaultVacancyReportRange(todayIso: string): { from: string; to: string } {
+  const [y, m, d] = todayIso.split('-').map(Number) as [number, number, number];
+  const shifted = new Date(Date.UTC(y, m - 1, d - 89));
+  const from = `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, '0')}-${String(shifted.getUTCDate()).padStart(2, '0')}`;
+  return { from, to: todayIso };
+}
+
+export function checkVacancyDateRange(from: string, to: string): string | null {
+  if (!isDay(from) || !isDay(to)) return 'Choose both start and end dates.';
+  const span = daysBetween(from, to);
+  if (span === null || span < 0) return 'The start date must be on or before the end date.';
+  if (span > 366) return 'Choose a date range of at most 366 days.';
+  return null;
+}
+
+export function formatReportDays(days: number | null | undefined): string {
+  if (days === null || days === undefined || !Number.isFinite(days)) return '—';
+  const rounded = Math.round(days * 10) / 10;
+  const text = Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+  return rounded === 1 ? '1 day' : `${text} days`;
+}
+
+export interface SourceShareRow {
+  source: string;
+  label: string;
+  count: number;
+  sharePct: number;
+}
+
+export function buildSourceShareRows(sources: Record<string, number>): SourceShareRow[] {
+  const entries = Object.entries(sources).filter(([, count]) => count > 0);
+  const total = entries.reduce((sum, [, count]) => sum + count, 0);
+  if (total === 0) return [];
+  return entries
+    .map(([source, count]) => ({
+      source,
+      label: APPLICANT_SOURCE[source as ApplicantSource] ?? source,
+      count,
+      sharePct: Math.round((count / total) * 1000) / 10,
+    }))
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
 }

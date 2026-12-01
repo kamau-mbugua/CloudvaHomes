@@ -276,6 +276,17 @@ function VacancyForm({
   const [siteUnpublishedHint, setSiteUnpublishedHint] = useState(false);
   const [confirmWithdraw, setConfirmWithdraw] = useState(false);
   const [uploadingPhotos, setUploadingPhotos] = useState(false);
+  const [notifyWaitlist, setNotifyWaitlist] = useState(true);
+
+  const waitlistMatchesQuery = useQuery({
+    queryKey: vacancyKeys.waitlistMatches(existing?.id ?? 'none'),
+    queryFn: () =>
+      api
+        .get<DataEnvelope<{ count: number }>>(`/vacancies/${existing?.id}/waitlist-matches`)
+        .then((r) => r.data),
+    enabled: Boolean(existing && existing.status === 'DRAFT'),
+  });
+  const waitlistCount = waitlistMatchesQuery.data?.count ?? 0;
 
   const onPickUnit = (nextId: string) => {
     setUnitId(nextId);
@@ -306,6 +317,7 @@ function VacancyForm({
     await queryClient.invalidateQueries({ queryKey: vacancyKeys.all });
     await queryClient.invalidateQueries({ queryKey: vacancyKeys.detail(id) });
     await queryClient.invalidateQueries({ queryKey: vacancyKeys.share(id) });
+    await queryClient.invalidateQueries({ queryKey: vacancyKeys.waitlistMatches(id) });
   };
 
   const saveMutation = useMutation({
@@ -334,7 +346,10 @@ function VacancyForm({
   });
 
   const publishMutation = useMutation({
-    mutationFn: () => api.post<DataEnvelope<VacancyDetail>>(`/vacancies/${existing?.id}/publish`, {}),
+    mutationFn: () =>
+      api.post<DataEnvelope<VacancyDetail>>(`/vacancies/${existing?.id}/publish`, {
+        notifyWaitlist,
+      }),
     onSuccess: async (res) => {
       setSiteUnpublishedHint(false);
       toast.saved('Vacancy published on your public site.');
@@ -475,16 +490,39 @@ function VacancyForm({
           </div>
 
           {canEdit ? (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.65rem' }}>
               {existing.status === 'DRAFT' ? (
-                <button
-                  type="button"
-                  className="nx-btn nx-btn--sm nx-btn--primary"
-                  disabled={publishMutation.isPending}
-                  onClick={() => publishMutation.mutate()}
-                >
-                  {publishMutation.isPending ? 'Publishing…' : 'Publish'}
-                </button>
+                <>
+                  {waitlistCount > 0 ? (
+                    <label
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.4rem',
+                        fontSize: '0.84rem',
+                        color: 'var(--text-muted)',
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={notifyWaitlist}
+                        onChange={(e) => setNotifyWaitlist(e.target.checked)}
+                      />
+                      <span>
+                        Text the {waitlistCount === 1 ? '1 person' : `${waitlistCount} people`}{' '}
+                        waiting for a home like this
+                      </span>
+                    </label>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="nx-btn nx-btn--sm nx-btn--primary"
+                    disabled={publishMutation.isPending}
+                    onClick={() => publishMutation.mutate()}
+                  >
+                    {publishMutation.isPending ? 'Publishing…' : 'Publish'}
+                  </button>
+                </>
               ) : null}
               {existing.status === 'PUBLISHED' ? (
                 <button

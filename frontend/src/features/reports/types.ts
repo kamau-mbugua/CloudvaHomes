@@ -130,3 +130,50 @@ export interface MriReport {
   }[];
   totals: { grossRentReceived: number; taxDue: number };
 }
+
+export interface VacancyFunnelFigures {
+  enquiries: number;
+  viewingsBooked: number;
+  viewingsAttended: number;
+  applied: number;
+  approved: number;
+  converted: number;
+}
+
+export interface VacancyReportUnitRow {
+  unit: { id: string; number: string };
+  property: CodedRef;
+  status: 'ACTIVE' | 'INACTIVE';
+  daysVacant: number;
+  vacantNow: boolean;
+}
+
+export interface VacancyReportItem {
+  id: string;
+  unit: { id: string; number: string };
+  property: CodedRef;
+  title: string;
+  status: 'DRAFT' | 'PUBLISHED' | 'CLOSED';
+  opened: string;
+  closed: string | null;
+  closeReason: 'TENANCY_STARTED' | 'WITHDRAWN' | null;
+  daysOpen: number;
+  daysToLet: number | null;
+  funnel: VacancyFunnelFigures;
+}
+
+export interface VacancyReport {
+  from: string;
+  to: string;
+  units: VacancyReportUnitRow[];
+  vacancies: VacancyReportItem[];
+  sources: Record<string, number>;
+  totals: {
+    units: number;
+    averageDaysVacant: number;
+    vacancies: number;
+    medianDaysToLet: number | null;
+    funnel: VacancyFunnelFigures;
+    sources: Record<string, number>;
+  };
+}

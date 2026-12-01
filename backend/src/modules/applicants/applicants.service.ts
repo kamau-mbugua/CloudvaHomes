@@ -78,7 +78,7 @@ const CLOSED_STATUSES: readonly ApplicantStatus[] = ['REJECTED', 'WITHDRAWN', 'C
 const INVITABLE_STATUSES: readonly ApplicantStatus[] = ['ENQUIRY', 'VIEWING'];
 const EXCLUDED_ORG_STATUSES: OrgStatus[] = ['CLOSED', 'SUSPENDED'];
 const OPEN_APPLICANT_INDEX = 'applicants_one_open_per_phone_vacancy';
-const PUBLIC_SOURCES = new Set<string>(['WEBSITE', 'WHATSAPP', 'FACEBOOK']);
+const PUBLIC_SOURCES = new Set<string>(['WEBSITE', 'WHATSAPP', 'FACEBOOK', 'WAITLIST', 'EMBED']);
 
 const hostNoApplicants = () =>
   new AppError(409, 'HOST_ORG_NO_APPLICANTS', "Short-stay hosts don't have applicants");
@@ -1585,6 +1585,7 @@ export class ApplicantsService {
             title: true,
             status: true,
             rentAmount: true,
+            bedrooms: true,
             availableFrom: true,
           },
         },
@@ -1669,6 +1670,7 @@ export class ApplicantsService {
         title: row.vacancy.title,
         status: row.vacancy.status,
         rentAmount: row.vacancy.rentAmount,
+        bedrooms: row.vacancy.bedrooms,
         availableFrom: formatDateOnly(row.vacancy.availableFrom),
       },
       unit: row.unit,

@@ -18,6 +18,8 @@ import { ok } from '../../../common/http/response.js';
 import { ENV } from '../../../config/config.module.js';
 import type { Env } from '../../../config/env.js';
 import { ApplicantsService } from '../../applicants/applicants.service.js';
+import { PublicJoinWaitlistDto } from '../../applicants/waitlist.dto.js';
+import { WaitlistService } from '../../applicants/waitlist.service.js';
 import { Public } from '../../auth/decorators.js';
 import { sendShortLink } from '../../notifications/short-links.controller.js';
 import { isShortLinkHost, ShortLinksService } from '../../notifications/short-links.service.js';
@@ -48,6 +50,7 @@ export class PublicSiteController {
   constructor(
     private readonly publicSite: PublicSiteService,
     private readonly applicants: ApplicantsService,
+    private readonly waitlist: WaitlistService,
     private readonly uploads: UploadsService,
     private readonly shortLinks: ShortLinksService,
     @Inject(ENV) private readonly env: Env,
@@ -101,6 +104,32 @@ export class PublicSiteController {
     @Req() req: Request,
   ) {
     return ok(await this.applicants.submitPublicEnquiry(slug, id, dto, clientIp(req)));
+  }
+
+  @Post('sites/:slug/waitlist/verify')
+  @HttpCode(202)
+  async verifyWaitlistPhone(
+    @Param('slug') slug: string,
+    @Body() dto: PublicVerifyPhoneDto,
+    @Req() req: Request,
+  ) {
+    return ok(await this.waitlist.verifyPublicPhone(slug, dto.phone, clientIp(req)));
+  }
+
+  @Post('sites/:slug/waitlist')
+  @HttpCode(200)
+  async joinWaitlist(
+    @Param('slug') slug: string,
+    @Body() dto: PublicJoinWaitlistDto,
+    @Req() req: Request,
+  ) {
+    return ok(await this.waitlist.joinPublic(slug, dto, clientIp(req)));
+  }
+
+  @Post('waitlist/:token/stop')
+  @HttpCode(200)
+  async stopWaitlist(@Param('token') token: string, @Req() req: Request) {
+    return ok(await this.waitlist.stopByToken(token, clientIp(req)));
   }
 
   @Get('sites/:slug/listings/:id')
@@ -220,9 +249,17 @@ export class PublicSiteController {
       await sendShortLink(this.shortLinks, code, clientIp(req), res);
       return;
     }
-    const html = await this.publicSite.renderSiteHtml(host ?? '', path ?? '/');
+    const { html, embedFrameAncestors } = await this.publicSite.renderSitePage(
+      host ?? '',
+      path ?? '/',
+    );
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.setHeader('Content-Security-Policy', siteCsp(html));
+    if (embedFrameAncestors !== null) {
+      res.removeHeader('X-Frame-Options');
+      res.setHeader('Content-Security-Policy', siteCsp(html, embedFrameAncestors));
+    } else {
+      res.setHeader('Content-Security-Policy', siteCsp(html));
+    }
     res.status(200).send(html);
   }
 

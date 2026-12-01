@@ -1,7 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { withoutOrgScope } from '../../common/context/request-context.js';
+import type { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
+import { addApplicantToPurgedCounts } from '../reports/vacancy-report-math.js';
 import {
   APPLICANT_NOTICE_KINDS,
   APPLICANT_RETENTION_MONTHS,
@@ -31,10 +33,13 @@ export class ApplicantPurgeService {
    *
    * Audited once per run (`applicant.purge`) with counts only (zero applicant IDs or PII).
    */
-  async purgeExpired(now = new Date()): Promise<{ applicants: number; notices: number }> {
+  async purgeExpired(
+    now = new Date(),
+  ): Promise<{ applicants: number; notices: number; waitlist: number }> {
     const sqlBound = retentionSqlUpperBound(now, APPLICANT_RETENTION_MONTHS);
     let deletedApplicants = 0;
     let deletedNotices = 0;
+    let deletedWaitlist = 0;
 
     await withoutOrgScope(async () => {
       const candidates = await this.prisma.applicant.findMany({
@@ -80,9 +85,35 @@ export class ApplicantPurgeService {
         const res = await this.prisma.$transaction(async (tx) => {
           const exists = await tx.applicant.findUnique({
             where: { id: item.id },
-            select: { id: true },
+            select: {
+              id: true,
+              vacancyId: true,
+              source: true,
+              status: true,
+              appliedAt: true,
+              approvedAt: true,
+              viewings: { select: { status: true } },
+            },
           });
           if (!exists) return { purged: false, notices: 0 };
+
+          const lockedVacancies = await tx.$queryRaw<{ purgedCounts: unknown }[]>`
+            SELECT "purgedCounts" FROM "vacancies"
+             WHERE "id" = ${exists.vacancyId}::uuid FOR UPDATE`;
+          if (lockedVacancies[0]) {
+            const nextPurged = addApplicantToPurgedCounts(lockedVacancies[0].purgedCounts, {
+              source: exists.source,
+              status: exists.status,
+              appliedAt: exists.appliedAt,
+              approvedAt: exists.approvedAt,
+              hasViewing: exists.viewings.length > 0,
+              hasAttendedViewing: exists.viewings.some((v) => v.status === 'ATTENDED'),
+            });
+            await tx.vacancy.update({
+              where: { id: exists.vacancyId },
+              data: { purgedCounts: nextPurged as unknown as Prisma.InputJsonValue },
+            });
+          }
 
           const docs = await tx.applicantDocument.findMany({
             where: { applicantId: item.id },
@@ -127,16 +158,31 @@ export class ApplicantPurgeService {
         deletedNotices += count;
       }
 
+      const { count: purgedWaitlist } = await this.prisma.waitlistEntry.deleteMany({
+        where: {
+          OR: [{ status: 'REMOVED' }, { expiresAt: { lte: now } }],
+        },
+      });
+      deletedWaitlist = purgedWaitlist;
+
       await this.audit.record({
         action: 'applicant.purge',
         entity: 'applicant',
         entityId: null,
         actorId: null,
         orgId: null,
-        after: { applicants: deletedApplicants, notices: deletedNotices },
+        after: {
+          applicants: deletedApplicants,
+          notices: deletedNotices,
+          waitlist: deletedWaitlist,
+        },
       });
     });
 
-    return { applicants: deletedApplicants, notices: deletedNotices };
+    return {
+      applicants: deletedApplicants,
+      notices: deletedNotices,
+      waitlist: deletedWaitlist,
+    };
   }
 }

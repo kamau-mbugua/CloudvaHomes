@@ -13,6 +13,8 @@ import {
   vacancySpecsText,
   vacancyWhatsappLink,
 } from './rentFilters';
+import { WaitlistPanel } from './WaitlistPanel';
+import { prefillWaitlistFromRentFilters } from './waitlistRules';
 import { WhatsAppIcon } from './WhatsAppIcon';
 
 interface RentListPageProps {
@@ -77,6 +79,10 @@ export function RentListPage({ site }: RentListPageProps) {
   }, [site.slug, hasServerQuery, rentQuery]);
 
   const properties = useMemo(() => propertiesOf(allVacancies), [allVacancies]);
+  const waitlistPrefill = useMemo(
+    () => prefillWaitlistFromRentFilters(filters, site.rentProperties ?? []),
+    [filters, site.rentProperties],
+  );
   const visible = useMemo(
     () => filterVacancies(hasServerQuery && serverVacancies ? serverVacancies : allVacancies, filters),
     [hasServerQuery, serverVacancies, allVacancies, filters],
@@ -295,6 +301,13 @@ export function RentListPage({ site }: RentListPageProps) {
             })}
           </div>
         )}
+
+        <WaitlistPanel
+          site={site}
+          defaultPropertyId={waitlistPrefill.propertyId}
+          defaultMinBedrooms={waitlistPrefill.minBedrooms}
+          defaultMaxRentKes={waitlistPrefill.maxRentKes}
+        />
       </section>
     </div>
   );

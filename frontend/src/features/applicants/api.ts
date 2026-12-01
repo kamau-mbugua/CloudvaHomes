@@ -7,6 +7,7 @@ export const applicantKeys = {
   inviteLink: (id: string) => ['applicants', 'invite-link', id] as const,
   viewings: (filters: Record<string, unknown>) => ['viewings', 'list', filters] as const,
   slots: (propertyId: string) => ['viewing-slots', propertyId] as const,
+  waitlist: (filters: Record<string, unknown>) => ['waitlist', 'list', filters] as const,
 };
 
 export async function openUploadInNewTab(uploadId: string): Promise<void> {
@@ -55,6 +56,8 @@ export function applicantErrorMessage(error: unknown): string {
         return 'That viewing time is not available.';
       case 'HOST_ORG_NO_APPLICANTS':
         return "Short-stay hosts don't have applicants.";
+      case 'WAITLIST_EXISTS':
+        return 'This phone number is already on your active waitlist.';
       case 'VALIDATION_FAILED':
       case 'VALIDATION_ERROR': {
         const first = Object.values(error.fieldErrors)[0];

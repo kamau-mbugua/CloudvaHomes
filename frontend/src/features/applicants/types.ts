@@ -2,10 +2,14 @@ export type ApplicantSource =
   | 'WEBSITE'
   | 'WHATSAPP'
   | 'FACEBOOK'
+  | 'WAITLIST'
+  | 'EMBED'
   | 'WALK_IN'
   | 'PHONE'
   | 'REFERRAL'
   | 'OTHER';
+
+export type WaitlistStatus = 'ACTIVE' | 'REMOVED';
 
 export type ApplicantStatus =
   | 'ENQUIRY'
@@ -132,6 +136,7 @@ export interface ApplicantDetail extends Omit<ApplicantListItem, 'vacancy'> {
     title: string;
     status: string;
     rentAmount: number;
+    bedrooms?: number | null;
     availableFrom: string;
   };
   documents: ApplicantDocumentItem[];
@@ -153,4 +158,20 @@ export interface ViewingItem {
   vacancy: { id: string; title: string };
   unit: { id: string; number: string };
   property: { id: string; name: string };
+}
+
+export interface WaitlistEntryItem {
+  id: string;
+  name: string;
+  phone: string;
+  propertyId: string | null;
+  property: { id: string; code: string; name: string } | null;
+  minBedrooms: number | null;
+  maxRent: number | null;
+  status: WaitlistStatus;
+  source: ApplicantSource;
+  consentAt: string;
+  expiresAt: string;
+  lastNotifiedAt: string | null;
+  createdAt: string;
 }

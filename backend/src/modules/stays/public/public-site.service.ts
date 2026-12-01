@@ -53,7 +53,7 @@ import type {
   PublicVerifyPhoneDto,
 } from './public-site.dto.js';
 import { LEGAL_DOCS, legalTemplate } from '../rules/legal.js';
-import { injectMeta, siteSlugFromHost } from './site-html.js';
+import { injectMeta, isEmbedPath, siteSlugFromHost } from './site-html.js';
 import type { WrapperType } from '../../../common/di/wrapper-type.js';
 import { computeMoveInCosts } from '../../vacancies/vacancy-rules.js';
 
@@ -172,6 +172,17 @@ export class PublicSiteService {
     const orgKind = site.organization.kind;
 
     if (orgKind !== 'HOST') {
+      const rentProperties = await withoutOrgScope(() =>
+        this.prisma.property.findMany({
+          where: {
+            orgId: site.orgId,
+            status: 'ACTIVE',
+            vacancies: { some: { publishedAt: { not: null } } },
+          },
+          orderBy: { name: 'asc' },
+          select: { id: true, name: true },
+        }),
+      );
       return {
         kind: orgKind,
         slug: site.slug,
@@ -189,6 +200,8 @@ export class PublicSiteService {
           title: d.title,
         })),
         listings: [],
+        embedEnabled: site.embedOrigins.length > 0,
+        rentProperties,
       };
     }
 
@@ -1153,6 +1166,13 @@ export class PublicSiteService {
   }
 
   async renderSiteHtml(host: string, rawPath: string): Promise<string> {
+    return (await this.renderSitePage(host, rawPath)).html;
+  }
+
+  async renderSitePage(
+    host: string,
+    rawPath: string,
+  ): Promise<{ html: string; embedFrameAncestors: string | null }> {
     const slug = siteSlugFromHost(host ?? '', this.env.SITE_DOMAIN);
     if (!slug) {
       throw AppError.notFound('Site');
@@ -1167,12 +1187,18 @@ export class PublicSiteService {
     try {
       const resolved = await this.resolveSite(slug);
       if (resolved.kind === 'redirect') {
-        return indexHtml;
+        return { html: indexHtml, embedFrameAncestors: null };
       }
       const { site } = resolved;
       const biz = site.businessName || site.organization.name;
 
       if (site.organization.kind !== 'HOST') {
+        const embedFrameAncestors = isEmbedPath(rawPath)
+          ? site.embedOrigins.length > 0
+            ? site.embedOrigins.join(' ')
+            : "'none'"
+          : null;
+
         const rentMatch = /^\/rent\/([0-9a-f-]{36})(?:\/|$)/i.exec(cleanPath);
         if (rentMatch) {
           const vacancy = await withoutOrgScope(() =>
@@ -1197,14 +1223,17 @@ export class PublicSiteService {
               vacancy.description?.trim() ||
               site.about?.trim() ||
               `${vacancy.title} for rent with ${biz}`;
-            return injectMeta(indexHtml, {
-              title: `${vacancy.title} · ${biz}`,
-              description: desc,
-              image: coverId
-                ? `${scheme}://${cleanHost}/api/v1/public/photos/${coverId}?w=1024`
-                : null,
-              url: fullUrl,
-            });
+            return {
+              html: injectMeta(indexHtml, {
+                title: `${vacancy.title} · ${biz}`,
+                description: desc,
+                image: coverId
+                  ? `${scheme}://${cleanHost}/api/v1/public/photos/${coverId}?w=1024`
+                  : null,
+                url: fullUrl,
+              }),
+              embedFrameAncestors,
+            };
           }
         }
 
@@ -1225,12 +1254,17 @@ export class PublicSiteService {
           }),
         );
         const coverId = firstVacancy?.photos[0]?.uploadId ?? site.logoUploadId ?? null;
-        return injectMeta(indexHtml, {
-          title: biz,
-          description: site.about?.trim() || `Homes for rent with ${biz}`,
-          image: coverId ? `${scheme}://${cleanHost}/api/v1/public/photos/${coverId}?w=1024` : null,
-          url: fullUrl,
-        });
+        return {
+          html: injectMeta(indexHtml, {
+            title: biz,
+            description: site.about?.trim() || `Homes for rent with ${biz}`,
+            image: coverId
+              ? `${scheme}://${cleanHost}/api/v1/public/photos/${coverId}?w=1024`
+              : null,
+            url: fullUrl,
+          }),
+          embedFrameAncestors,
+        };
       }
 
       const unitMatch = /^\/u\/([0-9a-f-]{36})(?:\/|$)/i.exec(cleanPath);
@@ -1255,14 +1289,17 @@ export class PublicSiteService {
           const coverId = listing.photos[0]?.uploadId ?? null;
           const desc =
             listing.description?.trim() || site.about?.trim() || `Book ${listing.title} at ${biz}`;
-          return injectMeta(indexHtml, {
-            title: `${listing.title} · ${biz}`,
-            description: desc,
-            image: coverId
-              ? `${scheme}://${cleanHost}/api/v1/public/photos/${coverId}?w=1024`
-              : null,
-            url: fullUrl,
-          });
+          return {
+            html: injectMeta(indexHtml, {
+              title: `${listing.title} · ${biz}`,
+              description: desc,
+              image: coverId
+                ? `${scheme}://${cleanHost}/api/v1/public/photos/${coverId}?w=1024`
+                : null,
+              url: fullUrl,
+            }),
+            embedFrameAncestors: null,
+          };
         }
       }
 
@@ -1283,14 +1320,17 @@ export class PublicSiteService {
         }),
       );
       const coverId = firstListing?.photos[0]?.uploadId ?? site.logoUploadId ?? null;
-      return injectMeta(indexHtml, {
-        title: biz,
-        description: site.about?.trim() || `Book directly with ${biz}`,
-        image: coverId ? `${scheme}://${cleanHost}/api/v1/public/photos/${coverId}?w=1024` : null,
-        url: fullUrl,
-      });
+      return {
+        html: injectMeta(indexHtml, {
+          title: biz,
+          description: site.about?.trim() || `Book directly with ${biz}`,
+          image: coverId ? `${scheme}://${cleanHost}/api/v1/public/photos/${coverId}?w=1024` : null,
+          url: fullUrl,
+        }),
+        embedFrameAncestors: null,
+      };
     } catch {
-      return indexHtml;
+      return { html: indexHtml, embedFrameAncestors: null };
     }
   }
 }

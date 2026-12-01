@@ -38,6 +38,7 @@ const VacancyEditorPage = lazy(() => import('./features/vacancies/VacancyEditorP
 const ApplicantsPage = lazy(() => import('./features/applicants/ApplicantsPage').then((m) => ({ default: m.ApplicantsPage })));
 const ApplicantDetailDrawer = lazy(() => import('./features/applicants/ApplicantDetailDrawer').then((m) => ({ default: m.ApplicantDetailDrawer })));
 const ViewingsPage = lazy(() => import('./features/applicants/ViewingsPage').then((m) => ({ default: m.ViewingsPage })));
+const WaitlistStopPage = lazy(() => import('./features/applicants/WaitlistStopPage').then((m) => ({ default: m.WaitlistStopPage })));
 const TenantsPage = lazy(() => import('./features/tenants/TenantsPage').then((m) => ({ default: m.TenantsPage })));
 const TenantDetailPage = lazy(() => import('./features/tenants/TenantDetailPage').then((m) => ({ default: m.TenantDetailPage })));
 const TenanciesPage = lazy(() => import('./features/tenants/TenanciesPage').then((m) => ({ default: m.TenanciesPage })));
@@ -231,6 +232,7 @@ export default function App() {
               {/* Public: the Play Store listing's account-deletion link. */}
               <Route path="/delete-account" element={<DeleteAccountPage />} />
               <Route path="/verify/:code" element={<VerifyCertificatePage />} />
+              <Route path="/waitlist/stop/:token" element={<WaitlistStopPage />} />
               <Route path="/r/:token" element={<VendorJobPage />} />
               <Route path="/account" element={<AccountRedirect />} />
 

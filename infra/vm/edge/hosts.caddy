@@ -1,4 +1,4 @@
-# Host short-stay booking sites: {slug}.kodihq.co.ke on prod, {slug}.dev.kodihq.co.ke on dev.
+# Host short-stay booking & rental public sites: {slug}.kodihq.co.ke on prod, {slug}.dev.kodihq.co.ke on dev.
 # One wildcard certificate per environment, issued over DNS-01 through Cloudflare (custom build,
 # see Dockerfile). scripts/lib.sh edge_up copies this file into sites/ only when CF_API_TOKEN is
 # set in /opt/hodi/edge/edge.env: without a token the Cloudflare module would stop the whole edge
@@ -7,20 +7,48 @@
 	tls {
 		dns cloudflare {env.CF_API_TOKEN}
 	}
-	import security
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
 	import api_guard
 	@page {
-		not path /api/* /assets/*
+		not path /api/* /assets/* /embed
 		not path_regexp \.[A-Za-z0-9]+$
 	}
+	# Every path except /embed gets the same headers as the security snippet in Caddyfile. The
+	# X-Frame-Options lines are deferred, like that snippet's, so they replace the API's
+	# SAMEORIGIN rather than being sent next to it.
+	handle /embed {
+		# No edge X-Frame-Options: the API's frame-ancestors decides who may frame this page
+		# (the site's embedOrigins on landlord and agency sites; host sites keep 'self' and
+		# helmet's SAMEORIGIN).
+		rewrite * /api/v1/public/site-html?host={host}&path={uri}
+		reverse_proxy {$APP_STACK}-api:8080
+	}
 	handle /api/* {
+		header {
+			X-Frame-Options "DENY"
+			defer
+		}
 		reverse_proxy {$APP_STACK}-api:8080
 	}
 	handle @page {
+		header {
+			X-Frame-Options "DENY"
+			defer
+		}
 		rewrite * /api/v1/public/site-html?host={host}&path={uri}
 		reverse_proxy {$APP_STACK}-api:8080
 	}
 	handle {
+		header {
+			X-Frame-Options "DENY"
+			defer
+		}
 		reverse_proxy {$APP_STACK}-web:8080
 	}
 }

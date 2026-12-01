@@ -3,7 +3,14 @@ import { api } from '../../lib/api/client';
 import { csvFilename, saveBlob } from '../../lib/files';
 import { expensesErrorMessage, reportKeys } from '../expenses/api';
 import { unwrap } from '../payments/rules';
-import type { ArrearsReport, Dashboard, OccupancyReport, PnlReport, MriReport } from './types';
+import type {
+  ArrearsReport,
+  Dashboard,
+  MriReport,
+  OccupancyReport,
+  PnlReport,
+  VacancyReport,
+} from './types';
 
 /**
  * Reads and CSV downloads for the dashboard and the reports. Every key starts with
@@ -30,9 +37,16 @@ const PATHS = {
   arrears: '/reports/arrears',
   occupancy: '/reports/occupancy',
   mri: '/reports/rental-income-tax',
+  vacancies: '/reports/vacancies',
 } as const;
 
-interface Shapes { pnl: PnlReport; arrears: ArrearsReport; occupancy: OccupancyReport; mri: MriReport }
+interface Shapes {
+  pnl: PnlReport;
+  arrears: ArrearsReport;
+  occupancy: OccupancyReport;
+  mri: MriReport;
+  vacancies: VacancyReport;
+}
 
 export function useReport<K extends keyof Shapes>(kind: K, params: Params, enabled = true) {
   return useQuery({
@@ -48,6 +62,7 @@ const NAMES: Record<keyof Shapes, string> = {
   arrears: 'arrears',
   occupancy: 'occupancy',
   mri: 'rental-income-tax',
+  vacancies: 'vacancies',
 };
 
 /**
@@ -61,6 +76,16 @@ export async function downloadReportCsv(
 ): Promise<void> {
   const blob = await api.blob(PATHS[kind], { ...params, format: 'csv' });
   saveBlob(blob, csvFilename(NAMES[kind], naming), 'text/csv');
+}
+
+export async function downloadVacancyReportCsv(
+  part: 'vacancies' | 'units',
+  params: Params,
+  naming: { from: string; to: string; extra?: string },
+): Promise<void> {
+  const blob = await api.blob(PATHS.vacancies, { ...params, format: 'csv', part });
+  const base = part === 'units' ? 'vacancies-units' : 'vacancies';
+  saveBlob(blob, csvFilename(base, naming), 'text/csv');
 }
 
 export const reportsErrorMessage = (error: unknown) => expensesErrorMessage(error);
