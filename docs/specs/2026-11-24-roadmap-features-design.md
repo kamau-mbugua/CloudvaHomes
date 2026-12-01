@@ -227,8 +227,10 @@ Days vacant per unit, enquiries → viewings → tenants per vacancy, and where 
 from.
 
 ### Progress (2026-11-25)
-- [ ] Vacancy listings on the public site (`/rent`).
-- [ ] Sharing: short link, share text, widget for the agency's site.
+- [x] Vacancy listings on the public site (`/rent`), for landlord and agency organisations
+      (slice 1: `docs/plans/2026-11-30-phase-15-slice-1-vacancy-listings.md`).
+- [x] Sharing: short link and share text (slice 1).
+- [ ] Widget for the agency's own site (slice 4).
 - [ ] Enquiries and viewings, with OTP and rate limits.
 - [ ] Applicant pipeline and application form.
 - [ ] Waitlist.
