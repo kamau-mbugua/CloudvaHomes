@@ -298,12 +298,12 @@ The phase 16 plan decides between them, starting with a spike on option 1.
 Voting and AGM tools, and the legal registration of the management company.
 
 ### Progress (2026-11-25)
-- [ ] Spike on billing owners (option 1), then the plan.
-- [ ] `Property.mode` and unit owners.
-- [ ] Who pays per charge type (`ChargeType.billTo`).
+- [x] Spike on billing owners, then the plan (2026-12-01: option 1 with `Tenancy.kind`; see `docs/plans/2026-12-01-phase-16-spike-billing-owners.md` and `2026-12-01-phase-16-plan.md`).
+- [x] `Property.mode` and unit owners (slice 1: ownership tenancies, one owner per unit, owner-occupiers, never counted as occupancy).
+- [x] Who pays per charge type (`ChargeType.billTo`) (slice 1: owner, occupant, or occupant falling back to the owner; M-Pesa unit references go to the occupant, else the owner).
 - [ ] Funds, budgets and apportionment.
 - [ ] Special levies.
-- [ ] Owner portal: unit and fund statements, shared documents.
+- [ ] Owner portal: unit and fund statements, shared documents. *Revised:* owners use the tenant portal (slice 1 labels their units "Owner"); the landlord portal is unchanged.
 - [ ] Arrears flag for phase 27.
 
 ---
