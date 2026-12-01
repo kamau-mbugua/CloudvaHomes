@@ -44,6 +44,7 @@ export interface PublicListingSummary {
 
 export interface PublicSiteData {
   redirectTo?: string;
+  kind?: 'HOST' | 'LANDLORD' | 'AGENCY';
   slug: string;
   businessName: string;
   about: string | null;
@@ -56,6 +57,33 @@ export interface PublicSiteData {
   theme?: { preset: string; brandColor: string | null };
   legalPages?: { key: string; title: string }[];
   listings: PublicListingSummary[];
+}
+
+export interface PublicVacancyMoveInLine {
+  description: string;
+  amount: number;
+  refundable: boolean;
+}
+
+export interface PublicVacancy {
+  id: string;
+  title: string;
+  description: string | null;
+  rentAmount: number;
+  moveInCosts: {
+    lines: PublicVacancyMoveInLine[];
+    total: number;
+  };
+  availableFrom: string;
+  bedrooms: number | null;
+  bathrooms: number | null;
+  furnished: boolean;
+  features: string[];
+  coverUrl: string | null;
+  photos: { id: string; url: string; caption: string | null; position: number }[];
+  property: { name: string; location: string | null };
+  contactPhone: string | null;
+  whatsappPhone: string | null;
 }
 
 export interface PublicLegalPage {
@@ -231,6 +259,25 @@ export const publicSiteApi = {
       method: 'POST',
       body: JSON.stringify({ code }),
     }),
+
+  listRent: (
+    slug: string,
+    params?: { propertyId?: string; bedrooms?: number; maxRent?: number },
+  ) => {
+    const qs = new URLSearchParams();
+    if (params?.propertyId) qs.set('propertyId', params.propertyId);
+    if (params?.bedrooms !== undefined) qs.set('bedrooms', String(params.bedrooms));
+    if (params?.maxRent !== undefined) qs.set('maxRent', String(params.maxRent));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return req<{ vacancies: PublicVacancy[] }>(
+      `/sites/${encodeURIComponent(slug)}/rent${suffix}`,
+    );
+  },
+
+  getRent: (slug: string, id: string) =>
+    req<PublicVacancy>(
+      `/sites/${encodeURIComponent(slug)}/rent/${encodeURIComponent(id)}`,
+    ),
 };
 
 /** A smaller WebP size of a public photo (the API makes 160, 480 and 1024 px). */

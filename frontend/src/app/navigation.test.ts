@@ -171,12 +171,13 @@ describe('organisation kinds', () => {
     expect(ids(groups)).not.toContain('landlords');
     expect(ids(groups)).not.toContain('stays');
     expect(destinations(groups).some((d) => d.to.startsWith('/app/landlords') || d.to === '/app/remittances')).toBe(false);
-    expect(destinations(groups).some((d) => d.to === '/app/settings/site')).toBe(false);
+    expect(destinations(groups).some((d) => d.to === '/app/settings/site')).toBe(true);
+    expect(destinations(groups).some((d) => d.to === '/app/vacancies')).toBe(true);
     // Everything else is still there.
     expect(ids(groups)).toEqual(ids(ORG_NAV).filter((id) => id !== 'landlords' && id !== 'stays'));
   });
 
-  it('shows Short stays and Booking site to a HOST owner, and hides Tenants, Billing, Units and Payments', () => {
+  it('shows Short stays and Public site to a HOST owner, and hides Tenants, Billing, Units, Vacancies and Payments', () => {
     const groups = filterNav(ORG_NAV, every, 'HOST');
     expect(ids(groups)).toContain('stays');
     expect(ids(groups)).not.toContain('tenants');
@@ -189,7 +190,13 @@ describe('organisation kinds', () => {
     expect(paths).toContain('/app/guests');
     expect(paths).toContain('/app/cleaning');
     expect(paths).toContain('/app/settings/site');
+    // Hosts keep the name they know; landlords and agencies see "Public site".
+    expect(destinations(groups).find((d) => d.to === '/app/settings/site')?.label).toBe('Booking site');
+    expect(
+      destinations(filterNav(ORG_NAV, every, 'LANDLORD')).find((d) => d.to === '/app/settings/site')?.label,
+    ).toBe('Public site');
     expect(paths).not.toContain('/app/units');
+    expect(paths).not.toContain('/app/vacancies');
     expect(paths).not.toContain('/app/unit-categories');
     expect(paths).not.toContain('/app/payments');
   });
@@ -211,7 +218,8 @@ describe('organisation kinds', () => {
     const landlords = destinations(ORG_NAV).find((d) => d.to === '/app/landlords');
     expect(landlords?.orgKinds).toEqual(['AGENCY']);
     expect(destinations(ORG_NAV).find((d) => d.to === '/app/units')?.orgKinds).toEqual(['LANDLORD', 'AGENCY']);
-    expect(destinations(ORG_NAV).find((d) => d.to === '/app/settings/site')?.orgKinds).toEqual(['HOST']);
+    expect(destinations(ORG_NAV).find((d) => d.to === '/app/vacancies')?.orgKinds).toEqual(['LANDLORD', 'AGENCY']);
+    expect(destinations(ORG_NAV).find((d) => d.to === '/app/settings/site')?.orgKinds).toBeUndefined();
     expect(destinations(ORG_NAV).find((d) => d.to === '/app/properties')?.orgKinds).toBeUndefined();
   });
 });

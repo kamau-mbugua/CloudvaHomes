@@ -44,6 +44,7 @@ export interface GuestPayments {
 }
 
 export interface HostSite {
+  kind?: 'HOST' | 'LANDLORD' | 'AGENCY';
   slug: string | null;
   published: boolean;
   businessName: string;
@@ -59,7 +60,7 @@ export interface HostSite {
   address: string | null;
   guestPayments?: GuestPayments;
   theme?: { preset: string; brandColor: string | null };
-  legal?: Record<'terms' | 'termsOfUse' | 'privacy', HostLegalPage>;
+  legal?: Partial<Record<'terms' | 'termsOfUse' | 'privacy', HostLegalPage>>;
 }
 
 export interface HostLegalPage {

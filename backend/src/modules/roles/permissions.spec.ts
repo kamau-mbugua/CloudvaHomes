@@ -61,11 +61,34 @@ describe('permission catalogue', () => {
   });
 
   it('separates short-stay role defaults for HOST vs LANDLORD/AGENCY', () => {
-    const hostCaretaker = new Set<string>(systemRoleDefaults('HOST').CARETAKER.permissions);
+    const hostDefaults = systemRoleDefaults('HOST');
+    const hostCaretaker = new Set<string>(hostDefaults.CARETAKER.permissions);
     expect(hostCaretaker.has('bookings:update')).toBe(true);
     expect(hostCaretaker.has('stay-payments:view')).toBe(false);
 
-    const landlordCaretaker = new Set<string>(systemRoleDefaults('LANDLORD').CARETAKER.permissions);
-    expect([...landlordCaretaker].some((p) => p.startsWith('bookings:'))).toBe(false);
+    // HOST role defaults never gain vacancy permissions on any built-in role.
+    for (const role of Object.values(hostDefaults)) {
+      expect(role.permissions.some((p) => p.startsWith('vacancies:'))).toBe(false);
+    }
+    expect(hostDefaults.MANAGER.permissions).toEqual(
+      expect.arrayContaining(['site:view', 'site:update']),
+    );
+    expect(hostDefaults.ACCOUNTANT.permissions).toContain('site:view');
+
+    for (const kind of ['LANDLORD', 'AGENCY'] as const) {
+      const r = systemRoleDefaults(kind);
+      expect([...r.CARETAKER.permissions].some((p) => p.startsWith('bookings:'))).toBe(false);
+      expect(r.MANAGER.permissions).toEqual(
+        expect.arrayContaining(['site:view', 'site:update', 'vacancies:view', 'vacancies:update']),
+      );
+      expect(r.CARETAKER.permissions).toContain('vacancies:view');
+      expect(r.CARETAKER.permissions).not.toContain('vacancies:update');
+      expect(r.CARETAKER.permissions).not.toContain('site:view');
+      expect(r.CARETAKER.permissions).not.toContain('site:update');
+      expect(r.ACCOUNTANT.permissions).toContain('vacancies:view');
+      expect(r.ACCOUNTANT.permissions).not.toContain('vacancies:update');
+      expect(r.ACCOUNTANT.permissions).not.toContain('site:view');
+      expect(r.ACCOUNTANT.permissions).not.toContain('site:update');
+    }
   });
 });

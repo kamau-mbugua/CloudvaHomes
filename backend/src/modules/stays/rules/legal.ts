@@ -28,6 +28,7 @@ export interface LegalContext {
   businessName: string;
   contactPhone: string | null;
   siteAddress: string | null;
+  kind?: 'HOST' | 'LANDLORD' | 'AGENCY';
 }
 
 function contactLine(c: LegalContext): string {
@@ -43,6 +44,7 @@ function contactLine(c: LegalContext): string {
 export function legalTemplate(doc: LegalDocKey, c: LegalContext): string {
   const biz = c.businessName;
   const contact = contactLine(c);
+  const isRental = c.kind !== undefined && c.kind !== 'HOST';
 
   if (doc === 'terms') {
     return `These terms apply when you book a stay with ${biz} ("we", "us") through this website.
@@ -70,6 +72,27 @@ For questions about these terms or your booking, ${contact}.`;
   }
 
   if (doc === 'terms-of-use') {
+    if (isRental) {
+      return `These terms apply to your use of the ${biz} website.
+
+## 1. Using this website
+You may use this website to browse rental homes advertised by ${biz} and get in touch about available units. Please do not misuse it or try to disrupt it.
+
+## 2. Information on this website
+We try to keep descriptions, photos, rents, move-in costs and availability dates accurate and up to date. Rent and availability can change until a lease is agreed.
+
+## 3. Messages and links
+Buttons such as WhatsApp or call links open other apps or services, which have their own terms.
+
+## 4. The platform
+This website runs on KodiHQ, a software platform. ${biz} is responsible for the homes, rents and tenancies offered here.
+
+## 5. Changes
+We may update these terms from time to time. The version on this page applies when you use the website.
+
+## 6. Contact
+For questions about this website, ${contact}.`;
+    }
     return `These terms apply to your use of the ${biz} booking website.
 
 ## 1. Using this website
@@ -89,6 +112,31 @@ We may update these terms from time to time. The version on this page applies wh
 
 ## 6. Contact
 For questions about this website, ${contact}.`;
+  }
+
+  if (isRental) {
+    return `This policy explains how ${biz} ("we", "us") uses your personal information when you use this website or contact us about a home to rent.
+
+## 1. What we collect
+- Information you share when you call, message or apply for a unit, such as your name, phone number and email address.
+
+## 2. Why we use it
+- To answer enquiries, arrange viewings and consider rental applications.
+- To keep accurate records and meet our legal obligations.
+
+## 3. Who we share it with
+- KodiHQ, the platform that runs this website, which processes your information for us.
+- Authorities, when the law requires it.
+We do not sell your personal information.
+
+## 4. How long we keep it
+We keep enquiry and tenancy records only for as long as needed for letting, accounting and legal requirements, and delete or anonymise information we no longer need.
+
+## 5. Your rights
+Under the Data Protection Act, 2019 (Kenya) you may ask to see the information we hold about you, to correct it, or to delete it where the law allows, and you may object to how we use it.
+
+## 6. Contact
+To use these rights or ask a question about your information, ${contact}.`;
   }
 
   return `This policy explains how ${biz} ("we", "us") uses your personal information when you use this website or book a stay with us.

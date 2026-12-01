@@ -33,6 +33,8 @@ const PropertyDetailPage = lazy(() => import('./features/portfolio/PropertyDetai
 const UnitsPage = lazy(() => import('./features/portfolio/UnitsPage').then((m) => ({ default: m.UnitsPage })));
 const UnitDetailPage = lazy(() => import('./features/portfolio/UnitDetailPage').then((m) => ({ default: m.UnitDetailPage })));
 const UnitSetupPage = lazy(() => import('./features/portfolio/UnitSetupPage').then((m) => ({ default: m.UnitSetupPage })));
+const VacanciesPage = lazy(() => import('./features/vacancies/VacanciesPage').then((m) => ({ default: m.VacanciesPage })));
+const VacancyEditorPage = lazy(() => import('./features/vacancies/VacancyEditorPage').then((m) => ({ default: m.VacancyEditorPage })));
 const TenantsPage = lazy(() => import('./features/tenants/TenantsPage').then((m) => ({ default: m.TenantsPage })));
 const TenantDetailPage = lazy(() => import('./features/tenants/TenantDetailPage').then((m) => ({ default: m.TenantDetailPage })));
 const TenanciesPage = lazy(() => import('./features/tenants/TenanciesPage').then((m) => ({ default: m.TenanciesPage })));
@@ -155,6 +157,13 @@ const BUILT: Record<string, { element: ReactNode; children?: { path: string; tit
   landlords: { element: <LandlordsPage />, children: [{ path: ':landlordId', title: 'Landlord details', element: <LandlordDetailPage /> }] },
   properties: { element: <PropertiesPage />, children: [{ path: ':propertyId', title: 'Property details', element: <PropertyDetailPage /> }] },
   units: { element: <UnitsPage />, children: [{ path: ':unitId', title: 'Unit details', element: <UnitDetailPage /> }] },
+  vacancies: {
+    element: <VacanciesPage />,
+    children: [
+      { path: 'new', title: 'New vacancy', element: <VacancyEditorPage /> },
+      { path: ':vacancyId', title: 'Vacancy details', element: <VacancyEditorPage /> },
+    ],
+  },
   'unit-categories': { element: <UnitSetupPage /> },
   maintenance: { element: <MaintenancePage /> },
   vendors: { element: <VendorsPage /> },

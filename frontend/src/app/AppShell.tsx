@@ -10,7 +10,7 @@ import { CommandPalette } from './CommandPalette';
 import { NotificationBell } from './NotificationBell';
 import { TopRouteProgress } from '../components/Loading';
 import { MenuIcon, MoonIcon, SunIcon } from './icons';
-import { ACCOUNT_ENTRY, ORG_NAV, bestEntry, destinations, filterNav, hintFor, matchScore } from './navigation';
+import { ACCOUNT_ENTRY, ORG_NAV, bestEntry, destinations, filterNav, hintFor, labelFor, matchScore } from './navigation';
 import { readStored, writeStored } from '../lib/storage';
 import { useTheme } from '../lib/theme';
 import { ApiError, ORG_SUSPENDED } from '../lib/api/client';
@@ -59,7 +59,7 @@ export function AppShell() {
   // shows "no access" rather than "not found".
   const here = bestEntry(ORG_NAV, location.pathname);
   const onAccount = matchScore(ACCOUNT_ENTRY, location.pathname) >= 0;
-  const title = here?.entry.label ?? (onAccount ? ACCOUNT_ENTRY.label : 'Page not found');
+  const title = (here ? labelFor(here.entry, session.activeOrganization?.kind) : undefined) ?? (onAccount ? ACCOUNT_ENTRY.label : 'Page not found');
   const subtitle = here
     ? (here.group.children.length > 0
       ? `${here.group.label} · ${hintFor(here.entry, session.activeOrganization?.kind)}`

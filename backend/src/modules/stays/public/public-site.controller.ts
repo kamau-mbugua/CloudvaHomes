@@ -28,6 +28,7 @@ import {
   PublicBookingPayDto,
   PublicCreateBookingDto,
   PublicQuoteDto,
+  PublicRentQueryDto,
   PublicVerifyPhoneDto,
 } from './public-site.dto.js';
 import { photoWidth } from '../../files/photo-variants.js';
@@ -52,6 +53,20 @@ export class PublicSiteController {
   @Get('sites/:slug')
   async getSite(@Param('slug') slug: string) {
     return ok(await this.publicSite.getSite(slug));
+  }
+
+  @Get('sites/:slug/rent')
+  async listRent(@Param('slug') slug: string, @Query() q: PublicRentQueryDto, @Req() req: Request) {
+    return ok(await this.publicSite.listRent(slug, q, clientIp(req)));
+  }
+
+  @Get('sites/:slug/rent/:id')
+  async getRent(
+    @Param('slug') slug: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: Request,
+  ) {
+    return ok(await this.publicSite.getRent(slug, id, clientIp(req)));
   }
 
   @Get('sites/:slug/listings/:id')

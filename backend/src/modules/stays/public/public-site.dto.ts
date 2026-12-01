@@ -6,9 +6,11 @@ import {
   IsString,
   IsUUID,
   Matches,
+  Max,
   MaxLength,
   Min,
 } from 'class-validator';
+import { MAX_MINOR } from '../../portfolio/money.dto.js';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -101,4 +103,24 @@ export class PublicBookingCancelDto {
   @IsString()
   @MaxLength(12)
   code!: string;
+}
+
+export class PublicRentQueryDto {
+  @IsOptional()
+  @IsUUID()
+  propertyId?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(20)
+  bedrooms?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'maxRent must be a whole number of cents' })
+  @Min(0)
+  @Max(MAX_MINOR)
+  maxRent?: number;
 }

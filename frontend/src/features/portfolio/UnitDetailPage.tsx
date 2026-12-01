@@ -17,6 +17,8 @@ import { MoveInSheet } from '../tenants/MoveInSheet';
 import { TenancyActions } from '../tenants/TenancyActions';
 import { TenancyTable } from '../tenants/TenancyTable';
 import { noticePeriodText } from '../tenants/leaseTerms';
+import { vacancyKeys } from '../vacancies/api';
+import type { VacancyListItem } from '../vacancies/types';
 import { keys, portfolioErrorMessage } from './api';
 import { OCCUPANCY, RECORD_STATUS, TENANCY_STATUS, personName } from './labels';
 import type { Tenancy, Unit } from './types';
@@ -37,6 +39,8 @@ export function UnitDetailPage() {
   const canMoveIn = useCan('tenancies:create');
   const canSeeTenancies = useCan('tenancies:view');
   const canSeeTenants = useCan('tenants:view');
+  const canSeeVacancies = useCan('vacancies:view');
+  const canUpdateVacancies = useCan('vacancies:update');
   const [editing, setEditing] = useState(false);
   const [movingIn, setMovingIn] = useState(false);
   const [params, setParams] = useSearchParams();
@@ -49,6 +53,11 @@ export function UnitDetailPage() {
     queryKey: [...keys.tenancies, { unitId }],
     queryFn: () => api.get<PageEnvelope<Tenancy>>('/tenancies', { unitId, pageSize: 50 }),
     enabled: canSeeTenancies,
+  });
+  const unitVacancies = useQuery({
+    queryKey: vacancyKeys.list({ unitId }),
+    queryFn: () => api.get<PageEnvelope<VacancyListItem>>('/vacancies', { unitId, pageSize: 10 }),
+    enabled: canSeeVacancies,
   });
 
   const remove = useMutation({
@@ -75,6 +84,13 @@ export function UnitDetailPage() {
 
   const u = unit.data;
   const current = u.currentTenancy;
+  const openVacancy = unitVacancies.data?.data.find(
+    (v) => v.status === 'DRAFT' || v.status === 'PUBLISHED',
+  );
+  const canAdvertise =
+    u.status === 'ACTIVE'
+    && (u.occupancy === 'VACANT' || u.occupancy === 'NOTICE')
+    && (openVacancy ? canSeeVacancies : canUpdateVacancies);
   // The full current tenancy (with rent and deposit) comes from the history list.
   const currentFull = current ? history.data?.data.find((t) => t.id === current.id) : undefined;
   const rows = history.data?.data ?? [];
@@ -114,6 +130,14 @@ export function UnitDetailPage() {
         <div className="sl__headactions">
           {canMoveIn && u.occupancy === 'VACANT' && u.status === 'ACTIVE' ? (
             <button type="button" className="nx-btn nx-btn--primary" onClick={() => setMovingIn(true)}>Move in</button>
+          ) : null}
+          {canAdvertise ? (
+            <Link
+              className="nx-btn"
+              to={openVacancy ? `/app/vacancies/${openVacancy.id}` : `/app/vacancies/new?unitId=${u.id}`}
+            >
+              Advertise this unit
+            </Link>
           ) : null}
           {canUpdate ? <button type="button" className="nx-btn" onClick={() => setEditing(true)}>Edit</button> : null}
           {canDelete ? (

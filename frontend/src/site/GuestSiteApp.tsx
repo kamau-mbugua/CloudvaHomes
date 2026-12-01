@@ -6,6 +6,8 @@ import { BookingPage } from './BookingPage';
 import { BookPage } from './BookPage';
 import { HomePage } from './HomePage';
 import { LegalPage } from './LegalPage';
+import { RentDetailPage } from './RentDetailPage';
+import { RentListPage } from './RentListPage';
 import { themeVars } from './theme';
 import { WhatsAppIcon } from './WhatsAppIcon';
 import { UnitPage } from './UnitPage';
@@ -104,6 +106,7 @@ export default function GuestSiteApp({ slug }: GuestSiteAppProps) {
   }
 
   const waDigits = digitsOnly(site.whatsappPhone);
+  const isHost = (site.kind ?? 'HOST') === 'HOST';
 
   return (
     <BrowserRouter>
@@ -122,9 +125,15 @@ export default function GuestSiteApp({ slug }: GuestSiteAppProps) {
             </Link>
 
             <nav className="site-header__actions" aria-label="Site">
-              <Link to="/" className="site-header__link">
-                Stays
-              </Link>
+              {isHost ? (
+                <Link to="/" className="site-header__link">
+                  Stays
+                </Link>
+              ) : (
+                <Link to="/rent" className="site-header__link">
+                  Homes to rent
+                </Link>
+              )}
               {site.contactPhone ? (
                 <a href={`tel:${site.contactPhone}`} className="site-btn site-btn--secondary site-btn--sm">
                   Call
@@ -136,10 +145,20 @@ export default function GuestSiteApp({ slug }: GuestSiteAppProps) {
 
         <main className="site-main">
           <Routes>
-            <Route path="/" element={<HomePage site={site} />} />
-            <Route path="/u/:listingId" element={<UnitPage site={site} />} />
-            <Route path="/u/:listingId/book" element={<BookPage site={site} />} />
-            <Route path="/b/:token" element={<BookingPage />} />
+            {isHost ? (
+              <>
+                <Route path="/" element={<HomePage site={site} />} />
+                <Route path="/u/:listingId" element={<UnitPage site={site} />} />
+                <Route path="/u/:listingId/book" element={<BookPage site={site} />} />
+                <Route path="/b/:token" element={<BookingPage />} />
+              </>
+            ) : (
+              <>
+                <Route path="/" element={<RentListPage site={site} />} />
+                <Route path="/rent" element={<RentListPage site={site} />} />
+                <Route path="/rent/:vacancyId" element={<RentDetailPage site={site} />} />
+              </>
+            )}
             {(site.legalPages ?? []).map((p) => (
               <Route key={p.key} path={`/${p.key}`} element={<LegalPage slug={site.slug} docKey={p.key} />} />
             ))}
@@ -176,23 +195,29 @@ export default function GuestSiteApp({ slug }: GuestSiteAppProps) {
                 ) : null}
               </ul>
             </div>
-            <div>
-              <h4>Your stay</h4>
-              <ul>
-                <li>Check-in from {site.checkInTime}</li>
-                <li>Check-out by {site.checkOutTime}</li>
-                {site.houseRules ? (
-                  <li>
-                    <a href="/#house-rules">House rules</a>
-                  </li>
-                ) : null}
-              </ul>
-            </div>
+            {isHost ? (
+              <div>
+                <h4>Your stay</h4>
+                <ul>
+                  <li>Check-in from {site.checkInTime}</li>
+                  <li>Check-out by {site.checkOutTime}</li>
+                  {site.houseRules ? (
+                    <li>
+                      <a href="/#house-rules">House rules</a>
+                    </li>
+                  ) : null}
+                </ul>
+              </div>
+            ) : null}
             <div>
               <h4>Explore</h4>
               <ul>
                 <li>
-                  <Link to="/">All stays</Link>
+                  {isHost ? (
+                    <Link to="/">All stays</Link>
+                  ) : (
+                    <Link to="/rent">Homes to rent</Link>
+                  )}
                 </li>
                 {(site.legalPages ?? []).map((p) => (
                   <li key={p.key}>
@@ -212,7 +237,11 @@ export default function GuestSiteApp({ slug }: GuestSiteAppProps) {
 
         {waDigits ? (
           <a
-            href={`https://wa.me/${waDigits}?text=${encodeURIComponent(`Hi ${site.businessName}, I'd like to ask about a stay.`)}`}
+            href={`https://wa.me/${waDigits}?text=${encodeURIComponent(
+              isHost
+                ? `Hi ${site.businessName}, I'd like to ask about a stay.`
+                : `Hi ${site.businessName}, I'd like to ask about renting a home.`,
+            )}`}
             target="_blank"
             rel="noreferrer"
             className="site-wa-fab"

@@ -30,6 +30,7 @@ class UploadBodyDto {
     'INSPECTION_PHOTO',
     'LISTING_PHOTO',
     'SITE_LOGO',
+    'VACANCY_PHOTO',
   ])
   purpose!:
     | 'EXPENSE_RECEIPT'
@@ -38,7 +39,8 @@ class UploadBodyDto {
     | 'LEASE_DOCUMENT'
     | 'INSPECTION_PHOTO'
     | 'LISTING_PHOTO'
-    | 'SITE_LOGO';
+    | 'SITE_LOGO'
+    | 'VACANCY_PHOTO';
 }
 
 /** Streams a stored file inline, never cached by shared caches. */
@@ -74,6 +76,7 @@ export class UploadsController {
             'INSPECTION_PHOTO',
             'LISTING_PHOTO',
             'SITE_LOGO',
+            'VACANCY_PHOTO',
           ],
         },
       },

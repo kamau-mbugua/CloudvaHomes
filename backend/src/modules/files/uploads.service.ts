@@ -12,7 +12,7 @@ import { makePhotoVariant, type PhotoWidth, photoVariantKey } from './photo-vari
 
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 export const MAX_PHOTO_UPLOAD_BYTES = 5 * 1024 * 1024;
-const IMAGE_ONLY_PURPOSES = new Set<UploadPurpose>(['LISTING_PHOTO', 'SITE_LOGO']);
+const IMAGE_ONLY_PURPOSES = new Set<UploadPurpose>(['LISTING_PHOTO', 'SITE_LOGO', 'VACANCY_PHOTO']);
 
 /** Who may upload / read each kind of file (any one of the permissions). */
 const UPLOAD_PERMS: Record<UploadPurpose, string[]> = {
@@ -24,6 +24,7 @@ const UPLOAD_PERMS: Record<UploadPurpose, string[]> = {
   INSPECTION_REPORT: ['tenancies:update'],
   LISTING_PHOTO: ['listings:create', 'listings:update'],
   SITE_LOGO: ['site:update'],
+  VACANCY_PHOTO: ['vacancies:update'],
 };
 
 export function toUpload(u: Upload) {
@@ -179,7 +180,7 @@ export class UploadsService {
     return { upload: u, data: await this.storage.get(u.key) };
   }
 
-  /** Public site photo: only LISTING_PHOTO of a published listing or SITE_LOGO of a published site. */
+  /** Public site photo: published LISTING_PHOTO, published VACANCY_PHOTO, or published SITE_LOGO. */
   async publicPhotoContent(id: string) {
     return withoutOrgScope(async () => {
       const u = await this.prisma.upload.findUnique({ where: { id } });
@@ -187,6 +188,24 @@ export class UploadsService {
       if (u.purpose === 'LISTING_PHOTO') {
         const count = await this.prisma.listingPhoto.count({
           where: { uploadId: u.id, listing: { published: true } },
+        });
+        if (!count) throw AppError.notFound('Photo');
+      } else if (u.purpose === 'VACANCY_PHOTO') {
+        const count = await this.prisma.vacancyPhoto.count({
+          where: {
+            uploadId: u.id,
+            vacancy: {
+              status: 'PUBLISHED',
+              unit: {
+                property: {
+                  organization: {
+                    status: { notIn: ['SUSPENDED', 'CLOSED'] },
+                    hostSite: { is: { published: true } },
+                  },
+                },
+              },
+            },
+          },
         });
         if (!count) throw AppError.notFound('Photo');
       } else if (u.purpose === 'SITE_LOGO') {
@@ -274,6 +293,12 @@ export class UploadsService {
       if (!perms.has('listings:view')) return false;
       return !!(await this.db.listingPhoto.count({
         where: { uploadId: u.id, listing: { property: propertyScope() } },
+      }));
+    }
+    if (u.purpose === 'VACANCY_PHOTO') {
+      if (!perms.has('vacancies:view')) return false;
+      return !!(await this.db.vacancyPhoto.count({
+        where: { uploadId: u.id, vacancy: { property: propertyScope() } },
       }));
     }
     if (u.purpose === 'SITE_LOGO') {

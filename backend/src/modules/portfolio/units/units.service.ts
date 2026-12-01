@@ -310,6 +310,17 @@ export class UnitsService {
       );
     }
     await this.db.$transaction(async (tx) => {
+      const vacancyPhotos = await tx.vacancyPhoto.findMany({
+        where: { vacancy: { unitId: id } },
+        select: { uploadId: true },
+      });
+      if (vacancyPhotos.length > 0) {
+        await tx.upload.updateMany({
+          where: { id: { in: vacancyPhotos.map((p) => p.uploadId) } },
+          data: { attachedAt: null, createdAt: new Date(0) },
+        });
+      }
+      await tx.vacancy.deleteMany({ where: { unitId: id } });
       await tx.unit.delete({ where: { id } });
       await this.audit.record(
         { action: 'unit.delete', entity: 'unit', entityId: id, before: snapshot(u) },

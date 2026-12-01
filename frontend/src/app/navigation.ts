@@ -48,6 +48,8 @@ export interface NavEntry {
   hint: string;
   /** The same line for host organisations, when the shared page means something else to them. */
   hostHint?: string;
+  /** The title host organisations see, when the shared page has another name for them. */
+  hostLabel?: string;
   /**
    * The permission needed to see this page (`resource:action`). Absent = anyone signed in
    * to an organisation (the dashboard). Hiding is a courtesy; the API enforces it.
@@ -75,6 +77,11 @@ export interface NavGroup {
 }
 
 export const APP_ROOT = '/app';
+
+/** The title for a page, in the words that fit this kind of organisation. */
+export function labelFor(entry: NavEntry, kind: OrgKind | null | undefined): string {
+  return kind === 'HOST' && entry.hostLabel ? entry.hostLabel : entry.label;
+}
 
 /** The subtitle for a page, in the words that fit this kind of organisation. */
 export function hintFor(entry: NavEntry, kind: OrgKind | undefined): string {
@@ -117,6 +124,7 @@ export const ORG_NAV: NavGroup[] = [
     children: [
       { label: 'Properties', to: '/app/properties', permission: 'properties:view', phase: '2', hint: 'Buildings and compounds' },
       { label: 'Units', to: '/app/units', permission: 'units:view', orgKinds: ['LANDLORD', 'AGENCY'], phase: '2', hint: 'Rentable spaces in each property' },
+      { label: 'Vacancies', to: '/app/vacancies', permission: 'vacancies:view', orgKinds: ['LANDLORD', 'AGENCY'], phase: '15', hint: 'Vacant and soon-vacant units advertised on your public site' },
       { label: 'Unit setup', to: '/app/unit-categories', permission: 'unit-categories:view', orgKinds: ['LANDLORD', 'AGENCY'], phase: '2', hint: 'Categories, types and features, e.g. Executive · 2 Bedroom · Balcony' },
       { label: 'Maintenance', to: '/app/maintenance', permission: 'maintenance:view', phase: '12', hint: 'Tenant repair requests and unit maintenance' },
       { label: 'Vendors', to: '/app/vendors', permission: 'maintenance:view', phase: '18', hint: 'Plumbers, electricians and others you send maintenance jobs to' },
@@ -171,7 +179,7 @@ export const ORG_NAV: NavGroup[] = [
     label: 'Settings',
     children: [
       { label: 'Organisation', to: '/app/settings/organization', permission: 'settings:view', phase: '1', hint: 'Name, contacts and defaults' },
-      { label: 'Booking site', to: '/app/settings/site', permission: 'site:view', orgKinds: ['HOST'], phase: 'stays', hint: 'Your guest booking web address, rules and branding' },
+      { label: 'Public site', hostLabel: 'Booking site', to: '/app/settings/site', permission: 'site:view', phase: '15', hint: 'Your public web address, contacts, branding and legal pages', hostHint: 'Your guest booking web address, rules and branding' },
       { label: 'Users', to: '/app/settings/users', permission: 'users:view', phase: '1', hint: 'Who can sign in to this organisation' },
       { label: 'Roles', to: '/app/settings/roles', permission: 'roles:view', phase: '1', hint: 'Named sets of permissions' },
       { label: 'Audit log', to: '/app/settings/audit', permission: 'audit:view', phase: '1', hint: 'Who changed what, and when' },
@@ -297,13 +305,15 @@ export function filterNav(groups: NavGroup[], permissions: Iterable<string>, org
   const held = new Set(permissions);
   const allowed = (entry: NavEntry) =>
     availableTo(entry, orgKind) && (!entry.permission || held.has(entry.permission));
+  const named = (entry: NavEntry): NavEntry =>
+    entry.hostLabel ? { ...entry, label: labelFor(entry, orgKind) } : entry;
 
   return groups.flatMap((group) => {
     if (!availableTo(group, orgKind)) return [];
     if (group.entry && !allowed(group.entry)) return [];
-    const children = group.children.filter(allowed);
+    const children = group.children.filter(allowed).map(named);
     if (!group.entry && children.length === 0) return [];
-    return [{ ...group, children }];
+    return [{ ...group, ...(group.entry ? { entry: named(group.entry) } : {}), children }];
   });
 }
 

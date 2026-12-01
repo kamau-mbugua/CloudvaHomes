@@ -13,7 +13,8 @@ export type UploadPurpose =
   | 'METER_PHOTO'
   | 'MAINTENANCE_PHOTO'
   | 'LEASE_DOCUMENT'
-  | 'INSPECTION_PHOTO';
+  | 'INSPECTION_PHOTO'
+  | 'VACANCY_PHOTO';
 
 export interface Upload {
   id: string;

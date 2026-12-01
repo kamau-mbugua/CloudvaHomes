@@ -3,14 +3,14 @@ import { withoutOrgScope } from '../../../common/context/request-context.js';
 import { AppError } from '../../../common/errors/app-error.js';
 import { ENV } from '../../../config/config.module.js';
 import type { Env } from '../../../config/env.js';
-import type { HostSite, Prisma } from '../../../generated/prisma/client.js';
+import type { HostSite, OrgKind, Prisma } from '../../../generated/prisma/client.js';
 import { violatesUnique } from '../../../prisma/errors.js';
 import { DB, type Db } from '../../../prisma/prisma.module.js';
 import { AuditService } from '../../audit/audit.service.js';
 import { orgContext } from '../../auth/decorators.js';
 import { normalizePhone } from '../../auth/identifiers.js';
 import { UploadsService } from '../../files/uploads.service.js';
-import { assertHostOrg } from '../host-org.js';
+import { getPublicSiteOrgKind } from '../host-org.js';
 import { slugProblem } from '../rules/slug.js';
 import { DEFAULT_RULES, rulesProblem, type StayRules } from '../rules/terms.js';
 import type { WrapperType } from '../../../common/di/wrapper-type.js';
@@ -52,12 +52,16 @@ export class HostSiteService {
     };
   }
 
-  private async viewWithPayments(s: HostSite) {
-    return { ...this.toView(s), guestPayments: await this.guestPayments(s.orgId) };
+  private async viewWithPayments(s: HostSite, kind: OrgKind) {
+    if (kind === 'HOST') {
+      return { ...this.toView(s, kind), guestPayments: await this.guestPayments(s.orgId) };
+    }
+    return this.toView(s, kind);
   }
 
-  private toView(s: HostSite) {
+  private toView(s: HostSite, kind: OrgKind) {
     return {
+      kind,
       slug: s.slug,
       published: s.published,
       businessName: s.businessName,
@@ -72,13 +76,13 @@ export class HostSiteService {
       checkOutTime: s.checkOutTime,
       address: s.slug ? `https://${s.slug}.${this.env.SITE_DOMAIN}` : null,
       theme: { preset: s.themePreset, brandColor: s.brandColor },
-      legal: this.legalView(s),
+      legal: this.legalView(s, kind),
     };
   }
 
   /** For the audit log: the site view without the long legal texts (just whether each is custom). */
-  private auditView(s: HostSite) {
-    const { legal: _legal, ...rest } = this.toView(s);
+  private auditView(s: HostSite, kind: OrgKind) {
+    const { legal: _legal, ...rest } = this.toView(s, kind);
     return {
       ...rest,
       legalCustom: {
@@ -90,11 +94,12 @@ export class HostSiteService {
   }
 
   /** Each legal page: the host's own text, or the starter template (isDefault) to edit. */
-  private legalView(s: HostSite) {
+  private legalView(s: HostSite, kind: OrgKind) {
     const ctx = {
       businessName: s.businessName,
       contactPhone: s.whatsappPhone ?? s.contactPhone,
       siteAddress: s.slug ? `https://${s.slug}.${this.env.SITE_DOMAIN}` : null,
+      kind,
     };
     const page = (own: string | null, key: LegalDocKey) => {
       const starter = legalTemplate(key, ctx);
@@ -102,6 +107,12 @@ export class HostSiteService {
         ? { text: own, isDefault: false, starter }
         : { text: starter, isDefault: true, starter };
     };
+    if (kind !== 'HOST') {
+      return {
+        termsOfUse: page(s.termsOfUseText, 'terms-of-use'),
+        privacy: page(s.privacyText, 'privacy'),
+      };
+    }
     return {
       terms: page(s.termsText, 'terms'),
       termsOfUse: page(s.termsOfUseText, 'terms-of-use'),
@@ -151,14 +162,14 @@ export class HostSiteService {
 
   async get() {
     const { orgId } = orgContext();
-    await assertHostOrg(this.db, orgId);
+    const kind = await getPublicSiteOrgKind(this.db, orgId);
     const site = await this.ensureSite(orgId);
-    return this.viewWithPayments(site);
+    return this.viewWithPayments(site, kind);
   }
 
   async checkSlug(rawSlug: string) {
     const { orgId } = orgContext();
-    await assertHostOrg(this.db, orgId);
+    await getPublicSiteOrgKind(this.db, orgId);
     const slug = (rawSlug ?? '').trim().toLowerCase();
     const problem = slugProblem(slug);
     if (problem) {
@@ -173,9 +184,21 @@ export class HostSiteService {
 
   async update(dto: UpdateHostSiteDto) {
     const { orgId } = orgContext();
-    await assertHostOrg(this.db, orgId);
+    const kind = await getPublicSiteOrgKind(this.db, orgId);
     const before = await this.ensureSite(orgId);
     const now = new Date();
+
+    if (kind !== 'HOST') {
+      const hostOnlyField = (
+        ['checkInTime', 'checkOutTime', 'houseRules', 'rules', 'termsText'] as const
+      ).find((k) => dto[k] !== undefined);
+      if (hostOnlyField) {
+        throw AppError.fieldInvalid(
+          hostOnlyField,
+          'Short-stay booking settings only apply to host organisations',
+        );
+      }
+    }
 
     let nextSlug = before.slug;
     if (dto.slug !== undefined) {
@@ -279,14 +302,14 @@ export class HostSiteService {
             action: 'host_site.update',
             entity: 'host_site',
             entityId: row.id,
-            before: this.auditView(before),
-            after: this.auditView(row),
+            before: this.auditView(before, kind),
+            after: this.auditView(row, kind),
           },
           tx,
         );
         return row;
       });
-      return this.viewWithPayments(updated);
+      return this.viewWithPayments(updated, kind);
     } catch (e) {
       if (violatesUnique(e, 'slug')) {
         throw AppError.conflict('That web address is already taken', 'SLUG_TAKEN');
@@ -297,7 +320,7 @@ export class HostSiteService {
 
   async uploadLogo(file: { buffer: Buffer; size: number } | undefined) {
     const { orgId } = orgContext();
-    await assertHostOrg(this.db, orgId);
+    const kind = await getPublicSiteOrgKind(this.db, orgId);
     const before = await this.ensureSite(orgId);
     const uploaded = await this.uploads.create('SITE_LOGO', file);
 
@@ -325,6 +348,6 @@ export class HostSiteService {
       );
       return row;
     });
-    return this.viewWithPayments(updated);
+    return this.viewWithPayments(updated, kind);
   }
 }

@@ -49,11 +49,13 @@ import type {
   PublicBookingPayDto,
   PublicCreateBookingDto,
   PublicQuoteDto,
+  PublicRentQueryDto,
   PublicVerifyPhoneDto,
 } from './public-site.dto.js';
 import { LEGAL_DOCS, legalTemplate } from '../rules/legal.js';
 import { injectMeta, siteSlugFromHost } from './site-html.js';
 import type { WrapperType } from '../../../common/di/wrapper-type.js';
+import { computeMoveInCosts } from '../../vacancies/vacancy-rules.js';
 
 const DAY_MS = 86_400_000;
 const DEFAULT_INDEX_HTML =
@@ -113,8 +115,8 @@ export class PublicSiteService {
       if (site) {
         if (
           !site.published ||
-          site.organization.kind !== 'HOST' ||
-          site.organization.status === 'SUSPENDED'
+          site.organization.status === 'SUSPENDED' ||
+          site.organization.status === 'CLOSED'
         ) {
           throw new AppError(404, 'SITE_NOT_FOUND', 'Site not found');
         }
@@ -153,12 +155,42 @@ export class PublicSiteService {
     return res.site;
   }
 
+  private async requireHostSite(slug: string) {
+    const site = await this.requireSite(slug);
+    if (site.organization.kind !== 'HOST') {
+      throw new AppError(404, 'SITE_NOT_FOUND', 'Site not found');
+    }
+    return site;
+  }
+
   async getSite(slug: string) {
     const resolved = await this.resolveSite(slug);
     if (resolved.kind === 'redirect') {
       return { redirectTo: resolved.redirectTo };
     }
     const { site } = resolved;
+    const orgKind = site.organization.kind;
+
+    if (orgKind !== 'HOST') {
+      return {
+        kind: orgKind,
+        slug: site.slug,
+        businessName: site.businessName || site.organization.name,
+        about: site.about,
+        logoUrl: site.logoUploadId ? `/api/v1/public/photos/${site.logoUploadId}` : null,
+        contactPhone: site.contactPhone,
+        whatsappPhone: site.whatsappPhone,
+        houseRules: null,
+        checkInTime: site.checkInTime,
+        checkOutTime: site.checkOutTime,
+        theme: { preset: site.themePreset, brandColor: site.brandColor },
+        legalPages: LEGAL_DOCS.filter((d) => d.key !== 'terms').map((d) => ({
+          key: d.key,
+          title: d.title,
+        })),
+        listings: [],
+      };
+    }
 
     return withoutOrgScope(async () => {
       const listings = await this.prisma.listing.findMany({
@@ -170,6 +202,7 @@ export class PublicSiteService {
       });
 
       return {
+        kind: orgKind,
         slug: site.slug,
         businessName: site.businessName || site.organization.name,
         about: site.about,
@@ -195,8 +228,138 @@ export class PublicSiteService {
     });
   }
 
-  async getListing(slug: string, listingId: string) {
+  private async toPublicVacancies(
+    site: { orgId: string; contactPhone: string | null; whatsappPhone: string | null },
+    rows: {
+      id: string;
+      propertyId: string;
+      title: string;
+      description: string | null;
+      rentAmount: bigint;
+      availableFrom: Date;
+      bedrooms: number | null;
+      bathrooms: number | null;
+      furnished: boolean;
+      features: string[];
+      photos: { uploadId: string; position: number; caption: string | null }[];
+      property: { name: string; location: string | null };
+    }[],
+  ) {
+    if (rows.length === 0) return [];
+    const propertyIds = [...new Set(rows.map((r) => r.propertyId))];
+    const charges = await this.prisma.moveInCharge.findMany({
+      where: { orgId: site.orgId, propertyId: { in: propertyIds }, status: 'ACTIVE' },
+      orderBy: [{ kind: 'asc' }, { name: 'asc' }],
+    });
+    const byProperty = new Map<string, typeof charges>();
+    for (const c of charges) {
+      const list = byProperty.get(c.propertyId) ?? [];
+      list.push(c);
+      byProperty.set(c.propertyId, list);
+    }
+
+    return rows.map((v) => ({
+      id: v.id,
+      title: v.title,
+      description: v.description,
+      rentAmount: v.rentAmount,
+      moveInCosts: computeMoveInCosts(byProperty.get(v.propertyId) ?? [], v.rentAmount),
+      availableFrom: formatDateOnly(v.availableFrom),
+      bedrooms: v.bedrooms,
+      bathrooms: v.bathrooms,
+      furnished: v.furnished,
+      features: v.features,
+      coverUrl: v.photos[0] ? `/api/v1/public/photos/${v.photos[0].uploadId}` : null,
+      photos: v.photos.map((p) => ({
+        id: p.uploadId,
+        url: `/api/v1/public/photos/${p.uploadId}`,
+        caption: p.caption,
+        position: p.position,
+      })),
+      property: {
+        name: v.property.name,
+        location: v.property.location,
+      },
+      contactPhone: site.contactPhone,
+      whatsappPhone: site.whatsappPhone,
+    }));
+  }
+
+  async listRent(slug: string, q: PublicRentQueryDto, ip: string) {
+    await this.rateLimit.hit({ key: `pub:avail:ip:${ip}`, limit: 120, windowSeconds: 60 });
     const site = await this.requireSite(slug);
+    if (site.organization.kind === 'HOST') return { vacancies: [] };
+
+    return withoutOrgScope(async () => {
+      const rows = await this.prisma.vacancy.findMany({
+        where: {
+          orgId: site.orgId,
+          status: 'PUBLISHED',
+          ...(q.propertyId ? { propertyId: q.propertyId } : {}),
+          ...(q.bedrooms !== undefined ? { bedrooms: q.bedrooms } : {}),
+          ...(q.maxRent !== undefined ? { rentAmount: { lte: BigInt(q.maxRent) } } : {}),
+        },
+        orderBy: [{ publishedAt: 'desc' }, { createdAt: 'desc' }],
+        select: {
+          id: true,
+          propertyId: true,
+          title: true,
+          description: true,
+          rentAmount: true,
+          availableFrom: true,
+          bedrooms: true,
+          bathrooms: true,
+          furnished: true,
+          features: true,
+          photos: {
+            orderBy: { position: 'asc' },
+            select: { uploadId: true, position: true, caption: true },
+          },
+          property: {
+            select: { name: true, location: true },
+          },
+        },
+      });
+      return { vacancies: await this.toPublicVacancies(site, rows) };
+    });
+  }
+
+  async getRent(slug: string, vacancyId: string, ip: string) {
+    await this.rateLimit.hit({ key: `pub:avail:ip:${ip}`, limit: 120, windowSeconds: 60 });
+    const site = await this.requireSite(slug);
+    if (site.organization.kind === 'HOST') throw AppError.notFound('Vacancy');
+
+    return withoutOrgScope(async () => {
+      const row = await this.prisma.vacancy.findFirst({
+        where: { id: vacancyId, orgId: site.orgId, status: 'PUBLISHED' },
+        select: {
+          id: true,
+          propertyId: true,
+          title: true,
+          description: true,
+          rentAmount: true,
+          availableFrom: true,
+          bedrooms: true,
+          bathrooms: true,
+          furnished: true,
+          features: true,
+          photos: {
+            orderBy: { position: 'asc' },
+            select: { uploadId: true, position: true, caption: true },
+          },
+          property: {
+            select: { name: true, location: true },
+          },
+        },
+      });
+      if (!row) throw AppError.notFound('Vacancy');
+      const [item] = await this.toPublicVacancies(site, [row]);
+      return item!;
+    });
+  }
+
+  async getListing(slug: string, listingId: string) {
+    const site = await this.requireHostSite(slug);
     return withoutOrgScope(async () => {
       const listing = await this.prisma.listing.findFirst({
         where: { id: listingId, orgId: site.orgId, published: true },
@@ -255,7 +418,7 @@ export class PublicSiteService {
     ip: string,
   ) {
     await this.rateLimit.hit({ key: `pub:avail:ip:${ip}`, limit: 120, windowSeconds: 60 });
-    const site = await this.requireSite(slug);
+    const site = await this.requireHostSite(slug);
 
     const fromDate = parseDateOnly(q.from);
     const toDate = parseDateOnly(q.to);
@@ -302,7 +465,7 @@ export class PublicSiteService {
 
   async getAvailableListings(slug: string, q: PublicAvailableUnitsQueryDto, ip: string) {
     await this.rateLimit.hit({ key: `pub:avail:ip:${ip}`, limit: 120, windowSeconds: 60 });
-    const site = await this.requireSite(slug);
+    const site = await this.requireHostSite(slug);
 
     const checkInDate = parseDateOnly(q.checkIn);
     const checkOutDate = parseDateOnly(q.checkOut);
@@ -347,7 +510,7 @@ export class PublicSiteService {
 
   async quote(slug: string, listingId: string, dto: PublicQuoteDto, ip: string) {
     await this.rateLimit.hit({ key: `pub:avail:ip:${ip}`, limit: 120, windowSeconds: 60 });
-    const site = await this.requireSite(slug);
+    const site = await this.requireHostSite(slug);
 
     const listing = await withoutOrgScope(() =>
       this.prisma.listing.findFirst({
@@ -392,6 +555,9 @@ export class PublicSiteService {
     const doc = LEGAL_DOCS.find((d) => d.key === key);
     if (!doc) throw AppError.notFound('Page');
     const site = await this.requireSite(slug);
+    if (site.organization.kind !== 'HOST' && doc.key === 'terms') {
+      throw AppError.notFound('Page');
+    }
     const own = site[doc.field];
     const text =
       own ||
@@ -399,6 +565,7 @@ export class PublicSiteService {
         businessName: site.businessName || site.organization.name,
         contactPhone: site.whatsappPhone ?? site.contactPhone,
         siteAddress: site.slug ? `https://${site.slug}.${this.env.SITE_DOMAIN}` : null,
+        kind: site.organization.kind,
       });
     return {
       key: doc.key,
@@ -419,7 +586,7 @@ export class PublicSiteService {
       { key: `pub:verify:ip:${ip}`, limit: 20, windowSeconds: 3600 },
     );
 
-    const site = await this.requireSite(slug);
+    const site = await this.requireHostSite(slug);
     const biz = site.businessName || site.organization.name;
     const code = await this.otp.issue(phone, 'GUEST_BOOKING', null);
     await this.notifications.sendBookingCode(
@@ -466,7 +633,7 @@ export class PublicSiteService {
 
   async createBooking(slug: string, dto: PublicCreateBookingDto, ip: string) {
     await this.rateLimit.hit({ key: `pub:book:ip:${ip}`, limit: 10, windowSeconds: 3600 });
-    const site = await this.requireSite(slug);
+    const site = await this.requireHostSite(slug);
 
     const phone = normalizePhone(dto.phone);
     if (!phone) {
@@ -1004,6 +1171,67 @@ export class PublicSiteService {
       }
       const { site } = resolved;
       const biz = site.businessName || site.organization.name;
+
+      if (site.organization.kind !== 'HOST') {
+        const rentMatch = /^\/rent\/([0-9a-f-]{36})(?:\/|$)/i.exec(cleanPath);
+        if (rentMatch) {
+          const vacancy = await withoutOrgScope(() =>
+            this.prisma.vacancy.findFirst({
+              where: {
+                id: rentMatch[1],
+                orgId: site.orgId,
+                status: 'PUBLISHED',
+              },
+              include: {
+                photos: {
+                  orderBy: { position: 'asc' },
+                  take: 1,
+                  select: { uploadId: true },
+                },
+              },
+            }),
+          );
+          if (vacancy) {
+            const coverId = vacancy.photos[0]?.uploadId ?? null;
+            const desc =
+              vacancy.description?.trim() ||
+              site.about?.trim() ||
+              `${vacancy.title} for rent with ${biz}`;
+            return injectMeta(indexHtml, {
+              title: `${vacancy.title} · ${biz}`,
+              description: desc,
+              image: coverId
+                ? `${scheme}://${cleanHost}/api/v1/public/photos/${coverId}?w=1024`
+                : null,
+              url: fullUrl,
+            });
+          }
+        }
+
+        const firstVacancy = await withoutOrgScope(() =>
+          this.prisma.vacancy.findFirst({
+            where: {
+              orgId: site.orgId,
+              status: 'PUBLISHED',
+            },
+            orderBy: [{ publishedAt: 'desc' }, { createdAt: 'desc' }],
+            include: {
+              photos: {
+                orderBy: { position: 'asc' },
+                take: 1,
+                select: { uploadId: true },
+              },
+            },
+          }),
+        );
+        const coverId = firstVacancy?.photos[0]?.uploadId ?? site.logoUploadId ?? null;
+        return injectMeta(indexHtml, {
+          title: biz,
+          description: site.about?.trim() || `Homes for rent with ${biz}`,
+          image: coverId ? `${scheme}://${cleanHost}/api/v1/public/photos/${coverId}?w=1024` : null,
+          url: fullUrl,
+        });
+      }
 
       const unitMatch = /^\/u\/([0-9a-f-]{36})(?:\/|$)/i.exec(cleanPath);
       if (unitMatch) {

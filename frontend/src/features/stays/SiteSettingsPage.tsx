@@ -22,19 +22,23 @@ import { RulesFields } from './RulesFields';
 import { LegalFields, type LegalKey, ThemeFields } from './SiteLookAndLegal';
 import type { HostSite, SlugCheckResult, StayRules } from './types';
 
-const SITE_TABS = [
+const HOST_SITE_TABS = [
   { key: 'address', label: 'Web address' },
   { key: 'business', label: 'Business & contact' },
   { key: 'rules', label: 'Booking rules' },
   { key: 'look', label: 'Look' },
   { key: 'legal', label: 'Legal pages' },
 ] as const;
-type SiteTab = (typeof SITE_TABS)[number]['key'];
+type SiteTab = (typeof HOST_SITE_TABS)[number]['key'];
 
 function SiteSettingsForm({ site }: { site: HostSite }) {
+  const isHost = (site.kind ?? 'HOST') === 'HOST';
+  const visibleTabs = isHost
+    ? HOST_SITE_TABS
+    : HOST_SITE_TABS.filter((t) => t.key !== 'rules');
   // All tabs stay mounted (hidden), so edits on every tab are kept and saved together.
   const [params, setParams] = useSearchParams();
-  const tab: SiteTab = SITE_TABS.some((t) => t.key === params.get('tab'))
+  const tab: SiteTab = visibleTabs.some((t) => t.key === params.get('tab'))
     ? (params.get('tab') as SiteTab)
     : 'address';
   const setTab = (next: SiteTab) => setParams(next === 'address' ? {} : { tab: next }, { replace: true });
@@ -59,9 +63,9 @@ function SiteSettingsForm({ site }: { site: HostSite }) {
     brandColor: site.theme?.brandColor ?? '',
   });
   const [legal, setLegal] = useState<Record<LegalKey, string>>({
-    terms: site.legal?.terms.text ?? '',
-    termsOfUse: site.legal?.termsOfUse.text ?? '',
-    privacy: site.legal?.privacy.text ?? '',
+    terms: site.legal?.terms?.text ?? '',
+    termsOfUse: site.legal?.termsOfUse?.text ?? '',
+    privacy: site.legal?.privacy?.text ?? '',
   });
   const [localError, setLocalError] = useState<string | null>(null);
 
@@ -98,7 +102,7 @@ function SiteSettingsForm({ site }: { site: HostSite }) {
     mutationFn: (body: Record<string, unknown>) =>
       api.patch<DataEnvelope<HostSite>>('/host/site', body),
     onSuccess: async () => {
-      toast.saved('Booking site settings saved.');
+      toast.saved(isHost ? 'Booking site settings saved.' : 'Public site settings saved.');
       await queryClient.invalidateQueries({ queryKey: staysKeys.site });
     },
   });
@@ -111,10 +115,12 @@ function SiteSettingsForm({ site }: { site: HostSite }) {
       setLocalError('Choose a web address first');
       return;
     }
-    const ruleErr = validateStayRules(rules);
-    if (ruleErr) {
-      setLocalError(ruleErr);
-      return;
+    if (isHost) {
+      const ruleErr = validateStayRules(rules);
+      if (ruleErr) {
+        setLocalError(ruleErr);
+        return;
+      }
     }
 
     save.mutate({
@@ -124,17 +130,27 @@ function SiteSettingsForm({ site }: { site: HostSite }) {
       about: about.trim() || null,
       contactPhone: contactPhone.trim() || null,
       whatsappPhone: whatsappPhone.trim() || null,
-      checkInTime,
-      checkOutTime,
-      houseRules: houseRules.trim() || null,
-      rules: toApiRules(rules),
+      ...(isHost
+        ? {
+            checkInTime,
+            checkOutTime,
+            houseRules: houseRules.trim() || null,
+            rules: toApiRules(rules),
+          }
+        : {}),
       themePreset: theme.preset,
       brandColor: theme.brandColor || null,
       ...(site.legal
         ? {
-            termsText: legalPayload(legal.terms, site.legal.terms.starter),
-            termsOfUseText: legalPayload(legal.termsOfUse, site.legal.termsOfUse.starter),
-            privacyText: legalPayload(legal.privacy, site.legal.privacy.starter),
+            ...(isHost && site.legal.terms
+              ? { termsText: legalPayload(legal.terms, site.legal.terms.starter) }
+              : {}),
+            ...(site.legal.termsOfUse
+              ? { termsOfUseText: legalPayload(legal.termsOfUse, site.legal.termsOfUse.starter) }
+              : {}),
+            ...(site.legal.privacy
+              ? { privacyText: legalPayload(legal.privacy, site.legal.privacy.starter) }
+              : {}),
           }
         : {}),
     });
@@ -142,7 +158,7 @@ function SiteSettingsForm({ site }: { site: HostSite }) {
 
   const errMsg = localError ?? (save.isError ? staysErrorMessage(save.error) : null);
 
-  const paymentWarning = guestPaymentWarning(site.guestPayments, rules);
+  const paymentWarning = isHost ? guestPaymentWarning(site.guestPayments, rules) : null;
 
   return (
     <div className="pg" style={{ maxWidth: '48rem' }}>
@@ -157,8 +173,12 @@ function SiteSettingsForm({ site }: { site: HostSite }) {
         </div>
       ) : null}
       <div className="pf__tabsrow">
-        <div className="pf__tabs" role="tablist" aria-label="Booking site settings">
-          {SITE_TABS.map((t) => (
+        <div
+          className="pf__tabs"
+          role="tablist"
+          aria-label={isHost ? 'Booking site settings' : 'Public site settings'}
+        >
+          {visibleTabs.map((t) => (
             <button
               key={t.key}
               type="button"
@@ -187,11 +207,15 @@ function SiteSettingsForm({ site }: { site: HostSite }) {
           <div>
             <h2 style={{ margin: 0, fontSize: '1.05rem' }}>Web address & publishing</h2>
             <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-muted)' }}>
-              Share this link on Instagram, WhatsApp or Google Maps so guests can book directly.
+              {isHost
+                ? 'Share this link on Instagram, WhatsApp or Google Maps so guests can book directly.'
+                : 'Share this link on WhatsApp, social media or property pages so prospective tenants can see your available homes.'}
             </p>
           </div>
 
-          {site.address ? <SiteLinkRow address={site.address} published={site.published} /> : null}
+          {site.address ? (
+            <SiteLinkRow address={site.address} published={site.published} isHost={isHost} />
+          ) : null}
 
           <div className="au__field">
             <div className="au__labelrow">
@@ -201,7 +225,7 @@ function SiteSettingsForm({ site }: { site: HostSite }) {
               id="site-slug"
               className="au__input"
               type="text"
-              placeholder="e.g. cozy-stays"
+              placeholder={isHost ? 'e.g. cozy-stays' : 'e.g. kilimani-homes'}
               value={slug}
               disabled={!canUpdate}
               onChange={(e) => setSlug(e.target.value.toLowerCase())}
@@ -228,7 +252,9 @@ function SiteSettingsForm({ site }: { site: HostSite }) {
               disabled={!canUpdate}
               onChange={(e) => setPublished(e.target.checked)}
             />
-            Publish my booking site (guests can browse and book online)
+            {isHost
+              ? 'Publish my booking site (guests can browse and book online)'
+              : 'Publish my public site (visitors can view published vacancies)'}
           </label>
         </section>
         </div>
@@ -312,13 +338,17 @@ function SiteSettingsForm({ site }: { site: HostSite }) {
 
           <div className="au__field">
             <div className="au__labelrow">
-              <label htmlFor="site-about">About your stays</label>
+              <label htmlFor="site-about">{isHost ? 'About your stays' : 'About your properties'}</label>
             </div>
             <textarea
               id="site-about"
               className="au__input"
               rows={3}
-              placeholder="Short welcome message shown at the top of your booking site…"
+              placeholder={
+                isHost
+                  ? 'Short welcome message shown at the top of your booking site…'
+                  : 'Short introduction shown at the top of your public site…'
+              }
               value={about}
               disabled={!canUpdate}
               onChange={(e) => setAbout(e.target.value)}
@@ -356,75 +386,80 @@ function SiteSettingsForm({ site }: { site: HostSite }) {
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-            <div className="au__field">
-              <div className="au__labelrow">
-                <label htmlFor="site-checkin">Default check-in time</label>
+          {isHost ? (
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+              <div className="au__field">
+                <div className="au__labelrow">
+                  <label htmlFor="site-checkin">Default check-in time</label>
+                </div>
+                <input
+                  id="site-checkin"
+                  className="au__input"
+                  type="time"
+                  value={checkInTime}
+                  disabled={!canUpdate}
+                  onChange={(e) => setCheckInTime(e.target.value)}
+                />
               </div>
-              <input
-                id="site-checkin"
-                className="au__input"
-                type="time"
-                value={checkInTime}
-                disabled={!canUpdate}
-                onChange={(e) => setCheckInTime(e.target.value)}
-              />
-            </div>
-            <div className="au__field">
-              <div className="au__labelrow">
-                <label htmlFor="site-checkout">Default check-out time</label>
+              <div className="au__field">
+                <div className="au__labelrow">
+                  <label htmlFor="site-checkout">Default check-out time</label>
+                </div>
+                <input
+                  id="site-checkout"
+                  className="au__input"
+                  type="time"
+                  value={checkOutTime}
+                  disabled={!canUpdate}
+                  onChange={(e) => setCheckOutTime(e.target.value)}
+                />
               </div>
-              <input
-                id="site-checkout"
-                className="au__input"
-                type="time"
-                value={checkOutTime}
-                disabled={!canUpdate}
-                onChange={(e) => setCheckOutTime(e.target.value)}
-              />
             </div>
-          </div>
+          ) : null}
         </section>
         </div>
 
-        <div hidden={tab !== 'rules'}>
-        <section
-          style={{
-            background: 'var(--card)',
-            border: '1px solid var(--border)',
-            borderRadius: '0.75rem',
-            padding: '1.25rem',
-            display: 'grid',
-            gap: '1rem',
-          }}
-        >
-          <h2 style={{ margin: 0, fontSize: '1.05rem' }}>
-            Default booking, payment & cancellation rules
-          </h2>
-          <RulesFields value={rules} onChange={setRules} disabled={!canUpdate} />
+        {isHost ? (
+          <div hidden={tab !== 'rules'}>
+          <section
+            style={{
+              background: 'var(--card)',
+              border: '1px solid var(--border)',
+              borderRadius: '0.75rem',
+              padding: '1.25rem',
+              display: 'grid',
+              gap: '1rem',
+            }}
+          >
+            <h2 style={{ margin: 0, fontSize: '1.05rem' }}>
+              Default booking, payment & cancellation rules
+            </h2>
+            <RulesFields value={rules} onChange={setRules} disabled={!canUpdate} />
 
-          <div className="au__field">
-            <div className="au__labelrow">
-              <label htmlFor="site-house-rules">House rules</label>
+            <div className="au__field">
+              <div className="au__labelrow">
+                <label htmlFor="site-house-rules">House rules</label>
+              </div>
+              <textarea
+                id="site-house-rules"
+                className="au__input"
+                rows={3}
+                placeholder="e.g. No smoking indoors, quiet hours after 10 PM, ID required at check-in…"
+                value={houseRules}
+                disabled={!canUpdate}
+                onChange={(e) => setHouseRules(e.target.value)}
+              />
             </div>
-            <textarea
-              id="site-house-rules"
-              className="au__input"
-              rows={3}
-              placeholder="e.g. No smoking indoors, quiet hours after 10 PM, ID required at check-in…"
-              value={houseRules}
-              disabled={!canUpdate}
-              onChange={(e) => setHouseRules(e.target.value)}
-            />
+          </section>
           </div>
-        </section>
-        </div>
+        ) : null}
 
         <div hidden={tab !== 'look'}>
         <ThemeFields
           preset={theme.preset}
           brandColor={theme.brandColor}
           disabled={!canUpdate}
+          isHost={isHost}
           onChange={setTheme}
         />
         </div>
@@ -436,6 +471,7 @@ function SiteSettingsForm({ site }: { site: HostSite }) {
             values={legal}
             siteAddress={site.address}
             disabled={!canUpdate}
+            isHost={isHost}
             onChange={(key, text) => setLegal((l) => ({ ...l, [key]: text }))}
           />
         ) : null}
@@ -480,10 +516,19 @@ export function SiteSettingsPage() {
   return <SiteSettingsForm key={`${site.slug ?? ''}:${site.published}:${site.businessName}`} site={site} />;
 }
 
-/** The booking site's full address, with Copy and Open buttons. */
-function SiteLinkRow({ address, published }: { address: string; published: boolean }) {
+/** The public site's full address, with Copy and Open buttons. */
+function SiteLinkRow({
+  address,
+  published,
+  isHost = true,
+}: {
+  address: string;
+  published: boolean;
+  isHost?: boolean;
+}) {
   const toast = useToast();
   const [copied, setCopied] = useState(false);
+  const label = isHost ? 'Your booking link' : 'Your public site link';
 
   async function copy() {
     try {
@@ -498,7 +543,7 @@ function SiteLinkRow({ address, published }: { address: string; published: boole
   return (
     <div className="au__field">
       <div className="au__labelrow">
-        <span>Your booking link</span>
+        <span>{label}</span>
       </div>
       <div className="site-link-row">
         <input
@@ -506,7 +551,7 @@ function SiteLinkRow({ address, published }: { address: string; published: boole
           type="text"
           readOnly
           value={address}
-          aria-label="Your booking link"
+          aria-label={label}
           onFocus={(e) => e.currentTarget.select()}
         />
         <button type="button" className="nx-btn nx-btn--primary" onClick={() => void copy()} aria-live="polite">
@@ -518,7 +563,9 @@ function SiteLinkRow({ address, published }: { address: string; published: boole
       </div>
       {!published ? (
         <p className="ad__muted" style={{ margin: '0.25rem 0 0', fontSize: '0.8rem' }}>
-          Not published yet: guests who open this link won’t see your site until you publish it below.
+          {isHost
+            ? 'Not published yet: guests who open this link won’t see your site until you publish it below.'
+            : 'Not published yet: visitors who open this link won’t see your site until you publish it below.'}
         </p>
       ) : null}
     </div>

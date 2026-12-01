@@ -18,6 +18,7 @@ import { PaymentsModule } from './modules/payments/payments.module.js';
 import { ReceiptsModule } from './modules/receipts/receipts.module.js';
 import { PortfolioModule } from './modules/portfolio/portfolio.module.js';
 import { StaysModule } from './modules/stays/stays.module.js';
+import { VacanciesModule } from './modules/vacancies/vacancies.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 
 @Module({
@@ -29,6 +30,7 @@ import { PrismaModule } from './prisma/prisma.module.js';
     PortfolioModule,
     StaysModule,
     BillingModule,
+    VacanciesModule,
     PaymentsModule,
     ReceiptsModule,
     MpesaModule,

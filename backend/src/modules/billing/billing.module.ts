@@ -37,7 +37,7 @@ import { MetersService } from './meters/meters.service.js';
     JobTokenVerifier,
     JobsGuard,
   ],
-  exports: [InvoicesService, InvoiceIssuer, LateFeesService],
+  exports: [InvoicesService, InvoiceBuilder, InvoiceIssuer, LateFeesService],
 })
 export class BillingModule implements OnModuleInit {
   constructor(

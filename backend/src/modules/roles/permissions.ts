@@ -31,10 +31,20 @@ const STAYS_PERMISSIONS = [
   { key: 'stay-payments:refund', label: 'Refund, void or write off stay payments' },
   ...crud('guests', 'guests', ['view', 'update']),
   ...crud('cleaning', 'cleaning tasks', ['view', 'update']),
-  ...crud('site', 'booking site settings', ['view', 'update']),
+];
+
+const SITE_PERMISSIONS = [
+  { key: 'site:view', label: 'View public site settings' },
+  { key: 'site:update', label: 'Edit and publish public site' },
+];
+
+const VACANCY_PERMISSIONS = [
+  { key: 'vacancies:view', label: 'View vacancies' },
+  { key: 'vacancies:update', label: 'Create, edit and publish vacancies' },
 ];
 
 const STAYS_KEY_SET = new Set(STAYS_PERMISSIONS.map((p) => p.key));
+const VACANCY_KEY_SET = new Set(VACANCY_PERMISSIONS.map((p) => p.key));
 
 export const PERMISSION_CATALOGUE: PermissionGroup[] = [
   {
@@ -93,6 +103,16 @@ export const PERMISSION_CATALOGUE: PermissionGroup[] = [
     permissions: STAYS_PERMISSIONS,
   },
   {
+    group: 'vacancies',
+    label: 'Vacancies',
+    permissions: VACANCY_PERMISSIONS,
+  },
+  {
+    group: 'site',
+    label: 'Public site',
+    permissions: SITE_PERMISSIONS,
+  },
+  {
     group: 'expenses',
     label: 'Expenses',
     permissions: crud('expenses', 'expenses'),
@@ -137,7 +157,8 @@ export function isKnownPermission(key: string): boolean {
   return KNOWN.has(key);
 }
 
-const VIEW_ALL = ALL_PERMISSIONS.filter((p) => p.endsWith(':view'));
+const HOST_PERMISSIONS = ALL_PERMISSIONS.filter((p) => !VACANCY_KEY_SET.has(p));
+const HOST_VIEW_ALL = HOST_PERMISSIONS.filter((p) => p.endsWith(':view'));
 const RENT_PERMISSIONS = ALL_PERMISSIONS.filter((p) => !STAYS_KEY_SET.has(p));
 const RENT_VIEW_ALL = RENT_PERMISSIONS.filter((p) => p.endsWith(':view'));
 
@@ -155,13 +176,13 @@ export function systemRoleDefaults(kind: OrgKind): Record<SystemRole, RoleDefaul
       OWNER: {
         name: 'Owner',
         description: 'Full access, including users, roles and payment channels.',
-        permissions: [...ALL_PERMISSIONS],
+        permissions: [...HOST_PERMISSIONS],
       },
       MANAGER: {
         name: 'Manager',
         description:
           'Runs day-to-day operations. Cannot change roles, payment channels or refund stay payments.',
-        permissions: ALL_PERMISSIONS.filter(
+        permissions: HOST_PERMISSIONS.filter(
           (p) =>
             !p.startsWith('roles:') &&
             ![
@@ -177,7 +198,7 @@ export function systemRoleDefaults(kind: OrgKind): Record<SystemRole, RoleDefaul
         name: 'Accountant',
         description: 'Stay payments, refunds, expenses and reports.',
         permissions: [
-          ...VIEW_ALL.filter((p) => !['users:view', 'roles:view', 'audit:view'].includes(p)),
+          ...HOST_VIEW_ALL.filter((p) => !['users:view', 'roles:view', 'audit:view'].includes(p)),
           'stay-payments:create',
           'stay-payments:refund',
           'expenses:create',
@@ -230,7 +251,9 @@ export function systemRoleDefaults(kind: OrgKind): Record<SystemRole, RoleDefaul
       name: 'Accountant',
       description: 'Invoices, payments, reconciliation, expenses and remittances.',
       permissions: [
-        ...RENT_VIEW_ALL.filter((p) => !['users:view', 'roles:view', 'audit:view'].includes(p)),
+        ...RENT_VIEW_ALL.filter(
+          (p) => !['users:view', 'roles:view', 'audit:view', 'site:view'].includes(p),
+        ),
         'invoices:create',
         'invoices:update',
         'invoices:void',
@@ -250,6 +273,7 @@ export function systemRoleDefaults(kind: OrgKind): Record<SystemRole, RoleDefaul
         'properties:view',
         'units:view',
         'units:update',
+        'vacancies:view',
         'tenants:view',
         'tenants:create',
         'tenancies:view',

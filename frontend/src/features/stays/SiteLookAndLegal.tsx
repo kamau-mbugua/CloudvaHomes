@@ -11,23 +11,27 @@ const sectionStyle = {
   gap: '1rem',
 } as const;
 
-/** Booking-site look: a preset theme and an optional brand colour, with a live preview. */
+/** Public-site look: a preset theme and an optional brand colour, with a live preview. */
 export function ThemeFields({
   preset,
   brandColor,
   disabled,
+  isHost = true,
   onChange,
 }: {
   preset: string;
   brandColor: string;
   disabled: boolean;
+  isHost?: boolean;
   onChange: (next: { preset: string; brandColor: string }) => void;
 }) {
   const vars = themeVars({ preset, brandColor: brandColor || null });
   return (
     <section style={sectionStyle}>
       <div>
-        <h2 style={{ margin: 0, fontSize: '1.05rem' }}>Look of your booking site</h2>
+        <h2 style={{ margin: 0, fontSize: '1.05rem' }}>
+          {isHost ? 'Look of your booking site' : 'Look of your public site'}
+        </h2>
         <p className="ad__muted" style={{ margin: 0 }}>
           Pick a theme, or use your own brand colour. Text always stays readable.
         </p>
@@ -103,7 +107,7 @@ export function ThemeFields({
               fontSize: '0.85rem',
             }}
           >
-            Book now
+            {isHost ? 'Book now' : 'View details'}
           </span>
           <span
             style={{
@@ -129,32 +133,36 @@ const LEGAL_FIELDS = [
 ] as const;
 export type LegalKey = (typeof LEGAL_FIELDS)[number]['key'];
 
-/** The three legal pages of the booking site. Each starts from a starter text the host can edit. */
+/** Legal pages of the public site. Hosts have booking terms too; landlords/agencies have Terms of Use & Privacy. */
 export function LegalFields({
   pages,
   values,
   siteAddress,
   disabled,
+  isHost = true,
   onChange,
 }: {
-  pages: Record<LegalKey, HostLegalPage>;
+  pages: Partial<Record<LegalKey, HostLegalPage>>;
   values: Record<LegalKey, string>;
   siteAddress: string | null;
   disabled: boolean;
+  isHost?: boolean;
   onChange: (key: LegalKey, text: string) => void;
 }) {
+  const fields = isHost ? LEGAL_FIELDS : LEGAL_FIELDS.filter((f) => f.key !== 'terms');
   return (
     <section style={sectionStyle}>
       <div>
         <h2 style={{ margin: 0, fontSize: '1.05rem' }}>Legal pages</h2>
         <p className="ad__muted" style={{ margin: 0 }}>
-          Shown on your booking site and linked in its footer and at booking. Each page starts from a plain-English
-          starter text with your business details. It is not legal advice: read it and change anything that doesn’t
-          fit how you work.
+          {isHost
+            ? 'Shown on your booking site and linked in its footer and at booking. Each page starts from a plain-English starter text with your business details. It is not legal advice: read it and change anything that doesn’t fit how you work.'
+            : 'Shown on your public site and linked in its footer. Each page starts from a plain-English starter text with your business details. It is not legal advice: read it and change anything that doesn’t fit how you work.'}
         </p>
       </div>
-      {LEGAL_FIELDS.map((f) => {
+      {fields.map((f) => {
         const page = pages[f.key];
+        if (!page) return null;
         const isStarter = values[f.key].trim() === page.starter.trim();
         return (
           <div key={f.key} className="au__field">
