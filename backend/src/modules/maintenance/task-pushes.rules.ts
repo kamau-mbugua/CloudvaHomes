@@ -31,6 +31,20 @@ export function canReceive(
   );
 }
 
+export function recipientsFor<M extends PushMembership & { userId: string }>(
+  members: readonly M[],
+  permission: string,
+  propertyIds: readonly string[],
+): string[] {
+  const userIds = new Set<string>();
+  for (const m of members) {
+    if (propertyIds.some((pid) => canReceive(m, permission, pid))) {
+      userIds.add(m.userId);
+    }
+  }
+  return [...userIds];
+}
+
 const MONTH_NAMES = [
   'January',
   'February',

@@ -44,6 +44,8 @@ export interface VacancyListItem {
 export interface VacancyDetail extends VacancyListItem {
   photos: VacancyPhoto[];
   moveInCosts: MoveInCosts;
+  openEnquiriesCount?: number;
+  bookedViewingsCount?: number;
 }
 
 export interface VacancyShare {

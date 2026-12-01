@@ -124,3 +124,36 @@ export class PublicRentQueryDto {
   @Max(MAX_MINOR)
   maxRent?: number;
 }
+
+export class PublicCreateEnquiryDto {
+  @IsString()
+  @MaxLength(80)
+  name!: string;
+
+  @IsString()
+  @MaxLength(30)
+  phone!: string;
+
+  @IsString()
+  @MaxLength(12)
+  code!: string;
+
+  @IsOptional()
+  @Matches(DATE_RE, { message: 'moveInDate must be YYYY-MM-DD' })
+  moveInDate?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  message?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  viewingAt?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  source?: string;
+}

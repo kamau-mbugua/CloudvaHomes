@@ -316,6 +316,23 @@ export class NotificationsService {
     }
   }
 
+  /** A prospective tenant's phone verification code for a rental enquiry (phase 15, slice 2). */
+  async sendEnquiryCode(orgId: string, phone: string, code: string, text: string): Promise<void> {
+    try {
+      await this.dispatchSms({ kind: 'org', orgId, type: 'enquiry_otp' }, phone, text, {
+        value: code,
+        label: 'Code',
+      });
+    } catch (e) {
+      this.logger.warn({ err: e, orgId }, 'Rental enquiry code not sent');
+      throw new AppError(
+        502,
+        'DELIVERY_FAILED',
+        "We couldn't send the code. Please try again shortly, or call the office directly.",
+      );
+    }
+  }
+
   async sendInvitation(
     to: Recipient,
     p: {

@@ -1,4 +1,5 @@
 import { forwardRef, Module } from '@nestjs/common';
+import { ApplicantsModule } from '../applicants/applicants.module.js';
 import { FilesModule } from '../files/files.module.js';
 import { JobsGuard, JobTokenVerifier } from '../jobs/job-auth.js';
 import { MpesaModule } from '../mpesa/mpesa.module.js';
@@ -28,7 +29,7 @@ import { HostSiteController } from './site/host-site.controller.js';
 import { HostSiteService } from './site/host-site.service.js';
 
 @Module({
-  imports: [FilesModule, forwardRef(() => MpesaModule)],
+  imports: [FilesModule, ApplicantsModule, forwardRef(() => MpesaModule)],
   controllers: [
     HostSiteController,
     ListingsController,

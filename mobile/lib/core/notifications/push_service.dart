@@ -110,6 +110,13 @@ final pushTokenSourceProvider = Provider<PushTokenSource>(
   if (raw == '/maintenance' || raw.startsWith('/app/maintenance')) {
     return (route: '/staff/more/maintenance', mode: AppMode.staff);
   }
+  if (raw == '/app/viewings' ||
+      raw.startsWith('/app/viewings?') ||
+      raw == '/app/applicants' ||
+      raw.startsWith('/app/applicants/') ||
+      raw.startsWith('/app/applicants?')) {
+    return (route: '/staff/more/viewings', mode: AppMode.staff);
+  }
   if (raw.startsWith('/app/payments') || raw.startsWith('/payments')) {
     return (route: '/staff/money', mode: AppMode.staff);
   }

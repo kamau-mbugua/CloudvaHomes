@@ -125,6 +125,8 @@ export const ORG_NAV: NavGroup[] = [
       { label: 'Properties', to: '/app/properties', permission: 'properties:view', phase: '2', hint: 'Buildings and compounds' },
       { label: 'Units', to: '/app/units', permission: 'units:view', orgKinds: ['LANDLORD', 'AGENCY'], phase: '2', hint: 'Rentable spaces in each property' },
       { label: 'Vacancies', to: '/app/vacancies', permission: 'vacancies:view', orgKinds: ['LANDLORD', 'AGENCY'], phase: '15', hint: 'Vacant and soon-vacant units advertised on your public site' },
+      { label: 'Applicants', to: '/app/applicants', permission: 'applicants:view', orgKinds: ['LANDLORD', 'AGENCY'], phase: '15', hint: 'Enquiries and prospective tenants for vacant units' },
+      { label: 'Viewings', to: '/app/viewings', permission: 'applicants:view', orgKinds: ['LANDLORD', 'AGENCY'], phase: '15', hint: 'Scheduled unit viewings by day' },
       { label: 'Unit setup', to: '/app/unit-categories', permission: 'unit-categories:view', orgKinds: ['LANDLORD', 'AGENCY'], phase: '2', hint: 'Categories, types and features, e.g. Executive · 2 Bedroom · Balcony' },
       { label: 'Maintenance', to: '/app/maintenance', permission: 'maintenance:view', phase: '12', hint: 'Tenant repair requests and unit maintenance' },
       { label: 'Vendors', to: '/app/vendors', permission: 'maintenance:view', phase: '18', hint: 'Plumbers, electricians and others you send maintenance jobs to' },

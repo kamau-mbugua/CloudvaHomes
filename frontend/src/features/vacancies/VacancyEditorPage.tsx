@@ -242,6 +242,7 @@ function VacancyForm({
   const queryClient = useQueryClient();
   const toast = useToast();
   const canUpdate = useCan('vacancies:update');
+  const canSeeApplicants = useCan('applicants:view');
   const canEdit = canUpdate && existing?.status !== 'CLOSED';
   const fileRef = useRef<HTMLInputElement | null>(null);
 
@@ -518,6 +519,36 @@ function VacancyForm({
       ) : null}
 
       {existing?.status === 'PUBLISHED' ? <ShareBox vacancyId={existing.id} /> : null}
+
+      {existing && canSeeApplicants ? (
+        <section style={sectionStyle}>
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '0.75rem',
+            }}
+          >
+            <div>
+              <h3 style={{ margin: 0, fontSize: '1rem' }}>Enquiries & viewings</h3>
+              <p className="ad__muted" style={{ margin: '0.2rem 0 0', fontSize: '0.86rem' }}>
+                <strong>{existing.openEnquiriesCount ?? 0}</strong> open{' '}
+                {existing.openEnquiriesCount === 1 ? 'applicant' : 'applicants'} ·{' '}
+                <strong>{existing.bookedViewingsCount ?? 0}</strong> booked{' '}
+                {existing.bookedViewingsCount === 1 ? 'viewing' : 'viewings'}
+              </p>
+            </div>
+            <Link
+              to={`/app/applicants?vacancyId=${existing.id}`}
+              className="nx-btn nx-btn--sm"
+            >
+              View applicants
+            </Link>
+          </div>
+        </section>
+      ) : null}
 
       <form onSubmit={submit} style={{ display: 'grid', gap: '1.15rem' }}>
         <section style={sectionStyle}>

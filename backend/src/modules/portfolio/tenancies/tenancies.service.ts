@@ -126,12 +126,15 @@ export interface MovedInTenancy {
   unit: { propertyId: string };
 }
 
-/** Runs inside the move-in transaction (billing issues the move-in invoice here). */
+/**
+ * Runs inside the move-in transaction (billing issues the move-in invoice here; vacancies
+ * auto-close here and can return a post-commit callback for best-effort SMS notices).
+ */
 export type MoveInHook = (
   tx: Tx,
   tenancy: MovedInTenancy,
   wanted: boolean | undefined,
-) => Promise<void>;
+) => Promise<(() => Promise<void>) | void>;
 
 /**
  * Who lives where, and when (design §5.1): move-in, notice, move-out. One current
@@ -253,6 +256,7 @@ export class TenanciesService {
 
     try {
       let wasBrandNewPerson = false;
+      const afterCommit: (() => Promise<void>)[] = [];
       const id = await this.db.$transaction(async (tx) => {
         await lockUnit(tx, unit.id);
         const current = await tx.tenancy.count({
@@ -316,9 +320,15 @@ export class TenanciesService {
           });
         }
         const moved = { ...created, unit: { propertyId: unit.propertyId } };
-        for (const hook of this.moveInHooks) await hook(tx, moved, dto.issueMoveInInvoice);
+        for (const hook of this.moveInHooks) {
+          const post = await hook(tx, moved, dto.issueMoveInInvoice);
+          if (post) afterCommit.push(post);
+        }
         return created.id;
       });
+      for (const post of afterCommit) {
+        await post();
+      }
       const result = await this.get(id);
       await this.notifyTenantMoveIn(ctx.orgId, result, unit.propertyId, wasBrandNewPerson);
       return result;

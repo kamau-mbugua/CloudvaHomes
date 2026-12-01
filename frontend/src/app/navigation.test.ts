@@ -173,6 +173,8 @@ describe('organisation kinds', () => {
     expect(destinations(groups).some((d) => d.to.startsWith('/app/landlords') || d.to === '/app/remittances')).toBe(false);
     expect(destinations(groups).some((d) => d.to === '/app/settings/site')).toBe(true);
     expect(destinations(groups).some((d) => d.to === '/app/vacancies')).toBe(true);
+    expect(destinations(groups).some((d) => d.to === '/app/applicants')).toBe(true);
+    expect(destinations(groups).some((d) => d.to === '/app/viewings')).toBe(true);
     // Everything else is still there.
     expect(ids(groups)).toEqual(ids(ORG_NAV).filter((id) => id !== 'landlords' && id !== 'stays'));
   });
@@ -197,6 +199,8 @@ describe('organisation kinds', () => {
     ).toBe('Public site');
     expect(paths).not.toContain('/app/units');
     expect(paths).not.toContain('/app/vacancies');
+    expect(paths).not.toContain('/app/applicants');
+    expect(paths).not.toContain('/app/viewings');
     expect(paths).not.toContain('/app/unit-categories');
     expect(paths).not.toContain('/app/payments');
   });

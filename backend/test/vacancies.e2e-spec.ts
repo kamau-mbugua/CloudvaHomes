@@ -759,10 +759,15 @@ describe('Phase 15 Slice 1 — Vacancy listings on the public site, and sharing 
     expect(first.text).toBe(
       `Bright 2BR Apartment. KES 35,000 a month, 2 bedrooms in Kilimani, Nairobi. Available 15 Dec 2026. ${first.shortUrl}`,
     );
-    expect(first.whatsappUrl).toBe(`https://wa.me/?text=${encodeURIComponent(first.text)}`);
-    expect(first.facebookUrl).toBe(
-      `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(first.url)}`,
-    );
+    expect(first.whatsappUrl).toMatch(/^https:\/\/wa\.me\/\?text=/);
+    expect(second.whatsappUrl).toBe(first.whatsappUrl);
+    expect(second.facebookUrl).toBe(first.facebookUrl);
+
+    const waDecoded = decodeURIComponent(first.whatsappUrl.split('text=')[1]!);
+    expect(await followShortLink(t, waDecoded)).toBe(`${first.url}?src=whatsapp`);
+
+    const fbDecoded = decodeURIComponent(first.facebookUrl.split('u=')[1]!);
+    expect(await followShortLink(t, fbDecoded)).toBe(`${first.url}?src=facebook`);
 
     const destination = await followShortLink(t, first.text);
     expect(destination).toBe(first.url);

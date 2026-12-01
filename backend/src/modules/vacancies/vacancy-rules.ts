@@ -85,14 +85,19 @@ export function buildVacancyShare(p: {
   availableFrom: string;
   url: string;
   shortUrl: string;
+  whatsappShortUrl?: string;
+  facebookShortUrl?: string;
 }) {
-  const text = `${p.title.trim()}. ${smsKes(p.rentAmount)} a month${bedroomsSharePhrase(p.bedrooms)} in ${p.location.trim()}. Available ${formatShareDate(p.availableFrom)}. ${p.shortUrl}`;
+  const prefix = `${p.title.trim()}. ${smsKes(p.rentAmount)} a month${bedroomsSharePhrase(p.bedrooms)} in ${p.location.trim()}. Available ${formatShareDate(p.availableFrom)}. `;
+  const text = `${prefix}${p.shortUrl}`;
+  const whatsappText = `${prefix}${p.whatsappShortUrl ?? p.shortUrl}`;
+  const fbTarget = p.facebookShortUrl ?? `${p.url}?src=facebook`;
   return {
     url: p.url,
     shortUrl: p.shortUrl,
     text,
-    whatsappUrl: `https://wa.me/?text=${encodeURIComponent(text)}`,
-    facebookUrl: `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(p.url)}`,
+    whatsappUrl: `https://wa.me/?text=${encodeURIComponent(whatsappText)}`,
+    facebookUrl: `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(fbTarget)}`,
   };
 }
 

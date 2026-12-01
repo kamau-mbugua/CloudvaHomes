@@ -22,7 +22,7 @@ describe('vacancy-rules', () => {
     ).toBe(3);
   });
 
-  it('builds share text and social URLs', () => {
+  it('builds share text and social URLs with source-specific short links', () => {
     const share = buildVacancyShare({
       title: '2BR Apartment',
       rentAmount: 3500000n,
@@ -31,13 +31,15 @@ describe('vacancy-rules', () => {
       availableFrom: '2026-12-15',
       url: 'https://amani.kodihq.co.ke/rent/v-1',
       shortUrl: 'https://go.kodihq.co.ke/AbCd1234',
+      whatsappShortUrl: 'https://go.kodihq.co.ke/WaSh5678',
+      facebookShortUrl: 'https://go.kodihq.co.ke/FbSh9012',
     });
     expect(share.text).toBe(
       '2BR Apartment. KES 35,000 a month, 2 bedrooms in Kilimani. Available 15 Dec 2026. https://go.kodihq.co.ke/AbCd1234',
     );
-    expect(share.whatsappUrl).toContain(encodeURIComponent(share.text));
+    expect(share.whatsappUrl).toContain(encodeURIComponent('https://go.kodihq.co.ke/WaSh5678'));
     expect(share.facebookUrl).toBe(
-      `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent('https://amani.kodihq.co.ke/rent/v-1')}`,
+      `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent('https://go.kodihq.co.ke/FbSh9012')}`,
     );
   });
 

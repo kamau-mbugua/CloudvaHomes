@@ -278,6 +278,41 @@ export const publicSiteApi = {
     req<PublicVacancy>(
       `/sites/${encodeURIComponent(slug)}/rent/${encodeURIComponent(id)}`,
     ),
+
+  getRentViewingTimes: (slug: string, id: string) =>
+    req<{ times: string[] }>(
+      `/sites/${encodeURIComponent(slug)}/rent/${encodeURIComponent(id)}/viewing-times`,
+    ),
+
+  verifyRentPhone: (slug: string, id: string, phone: string) =>
+    req<{ sent: boolean }>(
+      `/sites/${encodeURIComponent(slug)}/rent/${encodeURIComponent(id)}/verify`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ phone }),
+      },
+    ),
+
+  submitRentEnquiry: (
+    slug: string,
+    id: string,
+    body: {
+      name: string;
+      phone: string;
+      code: string;
+      moveInDate?: string;
+      message?: string;
+      viewingAt?: string;
+      source?: string;
+    },
+  ) =>
+    req<{ received: boolean; viewing: { startsAt: string } | null }>(
+      `/sites/${encodeURIComponent(slug)}/rent/${encodeURIComponent(id)}/enquiries`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    ),
 };
 
 /** A smaller WebP size of a public photo (the API makes 160, 480 and 1024 px). */

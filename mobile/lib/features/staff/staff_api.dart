@@ -644,6 +644,30 @@ class StaffApi {
       _data(await _api.post('/users/invitations', body: body));
 
   Future<List<Json>> roles() async => _rows(await _api.get('/roles'));
+
+  // ── unit viewings (phase 15, slice 2 — online only)
+  Future<List<Json>> viewings({
+    required String from,
+    required String to,
+    String? propertyId,
+  }) async => _rows(
+    await _api.get(
+      '/viewings',
+      query: {
+        'from': from,
+        'to': to,
+        'pageSize': 100,
+        if (propertyId != null && propertyId.isNotEmpty)
+          'propertyId': propertyId,
+      },
+    ),
+  );
+
+  Future<Json> markViewingAttended(String id) async =>
+      _data(await _api.post('/viewings/$id/attended', body: const {}));
+
+  Future<Json> markViewingNoShow(String id) async =>
+      _data(await _api.post('/viewings/$id/no-show', body: const {}));
 }
 
 final staffApiProvider = Provider(

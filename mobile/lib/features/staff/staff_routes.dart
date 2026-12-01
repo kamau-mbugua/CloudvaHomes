@@ -10,6 +10,7 @@ import 'more/expenses_screens.dart';
 import 'more/meters_screen.dart';
 import 'more/more_screen.dart';
 import 'more/parity_screens.dart';
+import 'more/viewings_screen.dart';
 import 'tenants/inspection_screen.dart';
 import 'tenants/tenants_screens.dart';
 import 'units/units_screens.dart';
@@ -128,6 +129,11 @@ RouteBase staffRoutes() => StatefulShellRoute.indexedStack(
               path: 'maintenance',
               parentNavigatorKey: rootNavigatorKey,
               builder: (_, _) => const StaffMaintenanceScreen(),
+            ),
+            GoRoute(
+              path: 'viewings',
+              parentNavigatorKey: rootNavigatorKey,
+              builder: (_, _) => const StaffViewingsScreen(),
             ),
             GoRoute(
               path: 'meters',

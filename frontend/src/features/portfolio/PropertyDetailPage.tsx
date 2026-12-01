@@ -10,6 +10,7 @@ import { ConfirmDelete } from '../../components/ConfirmDelete';
 import { EmptyState } from '../../components/EmptyState';
 import { CardSkeleton, TableSkeleton } from '../../components/Loading';
 import { Pager } from '../../components/Pager';
+import { ViewingSlotsCard } from '../applicants/ViewingSlotsCard';
 import { keys, portfolioErrorMessage } from './api';
 import { OCCUPANCY, RECORD_STATUS, optionsOf } from './labels';
 import { PortfolioCsvImportSheet } from './PortfolioCsvImportSheet';
@@ -44,6 +45,7 @@ export function PropertyDetailPage() {
   const canDelete = useCan('properties:delete');
   const canAddUnits = useCan('units:create');
   const canSeeUnits = useCan('units:view');
+  const canSeeApplicants = useCan('applicants:view') && session.activeOrganization?.kind !== 'HOST';
   const canSeeLandlords = useCan('landlords:view') && isAgency;
   const [editing, setEditing] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -156,40 +158,46 @@ export function PropertyDetailPage() {
       ) : null}
 
       {tab === 'details' ? (
-        <section className="fm__section">
-          <h2>Details</h2>
-          <dl className="pf__facts">
-            <Fact label="Code"><span className="code">{p.code}</span></Fact>
-            <Fact label="Floors">{p.floors != null ? String(p.floors) : null}</Fact>
-            <Fact label="Location">{p.location}</Fact>
-            <Fact label="County">{p.county}</Fact>
-          </dl>
-        </section>
+        <>
+          <section className="fm__section">
+            <h2>Details</h2>
+            <dl className="pf__facts">
+              <Fact label="Code"><span className="code">{p.code}</span></Fact>
+              <Fact label="Floors">{p.floors != null ? String(p.floors) : null}</Fact>
+              <Fact label="Location">{p.location}</Fact>
+              <Fact label="County">{p.county}</Fact>
+            </dl>
+          </section>
+          {canSeeApplicants ? <ViewingSlotsCard propertyId={p.id} /> : null}
+        </>
       ) : null}
 
       {canSeeUnits && tab === 'units' ? (
-        <section className="fm__section">
-          <div className="pf__sectionhead">
-            <h2>Units</h2>
-          </div>
-          <div className="ad__filters pg-gap">
-            <input className="ad__search" type="search" placeholder="Search by unit number or tenant" aria-label="Search units"
-              value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
-            <select className="ad__select" aria-label="Occupancy" value={occupancy} onChange={(e) => { setOccupancy(e.target.value); setPage(1); }}>
-              <option value="">Any occupancy</option>
-              {optionsOf(OCCUPANCY).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </select>
-          </div>
-          {units.isError ? <p className="ad__error" role="alert">{portfolioErrorMessage(units.error)}</p>
-            : units.isPending ? <TableSkeleton />
-              : rows.length === 0 ? (
-                q || occupancy
-                  ? <EmptyState title="No units match" onClear={() => { setSearch(''); setOccupancy(''); setPage(1); }} />
-                  : <EmptyState title="No units yet" detail="Add them one at a time, or a whole block from a number range."
-                      action={canAddUnits ? <button type="button" className="nx-btn nx-btn--sm nx-btn--primary" onClick={() => setAdding(true)}>Add units</button> : undefined} />
-              ) : <UnitsTable rows={rows} showProperty={false} />}
-          <Pager meta={units.data?.meta} onPage={(next) => setPage(next)} />
-        </section>
+        <>
+          <section className="fm__section">
+            <div className="pf__sectionhead">
+              <h2>Units</h2>
+            </div>
+            <div className="ad__filters pg-gap">
+              <input className="ad__search" type="search" placeholder="Search by unit number or tenant" aria-label="Search units"
+                value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
+              <select className="ad__select" aria-label="Occupancy" value={occupancy} onChange={(e) => { setOccupancy(e.target.value); setPage(1); }}>
+                <option value="">Any occupancy</option>
+                {optionsOf(OCCUPANCY).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </select>
+            </div>
+            {units.isError ? <p className="ad__error" role="alert">{portfolioErrorMessage(units.error)}</p>
+              : units.isPending ? <TableSkeleton />
+                : rows.length === 0 ? (
+                  q || occupancy
+                    ? <EmptyState title="No units match" onClear={() => { setSearch(''); setOccupancy(''); setPage(1); }} />
+                    : <EmptyState title="No units yet" detail="Add them one at a time, or a whole block from a number range."
+                        action={canAddUnits ? <button type="button" className="nx-btn nx-btn--sm nx-btn--primary" onClick={() => setAdding(true)}>Add units</button> : undefined} />
+                ) : <UnitsTable rows={rows} showProperty={false} />}
+            <Pager meta={units.data?.meta} onPage={(next) => setPage(next)} />
+          </section>
+          {canSeeApplicants ? <ViewingSlotsCard propertyId={p.id} /> : null}
+        </>
       ) : null}
 
       {editing ? <PropertySheet property={p} onClose={() => setEditing(false)} /> : null}

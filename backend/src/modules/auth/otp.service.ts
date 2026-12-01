@@ -14,6 +14,7 @@ export const OTP_TTL_MINUTES: Record<OtpPurpose, number> = {
   ADMIN_2FA: 15,
   GUEST_BOOKING: 10,
   INSPECTION_SIGN: 10,
+  RENTAL_ENQUIRY: 10,
 };
 
 /**

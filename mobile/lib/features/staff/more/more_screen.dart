@@ -23,6 +23,14 @@ class MoreScreen extends ConsumerWidget {
     final scheme = Theme.of(context).colorScheme;
 
     final dayToDay = <_MoreItem>[
+      if (can(ref, 'applicants:view'))
+        _MoreItem(
+          icon: Icons.event_available_outlined,
+          title: 'Viewings',
+          subtitle: 'Upcoming unit viewings for today and the next 7 days',
+          onTap: () => context.push('/staff/more/viewings'),
+          limeIcon: true,
+        ),
       if (can(ref, 'maintenance:view'))
         _MoreItem(
           icon: Icons.handyman_outlined,

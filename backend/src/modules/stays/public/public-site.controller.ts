@@ -17,6 +17,7 @@ import type { Request, Response } from 'express';
 import { ok } from '../../../common/http/response.js';
 import { ENV } from '../../../config/config.module.js';
 import type { Env } from '../../../config/env.js';
+import { ApplicantsService } from '../../applicants/applicants.service.js';
 import { Public } from '../../auth/decorators.js';
 import { sendShortLink } from '../../notifications/short-links.controller.js';
 import { isShortLinkHost, ShortLinksService } from '../../notifications/short-links.service.js';
@@ -27,6 +28,7 @@ import {
   PublicBookingCancelDto,
   PublicBookingPayDto,
   PublicCreateBookingDto,
+  PublicCreateEnquiryDto,
   PublicQuoteDto,
   PublicRentQueryDto,
   PublicVerifyPhoneDto,
@@ -45,6 +47,7 @@ function clientIp(req: Request): string {
 export class PublicSiteController {
   constructor(
     private readonly publicSite: PublicSiteService,
+    private readonly applicants: ApplicantsService,
     private readonly uploads: UploadsService,
     private readonly shortLinks: ShortLinksService,
     @Inject(ENV) private readonly env: Env,
@@ -67,6 +70,37 @@ export class PublicSiteController {
     @Req() req: Request,
   ) {
     return ok(await this.publicSite.getRent(slug, id, clientIp(req)));
+  }
+
+  @Get('sites/:slug/rent/:id/viewing-times')
+  async getRentViewingTimes(
+    @Param('slug') slug: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: Request,
+  ) {
+    return ok(await this.applicants.getPublicViewingTimes(slug, id, clientIp(req)));
+  }
+
+  @Post('sites/:slug/rent/:id/verify')
+  @HttpCode(202)
+  async verifyRentEnquiryPhone(
+    @Param('slug') slug: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: PublicVerifyPhoneDto,
+    @Req() req: Request,
+  ) {
+    return ok(await this.applicants.verifyPublicEnquiryPhone(slug, id, dto.phone, clientIp(req)));
+  }
+
+  @Post('sites/:slug/rent/:id/enquiries')
+  @HttpCode(200)
+  async submitRentEnquiry(
+    @Param('slug') slug: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: PublicCreateEnquiryDto,
+    @Req() req: Request,
+  ) {
+    return ok(await this.applicants.submitPublicEnquiry(slug, id, dto, clientIp(req)));
   }
 
   @Get('sites/:slug/listings/:id')

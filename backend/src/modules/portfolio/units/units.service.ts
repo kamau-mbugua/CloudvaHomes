@@ -320,6 +320,7 @@ export class UnitsService {
           data: { attachedAt: null, createdAt: new Date(0) },
         });
       }
+      await tx.applicant.deleteMany({ where: { unitId: id } });
       await tx.vacancy.deleteMany({ where: { unitId: id } });
       await tx.unit.delete({ where: { id } });
       await this.audit.record(

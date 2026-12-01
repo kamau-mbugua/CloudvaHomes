@@ -8,6 +8,7 @@ import type { Env } from '../../config/env.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 import { violatesUnique } from '../../prisma/errors.js';
 import { DB, type Db, type Tx } from '../../prisma/prisma.module.js';
+import { ApplicantsService } from '../applicants/applicants.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { orgContext } from '../auth/decorators.js';
 import { addDays, todayInNairobi } from '../billing/billing-math.js';
@@ -112,15 +113,20 @@ export class VacanciesService implements OnModuleInit {
     private readonly builder: InvoiceBuilder,
     private readonly shortLinks: ShortLinksService,
     private readonly tenancies: TenanciesService,
+    private readonly applicants: ApplicantsService,
   ) {}
 
   onModuleInit(): void {
     this.tenancies.onMoveIn(async (tx, tenancy) => {
-      await this.closeOnMoveIn(tx, tenancy.unitId, tenancy.id);
+      return this.closeOnMoveIn(tx, tenancy.unitId, tenancy.id);
     });
   }
 
-  private async closeOnMoveIn(tx: Tx, unitId: string, tenancyId: string): Promise<void> {
+  private async closeOnMoveIn(
+    tx: Tx,
+    unitId: string,
+    tenancyId: string,
+  ): Promise<(() => Promise<void>) | void> {
     const open = await tx.vacancy.findFirst({
       where: { unitId, status: { in: ['DRAFT', 'PUBLISHED'] } },
       include: INCLUDE,
@@ -136,6 +142,11 @@ export class VacanciesService implements OnModuleInit {
       },
       include: INCLUDE,
     });
+    const cancelledNotices = await this.applicants.cancelFutureViewingsForClosedVacancy(
+      tx,
+      open.id,
+      'The unit has been let',
+    );
     await this.audit.record(
       {
         action: 'vacancy.close',
@@ -146,6 +157,10 @@ export class VacanciesService implements OnModuleInit {
       },
       tx,
     );
+    if (cancelledNotices.length === 0) return;
+    return async () => {
+      await this.applicants.sendViewingCancelledNotices(cancelledNotices);
+    };
   }
 
   private async assertNotHostOrg(): Promise<void> {
@@ -192,6 +207,21 @@ export class VacanciesService implements OnModuleInit {
 
   private async toDetail(v: VacancyRow) {
     const todayIso = todayInNairobi();
+    const [moveInCosts, openEnquiriesCount, bookedViewingsCount] = await Promise.all([
+      this.moveInCostsFor(v.propertyId, v.rentAmount),
+      this.db.applicant.count({
+        where: {
+          vacancyId: v.id,
+          status: { notIn: ['REJECTED', 'WITHDRAWN', 'CONVERTED'] },
+        },
+      }),
+      this.db.viewing.count({
+        where: {
+          vacancyId: v.id,
+          status: 'BOOKED',
+        },
+      }),
+    ]);
     return {
       ...toListItem(v, todayIso),
       photos: v.photos.map((p) => ({
@@ -200,7 +230,9 @@ export class VacanciesService implements OnModuleInit {
         position: p.position,
         caption: p.caption,
       })),
-      moveInCosts: await this.moveInCostsFor(v.propertyId, v.rentAmount),
+      moveInCosts,
+      openEnquiriesCount,
+      bookedViewingsCount,
     };
   }
 
@@ -523,7 +555,7 @@ export class VacanciesService implements OnModuleInit {
 
   async withdraw(id: string) {
     await this.assertNotHostOrg();
-    const updated = await this.db.$transaction(async (tx) => {
+    const { updated, cancelledNotices } = await this.db.$transaction(async (tx) => {
       const before = await this.lockForChange(tx, id);
       const row = await tx.vacancy.update({
         where: { id },
@@ -534,6 +566,11 @@ export class VacanciesService implements OnModuleInit {
         },
         include: INCLUDE,
       });
+      const notices = await this.applicants.cancelFutureViewingsForClosedVacancy(
+        tx,
+        id,
+        'No longer available',
+      );
       await this.audit.record(
         {
           action: 'vacancy.withdraw',
@@ -544,8 +581,12 @@ export class VacanciesService implements OnModuleInit {
         },
         tx,
       );
-      return row;
+      return { updated: row, cancelledNotices: notices };
     });
+
+    if (cancelledNotices.length > 0) {
+      await this.applicants.sendViewingCancelledNotices(cancelledNotices);
+    }
 
     return this.toDetail(updated);
   }
@@ -566,11 +607,12 @@ export class VacanciesService implements OnModuleInit {
     }
 
     const url = `https://${site.slug}.${this.env.SITE_DOMAIN}/rent/${v.id}`;
-    const shortUrl = await this.shortLinks.shorten(url, {
-      kind: 'vacancy',
-      orgId: ctx.orgId,
-      days: SHARE_LINK_DAYS,
-    });
+    const opts = { kind: 'vacancy' as const, orgId: ctx.orgId, days: SHARE_LINK_DAYS };
+    const [shortUrl, whatsappShortUrl, facebookShortUrl] = await Promise.all([
+      this.shortLinks.shorten(url, opts),
+      this.shortLinks.shorten(`${url}?src=whatsapp`, opts),
+      this.shortLinks.shorten(`${url}?src=facebook`, opts),
+    ]);
     const location = v.property.location?.trim() || v.property.name;
 
     return buildVacancyShare({
@@ -581,6 +623,8 @@ export class VacanciesService implements OnModuleInit {
       availableFrom: formatDateOnly(v.availableFrom),
       url,
       shortUrl,
+      whatsappShortUrl,
+      facebookShortUrl,
     });
   }
 }

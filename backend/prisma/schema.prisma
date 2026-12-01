@@ -51,9 +51,10 @@ model User {
 
   memberships            Membership[]
   refreshTokens          RefreshToken[]
-  invitationsSent        Invitation[]   @relation("InvitedBy")
-  onboardedOrganizations Organization[] @relation("OnboardedBy")
-  witnessedSignatures    Signature[]    @relation("WitnessedSignatures")
+  invitationsSent        Invitation[]    @relation("InvitedBy")
+  onboardedOrganizations Organization[]  @relation("OnboardedBy")
+  witnessedSignatures    Signature[]     @relation("WitnessedSignatures")
+  applicantNotes         ApplicantNote[] @relation("AuthoredApplicantNotes")
 
   @@map("users")
 }
@@ -249,6 +250,7 @@ enum OtpPurpose {
   ADMIN_2FA
   GUEST_BOOKING
   INSPECTION_SIGN
+  RENTAL_ENQUIRY
 }
 
 // ───────────────────────────── Portfolio ─────────────────────────────
@@ -342,6 +344,9 @@ model Property {
   recurringExpenses   RecurringExpense[]
   maintenanceRequests MaintenanceRequest[]
   vacancies           Vacancy[]
+  viewingSlots        ViewingSlot[]
+  applicants          Applicant[]
+  viewings            Viewing[]
 
   @@unique([orgId, code])
   @@index([orgId, name])
@@ -432,6 +437,7 @@ model Unit {
   meters              Meter[]
   maintenanceRequests MaintenanceRequest[]
   vacancies           Vacancy[]
+  applicants          Applicant[]
 
   @@unique([propertyId, number])
   @@index([orgId, propertyId])
@@ -2405,9 +2411,11 @@ model Vacancy {
   createdAt     DateTime            @default(now())
   updatedAt     DateTime            @updatedAt
 
-  unit     Unit           @relation(fields: [unitId], references: [id], onDelete: Restrict)
-  property Property       @relation(fields: [propertyId], references: [id], onDelete: Restrict)
-  photos   VacancyPhoto[]
+  unit       Unit           @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  property   Property       @relation(fields: [propertyId], references: [id], onDelete: Restrict)
+  photos     VacancyPhoto[]
+  applicants Applicant[]
+  viewings   Viewing[]
 
   // + partial unique index `vacancies_one_open_per_unit` (raw migration): one DRAFT/PUBLISHED vacancy per unit
   @@index([orgId, status])
@@ -2429,4 +2437,125 @@ model VacancyPhoto {
 
   @@index([vacancyId, position])
   @@map("vacancy_photos")
+}
+
+enum ApplicantSource {
+  WEBSITE
+  WHATSAPP
+  FACEBOOK
+  WALK_IN
+  PHONE
+  REFERRAL
+  OTHER
+}
+
+enum ApplicantStatus {
+  ENQUIRY
+  VIEWING
+  APPLIED
+  APPROVED
+  CONVERTED
+  REJECTED
+  WITHDRAWN
+}
+
+enum ViewingStatus {
+  BOOKED
+  ATTENDED
+  NO_SHOW
+  CANCELLED
+}
+
+/// Weekly window when a property can be viewed (Nairobi wall-clock time).
+model ViewingSlot {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  orgId       String   @db.Uuid
+  propertyId  String   @db.Uuid
+  weekday     Int // 0 = Sunday … 6 = Saturday
+  startTime   String // "HH:mm"
+  endTime     String // "HH:mm"
+  slotMinutes Int // 15 | 30 | 45 | 60
+  capacity    Int      @default(1) // 1–10
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+
+  @@index([orgId, propertyId])
+  @@index([propertyId, weekday])
+  @@map("viewing_slots")
+}
+
+/// A prospective tenant who enquired about or viewed a vacancy.
+model Applicant {
+  id          String          @id @default(uuid(7)) @db.Uuid
+  orgId       String          @db.Uuid
+  propertyId  String          @db.Uuid
+  unitId      String          @db.Uuid
+  vacancyId   String          @db.Uuid
+  name        String
+  phone       String // E.164
+  email       String?
+  moveInDate  DateTime?       @db.Date
+  message     String?
+  source      ApplicantSource
+  status      ApplicantStatus @default(ENQUIRY)
+  closedAt    DateTime?
+  closeReason String?
+  createdById String?         @db.Uuid
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  property Property        @relation(fields: [propertyId], references: [id], onDelete: Restrict)
+  unit     Unit            @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  vacancy  Vacancy         @relation(fields: [vacancyId], references: [id], onDelete: Restrict)
+  viewings Viewing[]
+  notes    ApplicantNote[]
+
+  // + partial unique index `applicants_one_open_per_phone_vacancy` (raw migration)
+  @@index([orgId, status])
+  @@index([orgId, propertyId])
+  @@index([vacancyId])
+  @@map("applicants")
+}
+
+model Viewing {
+  id           String        @id @default(uuid(7)) @db.Uuid
+  orgId        String        @db.Uuid
+  propertyId   String        @db.Uuid
+  vacancyId    String        @db.Uuid
+  applicantId  String        @db.Uuid
+  startsAt     DateTime
+  status       ViewingStatus @default(BOOKED)
+  cancelReason String?
+  bookedById   String?       @db.Uuid
+  outcomeById  String?       @db.Uuid
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  property  Property  @relation(fields: [propertyId], references: [id], onDelete: Restrict)
+  vacancy   Vacancy   @relation(fields: [vacancyId], references: [id], onDelete: Restrict)
+  applicant Applicant @relation(fields: [applicantId], references: [id], onDelete: Cascade)
+
+  // + partial unique index `viewings_one_booked_per_applicant` (raw migration)
+  @@index([orgId, startsAt])
+  @@index([propertyId, startsAt, status])
+  @@index([vacancyId, status])
+  @@index([applicantId])
+  @@map("viewings")
+}
+
+model ApplicantNote {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  orgId       String   @db.Uuid
+  applicantId String   @db.Uuid
+  authorId    String?  @db.Uuid
+  body        String
+  createdAt   DateTime @default(now())
+
+  applicant Applicant @relation(fields: [applicantId], references: [id], onDelete: Cascade)
+  author    User?     @relation("AuthoredApplicantNotes", fields: [authorId], references: [id], onDelete: SetNull)
+
+  @@index([applicantId, createdAt])
+  @@map("applicant_notes")
 }

@@ -66,9 +66,11 @@ describe('permission catalogue', () => {
     expect(hostCaretaker.has('bookings:update')).toBe(true);
     expect(hostCaretaker.has('stay-payments:view')).toBe(false);
 
-    // HOST role defaults never gain vacancy permissions on any built-in role.
+    // HOST role defaults never gain vacancy or applicant permissions on any built-in role.
     for (const role of Object.values(hostDefaults)) {
-      expect(role.permissions.some((p) => p.startsWith('vacancies:'))).toBe(false);
+      expect(
+        role.permissions.some((p) => p.startsWith('vacancies:') || p.startsWith('applicants:')),
+      ).toBe(false);
     }
     expect(hostDefaults.MANAGER.permissions).toEqual(
       expect.arrayContaining(['site:view', 'site:update']),
@@ -79,14 +81,26 @@ describe('permission catalogue', () => {
       const r = systemRoleDefaults(kind);
       expect([...r.CARETAKER.permissions].some((p) => p.startsWith('bookings:'))).toBe(false);
       expect(r.MANAGER.permissions).toEqual(
-        expect.arrayContaining(['site:view', 'site:update', 'vacancies:view', 'vacancies:update']),
+        expect.arrayContaining([
+          'site:view',
+          'site:update',
+          'vacancies:view',
+          'vacancies:update',
+          'applicants:view',
+          'applicants:update',
+        ]),
       );
       expect(r.CARETAKER.permissions).toContain('vacancies:view');
       expect(r.CARETAKER.permissions).not.toContain('vacancies:update');
+      expect(r.CARETAKER.permissions).toEqual(
+        expect.arrayContaining(['applicants:view', 'applicants:update']),
+      );
       expect(r.CARETAKER.permissions).not.toContain('site:view');
       expect(r.CARETAKER.permissions).not.toContain('site:update');
       expect(r.ACCOUNTANT.permissions).toContain('vacancies:view');
       expect(r.ACCOUNTANT.permissions).not.toContain('vacancies:update');
+      expect(r.ACCOUNTANT.permissions).not.toContain('applicants:view');
+      expect(r.ACCOUNTANT.permissions).not.toContain('applicants:update');
       expect(r.ACCOUNTANT.permissions).not.toContain('site:view');
       expect(r.ACCOUNTANT.permissions).not.toContain('site:update');
     }

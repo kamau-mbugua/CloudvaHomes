@@ -43,8 +43,16 @@ const VACANCY_PERMISSIONS = [
   { key: 'vacancies:update', label: 'Create, edit and publish vacancies' },
 ];
 
+const APPLICANT_PERMISSIONS = [
+  { key: 'applicants:view', label: 'View enquiries, applicants and viewings' },
+  { key: 'applicants:update', label: 'Manage viewing slots, viewings, notes and applicants' },
+];
+
 const STAYS_KEY_SET = new Set(STAYS_PERMISSIONS.map((p) => p.key));
-const VACANCY_KEY_SET = new Set(VACANCY_PERMISSIONS.map((p) => p.key));
+const RENT_ONLY_KEY_SET = new Set([
+  ...VACANCY_PERMISSIONS.map((p) => p.key),
+  ...APPLICANT_PERMISSIONS.map((p) => p.key),
+]);
 
 export const PERMISSION_CATALOGUE: PermissionGroup[] = [
   {
@@ -108,6 +116,11 @@ export const PERMISSION_CATALOGUE: PermissionGroup[] = [
     permissions: VACANCY_PERMISSIONS,
   },
   {
+    group: 'applicants',
+    label: 'Applicants & viewings',
+    permissions: APPLICANT_PERMISSIONS,
+  },
+  {
     group: 'site',
     label: 'Public site',
     permissions: SITE_PERMISSIONS,
@@ -157,7 +170,7 @@ export function isKnownPermission(key: string): boolean {
   return KNOWN.has(key);
 }
 
-const HOST_PERMISSIONS = ALL_PERMISSIONS.filter((p) => !VACANCY_KEY_SET.has(p));
+const HOST_PERMISSIONS = ALL_PERMISSIONS.filter((p) => !RENT_ONLY_KEY_SET.has(p));
 const HOST_VIEW_ALL = HOST_PERMISSIONS.filter((p) => p.endsWith(':view'));
 const RENT_PERMISSIONS = ALL_PERMISSIONS.filter((p) => !STAYS_KEY_SET.has(p));
 const RENT_VIEW_ALL = RENT_PERMISSIONS.filter((p) => p.endsWith(':view'));
@@ -252,7 +265,8 @@ export function systemRoleDefaults(kind: OrgKind): Record<SystemRole, RoleDefaul
       description: 'Invoices, payments, reconciliation, expenses and remittances.',
       permissions: [
         ...RENT_VIEW_ALL.filter(
-          (p) => !['users:view', 'roles:view', 'audit:view', 'site:view'].includes(p),
+          (p) =>
+            !['users:view', 'roles:view', 'audit:view', 'site:view', 'applicants:view'].includes(p),
         ),
         'invoices:create',
         'invoices:update',
@@ -274,6 +288,8 @@ export function systemRoleDefaults(kind: OrgKind): Record<SystemRole, RoleDefaul
         'units:view',
         'units:update',
         'vacancies:view',
+        'applicants:view',
+        'applicants:update',
         'tenants:view',
         'tenants:create',
         'tenancies:view',

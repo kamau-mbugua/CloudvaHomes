@@ -6,6 +6,7 @@ import { buildLoggerOptions } from './common/logging/logger.options.js';
 import { HealthController } from './health/health.controller.js';
 import { IdentityModule } from './modules/identity.module.js';
 import { AgencyModule } from './modules/agency/agency.module.js';
+import { ApplicantsModule } from './modules/applicants/applicants.module.js';
 import { BillingModule } from './modules/billing/billing.module.js';
 import { ExpensesModule } from './modules/expenses/expenses.module.js';
 import { MaintenanceModule } from './modules/maintenance/maintenance.module.js';
@@ -30,6 +31,7 @@ import { PrismaModule } from './prisma/prisma.module.js';
     PortfolioModule,
     StaysModule,
     BillingModule,
+    ApplicantsModule,
     VacanciesModule,
     PaymentsModule,
     ReceiptsModule,

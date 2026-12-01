@@ -45,7 +45,11 @@ export type OrgSmsType =
   | 'tenant_notice'
   | 'tenant_phone_changed'
   | 'vendor_job'
-  | 'deposit_settlement';
+  | 'deposit_settlement'
+  | 'enquiry_otp'
+  | 'viewing_booked'
+  | 'viewing_staff'
+  | 'viewing_cancelled';
 
 export type OrgSmsSpec = { kind: 'org'; orgId: string; type: OrgSmsType };
 export type SmsSpec = { kind: 'platform'; type: PlatformSmsType } | OrgSmsSpec;

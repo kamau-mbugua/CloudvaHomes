@@ -31,6 +31,10 @@ export const SMS_TYPE_LABEL: Record<string, string> = {
   tenant_phone_changed: 'Tenant phone changed',
   vendor_job: 'Job sent to a vendor',
   deposit_settlement: 'Deposit statement',
+  enquiry_otp: 'Rental enquiry code',
+  viewing_booked: 'Viewing confirmation',
+  viewing_staff: 'Viewing alert to staff',
+  viewing_cancelled: 'Viewing cancelled',
 };
 
 /** Types KodiHQ sends about people's accounts, then organisations' own (filter order). */
@@ -61,6 +65,10 @@ export const ORG_TYPES = [
   'tenant_phone_changed',
   'vendor_job',
   'deposit_settlement',
+  'enquiry_otp',
+  'viewing_booked',
+  'viewing_staff',
+  'viewing_cancelled',
 ];
 
 export function smsTypeLabel(type: string): string {

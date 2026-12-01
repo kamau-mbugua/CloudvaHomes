@@ -35,6 +35,9 @@ const UnitDetailPage = lazy(() => import('./features/portfolio/UnitDetailPage').
 const UnitSetupPage = lazy(() => import('./features/portfolio/UnitSetupPage').then((m) => ({ default: m.UnitSetupPage })));
 const VacanciesPage = lazy(() => import('./features/vacancies/VacanciesPage').then((m) => ({ default: m.VacanciesPage })));
 const VacancyEditorPage = lazy(() => import('./features/vacancies/VacancyEditorPage').then((m) => ({ default: m.VacancyEditorPage })));
+const ApplicantsPage = lazy(() => import('./features/applicants/ApplicantsPage').then((m) => ({ default: m.ApplicantsPage })));
+const ApplicantDetailDrawer = lazy(() => import('./features/applicants/ApplicantDetailDrawer').then((m) => ({ default: m.ApplicantDetailDrawer })));
+const ViewingsPage = lazy(() => import('./features/applicants/ViewingsPage').then((m) => ({ default: m.ViewingsPage })));
 const TenantsPage = lazy(() => import('./features/tenants/TenantsPage').then((m) => ({ default: m.TenantsPage })));
 const TenantDetailPage = lazy(() => import('./features/tenants/TenantDetailPage').then((m) => ({ default: m.TenantDetailPage })));
 const TenanciesPage = lazy(() => import('./features/tenants/TenanciesPage').then((m) => ({ default: m.TenanciesPage })));
@@ -164,6 +167,11 @@ const BUILT: Record<string, { element: ReactNode; children?: { path: string; tit
       { path: ':vacancyId', title: 'Vacancy details', element: <VacancyEditorPage /> },
     ],
   },
+  applicants: {
+    element: <ApplicantsPage />,
+    children: [{ path: ':applicantId', title: 'Applicant details', element: <ApplicantDetailDrawer /> }],
+  },
+  viewings: { element: <ViewingsPage /> },
   'unit-categories': { element: <UnitSetupPage /> },
   maintenance: { element: <MaintenancePage /> },
   vendors: { element: <VendorsPage /> },
