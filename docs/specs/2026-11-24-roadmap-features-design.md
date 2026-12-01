@@ -234,9 +234,12 @@ from.
 - [x] Enquiries and viewings, with OTP and rate limits (slice 2:
       `docs/plans/2026-12-01-phase-15-slice-2-enquiries-viewings.md`).
 - [x] Applicant pipeline: enquiry and viewing stages, notes, reject and withdraw (slice 2).
-- [ ] Application form, documents and approval (slice 3).
+- [x] Application form, documents and approval (slice 3:
+      `docs/plans/2026-12-01-phase-15-slice-3-applications.md`).
 - [ ] Waitlist.
-- [ ] "Make tenant" conversion.
+- [x] "Make tenant" conversion (slice 3).
+- [x] Applicant data deleted 6 months after a decision, or after the tenancy ends (slice 3;
+      Legal to confirm the period).
 - [ ] Reports.
 
 ---
