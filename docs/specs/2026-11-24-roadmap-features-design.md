@@ -231,8 +231,10 @@ from.
       (slice 1: `docs/plans/2026-11-30-phase-15-slice-1-vacancy-listings.md`).
 - [x] Sharing: short link and share text (slice 1).
 - [ ] Widget for the agency's own site (slice 4).
-- [ ] Enquiries and viewings, with OTP and rate limits.
-- [ ] Applicant pipeline and application form.
+- [x] Enquiries and viewings, with OTP and rate limits (slice 2:
+      `docs/plans/2026-12-01-phase-15-slice-2-enquiries-viewings.md`).
+- [x] Applicant pipeline: enquiry and viewing stages, notes, reject and withdraw (slice 2).
+- [ ] Application form, documents and approval (slice 3).
 - [ ] Waitlist.
 - [ ] "Make tenant" conversion.
 - [ ] Reports.
