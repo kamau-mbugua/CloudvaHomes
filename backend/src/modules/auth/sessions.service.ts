@@ -542,7 +542,7 @@ export class SessionsService {
             select: {
               id: true,
               tenancies: {
-                where: { status: { in: ['ACTIVE', 'NOTICE'] } },
+                where: { kind: 'OCCUPANCY', status: { in: ['ACTIVE', 'NOTICE'] } },
                 select: { id: true },
               },
             },
@@ -616,6 +616,7 @@ export class SessionsService {
         tenancies: {
           select: {
             id: true,
+            kind: true,
             status: true,
             endDate: true,
             unit: {
@@ -754,6 +755,7 @@ export class SessionsService {
           .filter((tc) => tc.status !== 'ENDED')
           .map((tc) => ({
             tenancyId: tc.id,
+            kind: tc.kind,
             unitId: tc.unit.id,
             unitNumber: tc.unit.number,
             propertyId: tc.unit.property.id,

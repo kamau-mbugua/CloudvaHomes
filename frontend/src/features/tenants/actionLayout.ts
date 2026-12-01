@@ -1,4 +1,4 @@
-import type { TenancyStatus, TenantStatus } from '../portfolio/types';
+import type { TenancyKind, TenancyStatus, TenantStatus } from '../portfolio/types';
 
 /**
  * Which tenancy actions are buttons and which go in the "More" menu. At most two buttons —
@@ -34,12 +34,16 @@ export function tenancyActionLayout(
   status: TenancyStatus,
   can: ActionPermissions,
   opts: {
+    kind?: TenancyKind;
     hasSignedLease?: boolean;
     pendingRentChanges?: number;
     shortNotice?: boolean;
     finalBillDone?: boolean;
   } = {},
 ): { buttons: TenancyAction[]; menu: TenancyAction[] } {
+  if (opts.kind === 'OWNERSHIP') {
+    return { buttons: [], menu: can.delete ? ['delete'] : [] };
+  }
   const live = status === 'ACTIVE' || status === 'NOTICE';
   const buttons: TenancyAction[] = [];
   const menu: TenancyAction[] = [];

@@ -354,7 +354,7 @@ export class MaintenanceService {
       include: {
         property: { select: { id: true, code: true, name: true } },
         tenancies: {
-          where: { status: { in: ['ACTIVE', 'NOTICE'] } },
+          where: { kind: 'OCCUPANCY', status: { in: ['ACTIVE', 'NOTICE'] } },
           orderBy: { startDate: 'desc' },
           take: 1,
           select: { id: true, tenantId: true },
@@ -449,6 +449,7 @@ export class MaintenanceService {
     const activeTenancies = await this.db.tenancy.findMany({
       where: {
         tenantId,
+        kind: 'OCCUPANCY',
         status: { in: ['ACTIVE', 'NOTICE'] },
       },
       include: {

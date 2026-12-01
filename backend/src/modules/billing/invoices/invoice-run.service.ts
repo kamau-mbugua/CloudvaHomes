@@ -14,6 +14,7 @@ import { tenancyScope } from '../../portfolio/property-scope.js';
 import { isDueForRun, periodOf, todayInNairobi } from '../billing-math.js';
 import { InvoiceBuilder } from './invoice-builder.js';
 import { InvoiceIssuer } from './invoice-issuer.js';
+import { shouldSkipMonthlyInvoice } from './owner-billing.js';
 
 const CANDIDATE_INCLUDE = {
   tenant: { select: { id: true, code: true, firstName: true, lastName: true, phone: true } },
@@ -70,7 +71,11 @@ export class InvoiceRunService {
             OR: [
               { status: { in: ['ACTIVE', 'NOTICE'] } },
               // Rent in lieu of short notice runs on after move-out (phase 14).
-              { status: 'ENDED', noticeEndsOn: { gte: parseDateOnly(`${period}-01`) } },
+              {
+                kind: 'OCCUPANCY',
+                status: 'ENDED',
+                noticeEndsOn: { gte: parseDateOnly(`${period}-01`) },
+              },
             ],
           },
           { startDate: { lte: parseDateOnly(date) } },
@@ -78,7 +83,11 @@ export class InvoiceRunService {
         ],
       },
       include: CANDIDATE_INCLUDE,
-      orderBy: [{ unit: { property: { name: 'asc' } } }, { unit: { number: 'asc' } }],
+      orderBy: [
+        { unit: { property: { name: 'asc' } } },
+        { unit: { number: 'asc' } },
+        { kind: 'asc' },
+      ],
     });
     return rows.filter((t) => isDueForRun(t, date));
   }
@@ -89,8 +98,15 @@ export class InvoiceRunService {
     const items = [];
     for (const t of await this.candidates(d)) {
       const draft = await this.builder.monthly(t, period);
+      if (
+        shouldSkipMonthlyInvoice(t.kind, draft.lines.length) &&
+        draft.missingReadings.length === 0
+      ) {
+        continue;
+      }
       items.push({
         tenancyId: t.id,
+        kind: t.kind,
         tenant: t.tenant,
         unit: { id: t.unit.id, number: t.unit.number },
         property: t.unit.property,
@@ -127,6 +143,7 @@ export class InvoiceRunService {
       try {
         const id = await this.db.$transaction(async (tx) => {
           const draft = await this.builder.monthly(t, period, tx);
+          if (shouldSkipMonthlyInvoice(t.kind, draft.lines.length)) return null;
           return this.issuer.issue(tx, {
             orgId,
             tenancy: t,
@@ -137,7 +154,7 @@ export class InvoiceRunService {
             createdById: ctx.userId,
           });
         });
-        invoiceIds.push(id);
+        if (id) invoiceIds.push(id);
       } catch (e) {
         // Another run billed it between our read and write: nothing to do.
         if (violatesUnique(e, LIVE_INVOICE_INDEX)) continue;

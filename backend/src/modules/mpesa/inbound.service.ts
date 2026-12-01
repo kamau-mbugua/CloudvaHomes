@@ -16,6 +16,7 @@ import { DB, type Db, type Tx } from '../../prisma/prisma.module.js';
 import { AuditService } from '../audit/audit.service.js';
 import { orgContext } from '../auth/decorators.js';
 import { PaymentsService } from '../payments/payments.service.js';
+import { pickUnitReferenceTenant } from '../billing/invoices/owner-billing.js';
 import { tenantScope } from '../portfolio/property-scope.js';
 import { TenantsService } from '../portfolio/tenants/tenants.service.js';
 import { StayPaymentsService } from '../stays/payments/stay-payments.service.js';
@@ -289,12 +290,12 @@ export class InboundService {
               number: true,
               tenancies: {
                 where: { status: { in: ['ACTIVE', 'NOTICE'] } },
-                select: { tenantId: true },
+                select: { kind: true, tenantId: true },
               },
             },
           });
           const unit = units.find((u) => normalizeAccountRef(u.number) === split.number);
-          const tenantId = unit?.tenancies[0]?.tenantId;
+          const tenantId = unit ? pickUnitReferenceTenant(unit.tenancies) : null;
           if (tenantId) return { kind: 'tenant', tenantId, by: 'AUTO_ACCOUNT' };
         }
       }

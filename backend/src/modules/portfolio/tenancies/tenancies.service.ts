@@ -20,11 +20,19 @@ import { addDays, noticeTerms, todayInNairobi } from '../../billing/billing-math
 import { normalizePhone } from '../../auth/identifiers.js';
 import { tenancyScope } from '../property-scope.js';
 import { mapTenantConflict, TenantsService } from '../tenants/tenants.service.js';
-import { CURRENT, lockUnit, UnitsService } from '../units/units.service.js';
+import {
+  lockUnit,
+  OCCUPYING,
+  OWNING,
+  ownershipTenancyError,
+  UnitsService,
+} from '../units/units.service.js';
 import type { LeasePdfInput } from './lease-pdf.js';
 import type {
+  AddUnitOwnerDto,
   AttachLeaseDocumentDto,
   CreateTenancyDto,
+  EndOwnershipDto,
   ListTenanciesQueryDto,
   MoveOutDto,
   NoticeDto,
@@ -65,6 +73,8 @@ function toTenancy(t: TenancyRow) {
   const { organization, ...tenant } = t.tenant;
   return {
     id: t.id,
+    kind: t.kind,
+    quotaBps: t.quotaBps,
     status: t.status,
     rentAmount: t.rentAmount,
     billingDay: t.billingDay,
@@ -101,6 +111,8 @@ function snapshot(t: TenancyRow) {
     unitId: t.unitId,
     unitNumber: t.unit.number,
     propertyCode: t.unit.property.code,
+    kind: t.kind,
+    quotaBps: t.quotaBps,
     status: t.status,
     rentAmount: t.rentAmount,
     billingDay: t.billingDay,
@@ -172,15 +184,19 @@ export class TenanciesService {
         q.tenantId ? { tenantId: q.tenantId } : {},
         q.leaving !== undefined
           ? {
+              kind: 'OCCUPANCY',
               status: 'NOTICE',
               endDate: { lte: addDays(parseDateOnly(todayInNairobi()), q.leaving) },
             }
           : {},
-        q.depositHeld ? { status: 'ENDED', depositHeld: { gt: 0n } } : {},
-        q.depositDispute ? { depositSettlement: { status: 'DISPUTED' } } : {},
-        q.depositToApprove ? { status: 'ENDED', depositSettlement: { status: 'AGREED' } } : {},
+        q.depositHeld ? { kind: 'OCCUPANCY', status: 'ENDED', depositHeld: { gt: 0n } } : {},
+        q.depositDispute ? { kind: 'OCCUPANCY', depositSettlement: { status: 'DISPUTED' } } : {},
+        q.depositToApprove
+          ? { kind: 'OCCUPANCY', status: 'ENDED', depositSettlement: { status: 'AGREED' } }
+          : {},
         q.finalBill === 'pending'
           ? {
+              kind: 'OCCUPANCY',
               status: 'ENDED',
               endDate: { gte: addDays(parseDateOnly(todayInNairobi()), -60) },
               finalBillInvoiceId: null,
@@ -189,7 +205,11 @@ export class TenanciesService {
                 meters: {
                   some: {
                     status: 'ACTIVE',
-                    chargeType: { status: 'ACTIVE', kind: 'METERED' },
+                    chargeType: {
+                      status: 'ACTIVE',
+                      kind: 'METERED',
+                      billTo: { in: ['OCCUPANT', 'OCCUPANT_OR_OWNER'] },
+                    },
                   },
                 },
               },
@@ -197,7 +217,7 @@ export class TenanciesService {
           : {},
         q.expiring
           ? {
-              status: { in: ['ACTIVE', 'NOTICE'] },
+              ...OCCUPYING,
               leaseEndDate: { lte: addDays(parseDateOnly(todayInNairobi()), q.expiring) },
             }
           : {},
@@ -268,12 +288,12 @@ export class TenanciesService {
       const id = await this.db.$transaction(async (tx) => {
         await lockUnit(tx, unit.id);
         const current = await tx.tenancy.count({
-          where: { unitId: unit.id, status: { in: [...CURRENT] } },
+          where: { unitId: unit.id, ...OCCUPYING },
         });
         if (current) throw unitOccupied();
         // History must not overlap: the new tenant can't move in before the last one left.
         const last = await tx.tenancy.findFirst({
-          where: { unitId: unit.id, status: 'ENDED', endDate: { gt: start } },
+          where: { unitId: unit.id, kind: 'OCCUPANCY', status: 'ENDED', endDate: { gt: start } },
           orderBy: { endDate: 'desc' },
           select: { endDate: true },
         });
@@ -292,12 +312,24 @@ export class TenanciesService {
           tenantId = resolved.tenantId;
           wasBrandNewPerson = resolved.wasBrandNewPerson;
         }
+        const currentOwner = await tx.tenancy.findFirst({
+          where: { unitId: unit.id, ...OWNING },
+          select: { tenantId: true },
+        });
+        const isOwnerOccupier = currentOwner?.tenantId === tenantId;
+        const rentAmount =
+          dto.rentAmount !== undefined
+            ? BigInt(dto.rentAmount)
+            : isOwnerOccupier
+              ? 0n
+              : unit.rentAmount;
         const created = await tx.tenancy.create({
           data: {
             orgId: ctx.orgId,
             tenantId,
             unitId: unit.id,
-            rentAmount: dto.rentAmount !== undefined ? BigInt(dto.rentAmount) : unit.rentAmount,
+            kind: 'OCCUPANCY',
+            rentAmount,
             billingDay: dto.billingDay ?? defaultBillingDay(start),
             startDate: start,
             leaseEndDate: dto.leaseEndDate ? leaseEnd(dto.leaseEndDate, start) : null,
@@ -331,8 +363,15 @@ export class TenanciesService {
         if (opts?.beforeHooks) {
           await opts.beforeHooks(tx, moved);
         }
+        // When an owner moves into their own unit, skip the tenant move-in invoice by default.
+        const wantedMoveInInvoice =
+          dto.issueMoveInInvoice !== undefined
+            ? dto.issueMoveInInvoice
+            : isOwnerOccupier
+              ? false
+              : undefined;
         for (const hook of this.moveInHooks) {
-          const post = await hook(tx, moved, dto.issueMoveInInvoice);
+          const post = await hook(tx, moved, wantedMoveInInvoice);
           if (post) afterCommit.push(post);
         }
         return created.id;
@@ -374,7 +413,7 @@ export class TenanciesService {
           select: { name: true },
         }),
         this.db.tenancy.findMany({
-          where: { tenantId: tenancy.tenant.id, status: { in: [...CURRENT] } },
+          where: { tenantId: tenancy.tenant.id, ...OCCUPYING },
           select: {
             unit: {
               select: {
@@ -486,48 +525,191 @@ export class TenanciesService {
     }
   }
 
+  /** Add a unit owner on an ESTATE or SECTIONAL property (`POST /units/:id/owners`). */
+  async addOwner(unitId: string, dto: AddUnitOwnerDto) {
+    const ctx = orgContext();
+    const org = await this.db.organization.findUnique({
+      where: { id: ctx.orgId },
+      select: { kind: true },
+    });
+    if (org?.kind === 'HOST') {
+      throw AppError.conflict("Short-stay hosts don't have tenancies", 'HOST_ORG_NO_TENANCIES');
+    }
+    if (!!dto.tenantId === !!dto.tenant) {
+      throw AppError.fieldInvalid('tenantId', 'Choose an existing person or add a new one');
+    }
+    if (dto.tenant && !ctx.permissions.has('tenants:create')) throw AppError.forbidden();
+    const unit = await this.units.find(unitId);
+    if (unit.property.mode === 'RENTAL') {
+      throw AppError.fieldInvalid(
+        'unitId',
+        'Unit owners can only be added on estate or sectional-title properties',
+      );
+    }
+    if (dto.tenantId) await this.tenants.find(dto.tenantId);
+    const start = parseDateOnly(dto.startDate);
+    const unitHasOwner = () =>
+      AppError.conflict('This unit already has a current owner', 'UNIT_HAS_OWNER');
+
+    try {
+      const id = await this.db.$transaction(async (tx) => {
+        await lockUnit(tx, unit.id);
+        const existingOwner = await tx.tenancy.count({
+          where: { unitId: unit.id, ...OWNING },
+        });
+        if (existingOwner > 0) throw unitHasOwner();
+
+        const lastOwner = await tx.tenancy.findFirst({
+          where: { unitId: unit.id, kind: 'OWNERSHIP', status: 'ENDED', endDate: { gte: start } },
+          orderBy: { endDate: 'desc' },
+          select: { endDate: true },
+        });
+        if (lastOwner?.endDate) {
+          throw AppError.fieldInvalid(
+            'startDate',
+            `The previous ownership ended on ${formatDateOnly(lastOwner.endDate)}; start from the next day`,
+          );
+        }
+
+        let tenantId: string;
+        if (dto.tenantId) {
+          tenantId = dto.tenantId;
+        } else {
+          const resolved = await this.tenants.resolveOrCreateForMoveInInTx(tx, dto.tenant!);
+          tenantId = resolved.tenantId;
+        }
+
+        const created = await tx.tenancy.create({
+          data: {
+            orgId: ctx.orgId,
+            tenantId,
+            unitId: unit.id,
+            kind: 'OWNERSHIP',
+            quotaBps: dto.quotaBps ?? null,
+            rentAmount: 0n,
+            depositHeld: 0n,
+            billingDay: dto.billingDay ?? 1,
+            startDate: start,
+          },
+          include: INCLUDE,
+        });
+        await this.audit.record(
+          {
+            action: 'tenancy.add_owner',
+            entity: 'tenancy',
+            entityId: created.id,
+            after: {
+              tenantId: created.tenantId,
+              unitId: created.unitId,
+              quotaBps: created.quotaBps,
+            },
+          },
+          tx,
+        );
+        return created.id;
+      });
+      return this.get(id);
+    } catch (e) {
+      if (violatesUnique(e, 'tenancies_one_owner_per_unit')) throw unitHasOwner();
+      throw mapTenantConflict(e);
+    }
+  }
+
+  /** End a unit ownership (for example a sale); unpaid invoices stay on the owner's account. */
+  async endOwnership(id: string, dto: EndOwnershipDto) {
+    const end = parseDateOnly(dto.endDate);
+    return this.transition(id, ['ACTIVE', 'NOTICE'], 'tenancy.end_ownership', (t) => {
+      if (t.kind !== 'OWNERSHIP') {
+        throw AppError.conflict(
+          'Use move-out to end a residential tenancy',
+          'NOT_OWNERSHIP_TENANCY',
+        );
+      }
+      if (end < t.startDate) {
+        throw AppError.fieldInvalid('endDate', 'The end date can’t be before the start date');
+      }
+      return { status: 'ENDED', endDate: end };
+    });
+  }
+
   async update(id: string, dto: UpdateTenancyDto) {
-    return this.transition(id, ['ACTIVE', 'NOTICE'], 'tenancy.update', (t) => ({
-      ...(dto.rentAmount !== undefined ? { rentAmount: BigInt(dto.rentAmount) } : {}),
-      ...(dto.billingDay !== undefined ? { billingDay: dto.billingDay } : {}),
-      ...(dto.leaseEndDate !== undefined
-        ? { leaseEndDate: dto.leaseEndDate ? leaseEnd(dto.leaseEndDate, t.startDate) : null }
-        : {}),
-      ...(dto.noticeDays !== undefined ? { noticeDays: dto.noticeDays } : {}),
-    }));
+    return this.transition(id, ['ACTIVE', 'NOTICE'], 'tenancy.update', (t) => {
+      if (t.kind === 'OWNERSHIP') {
+        if (
+          dto.rentAmount !== undefined ||
+          dto.leaseEndDate !== undefined ||
+          dto.noticeDays !== undefined
+        ) {
+          throw ownershipTenancyError();
+        }
+        return {
+          ...(dto.billingDay !== undefined ? { billingDay: dto.billingDay } : {}),
+          ...(dto.quotaBps !== undefined ? { quotaBps: dto.quotaBps } : {}),
+        };
+      }
+      if (dto.quotaBps !== undefined) {
+        throw AppError.fieldInvalid('quotaBps', 'Only unit ownerships have an estate share');
+      }
+      return {
+        ...(dto.rentAmount !== undefined ? { rentAmount: BigInt(dto.rentAmount) } : {}),
+        ...(dto.billingDay !== undefined ? { billingDay: dto.billingDay } : {}),
+        ...(dto.leaseEndDate !== undefined
+          ? { leaseEndDate: dto.leaseEndDate ? leaseEnd(dto.leaseEndDate, t.startDate) : null }
+          : {}),
+        ...(dto.noticeDays !== undefined ? { noticeDays: dto.noticeDays } : {}),
+      };
+    });
   }
 
   /** Renewal: a later lease end (rent changes are scheduled separately, by the caller). */
   async setLeaseEnd(id: string, leaseEndDate: string) {
-    return this.transition(id, ['ACTIVE', 'NOTICE'], 'tenancy.renew', (t) => ({
-      leaseEndDate: leaseEnd(leaseEndDate, t.startDate),
-    }));
+    return this.transition(
+      id,
+      ['ACTIVE', 'NOTICE'],
+      'tenancy.renew',
+      (t) => ({
+        leaseEndDate: leaseEnd(leaseEndDate, t.startDate),
+      }),
+      true,
+    );
   }
 
   async giveNotice(id: string, dto: NoticeDto) {
     const end = parseDateOnly(dto.endDate);
-    const updated = await this.transition(id, ['ACTIVE', 'NOTICE'], 'tenancy.notice', (t) => {
-      assertNotBefore(end, t.startDate);
-      return {
-        status: 'NOTICE',
-        endDate: end,
-        noticeGivenAt: t.noticeGivenAt ?? new Date(),
-        noticeSource: t.noticeSource ?? 'STAFF',
-      };
-    });
+    const updated = await this.transition(
+      id,
+      ['ACTIVE', 'NOTICE'],
+      'tenancy.notice',
+      (t) => {
+        assertNotBefore(end, t.startDate);
+        return {
+          status: 'NOTICE',
+          endDate: end,
+          noticeGivenAt: t.noticeGivenAt ?? new Date(),
+          noticeSource: t.noticeSource ?? 'STAFF',
+        };
+      },
+      true,
+    );
     await this.notifyLandlordNotice(orgContext().orgId, updated, 'given');
     return updated;
   }
 
   async withdrawNotice(id: string) {
-    const updated = await this.transition(id, ['NOTICE'], 'tenancy.notice_withdraw', () => ({
-      status: 'ACTIVE',
-      endDate: null,
-      noticeGivenAt: null,
-      noticeSource: null,
-      noticeEndsOn: null,
-      forwardingPhone: null,
-    }));
+    const updated = await this.transition(
+      id,
+      ['NOTICE'],
+      'tenancy.notice_withdraw',
+      () => ({
+        status: 'ACTIVE',
+        endDate: null,
+        noticeGivenAt: null,
+        noticeSource: null,
+        noticeEndsOn: null,
+        forwardingPhone: null,
+      }),
+      true,
+    );
     await this.notifyLandlordNotice(orgContext().orgId, updated, 'withdrawn');
     return updated;
   }
@@ -538,6 +720,7 @@ export class TenanciesService {
    */
   async noticePreview(id: string, moveOutDate: string) {
     const t = await this.find(id);
+    if (t.kind === 'OWNERSHIP') throw ownershipTenancyError();
     const days = await this.noticeDaysFor(t);
     const today = parseDateOnly(todayInNairobi());
     const terms = noticeTerms({
@@ -565,6 +748,7 @@ export class TenanciesService {
     dto: { moveOutDate: string; reason?: string; forwardingPhone?: string },
   ) {
     const before = await this.find(id);
+    if (before.kind === 'OWNERSHIP') throw ownershipTenancyError();
     if (before.status === 'NOTICE') {
       throw AppError.conflict(
         'You’ve already given notice. To change the date, contact your landlord or agent.',
@@ -692,6 +876,7 @@ export class TenanciesService {
   /** Staff let a tenant off the rent in lieu of short notice (phase 14). Audited. */
   async waiveShortNotice(id: string) {
     const t = await this.find(id);
+    if (t.kind === 'OWNERSHIP') throw ownershipTenancyError();
     if (!t.noticeEndsOn) {
       throw AppError.conflict('There’s no short-notice rent to waive', 'NO_SHORT_NOTICE');
     }
@@ -711,10 +896,16 @@ export class TenanciesService {
 
   async moveOut(id: string, dto: MoveOutDto) {
     const end = parseDateOnly(dto.endDate);
-    return this.transition(id, ['ACTIVE', 'NOTICE'], 'tenancy.move_out', (t) => {
-      assertNotBefore(end, t.startDate);
-      return { status: 'ENDED', endDate: end, moveOutReason: dto.reason?.trim() || null };
-    });
+    return this.transition(
+      id,
+      ['ACTIVE', 'NOTICE'],
+      'tenancy.move_out',
+      (t) => {
+        assertNotBefore(end, t.startDate);
+        return { status: 'ENDED', endDate: end, moveOutReason: dto.reason?.trim() || null };
+      },
+      true,
+    );
   }
 
   /** For records entered by mistake: only while nothing (still valid) has been invoiced. */
@@ -753,8 +944,10 @@ export class TenanciesService {
     from: TenancyStatus[],
     action: string,
     change: (t: TenancyRow) => Prisma.TenancyUpdateManyMutationInput,
+    occupancyOnly = false,
   ) {
     const before = await this.find(id);
+    if (occupancyOnly && before.kind === 'OWNERSHIP') throw ownershipTenancyError();
     if (!from.includes(before.status)) {
       throw before.status === 'ENDED'
         ? tenancyEnded()
@@ -801,6 +994,7 @@ export class TenanciesService {
       },
     });
     if (!t) throw AppError.notFound('Tenancy');
+    if (t.kind === 'OWNERSHIP') throw ownershipTenancyError();
 
     const [org, channels] = await Promise.all([
       this.db.organization.findUniqueOrThrow({
@@ -874,6 +1068,7 @@ export class TenanciesService {
   async attachLeaseDocument(id: string, dto: AttachLeaseDocumentDto) {
     if (!this.uploads) throw AppError.notFound('File storage');
     const before = await this.find(id);
+    if (before.kind === 'OWNERSHIP') throw ownershipTenancyError();
     const uploads = this.uploads;
     return this.db.$transaction(async (tx) => {
       await uploads.attach(tx, dto.uploadId, 'LEASE_DOCUMENT', 'uploadId');
@@ -905,6 +1100,7 @@ export class TenanciesService {
   async leaseDocument(id: string) {
     if (!this.uploads) throw AppError.notFound('File storage');
     const t = await this.find(id);
+    if (t.kind === 'OWNERSHIP') throw ownershipTenancyError();
     if (!t.leaseUploadId) throw AppError.notFound('Signed lease document');
     return this.uploads.content(t.leaseUploadId);
   }

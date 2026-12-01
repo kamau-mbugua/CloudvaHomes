@@ -423,7 +423,9 @@ function RequestsSection({ account, heading, tenancyId }: { account: TenantOf; h
   const [creating, setCreating] = useState(false);
   const list = useTenantRequests(account.tenantId, page);
   const orgName = account.organization.name;
-  const all = currentTenancies(overview.tenancies.filter((t) => t.tenantId === account.tenantId));
+  const all = currentTenancies(
+    overview.tenancies.filter((t) => t.tenantId === account.tenantId && t.kind !== 'OWNERSHIP'),
+  );
   const homes = tenancyId ? all.filter((t) => t.id === tenancyId) : all;
   const unitIds = new Set(homes.map((t) => (typeof t.unit === 'string' ? '' : t.unit.id ?? '')));
   const rows = (list.data?.rows ?? []).filter((r) => !tenancyId || unitIds.has(r.unit.id));

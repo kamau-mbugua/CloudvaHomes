@@ -11,7 +11,12 @@ import { ConfirmDelete } from '../../components/ConfirmDelete';
 import { EmptyState } from '../../components/EmptyState';
 import { TableSkeleton } from '../../components/Loading';
 import { Sheet } from '../../components/Sheet';
-import { OPTIONS_PAGE_SIZE, keys as portfolioKeys } from '../portfolio/api';
+import { OPTIONS_PAGE_SIZE, keys as portfolioKeys, usePropertyOptions } from '../portfolio/api';
+import {
+  CHARGE_BILL_TO_OPTIONS,
+  chargeBillToLabel,
+  isEstatePropertyMode,
+} from '../portfolio/estate';
 import { splitFormError } from '../portfolio/formErrors';
 import { useForm, useListFilters } from '../portfolio/hooks';
 import { RECORD_STATUS } from '../portfolio/labels';
@@ -115,6 +120,9 @@ function RecurringTab({ propertyId }: { propertyId: string }) {
   const canCreate = useCan('charges:create');
   const canUpdate = useCan('charges:update');
   const canDelete = useCan('charges:delete');
+  const properties = usePropertyOptions();
+  const property = (properties.data?.data ?? []).find((p) => p.id === propertyId);
+  const isEstate = isEstatePropertyMode(property?.mode);
   const charges = useChargeTypes({ propertyId });
   const [editing, setEditing] = useState<ChargeType | 'new' | null>(null);
 
@@ -130,6 +138,7 @@ function RecurringTab({ propertyId }: { propertyId: string }) {
   });
 
   const rows = charges.data ?? [];
+  const showBillTo = isEstate || rows.some((c) => c.billTo && c.billTo !== 'OCCUPANT');
 
   return (
     <section>
@@ -153,6 +162,7 @@ function RecurringTab({ propertyId }: { propertyId: string }) {
                     <th>Charge</th>
                     <th>Kind</th>
                     <th>Amount</th>
+                    {showBillTo ? <th>Who pays</th> : null}
                     <th>Units</th>
                     <th>Status</th>
                     <th className="ad__rowactions"><span className="nx-sr">Actions</span></th>
@@ -164,6 +174,7 @@ function RecurringTab({ propertyId }: { propertyId: string }) {
                       <td><strong>{c.name}</strong>{c.kind === 'METERED' ? <span className="ad__sub">{c.meterCount} {c.meterCount === 1 ? 'meter' : 'meters'}</span> : null}</td>
                       <td><Badge table={CHARGE_KIND} value={c.kind} /></td>
                       <td className="num">{chargeRate(c)}</td>
+                      {showBillTo ? <td>{chargeBillToLabel(c.billTo)}</td> : null}
                       <td>{c.unitIds.length === 0 ? 'All units' : `${c.unitIds.length} ${c.unitIds.length === 1 ? 'unit' : 'units'}`}</td>
                       <td><Badge table={RECORD_STATUS} value={c.status} /></td>
                       <td className="ad__rowactions">
@@ -184,16 +195,26 @@ function RecurringTab({ propertyId }: { propertyId: string }) {
           )}
 
       {editing ? (
-        <ChargeTypeSheet propertyId={propertyId} charge={editing === 'new' ? undefined : editing} onClose={() => setEditing(null)} />
+        <ChargeTypeSheet propertyId={propertyId} isEstate={isEstate} charge={editing === 'new' ? undefined : editing} onClose={() => setEditing(null)} />
       ) : null}
     </section>
   );
 }
 
-const CHARGE_FIELDS = ['name', 'kind', 'amount', 'unitRate', 'unitLabel', 'unitIds', 'status'] as const;
+const CHARGE_FIELDS = ['name', 'kind', 'billTo', 'amount', 'unitRate', 'unitLabel', 'unitIds', 'status'] as const;
 type ChargeField = (typeof CHARGE_FIELDS)[number];
 
-function ChargeTypeSheet({ propertyId, charge, onClose }: { propertyId: string; charge?: ChargeType; onClose: () => void }) {
+function ChargeTypeSheet({
+  propertyId,
+  isEstate,
+  charge,
+  onClose,
+}: {
+  propertyId: string;
+  isEstate: boolean;
+  charge?: ChargeType;
+  onClose: () => void;
+}) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const canSeeUnits = useCan('units:view');
@@ -201,6 +222,7 @@ function ChargeTypeSheet({ propertyId, charge, onClose }: { propertyId: string; 
   const form = useForm<ChargeField>({
     name: charge?.name ?? '',
     kind: charge?.kind ?? 'FIXED',
+    billTo: charge?.billTo ?? 'OCCUPANT',
     amount: charge?.amount != null ? minorToInput(charge.amount) : '',
     unitRate: charge?.unitRate != null ? minorToInput(charge.unitRate) : '',
     unitLabel: charge?.unitLabel ?? '',
@@ -247,6 +269,7 @@ function ChargeTypeSheet({ propertyId, charge, onClose }: { propertyId: string; 
       name: values.name.trim(),
       unitIds: limited ? unitIds : [],
     };
+    if (isEstate) body.billTo = values.billTo;
     if (amount?.ok) body.amount = amount.minor;
     if (rate?.ok) {
       body.unitRate = rate.minor;
@@ -288,6 +311,13 @@ function ChargeTypeSheet({ propertyId, charge, onClose }: { propertyId: string; 
               {(Object.keys(CHARGE_KIND) as ChargeKind[]).map((k) => <option key={k} value={k}>{CHARGE_KIND[k].label}</option>)}
             </select>
           </Field>
+          {isEstate ? (
+            <Field id="ch-billTo" label="Who pays" error={errors.billTo}>
+              <select id="ch-billTo" value={values.billTo} onChange={(e) => set('billTo', e.target.value)} aria-invalid={Boolean(errors.billTo)}>
+                {CHARGE_BILL_TO_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </select>
+            </Field>
+          ) : null}
           {kind === 'FIXED' ? (
             <Field id="ch-amount" label="Monthly amount" error={errors.amount} hint="In KES, e.g. 300.">
               <input id="ch-amount" value={values.amount} onChange={(e) => set('amount', e.target.value)} inputMode="decimal"

@@ -23,7 +23,7 @@ export function homeOptions(o: ConsolidatedOverview): HomeOption[] {
   return o.tenancies.filter(lived).map((t) => ({
     tenantId: t.tenantId,
     tenancyId: t.id,
-    label: `${homeText(t)} · ${t.orgName}`,
+    label: `${homeText(t)}${t.kind === 'OWNERSHIP' ? ' (Owner)' : ''} · ${t.orgName}`,
   }));
 }
 

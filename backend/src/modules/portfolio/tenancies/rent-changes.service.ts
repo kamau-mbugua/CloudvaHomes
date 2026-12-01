@@ -10,6 +10,7 @@ import { orgContext } from '../../auth/decorators.js';
 import { periodOf, todayInNairobi } from '../../billing/billing-math.js';
 import { NotificationsService } from '../../notifications/notifications.service.js';
 import { tenancyScope } from '../property-scope.js';
+import { ownershipTenancyError } from '../units/units.service.js';
 import { earliestChangePeriod, shortPeriodLabel, validateRentChange } from './rent-changes.js';
 import type { RenewTenancyDto, RentChangeDto } from './tenancies.dto.js';
 import { TenanciesService } from './tenancies.service.js';
@@ -39,6 +40,7 @@ export class RentChangesService {
       },
     });
     if (!t) throw AppError.notFound('Tenancy');
+    if (t.kind === 'OWNERSHIP') throw ownershipTenancyError();
     if (t.status === 'ENDED') {
       throw AppError.conflict('This tenancy has ended', 'TENANCY_ENDED');
     }

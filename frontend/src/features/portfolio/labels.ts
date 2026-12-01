@@ -32,6 +32,7 @@ export const TENANCY_STATUS: Record<TenancyStatus, Label> = {
 
 export const TENANT_STATUS: Record<TenantStatus, Label> = {
   CURRENT: { label: 'Current', tone: 'ad__badge--ok' },
+  OWNER: { label: 'Owner', tone: 'ad__badge--info' },
   PAST: { label: 'Past', tone: 'ad__badge--off' },
   PROSPECT: { label: 'Prospect', tone: 'ad__badge--info' },
 };

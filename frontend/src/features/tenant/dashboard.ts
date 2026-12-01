@@ -72,7 +72,7 @@ export function todoItems(
     out.push({ kind: 'INSPECTION', text: `Check your ${what} inspection for ${name.get(i.tenancyId)}`, link: '/tenant/documents' });
   }
   for (const t of homes) {
-    if (!t.leaseEndDate) continue;
+    if (t.kind === 'OWNERSHIP' || !t.leaseEndDate) continue;
     const left = daysBetween(today, t.leaseEndDate);
     if (left >= 0 && left <= LEASE_WARNING_DAYS) {
       out.push({ kind: 'LEASE_ENDING', text: `Your lease for ${homeText(t)} ends in ${left} day${left === 1 ? '' : 's'}`, link: '/tenant/documents' });

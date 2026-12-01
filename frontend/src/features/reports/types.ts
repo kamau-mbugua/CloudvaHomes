@@ -81,7 +81,12 @@ export interface AgingFigures {
 
 export interface ArrearsReport {
   asOf: string;
-  rows: (AgingFigures & { tenant: TenantRef; units: string[]; oldestDueDate?: string | null })[];
+  rows: (AgingFigures & {
+    tenant: TenantRef;
+    isOwner?: boolean;
+    units: string[];
+    oldestDueDate?: string | null;
+  })[];
   totals: AgingFigures;
 }
 

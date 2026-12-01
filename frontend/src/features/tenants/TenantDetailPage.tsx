@@ -90,8 +90,10 @@ export function TenantDetailPage() {
 
   const t = tenant.data;
   const rows = tenancies.data?.data ?? [];
-  // A deposit panel for every tenancy still running, or ended with money still held.
-  const deposits = rows.filter((r) => r.status !== 'ENDED' || r.depositHeld > 0);
+  // A deposit panel for every occupancy tenancy still running, or ended with money still held.
+  const deposits = rows.filter(
+    (r) => r.kind !== 'OWNERSHIP' && (r.status !== 'ENDED' || r.depositHeld > 0),
+  );
 
   return (
     <div className="pg pf__page">

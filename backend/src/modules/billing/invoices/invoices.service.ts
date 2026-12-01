@@ -15,6 +15,7 @@ import { AuditService } from '../../audit/audit.service.js';
 import { orgContext } from '../../auth/decorators.js';
 import { nextCode } from '../../portfolio/codes.js';
 import { tenancyScope } from '../../portfolio/property-scope.js';
+import { ownershipTenancyError } from '../../portfolio/units/units.service.js';
 import { balanceOf, invoiceStatus, periodOf, todayInNairobi } from '../billing-math.js';
 import { InvoiceBuilder } from './invoice-builder.js';
 import { InvoiceIssuer } from './invoice-issuer.js';
@@ -58,6 +59,7 @@ type DetailRow = Prisma.InvoiceGetPayload<{ include: typeof DETAIL_INCLUDE }>;
 
 const TENANCY_FOR_ISSUE = {
   id: true,
+  kind: true,
   tenantId: true,
   unitId: true,
   rentAmount: true,
@@ -318,6 +320,7 @@ export class InvoicesService {
   /** The move-in invoice for an existing tenancy (when it wasn't issued at move-in). */
   async createMoveIn(tenancyId: string) {
     const tenancy = await this.findTenancy(tenancyId);
+    if (tenancy.kind === 'OWNERSHIP') throw ownershipTenancyError();
     const id = await this.db.$transaction((tx) => this.issueMoveInInTx(tx, tenancy, true));
     return this.get(id!);
   }

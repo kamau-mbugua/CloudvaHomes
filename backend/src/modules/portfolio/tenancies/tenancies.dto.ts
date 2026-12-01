@@ -169,6 +169,64 @@ export class UpdateTenancyDto extends BillingFieldsDto {
   @Min(0)
   @Max(365)
   noticeDays?: number | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    minimum: 1,
+    maximum: 10000,
+    description: 'Owner share of the estate in basis points (1–10000), ownership tenancies only',
+  })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(10000)
+  quotaBps?: number | null;
+}
+
+/** Add a unit owner (`POST /units/:id/owners`): existing `tenantId` or new `tenant`, not both. */
+export class AddUnitOwnerDto {
+  @ApiPropertyOptional({ description: 'An existing tenant record' })
+  @IsOptional()
+  @IsUUID()
+  tenantId?: string;
+
+  @ApiPropertyOptional({ type: CreateTenantDto, description: 'Or register a new owner record' })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => CreateTenantDto)
+  tenant?: CreateTenantDto;
+
+  @IsDateOnly({ description: 'Ownership start date' })
+  startDate!: string;
+
+  @ApiPropertyOptional({ minimum: 1, maximum: 28, default: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(28)
+  billingDay?: number;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    minimum: 1,
+    maximum: 10000,
+    description: 'Share of the estate in basis points (1–10000)',
+  })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(10000)
+  quotaBps?: number | null;
+}
+
+export class EndOwnershipDto {
+  @IsDateOnly({ description: 'Ownership end date (e.g. sale completion date)' })
+  endDate!: string;
 }
 
 const PERIOD = /^\d{4}-(0[1-9]|1[0-2])$/;

@@ -77,6 +77,7 @@ export class PaymentCertificatesService {
         code: true,
         tenancies: {
           where: {
+            kind: 'OCCUPANCY',
             startDate: { lte: toDate },
             OR: [{ endDate: null }, { endDate: { gte: fromDate } }],
           },
@@ -85,7 +86,12 @@ export class PaymentCertificatesService {
       },
     });
     const invoices = await this.db.invoice.findMany({
-      where: { tenantId, status: { not: 'VOID' }, dueDate: { gte: fromDate, lte: toDate } },
+      where: {
+        tenantId,
+        tenancy: { kind: 'OCCUPANCY' },
+        status: { not: 'VOID' },
+        dueDate: { gte: fromDate, lte: toDate },
+      },
       select: {
         dueDate: true,
         total: true,

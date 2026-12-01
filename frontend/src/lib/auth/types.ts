@@ -82,6 +82,7 @@ export interface OwnerOf {
  */
 export interface TenantUnit {
   tenancyId: string;
+  kind?: 'OCCUPANCY' | 'OWNERSHIP';
   unitId?: string;
   unitNumber: string;
   propertyId?: string;

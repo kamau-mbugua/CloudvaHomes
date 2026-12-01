@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { AppError, type ErrorDetail } from '../../../common/errors/app-error.js';
-import type { ChargeType, MoveInCharge } from '../../../generated/prisma/client.js';
+import type { ChargeType, MoveInCharge, PropertyMode } from '../../../generated/prisma/client.js';
 import { violatesUnique } from '../../../prisma/errors.js';
 import { DB, type Db } from '../../../prisma/prisma.module.js';
 import { AuditService } from '../../audit/audit.service.js';
@@ -18,10 +18,12 @@ import type {
   UpdateMoveInChargeDto,
 } from './charges.dto.js';
 
-const PROPERTY = { property: { select: { id: true, code: true, name: true } } } as const;
+const PROPERTY = {
+  property: { select: { id: true, code: true, name: true, mode: true } },
+} as const;
 
 type ChargeRow = ChargeType & {
-  property: { id: string; code: string; name: string };
+  property: { id: string; code: string; name: string; mode: PropertyMode };
   _count: { meters: number };
 };
 
@@ -34,6 +36,7 @@ function chargeSnapshot(c: ChargeType) {
     unitRate: c.unitRate,
     unitLabel: c.unitLabel,
     unitIds: c.unitIds,
+    billTo: c.billTo,
     status: c.status,
   };
 }
@@ -48,6 +51,7 @@ function toCharge(c: ChargeRow) {
     unitRate: c.unitRate,
     unitLabel: c.unitLabel,
     unitIds: c.unitIds,
+    billTo: c.billTo,
     status: c.status,
     meterCount: c._count.meters,
     createdAt: c.createdAt,
@@ -115,7 +119,14 @@ export class ChargesService {
 
   async createChargeType(dto: CreateChargeTypeDto) {
     const { orgId } = orgContext();
-    await this.properties.find(dto.propertyId);
+    const prop = await this.properties.find(dto.propertyId);
+    const billTo = dto.billTo ?? 'OCCUPANT';
+    if (billTo !== 'OCCUPANT' && prop.mode === 'RENTAL') {
+      throw AppError.fieldInvalid(
+        'billTo',
+        'Only estate or sectional-title properties can bill charges to unit owners',
+      );
+    }
     const details: ErrorDetail[] = [];
     if (dto.kind === 'FIXED' && dto.amount === undefined) {
       details.push({ field: 'amount', message: 'Enter the monthly amount' });
@@ -137,6 +148,7 @@ export class ChargesService {
             unitRate: dto.kind === 'METERED' ? BigInt(dto.unitRate!) : null,
             unitLabel: dto.kind === 'METERED' ? (optionalText(dto.unitLabel) ?? null) : null,
             unitIds,
+            billTo,
           },
           include: { ...PROPERTY, _count: { select: { meters: true } } },
         });
@@ -159,6 +171,16 @@ export class ChargesService {
 
   async updateChargeType(id: string, dto: UpdateChargeTypeDto) {
     const before = await this.findChargeType(id);
+    if (
+      dto.billTo !== undefined &&
+      dto.billTo !== 'OCCUPANT' &&
+      before.property.mode === 'RENTAL'
+    ) {
+      throw AppError.fieldInvalid(
+        'billTo',
+        'Only estate or sectional-title properties can bill charges to unit owners',
+      );
+    }
     if (dto.amount !== undefined && before.kind !== 'FIXED') {
       throw AppError.fieldInvalid('amount', 'Only fixed charges have a monthly amount');
     }
@@ -179,6 +201,7 @@ export class ChargesService {
               ? { unitLabel: optionalText(dto.unitLabel) }
               : {}),
             ...(unitIds !== undefined ? { unitIds } : {}),
+            ...(dto.billTo !== undefined ? { billTo: dto.billTo } : {}),
             ...(dto.status !== undefined ? { status: dto.status } : {}),
           },
           include: { ...PROPERTY, _count: { select: { meters: true } } },

@@ -20,7 +20,9 @@ import { noticePeriodText } from '../tenants/leaseTerms';
 import { vacancyKeys } from '../vacancies/api';
 import type { VacancyListItem } from '../vacancies/types';
 import { keys, portfolioErrorMessage } from './api';
+import { isEstatePropertyMode } from './estate';
 import { OCCUPANCY, RECORD_STATUS, TENANCY_STATUS, personName } from './labels';
+import { OwnerCard } from './OwnerCard';
 import type { Tenancy, Unit } from './types';
 import { UnitSheet } from './UnitSheet';
 import { Badge, Breadcrumbs, Fact } from './ui';
@@ -196,6 +198,8 @@ export function UnitDetailPage() {
               {u.description ? <Fact label="Description" wide>{u.description}</Fact> : null}
             </dl>
           </section>
+
+          {isEstatePropertyMode(u.property.mode) ? <OwnerCard unit={u} /> : null}
 
           <section className="fm__section">
             <div className="pf__sectionhead"><h2>Current tenancy</h2></div>

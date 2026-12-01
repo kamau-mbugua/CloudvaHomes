@@ -8,6 +8,7 @@ import { orgContext } from '../auth/decorators.js';
 import { todayInNairobi } from '../billing/billing-math.js';
 import { tenancyScope } from '../portfolio/property-scope.js';
 import { TenantsService } from '../portfolio/tenants/tenants.service.js';
+import { ownershipTenancyError } from '../portfolio/units/units.service.js';
 import { DepositSettlementService } from './deposit-settlement/deposit-settlement.service.js';
 import { LedgerService } from './ledger.service.js';
 import { PaymentsService, receiptNumber } from './payments.service.js';
@@ -266,6 +267,7 @@ export class AccountsService {
   private async findTenancy(id: string) {
     const t = await this.db.tenancy.findFirst({ where: { AND: [{ id }, tenancyScope()] } });
     if (!t) throw AppError.notFound('Tenancy');
+    if (t.kind === 'OWNERSHIP') throw ownershipTenancyError();
     return t;
   }
 }

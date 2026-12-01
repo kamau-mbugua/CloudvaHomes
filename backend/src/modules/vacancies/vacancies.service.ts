@@ -18,7 +18,7 @@ import { UploadsService } from '../files/uploads.service.js';
 import { ShortLinksService } from '../notifications/short-links.service.js';
 import { propertyScope, unitScope } from '../portfolio/property-scope.js';
 import { TenanciesService } from '../portfolio/tenancies/tenancies.service.js';
-import { CURRENT, lockUnit } from '../portfolio/units/units.service.js';
+import { OCCUPYING, lockUnit } from '../portfolio/units/units.service.js';
 import type {
   CreateVacancyDto,
   ListVacanciesQueryDto,
@@ -295,7 +295,7 @@ export class VacanciesService implements OnModuleInit {
         await lockUnit(tx, unit.id);
 
         const currentTenancy = await tx.tenancy.findFirst({
-          where: { unitId: unit.id, status: { in: [...CURRENT] } },
+          where: { unitId: unit.id, ...OCCUPYING },
           select: { status: true, endDate: true },
         });
         if (currentTenancy?.status === 'ACTIVE') {
@@ -505,7 +505,7 @@ export class VacanciesService implements OnModuleInit {
           throw AppError.conflict('This unit is marked unavailable', 'UNIT_INACTIVE');
         }
         const activeTenancy = await tx.tenancy.count({
-          where: { unitId: before.unitId, status: 'ACTIVE' },
+          where: { unitId: before.unitId, kind: 'OCCUPANCY', status: 'ACTIVE' },
         });
         if (activeTenancy > 0) throw unitOccupied();
 

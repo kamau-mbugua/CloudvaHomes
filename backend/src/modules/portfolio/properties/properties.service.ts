@@ -38,6 +38,7 @@ function snapshot(p: PropertyRow) {
     county: p.county,
     floors: p.floors,
     use: p.use,
+    mode: p.mode,
     landlordId: p.landlordId,
     status: p.status,
   };
@@ -52,6 +53,7 @@ function toProperty(p: PropertyRow, occ: Occupancy = NO_UNITS) {
     county: p.county,
     floors: p.floors,
     use: p.use,
+    mode: p.mode,
     status: p.status,
     landlord: p.landlord,
     ...occ,
@@ -110,6 +112,9 @@ export class PropertiesService {
   async create(dto: CreatePropertyDto) {
     requireAllProperties();
     const { orgId } = orgContext();
+    if (dto.mode !== undefined) {
+      await this.assertNotHostForMode(orgId);
+    }
     const landlordId = await this.checkLandlord(dto.landlordId, true);
     const row = await this.write(async (tx) => {
       const created = await tx.property.create({
@@ -121,6 +126,7 @@ export class PropertiesService {
           county: optionalText(dto.county) ?? null,
           floors: dto.floors ?? 1,
           use: dto.use ?? 'RESIDENTIAL',
+          mode: dto.mode ?? 'RENTAL',
           landlordId,
         },
         include: INCLUDE,
@@ -141,9 +147,39 @@ export class PropertiesService {
 
   async update(id: string, dto: UpdatePropertyDto) {
     const before = await this.find(id);
+    if (dto.mode !== undefined) {
+      await this.assertNotHostForMode(orgContext().orgId);
+    }
     const landlordId =
       dto.landlordId !== undefined ? await this.checkLandlord(dto.landlordId, false) : undefined;
     const row = await this.write(async (tx) => {
+      if (dto.mode === 'RENTAL') {
+        const currentOwners = await tx.tenancy.count({
+          where: {
+            unit: { propertyId: id },
+            kind: 'OWNERSHIP',
+            status: { in: ['ACTIVE', 'NOTICE'] },
+          },
+        });
+        if (currentOwners > 0) {
+          throw AppError.conflict(
+            'This property has unit owners. End their ownerships before changing it to rental.',
+            'PROPERTY_HAS_OWNERS',
+          );
+        }
+        const ownerCharges = await tx.chargeType.count({
+          where: {
+            propertyId: id,
+            billTo: { in: ['OWNER', 'OCCUPANT_OR_OWNER'] },
+          },
+        });
+        if (ownerCharges > 0) {
+          throw AppError.conflict(
+            'This property has charges billed to unit owners. Change who pays on those charges first.',
+            'PROPERTY_HAS_OWNER_CHARGES',
+          );
+        }
+      }
       const updated = await tx.property.update({
         where: { id },
         data: {
@@ -153,6 +189,7 @@ export class PropertiesService {
           ...(dto.county !== undefined ? { county: optionalText(dto.county) } : {}),
           ...(dto.floors !== undefined ? { floors: dto.floors } : {}),
           ...(dto.use !== undefined ? { use: dto.use } : {}),
+          ...(dto.mode !== undefined ? { mode: dto.mode } : {}),
           ...(landlordId !== undefined ? { landlordId } : {}),
           ...(dto.status !== undefined ? { status: dto.status } : {}),
         },
@@ -171,6 +208,16 @@ export class PropertiesService {
       return updated;
     });
     return toProperty(row, (await this.occupancy([id])).get(id));
+  }
+
+  private async assertNotHostForMode(orgId: string): Promise<void> {
+    const org = await this.db.organization.findUnique({
+      where: { id: orgId },
+      select: { kind: true },
+    });
+    if (org?.kind === 'HOST') {
+      throw AppError.fieldInvalid('mode', "Short-stay hosts don't use property modes");
+    }
   }
 
   async remove(id: string) {
@@ -213,7 +260,8 @@ export class PropertiesService {
              count(*) FILTER (WHERE t."status" = 'NOTICE')::int AS notice,
              count(*) FILTER (WHERE t."id" IS NULL AND u."status" = 'ACTIVE')::int AS vacant
         FROM "units" u
-        LEFT JOIN "tenancies" t ON t."unitId" = u."id" AND t."status" IN ('ACTIVE', 'NOTICE')
+        LEFT JOIN "tenancies" t
+          ON t."unitId" = u."id" AND t."status" IN ('ACTIVE', 'NOTICE') AND t."kind" = 'OCCUPANCY'
        WHERE u."orgId" = ${orgContext().orgId}::uuid
          AND u."propertyId" = ANY(${propertyIds}::uuid[])
        GROUP BY u."propertyId"`;

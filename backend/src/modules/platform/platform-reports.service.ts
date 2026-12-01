@@ -244,7 +244,14 @@ export class PlatformReportsService {
           const [unitsCount, occupiedUnits, lastRentPay, lastPlatformPay, lastMember] =
             await Promise.all([
               this.db.unit.count({ where: { orgId: o.id } }),
-              this.billing.billableUnits(this.db, o.id, todayDate),
+              o.kind === 'HOST'
+                ? this.db.listing.count({ where: { orgId: o.id, published: true } })
+                : this.db.$queryRaw<{ n: number }[]>`
+                    SELECT count(DISTINCT "unitId")::int AS n FROM "tenancies"
+                     WHERE "orgId" = ${o.id}::uuid AND "kind" = 'OCCUPANCY'
+                       AND "startDate" <= ${todayDate}
+                       AND ("endDate" IS NULL OR "endDate" >= ${todayDate})
+                  `.then((r) => r[0]?.n ?? 0),
               this.db.payment.findFirst({
                 where: { orgId: o.id, amount: { gt: 0n } },
                 orderBy: { receivedAt: 'desc' },
@@ -403,7 +410,7 @@ export class PlatformReportsService {
               }),
               this.db.property.count({ where: { orgId: o.id } }),
               this.db.unit.count({ where: { orgId: o.id } }),
-              this.db.tenancy.count({ where: { orgId: o.id } }),
+              this.db.tenancy.count({ where: { orgId: o.id, kind: 'OCCUPANCY' } }),
               this.db.payment.count({ where: { orgId: o.id, amount: { gt: 0n } } }),
               this.db.platformPayment.count({ where: { orgId: o.id } }),
             ]);

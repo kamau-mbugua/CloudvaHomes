@@ -7,6 +7,7 @@ import { useSession } from '../../lib/auth/useAuth';
 import { useToast } from '../../lib/useToast';
 import { Sheet } from '../../components/Sheet';
 import { keys, portfolioErrorMessage, useLandlordOptions } from './api';
+import { PROPERTY_MODE_OPTIONS } from './estate';
 import { splitFormError } from './formErrors';
 import type { Property } from './types';
 import { nullable, optional, wholeNumber } from './forms';
@@ -19,7 +20,7 @@ import { Field } from './ui';
  * rejects one).
  */
 
-const FIELDS = ['name', 'code', 'location', 'county', 'floors', 'use', 'landlordId', 'status'] as const;
+const FIELDS = ['name', 'code', 'location', 'county', 'floors', 'use', 'mode', 'landlordId', 'status'] as const;
 type PropertyField = (typeof FIELDS)[number];
 
 export function PropertySheet({
@@ -37,7 +38,9 @@ export function PropertySheet({
   const session = useSession();
   const queryClient = useQueryClient();
   const toast = useToast();
-  const isAgency = session.activeOrganization?.kind === 'AGENCY';
+  const orgKind = session.activeOrganization?.kind;
+  const isAgency = orgKind === 'AGENCY';
+  const showMode = orgKind === 'LANDLORD' || orgKind === 'AGENCY';
   const landlords = useLandlordOptions(isAgency);
 
   const form = useForm<PropertyField>({
@@ -47,6 +50,7 @@ export function PropertySheet({
     county: property?.county ?? '',
     floors: property?.floors != null ? String(property.floors) : '',
     use: property?.use ?? 'RESIDENTIAL',
+    mode: property?.mode ?? 'RENTAL',
     landlordId: property?.landlord?.id ?? landlordId ?? '',
     status: property?.status ?? 'ACTIVE',
   });
@@ -68,7 +72,11 @@ export function PropertySheet({
     onError: (error) => {
       const { fieldErrors, general } = splitFormError(error, {
         fields: FIELDS,
-        conflicts: { CODE_TAKEN: 'code' },
+        conflicts: {
+          CODE_TAKEN: 'code',
+          PROPERTY_HAS_OWNERS: 'mode',
+          PROPERTY_HAS_OWNER_CHARGES: 'mode',
+        },
         describe: portfolioErrorMessage,
       });
       form.setErrors(fieldErrors);
@@ -97,6 +105,7 @@ export function PropertySheet({
           county: nullable(values.county),
           floors,
           use: values.use,
+          ...(showMode ? { mode: values.mode } : {}),
           status: values.status,
         }
       : {
@@ -106,6 +115,7 @@ export function PropertySheet({
           county: optional(values.county),
           floors: floors ?? undefined,
           use: values.use,
+          ...(showMode ? { mode: values.mode } : {}),
         };
     if (isAgency) body.landlordId = values.landlordId;
     save.mutate(body);
@@ -147,6 +157,13 @@ export function PropertySheet({
               <option value="COMMERCIAL">Commercial</option>
             </select>
           </Field>
+          {showMode ? (
+            <Field id="pr-mode" label="Type" error={errors.mode} hint="Estate and sectional-title properties can record unit owners and bill service charges to them.">
+              <select id="pr-mode" value={values.mode} onChange={(e) => set('mode', e.target.value)} aria-invalid={Boolean(errors.mode)}>
+                {PROPERTY_MODE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </select>
+            </Field>
+          ) : null}
           <Field id="pr-location" label="Location" error={errors.location} optional>
             <input id="pr-location" value={values.location} onChange={(e) => set('location', e.target.value)}
               placeholder="Street or area" autoComplete="off" />

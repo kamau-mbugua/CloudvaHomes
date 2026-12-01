@@ -118,6 +118,14 @@ export function portfolioErrorMessage(error: unknown): string {
         return 'This tenancy has invoices, so it can’t be deleted. To end it, use Move out.';
       case 'TENANCY_ENDED':
         return 'This tenancy has already ended and cannot be changed.';
+      case 'PROPERTY_HAS_OWNERS':
+        return 'This property still has current unit owners. End those ownerships before changing it to Rental.';
+      case 'PROPERTY_HAS_OWNER_CHARGES':
+        return 'This property still has charges billed to owners. Change or remove those charges before switching to Rental.';
+      case 'UNIT_HAS_OWNER':
+        return 'This unit already has a current owner. End the current ownership first.';
+      case 'OWNERSHIP_TENANCY':
+        return 'That action only applies to tenants living in a unit, not to unit ownership.';
       case 'PERMISSION_DENIED':
         return 'Your role does not allow this change.';
       case 'NOT_FOUND':

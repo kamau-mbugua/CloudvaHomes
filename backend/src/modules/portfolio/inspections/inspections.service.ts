@@ -13,6 +13,7 @@ import { OTP_TTL_MINUTES, OtpService } from '../../auth/otp.service.js';
 import { UploadsService } from '../../files/uploads.service.js';
 import { NotificationsService } from '../../notifications/notifications.service.js';
 import { tenancyScope } from '../property-scope.js';
+import { ownershipTenancyError } from '../units/units.service.js';
 import { renderInspectionPdf } from './inspection-pdf.js';
 import { normalizeSignaturePng } from './signature-image.js';
 import {
@@ -110,6 +111,7 @@ export class InspectionsService {
       },
     });
     if (!t) throw AppError.notFound('Tenancy');
+    if (t.kind === 'OWNERSHIP') throw ownershipTenancyError();
     return t;
   }
 

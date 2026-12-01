@@ -9,6 +9,7 @@ import { PasswordSection, ProfileSection } from '../account/AccountPage';
 import { DeleteAccountSection } from '../account/DeleteAccount';
 import { DevicesSection } from '../account/Devices';
 import { downloadPaymentCertificate, downloadTenantLeasePdf, downloadTenantSignedLease, tenantErrorMessage, useTenantNotices } from './api';
+import { formatQuotaShare, isOwnershipTenancy } from '../portfolio/estate';
 import { homeText, movedOutReadOnlyLabel, noticeLink } from './rules';
 import { useTenantContext } from './tenantContext';
 import { TenantInspections } from './TenantInspections';
@@ -34,6 +35,7 @@ export function TenantDocumentsPage() {
 function HomeDocuments({ home }: { home: ConsolidatedTenancy }) {
   const toast = useToast();
   const [busy, setBusy] = useState<string | null>(null);
+  const isOwner = isOwnershipTenancy(home);
   const run = async (what: string, job: () => Promise<void>) => {
     setBusy(what);
     try {
@@ -47,33 +49,46 @@ function HomeDocuments({ home }: { home: ConsolidatedTenancy }) {
   return (
     <section className="ag__card" aria-label={homeText(home)}>
       <div className="tp__cardhead">
-        <h3>{homeText(home)}</h3>
+        <h3>
+          {homeText(home)}
+          {isOwner ? <> <span className="ad__badge ad__badge--info">Owner</span></> : null}
+        </h3>
         <span className="ad__sub">
           {home.status === 'ENDED'
-            ? `${home.orgName} · ${movedOutReadOnlyLabel(home.endDate)}`
+            ? `${home.orgName} · ${isOwner ? `Ended ${formatDay(home.endDate ?? home.startDate)}` : movedOutReadOnlyLabel(home.endDate)}`
             : home.orgName}
         </span>
       </div>
       <dl className="tp__facts">
         <div><dt>Since</dt><dd>{formatDay(home.startDate)}</dd></div>
-        {home.leaseEndDate ? <div><dt>Lease ends</dt><dd>{formatDay(home.leaseEndDate)}</dd></div> : null}
+        {isOwner && home.quotaBps != null ? <div><dt>Share</dt><dd>{formatQuotaShare(home.quotaBps)}</dd></div> : null}
+        {!isOwner && home.leaseEndDate ? <div><dt>Lease ends</dt><dd>{formatDay(home.leaseEndDate)}</dd></div> : null}
       </dl>
-      <div className="pf__actions">
-        <button type="button" className="nx-btn nx-btn--sm" disabled={busy !== null} onClick={() => void run('lease', () => downloadTenantLeasePdf(home.tenantId, home))}>
-          {busy === 'lease' ? 'Preparing…' : 'Lease agreement PDF'}
-        </button>
-        {home.hasSignedLease ? (
-          <button type="button" className="nx-btn nx-btn--sm" disabled={busy !== null} onClick={() => void run('signed', () => downloadTenantSignedLease(home.tenantId, home))}>
-            {busy === 'signed' ? 'Preparing…' : 'Signed lease copy'}
-          </button>
-        ) : null}
-        <button type="button" className="nx-btn nx-btn--sm" disabled={busy !== null}
-          title="Your rent payment record for the last 12 months, with a code anyone can check"
-          onClick={() => void run('cert', () => downloadPaymentCertificate(home.tenantId, home.tenantCode))}>
-          {busy === 'cert' ? 'Preparing…' : 'Payment history certificate'}
-        </button>
-      </div>
-      <TenantInspections tenantId={home.tenantId} tenancyId={home.id} />
+      {isOwner ? (
+        <p className="ad__muted">
+          Service charge invoices and account statements for this unit are under{' '}
+          <Link to="/tenant/invoices">Invoices</Link> and <Link to="/tenant/statement">Statement</Link>.
+        </p>
+      ) : (
+        <>
+          <div className="pf__actions">
+            <button type="button" className="nx-btn nx-btn--sm" disabled={busy !== null} onClick={() => void run('lease', () => downloadTenantLeasePdf(home.tenantId, home))}>
+              {busy === 'lease' ? 'Preparing…' : 'Lease agreement PDF'}
+            </button>
+            {home.hasSignedLease ? (
+              <button type="button" className="nx-btn nx-btn--sm" disabled={busy !== null} onClick={() => void run('signed', () => downloadTenantSignedLease(home.tenantId, home))}>
+                {busy === 'signed' ? 'Preparing…' : 'Signed lease copy'}
+              </button>
+            ) : null}
+            <button type="button" className="nx-btn nx-btn--sm" disabled={busy !== null}
+              title="Your rent payment record for the last 12 months, with a code anyone can check"
+              onClick={() => void run('cert', () => downloadPaymentCertificate(home.tenantId, home.tenantCode))}>
+              {busy === 'cert' ? 'Preparing…' : 'Payment history certificate'}
+            </button>
+          </div>
+          <TenantInspections tenantId={home.tenantId} tenancyId={home.id} />
+        </>
+      )}
     </section>
   );
 }

@@ -15,6 +15,7 @@ import {
 import { PaginationQueryDto } from '../../../common/http/pagination.js';
 
 const STATUSES = ['ACTIVE', 'INACTIVE'] as const;
+const PROPERTY_MODES = ['RENTAL', 'ESTATE', 'SECTIONAL'] as const;
 const CODE = /^[A-Za-z0-9]{2,10}$/;
 
 export class ListPropertiesQueryDto extends PaginationQueryDto {
@@ -75,6 +76,14 @@ export class CreatePropertyDto {
   @IsIn(['RESIDENTIAL', 'COMMERCIAL'])
   use?: 'RESIDENTIAL' | 'COMMERCIAL';
 
+  @ApiPropertyOptional({
+    enum: PROPERTY_MODES,
+    description: 'Property management mode: rental, estate or sectional title',
+  })
+  @IsOptional()
+  @IsIn(PROPERTY_MODES)
+  mode?: (typeof PROPERTY_MODES)[number];
+
   @ApiPropertyOptional({ description: 'Required for agencies; not allowed for landlords' })
   @IsOptional()
   @IsUUID()
@@ -122,6 +131,14 @@ export class UpdatePropertyDto {
   @IsOptional()
   @IsIn(['RESIDENTIAL', 'COMMERCIAL'])
   use?: 'RESIDENTIAL' | 'COMMERCIAL';
+
+  @ApiPropertyOptional({
+    enum: PROPERTY_MODES,
+    description: 'Property management mode: rental, estate or sectional title',
+  })
+  @IsOptional()
+  @IsIn(PROPERTY_MODES)
+  mode?: (typeof PROPERTY_MODES)[number];
 
   @ApiPropertyOptional({ description: 'Agencies only: move the property to another landlord' })
   @IsOptional()

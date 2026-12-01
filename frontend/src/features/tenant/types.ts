@@ -6,7 +6,7 @@
  */
 
 import type { ChannelKind } from '../payments/types';
-import type { TenancyStatus } from '../portfolio/types';
+import type { TenancyKind, TenancyStatus } from '../portfolio/types';
 
 /** One row of `GET /tenant/accounts`. */
 export interface TenantAccount {
@@ -25,6 +25,8 @@ export type PropertyLike = string | { id?: string; code?: string; name: string }
 
 export interface PortalTenancy {
   id: string;
+  kind?: TenancyKind;
+  quotaBps?: number | null;
   unit: UnitLike;
   property: PropertyLike;
   rentAmount: number;

@@ -9,6 +9,7 @@ import { useToast } from '../../lib/useToast';
 import { ConfirmDelete } from '../../components/ConfirmDelete';
 import { MoveInSheet } from '../tenants/MoveInSheet';
 import { keys, portfolioErrorMessage } from './api';
+import { isEstatePropertyMode } from './estate';
 import { OCCUPANCY, RECORD_STATUS, UNIT_READINESS, personName } from './labels';
 import type { Unit } from './types';
 import { UnitSheet } from './UnitSheet';
@@ -27,6 +28,7 @@ export function UnitsTable({ rows, showProperty = true }: { rows: Unit[]; showPr
   const canSeeTenants = useCan('tenants:view');
   const [editing, setEditing] = useState<Unit | null>(null);
   const [movingInto, setMovingInto] = useState<Unit | null>(null);
+  const showOwner = rows.some((u) => isEstatePropertyMode(u.property.mode));
 
   const remove = useMutation({
     mutationFn: (unit: Unit) => api.delete(`/units/${unit.id}`),
@@ -50,6 +52,7 @@ export function UnitsTable({ rows, showProperty = true }: { rows: Unit[]; showPr
               <th className="num">Rent</th>
               <th>Occupancy</th>
               <th>Tenant</th>
+              {showOwner ? <th>Owner</th> : null}
               <th>Status</th>
               <th className="ad__rowactions"><span className="nx-sr">Actions</span></th>
             </tr>
@@ -88,6 +91,18 @@ export function UnitsTable({ rows, showProperty = true }: { rows: Unit[]; showPr
                       </>
                     ) : <span className="ad__muted">—</span>}
                   </td>
+                  {showOwner ? (
+                    <td>
+                      {unit.currentOwner ? (
+                        <>
+                          {canSeeTenants
+                            ? <Link className="ad__link" to={`/app/tenants/${unit.currentOwner.tenant.id}`}>{personName(unit.currentOwner.tenant)}</Link>
+                            : personName(unit.currentOwner.tenant)}
+                          <span className="ad__sub num">{unit.currentOwner.tenant.phone}</span>
+                        </>
+                      ) : <span className="ad__muted">—</span>}
+                    </td>
+                  ) : null}
                   <td>
                     <Badge table={RECORD_STATUS} value={unit.status} />
                     {unit.readiness ? (

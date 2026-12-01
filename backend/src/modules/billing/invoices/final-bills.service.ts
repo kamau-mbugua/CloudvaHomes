@@ -5,6 +5,7 @@ import { DB, type Db, type Tx } from '../../../prisma/prisma.module.js';
 import { AuditService } from '../../audit/audit.service.js';
 import { orgContext } from '../../auth/decorators.js';
 import { tenancyScope } from '../../portfolio/property-scope.js';
+import { ownershipTenancyError } from '../../portfolio/units/units.service.js';
 import {
   addDays,
   fromMilli,
@@ -56,6 +57,7 @@ export class FinalBillsService {
       },
     });
     if (!t) throw AppError.notFound('Tenancy');
+    if (t.kind === 'OWNERSHIP') throw ownershipTenancyError();
     return t;
   }
 
@@ -70,7 +72,12 @@ export class FinalBillsService {
     client: Db | Tx = this.db,
   ): Promise<FinalBillDraft> {
     const charges = await client.chargeType.findMany({
-      where: { propertyId: t.unit.propertyId, status: 'ACTIVE', kind: 'METERED' },
+      where: {
+        propertyId: t.unit.propertyId,
+        status: 'ACTIVE',
+        kind: 'METERED',
+        billTo: { in: ['OCCUPANT', 'OCCUPANT_OR_OWNER'] },
+      },
       orderBy: { name: 'asc' },
       include: {
         meters: {
@@ -96,7 +103,12 @@ export class FinalBillsService {
       ? formatDateOnly(addDays(t.endDate, FINAL_READING_GRACE_DAYS))
       : todayInNairobi();
     const next = await client.tenancy.findFirst({
-      where: { unitId: t.unitId, id: { not: t.id }, startDate: { gt: t.startDate } },
+      where: {
+        unitId: t.unitId,
+        kind: 'OCCUPANCY',
+        id: { not: t.id },
+        startDate: { gt: t.startDate },
+      },
       orderBy: { startDate: 'asc' },
       select: { startDate: true },
     });

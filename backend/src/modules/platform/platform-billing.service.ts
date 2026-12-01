@@ -53,7 +53,11 @@ export class PlatformBillingService {
     };
   }
 
-  /** Units with a tenancy covering `date` (raw SQL: filter by orgId explicitly). */
+  /**
+   * Units with a tenancy covering `date` (raw SQL: filter by orgId explicitly).
+   * Counts both OCCUPANCY and OWNERSHIP tenancies on purpose (phase 16 decision 4):
+   * KodiHQ charges once per unit whenever anyone — tenant, owner, or both — is billed for it.
+   */
   async occupiedUnits(client: Tx | Db, orgId: string, date: Date): Promise<number> {
     const rows = await client.$queryRaw<{ n: number }[]>`
       SELECT count(DISTINCT "unitId")::int AS n FROM "tenancies"

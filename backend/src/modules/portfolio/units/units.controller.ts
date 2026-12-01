@@ -16,6 +16,8 @@ import type { Response } from 'express';
 import { sendCsv } from '../../../common/http/csv.js';
 import { ok } from '../../../common/http/response.js';
 import { RequirePermission } from '../../auth/decorators.js';
+import { AddUnitOwnerDto } from '../tenancies/tenancies.dto.js';
+import { TenanciesService } from '../tenancies/tenancies.service.js';
 import {
   BulkCreateUnitsDto,
   CreateUnitDto,
@@ -29,7 +31,10 @@ import { UnitsService } from './units.service.js';
 @ApiBearerAuth()
 @Controller('units')
 export class UnitsController {
-  constructor(private readonly units: UnitsService) {}
+  constructor(
+    private readonly units: UnitsService,
+    private readonly tenancies: TenanciesService,
+  ) {}
 
   @Get()
   @RequirePermission('units:view')
@@ -67,6 +72,13 @@ export class UnitsController {
   @RequirePermission('units:view')
   async get(@Param('id', ParseUUIDPipe) id: string) {
     return ok(await this.units.get(id));
+  }
+
+  /** Add a unit owner on an estate or sectional-title property. */
+  @Post(':id/owners')
+  @RequirePermission('tenancies:create')
+  async addOwner(@Param('id', ParseUUIDPipe) id: string, @Body() dto: AddUnitOwnerDto) {
+    return ok(await this.tenancies.addOwner(id, dto));
   }
 
   @Patch(':id')

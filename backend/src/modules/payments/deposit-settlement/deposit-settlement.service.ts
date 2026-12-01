@@ -20,6 +20,7 @@ import {
   type InspectionItem,
 } from '../../portfolio/inspections/inspection-rules.js';
 import { tenancyScope } from '../../portfolio/property-scope.js';
+import { ownershipTenancyError } from '../../portfolio/units/units.service.js';
 import { LedgerService } from '../ledger.service.js';
 import { PaymentsService, receiptNumber } from '../payments.service.js';
 import { renderDepositSettlementPdf } from './deposit-settlement-pdf.js';
@@ -115,6 +116,7 @@ export class DepositSettlementService {
       },
     });
     if (!t) throw AppError.notFound('Tenancy');
+    if (t.kind === 'OWNERSHIP') throw ownershipTenancyError();
     return t;
   }
 
@@ -417,6 +419,7 @@ export class DepositSettlementService {
           chargeType: {
             status: 'ACTIVE',
             kind: 'METERED',
+            billTo: { in: ['OCCUPANT', 'OCCUPANT_OR_OWNER'] },
             OR: [{ unitIds: { isEmpty: true } }, { unitIds: { has: t.unit.id } }],
           },
         },

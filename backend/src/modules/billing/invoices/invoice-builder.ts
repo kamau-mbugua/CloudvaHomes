@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { formatDateOnly } from '../../../common/dates/date-only.js';
 import { rentForPeriod } from '../../portfolio/tenancies/rent-changes.js';
-import type { LineKind } from '../../../generated/prisma/client.js';
+import type { LineKind, TenancyKind } from '../../../generated/prisma/client.js';
 import { DB, type Db, type Tx } from '../../../prisma/prisma.module.js';
 import {
   billingDate,
@@ -11,6 +11,11 @@ import {
   todayInNairobi,
   toMilli,
 } from '../billing-math.js';
+import {
+  chargeAppliesToTenancy,
+  isDatedOnOrBeforeStart,
+  shouldIncludeRentLine,
+} from './owner-billing.js';
 
 export interface DraftLine {
   kind: LineKind;
@@ -33,9 +38,10 @@ export interface MonthlyDraft {
 export interface BillableTenancy {
   id: string;
   unitId: string;
+  kind?: TenancyKind;
   rentAmount: bigint;
   unit: { propertyId: string };
-  /** Move-in date: readings taken on or before this day close the previous tenancy (phase 14). */
+  /** Start date: meter readings on or before this day belong to the previous tenant or owner. */
   startDate?: Date;
   /** Scheduled, not-yet-applied rent changes (phase 13). */
   rentChanges?: { effectivePeriod: string; newRent: bigint }[];
@@ -98,18 +104,41 @@ export class InvoiceBuilder {
     period: string,
     client: Db | Tx = this.db,
   ): Promise<MonthlyDraft> {
+    const kind: TenancyKind = t.kind ?? 'OCCUPANCY';
     const label = periodLabel(period);
     const rent = rentForPeriod(t.rentAmount, t.rentChanges ?? [], period);
     // Billed after the tenant moved out: short notice (phase 14), so rent in lieu and nothing
     // else (no service charges or meter readings for a unit they've left).
-    if (t.endDate && t.billingDay && billingDate(period, t.billingDay) > t.endDate) {
+    if (
+      kind === 'OCCUPANCY' &&
+      t.endDate &&
+      t.billingDay &&
+      billingDate(period, t.billingDay) > t.endDate
+    ) {
       return {
         lines: [one('RENT', `Rent in lieu of notice — ${label}`, rent)],
         missingReadings: [],
       };
     }
-    const lines: DraftLine[] = [one('RENT', `Rent — ${label}`, rent)];
+
+    let unitHasOccupant = true;
+    if (kind === 'OWNERSHIP') {
+      const billDay = billingDate(period, t.billingDay ?? 1);
+      const occupying = await client.tenancy.count({
+        where: {
+          unitId: t.unitId,
+          kind: 'OCCUPANCY',
+          status: { in: ['ACTIVE', 'NOTICE'] },
+          startDate: { lte: billDay },
+          OR: [{ endDate: null }, { endDate: { gte: billDay } }],
+        },
+      });
+      unitHasOccupant = occupying > 0;
+    }
+
+    const chargeLines: DraftLine[] = [];
     const missingReadings: MonthlyDraft['missingReadings'] = [];
+    const startDay = t.startDate ? formatDateOnly(t.startDate) : null;
 
     const charges = await client.chargeType.findMany({
       where: { propertyId: t.unit.propertyId, status: 'ACTIVE' },
@@ -124,12 +153,15 @@ export class InvoiceBuilder {
     });
     for (const c of charges) {
       if (c.unitIds.length && !c.unitIds.includes(t.unitId)) continue;
+      if (!chargeAppliesToTenancy(c.billTo, kind, unitHasOccupant)) continue;
       if (c.kind === 'FIXED' && c.amount !== null) {
-        lines.push(one('CHARGE', `${c.name} — ${label}`, c.amount, { chargeTypeId: c.id }));
+        chargeLines.push(one('CHARGE', `${c.name} — ${label}`, c.amount, { chargeTypeId: c.id }));
       } else if (c.kind === 'VARIABLE') {
         const e = c.entries[0];
+        // An entry is the amount for the period, with no date of its own: whoever is billed
+        // for the period pays it (no start-day cut-off, unlike meter readings).
         if (e) {
-          lines.push(
+          chargeLines.push(
             one('CHARGE', `${c.name} — ${label}`, e.amount, {
               chargeTypeId: c.id,
               chargeEntryId: e.id,
@@ -137,7 +169,6 @@ export class InvoiceBuilder {
           );
         }
       } else if (c.kind === 'METERED') {
-        const startDay = t.startDate ? formatDateOnly(t.startDate) : null;
         for (const m of c.meters) {
           const r = m.readings[0];
           if (!r) {
@@ -147,16 +178,16 @@ export class InvoiceBuilder {
               missingReadings.push({ meterId: m.id, serialNo: m.serialNo, chargeName: c.name });
             continue;
           }
-          // A reading taken on or before this tenancy's move-in day belongs to the previous
-          // occupant (including a same-day changeover): don't bill it here and don't mark missing.
-          if (startDay && todayInNairobi(r.readAt) <= startDay) {
+          // A reading taken on or before this tenancy's start day belongs to the previous
+          // occupant or previous owner (including a same-day changeover): don't bill it here.
+          if (isDatedOnOrBeforeStart(todayInNairobi(r.readAt), startDay)) {
             continue;
           }
           const used = toMilli(r.current.toFixed(3)) - toMilli(r.previous.toFixed(3));
           const rate = c.unitRate ?? 0n;
           const unit = c.unitLabel ? ` ${c.unitLabel}` : '';
           // Plain "to", not an arrow: the PDF's built-in font has no arrow glyph.
-          lines.push({
+          chargeLines.push({
             kind: 'CHARGE',
             description: `${c.name} — ${label} (${r.previous.toFixed(3)} to ${r.current.toFixed(3)}${unit})`,
             quantity: fromMilli(used),
@@ -168,6 +199,9 @@ export class InvoiceBuilder {
         }
       }
     }
+    const lines: DraftLine[] = shouldIncludeRentLine(kind, rent, chargeLines.length)
+      ? [one('RENT', `Rent — ${label}`, rent), ...chargeLines]
+      : chargeLines;
     return { lines, missingReadings };
   }
 

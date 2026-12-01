@@ -42,7 +42,13 @@ const FIELDS = [
 ] as const;
 type MoveInField = (typeof FIELDS)[number];
 
-type UnitChoice = { id: string; number: string; rentAmount: number; property: CodedRef };
+type UnitChoice = {
+  id: string;
+  number: string;
+  rentAmount: number;
+  property: CodedRef;
+  currentOwner?: Unit['currentOwner'];
+};
 
 export function MoveInSheet({
   unit,
@@ -60,14 +66,17 @@ export function MoveInSheet({
   const canPickProperty = useCan('properties:view');
   const canInvoice = useCan('invoices:create');
   const canSeeCharges = useCan('charges:view');
-  const [issueInvoice, setIssueInvoice] = useState(true);
+  const initialOwnerOccupier = Boolean(
+    unit && tenant && unit.currentOwner?.tenant.id === tenant.id,
+  );
+  const [issueInvoice, setIssueInvoice] = useState(!initialOwnerOccupier);
 
   const today = todayInNairobi();
   const form = useForm<MoveInField>({
     propertyId: '',
     unitId: unit?.id ?? '',
     tenantId: tenant?.id ?? '',
-    rentAmount: unit ? minorToInput(unit.rentAmount) : '',
+    rentAmount: unit ? (initialOwnerOccupier ? '0' : minorToInput(unit.rentAmount)) : '',
     billingDay: String(defaultBillingDay(today) ?? 1),
     startDate: today,
     leaseEndDate: '',
@@ -115,7 +124,23 @@ export function MoveInSheet({
   const chooseUnit = (unitId: string) => {
     set('unitId', unitId);
     const chosen = vacantRows.find((u) => u.id === unitId);
-    if (chosen) set('rentAmount', minorToInput(chosen.rentAmount));
+    if (chosen) {
+      if (mode === 'existing' && picked && chosen.currentOwner?.tenant.id === picked.id) {
+        set('rentAmount', '0');
+        setIssueInvoice(false);
+      } else {
+        set('rentAmount', minorToInput(chosen.rentAmount));
+      }
+    }
+  };
+
+  const chooseTenant = (chosenTenant: TenantRef) => {
+    setPicked(chosenTenant);
+    const activeUnit = unit ?? vacantRows.find((u) => u.id === values.unitId);
+    if (activeUnit?.currentOwner?.tenant.id === chosenTenant.id) {
+      set('rentAmount', '0');
+      setIssueInvoice(false);
+    }
   };
 
   const chooseStart = (startDate: string) => {
@@ -282,7 +307,7 @@ export function MoveInSheet({
                 {tenantRows.map((t) => (
                   <button key={t.id} type="button" role="option" aria-selected={picked?.id === t.id}
                     className={`pf__result ${picked?.id === t.id ? 'is-on' : ''}`}
-                    onClick={() => setPicked(t)}>
+                    onClick={() => chooseTenant(t)}>
                     <strong>{personName(t)}</strong>
                     <span className="code">{t.code} · {t.phone}</span>
                   </button>

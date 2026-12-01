@@ -167,9 +167,13 @@ export class TenantPortalService {
         organization: org,
         balance: tenant.balance,
         credit: tenant.creditBalance,
-        depositHeld: visible.reduce((s, x) => s + x.depositHeld, 0n),
+        depositHeld: visible
+          .filter((x) => x.kind === 'OCCUPANCY')
+          .reduce((s, x) => s + x.depositHeld, 0n),
         tenancies: visible.map((x) => ({
           id: x.id,
+          kind: x.kind,
+          quotaBps: x.quotaBps,
           unit: { id: x.unit.id, number: x.unit.number },
           property: x.unit.property,
           rentAmount: x.rentAmount,
@@ -222,7 +226,9 @@ export class TenantPortalService {
       balance,
       credit,
       depositHeld,
-      homes: tenancies.filter((t) => t.status === 'ACTIVE' || t.status === 'NOTICE').length,
+      homes: tenancies.filter(
+        (t) => t.kind === 'OCCUPANCY' && (t.status === 'ACTIVE' || t.status === 'NOTICE'),
+      ).length,
       tenancies,
       openInvoices,
       accounts: overviews,
@@ -606,7 +612,7 @@ export class TenantPortalService {
   uploadMaintenancePhoto(tenantId: string, file?: { buffer: Buffer; size: number }) {
     return this.as(tenantId, async () => {
       const active = await this.db.tenancy.count({
-        where: { tenantId, status: { in: ['ACTIVE', 'NOTICE'] } },
+        where: { tenantId, kind: 'OCCUPANCY', status: { in: ['ACTIVE', 'NOTICE'] } },
       });
       if (!active) {
         throw AppError.conflict(

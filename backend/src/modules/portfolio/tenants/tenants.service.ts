@@ -18,12 +18,13 @@ import { nextCode } from '../codes.js';
 import { optionalEmail, optionalPhone, optionalText, requiredPhone, upper } from '../fields.js';
 import { IdNumbers } from '../id-numbers.js';
 import { tenantScope } from '../property-scope.js';
-import { CURRENT } from '../units/units.service.js';
+import { CURRENT, OCCUPYING, OWNING } from '../units/units.service.js';
 import type {
   CreateTenantDto,
   ImportTenantsCsvDto,
   ListTenantsQueryDto,
   TenantStatus,
+  TenantStatusFilter,
   UpdateTenantDto,
 } from './tenants.dto.js';
 
@@ -31,6 +32,8 @@ const INCLUDE = {
   tenancies: {
     select: {
       id: true,
+      kind: true,
+      quotaBps: true,
       status: true,
       unit: {
         select: { id: true, number: true, property: { select: { id: true, name: true } } },
@@ -42,8 +45,10 @@ const INCLUDE = {
 
 type TenantRow = Prisma.TenantGetPayload<{ include: typeof INCLUDE }>;
 
-const STATUS_FILTER: Record<TenantStatus, Prisma.TenantWhereInput> = {
-  CURRENT: { tenancies: { some: { status: { in: [...CURRENT] } } } },
+const STATUS_FILTER: Record<TenantStatusFilter, Prisma.TenantWhereInput> = {
+  CURRENT: { tenancies: { some: OCCUPYING } },
+  OWNERS: { tenancies: { some: OWNING } },
+  OWNER: { tenancies: { some: OWNING } },
   PAST: { tenancies: { some: {}, none: { status: { in: [...CURRENT] } } } },
   PROSPECT: { tenancies: { none: {} } },
 };
@@ -121,7 +126,12 @@ export class TenantsService {
   }
 
   private toTenant(t: TenantRow, balance = 0n) {
-    const current = t.tenancies.filter((x) => (CURRENT as readonly string[]).includes(x.status));
+    const current = t.tenancies.filter(
+      (x) => x.kind === 'OCCUPANCY' && (CURRENT as readonly string[]).includes(x.status),
+    );
+    const owned = t.tenancies.filter(
+      (x) => x.kind === 'OWNERSHIP' && (CURRENT as readonly string[]).includes(x.status),
+    );
     return {
       id: t.id,
       code: t.code,
@@ -140,15 +150,25 @@ export class TenantsService {
       remindersOff: t.remindersOff,
       status: (current.length
         ? 'CURRENT'
-        : t.tenancies.length
-          ? 'PAST'
-          : 'PROSPECT') as TenantStatus,
+        : owned.length
+          ? 'OWNER'
+          : t.tenancies.length
+            ? 'PAST'
+            : 'PROSPECT') as TenantStatus,
       currentUnits: current.map((x) => ({
         tenancyId: x.id,
         unitId: x.unit.id,
         unitNumber: x.unit.number,
         propertyId: x.unit.property.id,
         propertyName: x.unit.property.name,
+      })),
+      ownedUnits: owned.map((x) => ({
+        tenancyId: x.id,
+        unitId: x.unit.id,
+        unitNumber: x.unit.number,
+        propertyId: x.unit.property.id,
+        propertyName: x.unit.property.name,
+        quotaBps: x.quotaBps,
       })),
       createdAt: t.createdAt,
       updatedAt: t.updatedAt,

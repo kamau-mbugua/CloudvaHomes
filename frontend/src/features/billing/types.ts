@@ -4,8 +4,10 @@
  * ("12.500"), never floats. Periods are `YYYY-MM`, dates `YYYY-MM-DD`.
  */
 
-import type { CodedRef, RecordStatus, TenantRef } from '../portfolio/types';
+import type { CodedRef, RecordStatus, TenancyKind, TenantRef } from '../portfolio/types';
+import type { ChargeBillTo } from '../portfolio/estate';
 
+export type { ChargeBillTo };
 export type ChargeKind = 'FIXED' | 'VARIABLE' | 'METERED';
 export type MoveInKind = 'DEPOSIT' | 'FEE';
 export type InvoiceKind = 'MONTHLY' | 'MOVE_IN' | 'ADHOC' | 'LATE_FEE';
@@ -17,6 +19,7 @@ export interface ChargeType {
   property: CodedRef;
   name: string;
   kind: ChargeKind;
+  billTo?: ChargeBillTo;
   amount: number | null;
   unitRate: number | null;
   unitLabel: string | null;
@@ -133,6 +136,7 @@ export interface InvoiceDetail extends Invoice {
 
 export interface RunPreviewItem {
   tenancyId: string;
+  kind?: TenancyKind;
   tenant: TenantRef;
   unit: { id: string; number: string };
   property: CodedRef;

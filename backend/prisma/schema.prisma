@@ -332,6 +332,8 @@ model Property {
   floors     Int          @default(1)
   /// Residential rent is subject to monthly rental income tax (MRI, phase 13); commercial isn't.
   use        PropertyUse  @default(RESIDENTIAL)
+  /// Phase 16: rental property, estate, or sectional-title development.
+  mode       PropertyMode @default(RENTAL)
   status     RecordStatus @default(ACTIVE)
   createdAt  DateTime     @default(now())
   updatedAt  DateTime     @updatedAt
@@ -361,6 +363,12 @@ model Property {
 enum PropertyUse {
   RESIDENTIAL
   COMMERCIAL
+}
+
+enum PropertyMode {
+  RENTAL
+  ESTATE
+  SECTIONAL
 }
 
 /// "Bedsitter", "2 Bedroom"
@@ -506,12 +514,17 @@ model Tenant {
   @@map("tenants")
 }
 
-/// Tenant × unit × period. At most one ACTIVE/NOTICE tenancy per unit (partial unique index).
+/// Tenant × unit × period. At most one ACTIVE/NOTICE occupancy and at most one ACTIVE/NOTICE
+/// ownership per unit (partial unique indexes).
 model Tenancy {
   id              String        @id @default(uuid(7)) @db.Uuid
   orgId           String        @db.Uuid
   tenantId        String        @db.Uuid
   unitId          String        @db.Uuid
+  /// Phase 16: OCCUPANCY (someone living in the unit) or OWNERSHIP (the unit's owner).
+  kind            TenancyKind   @default(OCCUPANCY)
+  /// Phase 16: owner's share of the estate in basis points (1–10000), ownership tenancies only.
+  quotaBps        Int?
   rentAmount      BigInt
   billingDay      Int // 1–28
   startDate       DateTime      @db.Date
@@ -655,6 +668,11 @@ enum TenancyStatus {
   ENDED
 }
 
+enum TenancyKind {
+  OCCUPANCY
+  OWNERSHIP
+}
+
 enum StaffTwoFactor {
   OFF
   MONEY_ROLES
@@ -679,6 +697,8 @@ model ChargeType {
   unitRate   BigInt? // METERED: per unit consumed
   unitLabel  String? // METERED: "m³", "kWh"
   unitIds    String[]     @db.Uuid // empty = every unit of the property
+  /// Phase 16: who pays this charge on estate / sectional properties.
+  billTo     ChargeBillTo @default(OCCUPANT)
   status     RecordStatus @default(ACTIVE)
   createdAt  DateTime     @default(now())
   updatedAt  DateTime     @updatedAt
@@ -696,6 +716,12 @@ enum ChargeKind {
   FIXED
   VARIABLE
   METERED
+}
+
+enum ChargeBillTo {
+  OCCUPANT
+  OWNER
+  OCCUPANT_OR_OWNER
 }
 
 /// One-off charge billed at move-in (legacy "onboard fee"), e.g. deposit = 2 × rent.

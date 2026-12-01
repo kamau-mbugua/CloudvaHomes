@@ -50,7 +50,11 @@ export class BroadcastsService {
 
   private async recipients(propertyIds: string[]): Promise<Recipient[]> {
     const rows = await this.db.tenancy.findMany({
-      where: { status: { in: ['ACTIVE', 'NOTICE'] }, unit: { propertyId: { in: propertyIds } } },
+      where: {
+        kind: 'OCCUPANCY',
+        status: { in: ['ACTIVE', 'NOTICE'] },
+        unit: { propertyId: { in: propertyIds } },
+      },
       orderBy: { tenant: { firstName: 'asc' } },
       select: {
         status: true,

@@ -22,6 +22,7 @@ import { renderLeasePdf } from './lease-pdf.js';
 import {
   AttachLeaseDocumentDto,
   CreateTenancyDto,
+  EndOwnershipDto,
   ListTenanciesQueryDto,
   MoveOutDto,
   NoticeDto,
@@ -127,6 +128,13 @@ export class TenanciesController {
   @RequirePermission('tenancies:update')
   async moveOut(@Param('id', ParseUUIDPipe) id: string, @Body() dto: MoveOutDto) {
     return ok(await this.tenancies.moveOut(id, dto));
+  }
+
+  @Post(':id/end-ownership')
+  @HttpCode(200)
+  @RequirePermission('tenancies:update')
+  async endOwnership(@Param('id', ParseUUIDPipe) id: string, @Body() dto: EndOwnershipDto) {
+    return ok(await this.tenancies.endOwnership(id, dto));
   }
 
   /** Schedule a new rent from a month not yet invoiced (phase 13). */

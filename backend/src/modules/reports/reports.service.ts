@@ -191,7 +191,7 @@ export class ReportsService {
                 AND: [
                   tenancyScope(),
                   { unit: { propertyId: { in: propIds } } },
-                  { status: { in: ['ACTIVE', 'NOTICE'] } },
+                  { kind: 'OCCUPANCY', status: { in: ['ACTIVE', 'NOTICE'] } },
                   { startDate: { gte: addDays(day, -14), lte: addDays(day, 7) } },
                   { inspections: { none: { kind: 'MOVE_IN' } } },
                 ],
@@ -233,7 +233,7 @@ export class ReportsService {
                 AND: [
                   tenancyScope(),
                   { unit: { propertyId: { in: propIds } } },
-                  { status: 'NOTICE' },
+                  { kind: 'OCCUPANCY', status: 'NOTICE' },
                   { endDate: { lte: addDays(day, 7) } },
                 ],
               },
@@ -411,13 +411,14 @@ export class ReportsService {
     const period = periodOf(today);
     const day = parseDateOnly(today);
     const inProperty = propertyId ? { unit: { propertyId } } : {};
-    // Same rule as the invoice run (InvoiceRunService.candidates), so the two always agree.
+    // Same rule as the invoice run (InvoiceRunService.candidates) for occupancy tenancies.
+    // Ownership tenancies stay out in slice 1 because an owner with no owner charges gets no invoice.
     const unbilled = await this.db.tenancy.findMany({
       where: {
         AND: [
           tenancyScope(),
           inProperty,
-          { status: { in: ['ACTIVE', 'NOTICE'] } },
+          { kind: 'OCCUPANCY', status: { in: ['ACTIVE', 'NOTICE'] } },
           { startDate: { lte: day } },
           { invoices: { none: { period, kind: 'MONTHLY', status: { not: 'VOID' } } } },
         ],
@@ -430,7 +431,7 @@ export class ReportsService {
         AND: [
           tenancyScope(),
           inProperty,
-          { status: 'NOTICE' },
+          { kind: 'OCCUPANCY', status: 'NOTICE' },
           { endDate: { lte: addDays(day, 7) } },
         ],
       },
@@ -440,7 +441,7 @@ export class ReportsService {
         AND: [
           tenancyScope(),
           inProperty,
-          { status: 'NOTICE' },
+          { kind: 'OCCUPANCY', status: 'NOTICE' },
           { endDate: { gt: addDays(day, 7), lte: addDays(day, 14) } },
         ],
       },
@@ -461,7 +462,12 @@ export class ReportsService {
     const deposits = perms?.has('tenancies:view')
       ? await this.db.tenancy.aggregate({
           where: {
-            AND: [tenancyScope(), inProperty, { status: 'ENDED' }, { depositHeld: { gt: 0n } }],
+            AND: [
+              tenancyScope(),
+              inProperty,
+              { kind: 'OCCUPANCY', status: 'ENDED' },
+              { depositHeld: { gt: 0n } },
+            ],
           },
           _count: { _all: true },
           _sum: { depositHeld: true },
@@ -472,13 +478,16 @@ export class ReportsService {
       ? await this.db.depositSettlement.count({
           where: {
             status: 'AGREED',
-            tenancy: { AND: [tenancyScope(), inProperty, { status: 'ENDED' }] },
+            tenancy: { AND: [tenancyScope(), inProperty, { kind: 'OCCUPANCY', status: 'ENDED' }] },
           },
         })
       : 0;
     const depositDisputes = perms?.has('tenancies:view')
       ? await this.db.depositSettlement.count({
-          where: { status: 'DISPUTED', tenancy: { AND: [tenancyScope(), inProperty] } },
+          where: {
+            status: 'DISPUTED',
+            tenancy: { AND: [tenancyScope(), inProperty, { kind: 'OCCUPANCY' }] },
+          },
         })
       : 0;
     const finalBillsPending = perms?.has('tenancies:view')
@@ -487,7 +496,7 @@ export class ReportsService {
             AND: [
               tenancyScope(),
               inProperty,
-              { status: 'ENDED' },
+              { kind: 'OCCUPANCY', status: 'ENDED' },
               { endDate: { gte: addDays(day, -60) } },
               { finalBillInvoiceId: null },
               { finalBillSkippedReason: null },
@@ -496,7 +505,11 @@ export class ReportsService {
                   meters: {
                     some: {
                       status: 'ACTIVE',
-                      chargeType: { status: 'ACTIVE', kind: 'METERED' },
+                      chargeType: {
+                        status: 'ACTIVE',
+                        kind: 'METERED',
+                        billTo: { in: ['OCCUPANT', 'OCCUPANT_OR_OWNER'] },
+                      },
                     },
                   },
                 },
@@ -519,7 +532,7 @@ export class ReportsService {
             AND: [
               tenancyScope(),
               inProperty,
-              { status: { in: ['ACTIVE', 'NOTICE'] } },
+              { kind: 'OCCUPANCY', status: { in: ['ACTIVE', 'NOTICE'] } },
               { leaseEndDate: { lte: addDays(day, 60) } },
             ],
           },
@@ -645,6 +658,7 @@ export class ReportsService {
         creditedAmount: true,
         tenancy: {
           select: {
+            kind: true,
             tenant: {
               select: {
                 id: true,
@@ -656,6 +670,7 @@ export class ReportsService {
                 tenancies: {
                   where: { status: { in: ['ACTIVE', 'NOTICE'] } },
                   select: {
+                    kind: true,
                     unit: { select: { number: true, property: { select: { name: true } } } },
                   },
                 },
@@ -672,6 +687,7 @@ export class ReportsService {
         tenant: (typeof invoices)[number]['tenancy']['tenant'];
         b: Record<Bucket, bigint>;
         oldest: string;
+        isOwner: boolean;
       }
     >();
     for (const i of invoices) {
@@ -682,14 +698,16 @@ export class ReportsService {
         tenant: i.tenancy.tenant,
         b: ZERO_BUCKETS(),
         oldest: due,
+        isOwner: false,
       };
       row.b[ageBucket(due, today)] += balance;
       if (due < row.oldest) row.oldest = due;
+      if (i.tenancy.kind === 'OWNERSHIP') row.isOwner = true;
       byTenant.set(i.tenantId, row);
     }
     const totals = { ...ZERO_BUCKETS(), total: 0n, credit: 0n };
     const rows = [...byTenant.values()]
-      .map(({ tenant, b, oldest }) => {
+      .map(({ tenant, b, oldest, isOwner }) => {
         const total = BUCKETS.reduce((s, k) => s + b[k], 0n);
         for (const k of BUCKETS) totals[k] += b[k];
         totals.total += total;
@@ -702,7 +720,10 @@ export class ReportsService {
             lastName: tenant.lastName,
             phone: tenant.phone,
           },
-          units: tenant.tenancies.map((t) => `${t.unit.number} · ${t.unit.property.name}`),
+          isOwner,
+          units: [
+            ...new Set(tenant.tenancies.map((t) => `${t.unit.number} · ${t.unit.property.name}`)),
+          ],
           ...b,
           total,
           credit: tenant.creditBalance,
@@ -727,7 +748,11 @@ export class ReportsService {
             propertyId: true,
             status: true,
             createdAt: true,
-            tenancies: { select: { status: true, endDate: true }, orderBy: { endDate: 'desc' } },
+            tenancies: {
+              where: { kind: 'OCCUPANCY' },
+              select: { status: true, endDate: true },
+              orderBy: { endDate: 'desc' },
+            },
           },
           orderBy: { number: 'asc' },
         })
@@ -1033,6 +1058,7 @@ export class ReportsService {
           status: true,
           createdAt: true,
           tenancies: {
+            where: { kind: 'OCCUPANCY' },
             select: {
               id: true,
               status: true,

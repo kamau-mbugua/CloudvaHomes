@@ -22,7 +22,9 @@ const path = (t: ConsolidatedTenancy) =>
 const depositStatementKey = (t: ConsolidatedTenancy) => ['tenant', t.tenantId, 'deposit-settlement', t.id] as const;
 
 export function TenantDepositStatements({ tenancies }: { tenancies: ConsolidatedTenancy[] }) {
-  const candidates = tenancies.filter((t) => t.status === 'NOTICE' || t.status === 'ENDED');
+  const candidates = tenancies.filter(
+    (t) => t.kind !== 'OWNERSHIP' && (t.status === 'NOTICE' || t.status === 'ENDED'),
+  );
   const results = useQueries({
     queries: candidates.map((t) => ({
       queryKey: depositStatementKey(t),

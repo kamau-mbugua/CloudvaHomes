@@ -12,6 +12,7 @@ import { CardSkeleton, TableSkeleton } from '../../components/Loading';
 import { Pager } from '../../components/Pager';
 import { ViewingSlotsCard } from '../applicants/ViewingSlotsCard';
 import { keys, portfolioErrorMessage } from './api';
+import { isEstatePropertyMode, propertyModeLabel } from './estate';
 import { OCCUPANCY, RECORD_STATUS, optionsOf } from './labels';
 import { PortfolioCsvImportSheet } from './PortfolioCsvImportSheet';
 import { PropertySheet } from './PropertySheet';
@@ -98,6 +99,7 @@ export function PropertyDetailPage() {
           <h1>
             {p.name}
             <span className="ad__badge ad__badge--off code">{p.code}</span>
+            {isEstatePropertyMode(p.mode) ? <span className="ad__badge ad__badge--info">{propertyModeLabel(p.mode)}</span> : null}
             {p.status === 'INACTIVE' ? <Badge table={RECORD_STATUS} value={p.status} /> : null}
           </h1>
           <p>
@@ -163,6 +165,7 @@ export function PropertyDetailPage() {
             <h2>Details</h2>
             <dl className="pf__facts">
               <Fact label="Code"><span className="code">{p.code}</span></Fact>
+              <Fact label="Type">{propertyModeLabel(p.mode)}</Fact>
               <Fact label="Floors">{p.floors != null ? String(p.floors) : null}</Fact>
               <Fact label="Location">{p.location}</Fact>
               <Fact label="County">{p.county}</Fact>

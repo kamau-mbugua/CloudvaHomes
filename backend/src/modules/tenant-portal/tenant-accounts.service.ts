@@ -139,6 +139,7 @@ export class TenantAccountsService {
           {
             tenancies: {
               some: {
+                kind: 'OCCUPANCY',
                 status: { in: ['ACTIVE', 'NOTICE'] },
                 ...(propertyId ? { unit: { propertyId } } : {}),
               },

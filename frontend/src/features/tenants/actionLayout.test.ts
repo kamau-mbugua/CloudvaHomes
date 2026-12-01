@@ -54,6 +54,23 @@ describe('tenancyActionLayout', () => {
       expect(tenancyActionLayout(status, ALL).buttons.length).toBeLessThanOrEqual(2);
     }
   });
+
+  it('hides occupancy actions (notice, move-out, lease, inspection, renew, rent change, final bill) on ownership tenancies', () => {
+    expect(tenancyActionLayout('ACTIVE', ALL, { kind: 'OWNERSHIP' })).toEqual({
+      buttons: [],
+      menu: ['delete'],
+    });
+    expect(tenancyActionLayout('ENDED', ALL, { kind: 'OWNERSHIP' })).toEqual({
+      buttons: [],
+      menu: ['delete'],
+    });
+    expect(
+      tenancyActionLayout('ACTIVE', { ...ALL, delete: false }, { kind: 'OWNERSHIP' }),
+    ).toEqual({
+      buttons: [],
+      menu: [],
+    });
+  });
 });
 
 describe('tenantPrimaryAction', () => {

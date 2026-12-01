@@ -37,6 +37,7 @@ import { uploadErrorMessage, uploadFile } from '../uploads/api';
 type TenancyLike = Pick<
   Tenancy,
   | 'id'
+  | 'kind'
   | 'status'
   | 'startDate'
   | 'endDate'
@@ -120,6 +121,7 @@ export function TenancyActions({ tenancy, size = 'sm' }: { tenancy: TenancyLike;
     tenancy.status,
     { view: canView, update: canUpdate, delete: canDelete, invoice: canInvoice },
     {
+      kind: tenancy.kind,
       hasSignedLease: tenancy.hasSignedLease,
       pendingRentChanges: tenancy.rentChanges?.length ?? 0,
       shortNotice: Boolean(tenancy.noticeEndsOn),

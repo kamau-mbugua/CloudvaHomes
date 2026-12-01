@@ -19,6 +19,7 @@ import { IsMinorAmount } from '../../portfolio/money.dto.js';
 import { IsPeriod } from '../billing.dto.js';
 
 const CHARGE_KINDS = ['FIXED', 'VARIABLE', 'METERED'] as const;
+const CHARGE_BILL_TO = ['OCCUPANT', 'OWNER', 'OCCUPANT_OR_OWNER'] as const;
 const MOVE_IN_KINDS = ['DEPOSIT', 'FEE'] as const;
 const STATUSES = ['ACTIVE', 'INACTIVE'] as const;
 
@@ -74,6 +75,15 @@ export class CreateChargeTypeDto {
   @ArrayMaxSize(1000)
   @IsUUID('all', { each: true })
   unitIds?: string[];
+
+  @ApiPropertyOptional({
+    enum: CHARGE_BILL_TO,
+    default: 'OCCUPANT',
+    description: 'Who pays this charge (OWNER / OCCUPANT_OR_OWNER require ESTATE or SECTIONAL)',
+  })
+  @IsOptional()
+  @IsIn(CHARGE_BILL_TO)
+  billTo?: (typeof CHARGE_BILL_TO)[number];
 }
 
 export class UpdateChargeTypeDto {
@@ -104,6 +114,11 @@ export class UpdateChargeTypeDto {
   @ArrayMaxSize(1000)
   @IsUUID('all', { each: true })
   unitIds?: string[];
+
+  @ApiPropertyOptional({ enum: CHARGE_BILL_TO })
+  @IsOptional()
+  @IsIn(CHARGE_BILL_TO)
+  billTo?: (typeof CHARGE_BILL_TO)[number];
 
   @ApiPropertyOptional({ enum: STATUSES })
   @IsOptional()

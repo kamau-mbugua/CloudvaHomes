@@ -16,9 +16,10 @@ import {
   keys as portfolioKeys,
   usePropertyOptions,
 } from '../portfolio/api';
+import { isEstatePropertyMode } from '../portfolio/estate';
 import type { Property, Unit } from '../portfolio/types';
 import { billingErrorMessage, keys } from './api';
-import type { ChargeKind, ChargeType, MoveInCharge, MoveInKind } from './types';
+import type { ChargeBillTo, ChargeKind, ChargeType, MoveInCharge, MoveInKind } from './types';
 
 /**
  * Charges CSV Import:
@@ -32,6 +33,7 @@ export type ChargeCsvRowData =
       property: Property;
       name: string;
       kind: ChargeKind;
+      billTo: ChargeBillTo;
       amountMinor: number | null;
       unitRateMinor: number | null;
       unitLabel: string;
@@ -108,6 +110,11 @@ const COLUMNS: CsvColumnSpec[] = [
     example: 'ALL',
   },
   {
+    name: 'billTo',
+    description: 'Optional for recurring charges on estate/sectional properties: OCCUPANT (default), OWNER, or OCCUPANT_OR_OWNER.',
+    example: 'OCCUPANT',
+  },
+  {
     name: 'rent_months',
     description: 'For DEPOSIT or FEE move-in charges based on months of rent (1–12).',
     example: '1',
@@ -155,6 +162,9 @@ export function ChargesCsvImportSheet({
     const rateRaw = getCell(row, 'unit_rate', 'rate');
     const unitLabel = getCell(row, 'unit_label', 'measure', 'uom');
     const unitsRaw = getCell(row, 'units', 'applies_to');
+    const billToRaw = getCell(row, 'billto', 'bill_to', 'who_pays')
+      .toUpperCase()
+      .replace(/[\s-]+/g, '_');
     const rentMonthsRaw = getCell(row, 'rent_months', 'months');
     const refundableRaw = getCell(row, 'refundable').toLowerCase();
 
@@ -242,6 +252,28 @@ export function ChargesCsvImportSheet({
         cells.scope = `${unitIds.length} ${unitIds.length === 1 ? 'unit' : 'units'}`;
       }
 
+      let billTo: ChargeBillTo = 'OCCUPANT';
+      if (billToRaw) {
+        if (billToRaw === 'OCCUPANT' || billToRaw === 'TENANT') {
+          billTo = 'OCCUPANT';
+        } else if (billToRaw === 'OWNER' || billToRaw === 'OCCUPANT_OR_OWNER') {
+          if (!isEstatePropertyMode(matchedProp.mode)) {
+            return {
+              ok: false as const,
+              error: `billTo "${billToRaw}" is only allowed on Estate or Sectional title properties.`,
+              cells,
+            };
+          }
+          billTo = billToRaw;
+        } else {
+          return {
+            ok: false as const,
+            error: 'billTo must be OCCUPANT, OWNER, or OCCUPANT_OR_OWNER.',
+            cells,
+          };
+        }
+      }
+
       return {
         ok: true as const,
         data: {
@@ -249,6 +281,7 @@ export function ChargesCsvImportSheet({
           property: matchedProp,
           name,
           kind: normalizedKind as ChargeKind,
+          billTo,
           amountMinor,
           unitRateMinor,
           unitLabel,
@@ -329,6 +362,9 @@ export function ChargesCsvImportSheet({
             kind: data.kind,
             unitIds: data.unitIds,
           };
+          if (data.billTo !== 'OCCUPANT') {
+            body.billTo = data.billTo;
+          }
           if (data.kind === 'FIXED' && data.amountMinor !== null) {
             body.amount = data.amountMinor;
           }

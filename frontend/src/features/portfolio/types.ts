@@ -8,7 +8,9 @@ export type UnitReadiness = 'READY' | 'NEEDS_CLEANING' | 'UNDER_REPAIR';
 export type LandlordKind = 'INDIVIDUAL' | 'COMPANY';
 export type Occupancy = 'OCCUPIED' | 'NOTICE' | 'VACANT';
 export type TenancyStatus = 'ACTIVE' | 'NOTICE' | 'ENDED';
-export type TenantStatus = 'CURRENT' | 'PAST' | 'PROSPECT';
+export type TenancyKind = 'OCCUPANCY' | 'OWNERSHIP';
+export type PropertyMode = 'RENTAL' | 'ESTATE' | 'SECTIONAL';
+export type TenantStatus = 'CURRENT' | 'OWNER' | 'PAST' | 'PROSPECT';
 
 export interface Ref {
   id: string;
@@ -44,6 +46,8 @@ export interface Property {
   floors: number | null;
   /** Phase 13: residential rent counts for rental income tax; commercial doesn't. */
   use?: 'RESIDENTIAL' | 'COMMERCIAL';
+  /** Phase 16: RENTAL (default), ESTATE or SECTIONAL. */
+  mode?: PropertyMode;
   status: RecordStatus;
   /** Always set in an agency, always null in a landlord organisation. */
   landlord: CodedRef | null;
@@ -80,7 +84,7 @@ export interface Unit {
   description: string | null;
   status: RecordStatus;
   readiness?: UnitReadiness | null;
-  property: CodedRef;
+  property: CodedRef & { mode?: PropertyMode };
   unitType: Ref | null;
   category: Ref | null;
   features: Ref[];
@@ -91,6 +95,16 @@ export interface Unit {
     startDate: string;
     endDate: string | null;
     hasSignedLease?: boolean;
+    tenant: TenantRef;
+  } | null;
+  /** Phase 16: the unit's current owner on estate/sectional properties; never counts as occupancy. */
+  currentOwner?: {
+    id: string;
+    status: TenancyStatus;
+    startDate: string;
+    endDate: string | null;
+    billingDay: number;
+    quotaBps: number | null;
     tenant: TenantRef;
   } | null;
   createdAt: string;
@@ -111,6 +125,13 @@ export interface Tenant {
   notes: string | null;
   status: TenantStatus;
   currentUnits: { tenancyId: string; unitId: string; unitNumber: string; propertyName: string }[];
+  ownedUnits?: {
+    tenancyId: string;
+    unitId: string;
+    unitNumber: string;
+    propertyName: string;
+    quotaBps: number | null;
+  }[];
   /** Phase 4: what they owe now (negative = in credit), and their unused credit. Optional for older servers. */
   balance?: number | null;
   creditBalance?: number | null;
@@ -124,6 +145,8 @@ export interface Tenant {
 
 export interface Tenancy {
   id: string;
+  kind?: TenancyKind;
+  quotaBps?: number | null;
   status: TenancyStatus;
   rentAmount: number;
   billingDay: number;

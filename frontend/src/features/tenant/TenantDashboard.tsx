@@ -10,6 +10,7 @@ import { unwrap, unwrapList } from '../payments/rules';
 import type { MaintenanceRequestItem } from '../maintenance/types';
 import { MAINTENANCE_STATUSES } from '../maintenance/types';
 import { TrendChart } from '../reports/TrendChart';
+import { formatQuotaShare, isOwnershipTenancy } from '../portfolio/estate';
 import { pendingChangeText } from '../tenants/leaseTerms';
 import { inspectionTodoKey, keys, useTenantActivity, useTenantMonthly } from './api';
 import { heroTotal, payButton, toPayByLandlord, todoItems } from './dashboard';
@@ -54,12 +55,14 @@ export function TenantDashboard() {
     })),
   });
   const inspections = useQueries({
-    queries: homes.map((t) => ({
-      queryKey: inspectionTodoKey(t.tenantId, t.id),
-      queryFn: () => api
-        .get<unknown>(`/tenant/accounts/${encodeURIComponent(t.tenantId)}/tenancies/${encodeURIComponent(t.id)}/inspections`)
-        .then((b) => unwrap<{ kind: string; tenantAcknowledgedAt: string | null }[]>(b).map((i) => ({ ...i, tenancyId: t.id }))),
-    })),
+    queries: homes
+      .filter((t) => !isOwnershipTenancy(t))
+      .map((t) => ({
+        queryKey: inspectionTodoKey(t.tenantId, t.id),
+        queryFn: () => api
+          .get<unknown>(`/tenant/accounts/${encodeURIComponent(t.tenantId)}/tenancies/${encodeURIComponent(t.id)}/inspections`)
+          .then((b) => unwrap<{ kind: string; tenantAcknowledgedAt: string | null }[]>(b).map((i) => ({ ...i, tenancyId: t.id }))),
+      })),
   });
 
   const rows = toPayByLandlord(o, scope);
@@ -182,14 +185,16 @@ export function TenantDashboard() {
           </section>
         ) : null}
 
-        <section className="ag__card">
-          <div className="tp__cardhead"><h3>Deposit held</h3></div>
-          <dl className="tp__facts">
-            {o.accounts.filter((a) => ids.includes(a.tenant.id)).map((a) => (
-              <div key={a.tenant.id}><dt>{a.organization.name}</dt><dd className="num">{formatKES(a.depositHeld)}</dd></div>
-            ))}
-          </dl>
-        </section>
+        {o.tenancies.some((t) => !isOwnershipTenancy(t) && (!tenancyId || t.id === tenancyId)) ? (
+          <section className="ag__card">
+            <div className="tp__cardhead"><h3>Deposit held</h3></div>
+            <dl className="tp__facts">
+              {o.accounts.filter((a) => ids.includes(a.tenant.id)).map((a) => (
+                <div key={a.tenant.id}><dt>{a.organization.name}</dt><dd className="num">{formatKES(a.depositHeld)}</dd></div>
+              ))}
+            </dl>
+          </section>
+        ) : null}
       </div>
 
       {chooser ? (
@@ -220,16 +225,29 @@ function statusText(t: ConsolidatedTenancy): { text: string; tone: '' | 'owed' |
 
 function HomeCard({ home, onPick }: { home: ConsolidatedTenancy; onPick: () => void }) {
   const s = statusText(home);
+  const isOwner = isOwnershipTenancy(home);
   const change = home.upcomingRentChanges?.[0];
   return (
     <button type="button" className="td__home" onClick={onPick} aria-label={`Show only ${homeText(home)}`}>
       <span className="ad__sub">{home.orgName}</span>
-      <strong>{homeText(home)}</strong>
+      <strong>
+        {homeText(home)}
+        {isOwner ? <> <span className="ad__badge ad__badge--info">Owner</span></> : null}
+      </strong>
       <span className={`td__status td__status--${s.tone || 'due'}`}>{s.text}</span>
       <span className="ad__sub">
-        Rent {formatKES(home.rentAmount)}
-        {home.leaseEndDate ? ` · lease ends ${formatDay(home.leaseEndDate)}` : ''}
-        {change ? ` · ${pendingChangeText(change)}` : ''}
+        {isOwner ? (
+          <>
+            {home.quotaBps != null ? `Share ${formatQuotaShare(home.quotaBps)} · ` : ''}
+            Billing day {home.billingDay}
+          </>
+        ) : (
+          <>
+            Rent {formatKES(home.rentAmount)}
+            {home.leaseEndDate ? ` · lease ends ${formatDay(home.leaseEndDate)}` : ''}
+            {change ? ` · ${pendingChangeText(change)}` : ''}
+          </>
+        )}
       </span>
     </button>
   );
@@ -237,23 +255,37 @@ function HomeCard({ home, onPick }: { home: ConsolidatedTenancy; onPick: () => v
 
 function HomeFacts({ home }: { home: ConsolidatedTenancy }) {
   const s = statusText(home);
+  const isOwner = isOwnershipTenancy(home);
   const [movingOut, setMovingOut] = useState(false);
   return (
     <section className="ag__card">
       <div className="tp__cardhead">
-        <h3>{homeText(home)}</h3>
+        <h3>
+          {homeText(home)}
+          {isOwner ? <> <span className="ad__badge ad__badge--info">Owner</span></> : null}
+        </h3>
         <span className="ad__sub">{home.orgName}</span>
-        {home.status === 'ACTIVE' ? (
+        {!isOwner && home.status === 'ACTIVE' ? (
           <button type="button" className="nx-btn nx-btn--sm pg-push" onClick={() => setMovingOut(true)}>I’m moving out</button>
         ) : null}
       </div>
       <dl className="tp__facts">
         <div><dt>Status</dt><dd className={`td__status td__status--${s.tone || 'due'}`}>{s.text}</dd></div>
-        <div><dt>Rent a month</dt><dd className="num">{formatKES(home.rentAmount)}</dd></div>
-        {home.leaseEndDate ? <div><dt>Lease ends</dt><dd>{formatDay(home.leaseEndDate)}</dd></div> : null}
-        {(home.upcomingRentChanges ?? []).map((c) => <div key={c.effectivePeriod}><dt>Rent change</dt><dd>{pendingChangeText(c)}</dd></div>)}
-        {home.status === 'NOTICE' && home.endDate ? <div><dt>Moving out</dt><dd>{formatDay(home.endDate)}</dd></div> : null}
-        {home.noticeEndsOn ? <div><dt>Rent due until</dt><dd>{formatDay(home.noticeEndsOn)} (short notice)</dd></div> : null}
+        {isOwner ? (
+          <>
+            <div><dt>Since</dt><dd>{formatDay(home.startDate)}</dd></div>
+            {home.quotaBps != null ? <div><dt>Share</dt><dd>{formatQuotaShare(home.quotaBps)}</dd></div> : null}
+            <div><dt>Billing day</dt><dd>{home.billingDay}</dd></div>
+          </>
+        ) : (
+          <>
+            <div><dt>Rent a month</dt><dd className="num">{formatKES(home.rentAmount)}</dd></div>
+            {home.leaseEndDate ? <div><dt>Lease ends</dt><dd>{formatDay(home.leaseEndDate)}</dd></div> : null}
+            {(home.upcomingRentChanges ?? []).map((c) => <div key={c.effectivePeriod}><dt>Rent change</dt><dd>{pendingChangeText(c)}</dd></div>)}
+            {home.status === 'NOTICE' && home.endDate ? <div><dt>Moving out</dt><dd>{formatDay(home.endDate)}</dd></div> : null}
+            {home.noticeEndsOn ? <div><dt>Rent due until</dt><dd>{formatDay(home.noticeEndsOn)} (short notice)</dd></div> : null}
+          </>
+        )}
       </dl>
       {movingOut ? <MoveOutSheet home={home} onClose={() => setMovingOut(false)} /> : null}
     </section>

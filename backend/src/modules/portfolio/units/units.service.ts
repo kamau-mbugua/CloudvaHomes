@@ -25,13 +25,28 @@ import {
 
 export const CURRENT = ['ACTIVE', 'NOTICE'] as const;
 
+export const OCCUPYING = {
+  kind: 'OCCUPANCY' as const,
+  status: { in: [...CURRENT] },
+};
+
+export const OWNING = {
+  kind: 'OWNERSHIP' as const,
+  status: { in: [...CURRENT] },
+};
+
+export const ownershipTenancyError = () =>
+  AppError.conflict(
+    'This action applies to residential tenancies, not unit ownership',
+    'OWNERSHIP_TENANCY',
+  );
+
 const INCLUDE = {
-  property: { select: { id: true, code: true, name: true } },
+  property: { select: { id: true, code: true, name: true, mode: true } },
   unitType: { select: { id: true, name: true } },
   category: { select: { id: true, name: true } },
   tenancies: {
     where: { status: { in: [...CURRENT] } },
-    take: 1,
     include: {
       tenant: { select: { id: true, code: true, firstName: true, lastName: true, phone: true } },
     },
@@ -94,7 +109,8 @@ export class UnitsService {
   private async toUnits(rows: UnitRow[]) {
     const names = await this.features([...new Set(rows.flatMap((r) => r.featureIds))]);
     return rows.map((u) => {
-      const current = u.tenancies[0];
+      const current = u.tenancies.find((t) => t.kind === 'OCCUPANCY');
+      const owner = u.tenancies.find((t) => t.kind === 'OWNERSHIP');
       return {
         id: u.id,
         number: u.number,
@@ -122,6 +138,17 @@ export class UnitsService {
               tenant: current.tenant,
             }
           : null,
+        currentOwner: owner
+          ? {
+              id: owner.id,
+              status: owner.status,
+              startDate: formatDateOnly(owner.startDate),
+              endDate: formatDateOnlyOrNull(owner.endDate),
+              billingDay: owner.billingDay,
+              quotaBps: owner.quotaBps,
+              tenant: owner.tenant,
+            }
+          : null,
         createdAt: u.createdAt,
         updatedAt: u.updatedAt,
       };
@@ -132,9 +159,16 @@ export class UnitsService {
     const term = q.q?.trim();
     const occupancy: Prisma.UnitWhereInput =
       q.occupancy === 'VACANT'
-        ? { tenancies: { none: { status: { in: [...CURRENT] } } } }
+        ? { tenancies: { none: OCCUPYING } }
         : q.occupancy
-          ? { tenancies: { some: { status: q.occupancy === 'NOTICE' ? 'NOTICE' : 'ACTIVE' } } }
+          ? {
+              tenancies: {
+                some: {
+                  kind: 'OCCUPANCY',
+                  status: q.occupancy === 'NOTICE' ? 'NOTICE' : 'ACTIVE',
+                },
+              },
+            }
           : {};
     const where: Prisma.UnitWhereInput = {
       AND: [
@@ -151,7 +185,7 @@ export class UnitsService {
                 {
                   tenancies: {
                     some: {
-                      status: { in: [...CURRENT] },
+                      ...OCCUPYING,
                       tenant: {
                         OR: [
                           { firstName: { contains: term, mode: 'insensitive' } },
@@ -261,7 +295,7 @@ export class UnitsService {
         // Same lock as move-in, so a unit can't be let and withdrawn at the same moment.
         await lockUnit(tx, id);
         const current = await tx.tenancy.count({
-          where: { unitId: id, status: { in: [...CURRENT] } },
+          where: { unitId: id, ...OCCUPYING },
         });
         if (current) {
           throw AppError.conflict(

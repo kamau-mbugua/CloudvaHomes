@@ -86,6 +86,7 @@ describe('labels', () => {
   it('builds filter options in declaration order', () => {
     expect(optionsOf(TENANT_STATUS)).toEqual([
       { value: 'CURRENT', label: 'Current' },
+      { value: 'OWNER', label: 'Owner' },
       { value: 'PAST', label: 'Past' },
       { value: 'PROSPECT', label: 'Prospect' },
     ]);

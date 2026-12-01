@@ -168,6 +168,7 @@ export class TaskPushesService {
     const tenancies = await withoutOrgScope(() =>
       this.db.tenancy.findMany({
         where: {
+          kind: 'OCCUPANCY',
           status: 'NOTICE',
           endDate: todayDate,
           unit: {

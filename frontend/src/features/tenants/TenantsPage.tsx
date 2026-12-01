@@ -17,7 +17,7 @@ import { EmptyState } from '../../components/EmptyState';
 import { TableSkeleton } from '../../components/Loading';
 import { Pager } from '../../components/Pager';
 import { keys, portfolioErrorMessage, usePropertyOptions } from '../portfolio/api';
-import { TENANT_STATUS, optionsOf, personName } from '../portfolio/labels';
+import { TENANT_STATUS, personName } from '../portfolio/labels';
 import type { Tenant } from '../portfolio/types';
 import { useListFilters } from '../portfolio/hooks';
 import { Badge } from '../portfolio/ui';
@@ -121,7 +121,10 @@ export function TenantsPage() {
           value={filters.search} onChange={(e) => filters.setSearch(e.target.value)} />
         <select className="ad__select" aria-label="Status" value={status} onChange={(e) => filters.setFilter({ status: e.target.value })}>
           <option value="">All tenants</option>
-          {optionsOf(TENANT_STATUS).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          <option value="CURRENT">Current</option>
+          <option value="OWNERS">Owners</option>
+          <option value="PAST">Past</option>
+          <option value="PROSPECT">Prospect</option>
         </select>
         {canSeeProperties ? (
           <select className="ad__select" aria-label="Property" value={propertyId} onChange={(e) => filters.setFilter({ propertyId: e.target.value })}>
@@ -190,12 +193,27 @@ export function TenantsPage() {
                     {tenant.email ? <span className="ad__sub">{tenant.email}</span> : null}
                   </td>
                   <td>
-                    {tenant.currentUnits.length === 0 ? <span className="ad__muted">—</span> : tenant.currentUnits.map((cu) => (
-                      <span key={cu.tenancyId} className="ad__sub">
-                        {canSeeUnits ? <Link className="ad__link" to={`/app/units/${cu.unitId}`}><strong>{cu.unitNumber}</strong></Link> : <strong>{cu.unitNumber}</strong>}
-                        {' · '}{cu.propertyName}
-                      </span>
-                    ))}
+                    {tenant.currentUnits.length === 0 && (tenant.ownedUnits ?? []).length === 0 ? (
+                      <span className="ad__muted">—</span>
+                    ) : (
+                      <>
+                        {tenant.currentUnits.map((cu) => (
+                          <span key={cu.tenancyId} className="ad__sub">
+                            {canSeeUnits ? <Link className="ad__link" to={`/app/units/${cu.unitId}`}><strong>{cu.unitNumber}</strong></Link> : <strong>{cu.unitNumber}</strong>}
+                            {' · '}{cu.propertyName}
+                          </span>
+                        ))}
+                        {(tenant.ownedUnits ?? [])
+                          .filter((ou) => !tenant.currentUnits.some((cu) => cu.unitId === ou.unitId))
+                          .map((ou) => (
+                            <span key={ou.tenancyId} className="ad__sub">
+                              Owns{' '}
+                              {canSeeUnits ? <Link className="ad__link" to={`/app/units/${ou.unitId}`}><strong>{ou.unitNumber}</strong></Link> : <strong>{ou.unitNumber}</strong>}
+                              {' · '}{ou.propertyName}
+                            </span>
+                          ))}
+                      </>
+                    )}
                   </td>
                   <td className="num"><BalanceAmount balance={tenant.balance} /></td>
                   <td><Badge table={TENANT_STATUS} value={tenant.status} /></td>

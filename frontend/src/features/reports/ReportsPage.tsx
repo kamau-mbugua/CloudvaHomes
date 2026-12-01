@@ -306,6 +306,7 @@ function ArrearsTab({ propertyId }: { propertyId: string }) {
                       {canTenants
                         ? <Link className="ad__link" to={`/app/tenants/${r.tenant.id}`}><strong>{personName(r.tenant)}</strong></Link>
                         : <strong>{personName(r.tenant)}</strong>}
+                      {r.isOwner ? <> <span className="ad__badge ad__badge--info">Owner</span></> : null}
                       <span className="ad__sub"><span className="code">{r.tenant.code}</span>{r.units.length ? ` · ${r.units.join(', ')}` : ''}</span>
                       {r.oldestDueDate && r.total > r.current ? <span className="ad__sub">Oldest unpaid due {formatDay(r.oldestDueDate)}</span> : null}
                     </th>

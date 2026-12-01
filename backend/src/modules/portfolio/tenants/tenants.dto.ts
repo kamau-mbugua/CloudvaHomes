@@ -13,8 +13,9 @@ import { PaginationQueryDto } from '../../../common/http/pagination.js';
 import { sortValues } from '../../../common/http/sort.js';
 import { KRA_PIN } from '../../organizations/organizations.dto.js';
 
-const STATUSES = ['CURRENT', 'PAST', 'PROSPECT'] as const;
-export type TenantStatus = (typeof STATUSES)[number];
+const STATUS_FILTERS = ['CURRENT', 'PAST', 'PROSPECT', 'OWNERS', 'OWNER'] as const;
+export type TenantStatusFilter = (typeof STATUS_FILTERS)[number];
+export type TenantStatus = 'CURRENT' | 'OWNER' | 'PAST' | 'PROSPECT';
 const KRA_OR_EMPTY = new RegExp(`^$|${KRA_PIN.source}`);
 
 export const TENANT_SORT_FIELDS = ['name', 'balance'] as const;
@@ -27,12 +28,13 @@ export class ListTenantsQueryDto extends PaginationQueryDto {
   q?: string;
 
   @ApiPropertyOptional({
-    enum: STATUSES,
-    description: 'CURRENT = renting now; PAST = moved out; PROSPECT = never moved in',
+    enum: STATUS_FILTERS,
+    description:
+      'CURRENT = renting now; OWNERS = unit owners; PAST = moved out; PROSPECT = never moved in',
   })
   @IsOptional()
-  @IsIn(STATUSES)
-  status?: TenantStatus;
+  @IsIn(STATUS_FILTERS)
+  status?: TenantStatusFilter;
 
   @ApiPropertyOptional({ description: 'Tenants with any tenancy in this property' })
   @IsOptional()
