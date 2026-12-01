@@ -9,6 +9,8 @@ import { minorToInput } from '../../lib/money';
 import { useToast } from '../../lib/useToast';
 import { Sheet } from '../../components/Sheet';
 import { PropertySelect } from '../billing/ui';
+import { keys as portfolioKeys, usePropertyFunds, usePropertyOptions } from '../portfolio/api';
+import { isEstatePropertyMode } from '../portfolio/estate';
 import { splitFormError } from '../portfolio/formErrors';
 import { useForm } from '../portfolio/hooks';
 import { optionsOf } from '../portfolio/labels';
@@ -35,6 +37,7 @@ export function ExpenseSheet({ expense, onClose }: { expense?: Expense; onClose:
   const form = useForm<Exclude<ExpenseField, 'receiptUploadId'>>({
     propertyId: expense?.property.id ?? '',
     unitId: expense?.unitId ?? expense?.unit?.id ?? '',
+    fundId: expense?.fundId ?? expense?.fund?.id ?? '',
     category: expense?.category ?? '',
     name: expense?.name ?? '',
     amount: expense ? minorToInput(expense.amount) : '',
@@ -43,6 +46,14 @@ export function ExpenseSheet({ expense, onClose }: { expense?: Expense; onClose:
     reference: expense?.reference ?? '',
   });
   const { values, errors, set } = form;
+  const properties = usePropertyOptions(canSeeProperties && !isHost);
+  const selectedProperty = (properties.data?.data ?? []).find((p) => p.id === values.propertyId);
+  const showFundSelect =
+    !isHost && (isEstatePropertyMode(selectedProperty?.mode) || Boolean(expense?.fundId));
+  const funds = usePropertyFunds(values.propertyId, {
+    enabled: showFundSelect,
+    status: 'ACTIVE',
+  });
 
   const hostListings = useQuery({
     queryKey: ['host', 'listings', { propertyId: values.propertyId }],
@@ -64,6 +75,7 @@ export function ExpenseSheet({ expense, onClose }: { expense?: Expense; onClose:
     onSuccess: async () => {
       toast.saved(expense ? 'The expense was saved.' : `${values.name.trim()} was recorded.`);
       await queryClient.invalidateQueries({ queryKey: keys.expenses });
+      await queryClient.invalidateQueries({ queryKey: portfolioKeys.funds });
       await queryClient.invalidateQueries({ queryKey: reportKeys });
       onClose();
     },
@@ -93,7 +105,9 @@ export function ExpenseSheet({ expense, onClose }: { expense?: Expense; onClose:
       return;
     }
     form.setErrors({});
-    save.mutate({ ...checked.body, ...receiptChange(receipt) });
+    const patchFund =
+      expense && !values.fundId?.trim() && expense.fundId ? { fundId: null } : {};
+    save.mutate({ ...checked.body, ...patchFund, ...receiptChange(receipt) });
   };
 
   const busy = save.isPending;
@@ -117,11 +131,23 @@ export function ExpenseSheet({ expense, onClose }: { expense?: Expense; onClose:
         <Field id="ex-property" label="Property" error={errors.propertyId}
           hint={!canSeeProperties ? 'Your role can’t list properties.' : undefined}>
           {canSeeProperties ? (
-            <PropertySelect id="ex-property" className="" value={values.propertyId} onChange={(id) => { set('propertyId', id); set('unitId', ''); }} />
+            <PropertySelect id="ex-property" className="" value={values.propertyId} onChange={(id) => { set('propertyId', id); set('unitId', ''); set('fundId', ''); }} />
           ) : (
             <input id="ex-property" value={expense ? `${expense.property.name} (${expense.property.code})` : ''} disabled />
           )}
         </Field>
+        {showFundSelect ? (
+          <Field id="ex-fund" label="Paid from fund" optional error={errors.fundId} hint="Deducts this expense from the chosen estate fund.">
+            <select id="ex-fund" value={values.fundId} onChange={(e) => set('fundId', e.target.value)} disabled={!values.propertyId} aria-invalid={Boolean(errors.fundId)}>
+              <option value="">None (general property expense)</option>
+              {(funds.data ?? []).map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+        ) : null}
         {isHost ? (
           <Field id="ex-unit" label="Unit" optional error={errors.unitId} hint="Leave blank to split across the property.">
             <select id="ex-unit" value={values.unitId} onChange={(e) => set('unitId', e.target.value)} disabled={!values.propertyId}>

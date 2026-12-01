@@ -1,11 +1,17 @@
 /**
- * Estate and sectional-title helpers (phase 16, slice 1):
- * property modes, "Who pays" (`billTo`) labels, ownership badges, and estate share % math.
+ * Estate and sectional-title helpers (phase 16):
+ * property modes, "Who pays" (`billTo`) labels, ownership badges, estate share % math,
+ * fund kinds, budget apportionment bases, billing frequencies, preview rows, and fund balances.
  */
+
+import { formatKES, parseAmount } from '../../lib/money';
 
 export type PropertyMode = 'RENTAL' | 'ESTATE' | 'SECTIONAL';
 export type TenancyKind = 'OCCUPANCY' | 'OWNERSHIP';
 export type ChargeBillTo = 'OCCUPANT' | 'OWNER' | 'OCCUPANT_OR_OWNER';
+export type FundKind = 'OPERATING' | 'SINKING' | 'RESERVE' | 'LEVY';
+export type ApportionBasis = 'QUOTA' | 'FLOOR_AREA' | 'EQUAL' | 'UNIT_TYPE';
+export type ChargeFrequency = 1 | 3;
 
 export const PROPERTY_MODE_LABELS: Record<PropertyMode, string> = {
   RENTAL: 'Rental',
@@ -108,4 +114,148 @@ export function parseSharePercent(input: string): ParsedSharePercent {
     return { ok: false, error: 'Enter a share above 0% and at most 100%.' };
   }
   return { ok: true, quotaBps: bps };
+}
+
+// ── Funds & budgets (phase 16, slice 2) ──
+
+export const FUND_KIND_LABELS: Record<FundKind, string> = {
+  OPERATING: 'Operating',
+  SINKING: 'Sinking',
+  RESERVE: 'Reserve',
+  LEVY: 'Special levy',
+};
+
+/** Fund kinds selectable in slice 2 (LEVY is reserved for slice 3). */
+export const ESTATE_FUND_KIND_OPTIONS: { value: FundKind; label: string }[] = [
+  { value: 'OPERATING', label: FUND_KIND_LABELS.OPERATING },
+  { value: 'SINKING', label: FUND_KIND_LABELS.SINKING },
+  { value: 'RESERVE', label: FUND_KIND_LABELS.RESERVE },
+];
+
+export function fundKindLabel(kind?: FundKind | string | null): string {
+  if (kind && kind in FUND_KIND_LABELS) {
+    return FUND_KIND_LABELS[kind as FundKind];
+  }
+  return FUND_KIND_LABELS.OPERATING;
+}
+
+export const APPORTION_BASIS_LABELS: Record<ApportionBasis, string> = {
+  QUOTA: 'Owner share (%)',
+  FLOOR_AREA: 'Floor area (sq ft)',
+  EQUAL: 'Equally per unit',
+  UNIT_TYPE: 'By unit type',
+};
+
+export const APPORTION_BASIS_OPTIONS: { value: ApportionBasis; label: string }[] = [
+  { value: 'QUOTA', label: APPORTION_BASIS_LABELS.QUOTA },
+  { value: 'FLOOR_AREA', label: APPORTION_BASIS_LABELS.FLOOR_AREA },
+  { value: 'EQUAL', label: APPORTION_BASIS_LABELS.EQUAL },
+  { value: 'UNIT_TYPE', label: APPORTION_BASIS_LABELS.UNIT_TYPE },
+];
+
+export function apportionBasisLabel(basis?: ApportionBasis | string | null): string {
+  if (basis && basis in APPORTION_BASIS_LABELS) {
+    return APPORTION_BASIS_LABELS[basis as ApportionBasis];
+  }
+  return APPORTION_BASIS_LABELS.EQUAL;
+}
+
+export const CHARGE_FREQUENCY_OPTIONS: { value: ChargeFrequency; label: string }[] = [
+  { value: 1, label: 'Monthly' },
+  { value: 3, label: 'Quarterly' },
+];
+
+/** 1 → "Monthly", 3 → "Quarterly". */
+export function chargeFrequencyLabel(everyMonths?: number | null): 'Monthly' | 'Quarterly' {
+  return everyMonths === 3 ? 'Quarterly' : 'Monthly';
+}
+
+/** Period schedule hint for budget cards and preview tables. */
+export function budgetPeriodLabel(everyMonths?: number | null): string {
+  return everyMonths === 3 ? 'Quarterly (Jan, Apr, Jul, Oct)' : 'Monthly';
+}
+
+export interface FundBalanceDisplay {
+  text: string;
+  isNegative: boolean;
+  className: string;
+}
+
+/** Formats a fund's cash balance and flags negative balances in red (`py__neg`). */
+export function formatFundBalance(minor: number): FundBalanceDisplay {
+  const isNegative = minor < 0;
+  return {
+    text: formatKES(minor),
+    isNegative,
+    className: isNegative ? 'num py__neg' : 'num',
+  };
+}
+
+export interface BudgetPreviewInputRow {
+  unitId: string;
+  unitNumber: string;
+  weight?: number | null;
+  shareBps: number | null;
+  amount: number;
+}
+
+export interface FormattedBudgetPreviewRow {
+  unitId: string;
+  unitNumber: string;
+  shareLabel: string;
+  amount: number;
+  amountText: string;
+}
+
+export interface FormattedBudgetPreview {
+  rows: FormattedBudgetPreviewRow[];
+  periodTotal: number;
+  periodTotalText: string;
+  yearlyAmount: number;
+  yearlyAmountText: string;
+  frequencyLabel: 'Monthly' | 'Quarterly';
+}
+
+/** Builds formatted preview rows and totals for the Set Budget preview table. */
+export function buildBudgetPreviewDisplay(input: {
+  rows: readonly BudgetPreviewInputRow[];
+  periodTotal?: number;
+  yearlyAmount: number;
+  everyMonths: number;
+}): FormattedBudgetPreview {
+  const rows: FormattedBudgetPreviewRow[] = input.rows.map((r) => ({
+    unitId: r.unitId,
+    unitNumber: r.unitNumber,
+    shareLabel: r.shareBps != null ? formatQuotaShare(r.shareBps) : '—',
+    amount: r.amount,
+    amountText: formatKES(r.amount),
+  }));
+  const sum = rows.reduce((acc, r) => acc + r.amount, 0);
+  const periodTotal = input.periodTotal ?? sum;
+  return {
+    rows,
+    periodTotal,
+    periodTotalText: formatKES(periodTotal),
+    yearlyAmount: input.yearlyAmount,
+    yearlyAmountText: formatKES(input.yearlyAmount),
+    frequencyLabel: chargeFrequencyLabel(input.everyMonths),
+  };
+}
+
+/** Parses a non-zero signed amount in KES shillings (e.g. "50000" or "-12500.50") to minor units. */
+export function parseSignedAmount(
+  input: string,
+): { ok: true; minor: number } | { ok: false; error: string } {
+  const trimmed = input.trim();
+  if (!trimmed) return { ok: false, error: 'Enter an amount.' };
+  const negative = trimmed.startsWith('-');
+  const unsigned = trimmed.replace(/^[+-]\s*/, '');
+  const parsed = parseAmount(unsigned);
+  if (!parsed.ok) {
+    return { ok: false, error: 'Enter a non-zero amount like 50,000 or -12,500.' };
+  }
+  if (parsed.minor === 0) {
+    return { ok: false, error: 'The adjustment amount cannot be zero.' };
+  }
+  return { ok: true, minor: negative ? -parsed.minor : parsed.minor };
 }

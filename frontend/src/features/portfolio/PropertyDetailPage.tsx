@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useDocumentTitle } from '../../lib/pageTitle';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api/client';
 import type { DataEnvelope, PageEnvelope } from '../../lib/api/types';
@@ -11,6 +11,7 @@ import { EmptyState } from '../../components/EmptyState';
 import { CardSkeleton, TableSkeleton } from '../../components/Loading';
 import { Pager } from '../../components/Pager';
 import { ViewingSlotsCard } from '../applicants/ViewingSlotsCard';
+import { FundsTab } from './FundsTab';
 import { keys, portfolioErrorMessage } from './api';
 import { isEstatePropertyMode, propertyModeLabel } from './estate';
 import { OCCUPANCY, RECORD_STATUS, optionsOf } from './labels';
@@ -31,6 +32,7 @@ const PAGE_SIZE = 50;
 
 export function PropertyDetailPage() {
   const { propertyId = '' } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const session = useSession();
   const isAgency = session.activeOrganization?.kind === 'AGENCY';
   const navigate = useNavigate();
@@ -40,12 +42,17 @@ export function PropertyDetailPage() {
   const q = useDebounced(search.trim());
   const [occupancy, setOccupancy] = useState('');
   const [page, setPage] = useState(1);
-  const [rawTab, setRawTab] = useState<'units' | 'details'>('units');
+  const tabParam = searchParams.get('tab');
+  const initialFundId = searchParams.get('fundId') || undefined;
+  const [rawTab, setRawTab] = useState<'units' | 'funds' | 'details'>(
+    tabParam === 'funds' ? 'funds' : tabParam === 'details' ? 'details' : 'units',
+  );
 
   const canUpdate = useCan('properties:update');
   const canDelete = useCan('properties:delete');
   const canAddUnits = useCan('units:create');
   const canSeeUnits = useCan('units:view');
+  const canSeeCharges = useCan('charges:view');
   const canSeeApplicants = useCan('applicants:view') && session.activeOrganization?.kind !== 'HOST';
   const canSeeLandlords = useCan('landlords:view') && isAgency;
   const [editing, setEditing] = useState(false);
@@ -88,7 +95,21 @@ export function PropertyDetailPage() {
   const p = property.data;
   const rows = units.data?.data ?? [];
   const where = [p.location, p.county].filter(Boolean).join(', ');
-  const tab: 'units' | 'details' = !canSeeUnits || rawTab === 'details' ? 'details' : 'units';
+  const isEstate = isEstatePropertyMode(p.mode);
+  const canSeeFunds = isEstate && canSeeCharges;
+  const activeRawTab = tabParam === 'funds' && canSeeFunds ? 'funds' : rawTab;
+  const tab: 'units' | 'funds' | 'details' =
+    activeRawTab === 'funds' && canSeeFunds
+      ? 'funds'
+      : !canSeeUnits || activeRawTab === 'details'
+        ? 'details'
+        : 'units';
+  const selectTab = (next: 'units' | 'funds' | 'details') => {
+    setRawTab(next);
+    if (tabParam || initialFundId) {
+      setSearchParams(next === 'units' ? {} : { tab: next }, { replace: true });
+    }
+  };
 
   return (
     <div className="pg pf__page">
@@ -134,29 +155,46 @@ export function PropertyDetailPage() {
         <div className="ad__stat"><span className="ad__stat__label">Vacant</span><span className="ad__stat__value num">{p.vacantCount}</span></div>
       </div>
 
-      {canSeeUnits ? (
+      {canSeeUnits || canSeeFunds ? (
         <div className="pf__tabsrow">
           <div className="pf__tabs" role="tablist" aria-label="Property sections">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'units'}
-              className="pf__tab"
-              onClick={() => setRawTab('units')}
-            >
-              Units ({p.unitCount})
-            </button>
+            {canSeeUnits ? (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'units'}
+                className="pf__tab"
+                onClick={() => selectTab('units')}
+              >
+                Units ({p.unitCount})
+              </button>
+            ) : null}
+            {canSeeFunds ? (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'funds'}
+                className="pf__tab"
+                onClick={() => selectTab('funds')}
+              >
+                Funds
+              </button>
+            ) : null}
             <button
               type="button"
               role="tab"
               aria-selected={tab === 'details'}
               className="pf__tab"
-              onClick={() => setRawTab('details')}
+              onClick={() => selectTab('details')}
             >
               Property details
             </button>
           </div>
         </div>
+      ) : null}
+
+      {tab === 'funds' && canSeeFunds ? (
+        <FundsTab propertyId={p.id} initialFundId={initialFundId} />
       ) : null}
 
       {tab === 'details' ? (

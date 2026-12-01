@@ -58,13 +58,17 @@ export type ActionKind =
   | 'DEPOSIT_DISPUTES'
   | 'WORK_ORDERS_OVERDUE'
   | 'REMITTANCES_TO_APPROVE'
-  | 'LEASES_EXPIRING';
+  | 'LEASES_EXPIRING'
+  | 'FUND_BUDGET_MISSING';
 
 export interface ActionItem {
   kind: ActionKind;
   count: number;
   /** Money involved, minor units — on OVERDUE_TENANTS and DEPOSIT_REFUNDS_PENDING. */
   amount?: bigint;
+  /** Target fund link when next year's budget is missing on an estate fund. */
+  propertyId?: string;
+  fundId?: string;
 }
 
 export interface ActionInput {
@@ -89,6 +93,8 @@ export interface ActionInput {
   lateJobs?: number;
   draftRemittances: number;
   leasesExpiringIn60Days: number;
+  /** Phase 16 slice 2: from 1 Dec, estate funds with a current-year budget and none for next year. */
+  fundsMissingNextBudget?: { count: number; propertyId?: string; fundId?: string };
 }
 
 /** The non-empty actions, in a fixed order (most time-sensitive money first). */
@@ -110,6 +116,14 @@ export function buildActionItems(i: ActionInput): ActionItem[] {
     { kind: 'WORK_ORDERS_OVERDUE', count: i.lateJobs ?? 0 },
     { kind: 'REMITTANCES_TO_APPROVE', count: i.draftRemittances },
     { kind: 'LEASES_EXPIRING', count: i.leasesExpiringIn60Days },
+    {
+      kind: 'FUND_BUDGET_MISSING',
+      count: i.fundsMissingNextBudget?.count ?? 0,
+      ...(i.fundsMissingNextBudget?.propertyId
+        ? { propertyId: i.fundsMissingNextBudget.propertyId }
+        : {}),
+      ...(i.fundsMissingNextBudget?.fundId ? { fundId: i.fundsMissingNextBudget.fundId } : {}),
+    },
   ];
   return all.filter((a) => a.count > 0);
 }

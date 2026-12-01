@@ -121,6 +121,12 @@ describe('actionLink', () => {
     expect(actionLink('DEPOSIT_REFUNDS_PENDING')).toMatchObject({ to: '/app/tenancies?depositHeld=true', permission: 'tenancies:view' });
     expect(actionLink('DEPOSIT_REFUNDS_PENDING').label(2)).toBe('2 deposits to settle after move-out');
     expect(actionLink('WORK_ORDERS_OVERDUE')).toMatchObject({ to: '/app/maintenance?late=true', permission: 'maintenance:view' });
+    expect(actionLink('FUND_BUDGET_MISSING', { propertyId: 'prop-1', fundId: 'fund-9' })).toMatchObject({
+      to: '/app/properties/prop-1?tab=funds&fundId=fund-9',
+      permission: 'charges:view',
+    });
+    expect(actionLink('FUND_BUDGET_MISSING').label(1)).toBe('1 estate fund has no budget set for next year');
+    expect(actionLink('FUND_BUDGET_MISSING').label(2)).toBe('2 estate funds have no budget set for next year');
   });
 
   it('words singular and plural counts', () => {

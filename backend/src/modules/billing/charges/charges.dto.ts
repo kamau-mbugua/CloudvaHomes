@@ -84,6 +84,17 @@ export class CreateChargeTypeDto {
   @IsOptional()
   @IsIn(CHARGE_BILL_TO)
   billTo?: (typeof CHARGE_BILL_TO)[number];
+
+  @ApiPropertyOptional({ description: 'Estate/sectional fund this charge pays into' })
+  @IsOptional()
+  @IsUUID()
+  fundId?: string;
+
+  @ApiPropertyOptional({ enum: [1, 3], default: 1, description: '1 = monthly, 3 = quarterly' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsIn([1, 3])
+  everyMonths?: 1 | 3;
 }
 
 export class UpdateChargeTypeDto {
@@ -119,6 +130,17 @@ export class UpdateChargeTypeDto {
   @IsOptional()
   @IsIn(CHARGE_BILL_TO)
   billTo?: (typeof CHARGE_BILL_TO)[number];
+
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @IsUUID()
+  fundId?: string | null;
+
+  @ApiPropertyOptional({ enum: [1, 3] })
+  @IsOptional()
+  @Type(() => Number)
+  @IsIn([1, 3])
+  everyMonths?: 1 | 3;
 
   @ApiPropertyOptional({ enum: STATUSES })
   @IsOptional()

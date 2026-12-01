@@ -173,8 +173,76 @@ export class TenanciesService {
     this.moveInHooks.push(hook);
   }
 
+  private async pendingOwnerFinalBillIds(since: Date, propertyId?: string): Promise<string[]> {
+    const candidates = await this.db.tenancy.findMany({
+      where: {
+        AND: [
+          tenancyScope(),
+          propertyId ? { unit: { propertyId } } : {},
+          { kind: 'OWNERSHIP', status: 'ENDED', endDate: { gte: since } },
+          { finalBillInvoiceId: null, finalBillSkippedReason: null },
+          {
+            unit: {
+              meters: {
+                some: {
+                  status: 'ACTIVE',
+                  chargeType: {
+                    status: 'ACTIVE',
+                    kind: 'METERED',
+                    billTo: { in: ['OWNER', 'OCCUPANT_OR_OWNER'] },
+                  },
+                },
+              },
+            },
+          },
+        ],
+      },
+      select: {
+        id: true,
+        endDate: true,
+        unit: {
+          select: {
+            meters: {
+              where: { status: 'ACTIVE' },
+              select: {
+                chargeType: { select: { status: true, kind: true, billTo: true } },
+              },
+            },
+            tenancies: {
+              where: { kind: 'OCCUPANCY' },
+              select: { status: true, startDate: true, endDate: true },
+            },
+          },
+        },
+      },
+    });
+    return candidates
+      .filter((t) => {
+        if (!t.endDate) return false;
+        const end = t.endDate;
+        const hadOccupant = t.unit.tenancies.some(
+          (occ) =>
+            occ.startDate <= end &&
+            ((occ.status !== 'ENDED' && occ.endDate === null) ||
+              (occ.endDate !== null && occ.endDate >= end)),
+        );
+        return t.unit.meters.some((m) => {
+          const ct = m.chargeType;
+          if (ct.status !== 'ACTIVE' || ct.kind !== 'METERED') return false;
+          if (ct.billTo === 'OWNER') return true;
+          return ct.billTo === 'OCCUPANT_OR_OWNER' && !hadOccupant;
+        });
+      })
+      .map((t) => t.id);
+  }
+
   async list(q: ListTenanciesQueryDto) {
     const term = q.q?.trim();
+    const finalBillSince = addDays(parseDateOnly(todayInNairobi()), -60);
+    const pendingOwnerIds =
+      q.finalBill === 'pending'
+        ? await this.pendingOwnerFinalBillIds(finalBillSince, q.propertyId)
+        : [];
     const where: Prisma.TenancyWhereInput = {
       AND: [
         tenancyScope(),
@@ -196,23 +264,28 @@ export class TenanciesService {
           : {},
         q.finalBill === 'pending'
           ? {
-              kind: 'OCCUPANCY',
-              status: 'ENDED',
-              endDate: { gte: addDays(parseDateOnly(todayInNairobi()), -60) },
-              finalBillInvoiceId: null,
-              finalBillSkippedReason: null,
-              unit: {
-                meters: {
-                  some: {
-                    status: 'ACTIVE',
-                    chargeType: {
-                      status: 'ACTIVE',
-                      kind: 'METERED',
-                      billTo: { in: ['OCCUPANT', 'OCCUPANT_OR_OWNER'] },
+              OR: [
+                {
+                  kind: 'OCCUPANCY',
+                  status: 'ENDED',
+                  endDate: { gte: finalBillSince },
+                  finalBillInvoiceId: null,
+                  finalBillSkippedReason: null,
+                  unit: {
+                    meters: {
+                      some: {
+                        status: 'ACTIVE',
+                        chargeType: {
+                          status: 'ACTIVE',
+                          kind: 'METERED',
+                          billTo: { in: ['OCCUPANT', 'OCCUPANT_OR_OWNER'] },
+                        },
+                      },
                     },
                   },
                 },
-              },
+                ...(pendingOwnerIds.length > 0 ? [{ id: { in: pendingOwnerIds } }] : []),
+              ],
             }
           : {},
         q.expiring

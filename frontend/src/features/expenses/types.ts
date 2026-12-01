@@ -4,7 +4,7 @@
  * `YYYY-MM-DD` days, timestamps ISO instants.
  */
 
-import type { CodedRef, RecordStatus } from '../portfolio/types';
+import type { CodedRef, FundRef, RecordStatus } from '../portfolio/types';
 
 export type ExpenseCategory =
   | 'REPAIRS'
@@ -23,6 +23,8 @@ export interface Expense {
   property: CodedRef;
   unit?: { id: string; number: string } | null;
   unitId?: string | null;
+  fundId?: string | null;
+  fund?: FundRef | null;
   category: ExpenseCategory;
   name: string;
   payee: string | null;
@@ -41,6 +43,8 @@ export interface Expense {
 export interface RecurringExpense {
   id: string;
   property: CodedRef;
+  fundId?: string | null;
+  fund?: FundRef | null;
   category: ExpenseCategory;
   name: string;
   payee: string | null;

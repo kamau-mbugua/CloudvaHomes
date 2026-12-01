@@ -4,7 +4,7 @@
  * ("12.500"), never floats. Periods are `YYYY-MM`, dates `YYYY-MM-DD`.
  */
 
-import type { CodedRef, RecordStatus, TenancyKind, TenantRef } from '../portfolio/types';
+import type { CodedRef, FundRef, RecordStatus, TenancyKind, TenantRef } from '../portfolio/types';
 import type { ChargeBillTo } from '../portfolio/estate';
 
 export type { ChargeBillTo };
@@ -20,6 +20,10 @@ export interface ChargeType {
   name: string;
   kind: ChargeKind;
   billTo?: ChargeBillTo;
+  fundId?: string | null;
+  fund?: FundRef | null;
+  everyMonths?: 1 | 3;
+  isBudgetDriven?: boolean;
   amount: number | null;
   unitRate: number | null;
   unitLabel: string | null;

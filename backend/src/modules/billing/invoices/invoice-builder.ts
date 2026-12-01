@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { formatDateOnly } from '../../../common/dates/date-only.js';
+import { effectiveUnitAmount, isScheduledPeriod } from '../../funds/fund-math.js';
 import { rentForPeriod } from '../../portfolio/tenancies/rent-changes.js';
 import type { LineKind, TenancyKind } from '../../../generated/prisma/client.js';
 import { DB, type Db, type Tx } from '../../../prisma/prisma.module.js';
@@ -139,11 +140,20 @@ export class InvoiceBuilder {
     const chargeLines: DraftLine[] = [];
     const missingReadings: MonthlyDraft['missingReadings'] = [];
     const startDay = t.startDate ? formatDateOnly(t.startDate) : null;
+    const periodYear = Number(period.slice(0, 4));
 
     const charges = await client.chargeType.findMany({
       where: { propertyId: t.unit.propertyId, status: 'ACTIVE' },
       orderBy: { name: 'asc' },
       include: {
+        budgets: { select: { id: true, year: true, everyMonths: true } },
+        unitAmounts: {
+          where: {
+            unitId: t.unitId,
+            fromPeriod: { gte: `${periodYear}-01`, lte: period },
+          },
+          select: { unitId: true, fromPeriod: true, amount: true },
+        },
         entries: { where: { unitId: t.unitId, period, invoiceId: null } },
         meters: {
           where: { unitId: t.unitId, status: 'ACTIVE' },
@@ -154,6 +164,23 @@ export class InvoiceBuilder {
     for (const c of charges) {
       if (c.unitIds.length && !c.unitIds.includes(t.unitId)) continue;
       if (!chargeAppliesToTenancy(c.billTo, kind, unitHasOccupant)) continue;
+
+      const isBudgetDriven = c.budgets.length > 0 || (c.kind === 'FIXED' && c.amount === null);
+      if (isBudgetDriven) {
+        if (c.kind !== 'FIXED') continue;
+        // Budget-driven charges reuse one ChargeType across years: use the frequency of the
+        // budget for this period's year (and bill nothing in a year without a budget).
+        const yearBudget = c.budgets.find((b) => b.year === periodYear);
+        if (!yearBudget) continue;
+        if (!isScheduledPeriod(period, yearBudget.everyMonths)) continue;
+        const unitAmt = effectiveUnitAmount(c.unitAmounts, t.unitId, period);
+        if (unitAmt === null || unitAmt <= 0n) continue;
+        chargeLines.push(one('CHARGE', `${c.name} — ${label}`, unitAmt, { chargeTypeId: c.id }));
+        continue;
+      }
+
+      if (!isScheduledPeriod(period, c.everyMonths)) continue;
+
       if (c.kind === 'FIXED' && c.amount !== null) {
         chargeLines.push(one('CHARGE', `${c.name} — ${label}`, c.amount, { chargeTypeId: c.id }));
       } else if (c.kind === 'VARIABLE') {

@@ -490,7 +490,7 @@ export class ReportsService {
           },
         })
       : 0;
-    const finalBillsPending = perms?.has('tenancies:view')
+    const finalBillsOccupancy = perms?.has('tenancies:view')
       ? await this.db.tenancy.count({
           where: {
             AND: [
@@ -518,6 +518,72 @@ export class ReportsService {
           },
         })
       : 0;
+    const finalBillsOwners = perms?.has('tenancies:view')
+      ? await this.db.tenancy
+          .findMany({
+            where: {
+              AND: [
+                tenancyScope(),
+                inProperty,
+                { kind: 'OWNERSHIP', status: 'ENDED' },
+                { endDate: { gte: addDays(day, -60) } },
+                { finalBillInvoiceId: null },
+                { finalBillSkippedReason: null },
+                {
+                  unit: {
+                    meters: {
+                      some: {
+                        status: 'ACTIVE',
+                        chargeType: {
+                          status: 'ACTIVE',
+                          kind: 'METERED',
+                          billTo: { in: ['OWNER', 'OCCUPANT_OR_OWNER'] },
+                        },
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+            select: {
+              endDate: true,
+              unit: {
+                select: {
+                  meters: {
+                    where: { status: 'ACTIVE' },
+                    select: {
+                      chargeType: { select: { status: true, kind: true, billTo: true } },
+                    },
+                  },
+                  tenancies: {
+                    where: { kind: 'OCCUPANCY' },
+                    select: { status: true, startDate: true, endDate: true },
+                  },
+                },
+              },
+            },
+          })
+          .then(
+            (rows) =>
+              rows.filter((t) => {
+                if (!t.endDate) return false;
+                const end = t.endDate;
+                const hadOccupant = t.unit.tenancies.some(
+                  (occ) =>
+                    occ.startDate <= end &&
+                    ((occ.status !== 'ENDED' && occ.endDate === null) ||
+                      (occ.endDate !== null && occ.endDate >= end)),
+                );
+                return t.unit.meters.some((m) => {
+                  const ct = m.chargeType;
+                  if (ct.status !== 'ACTIVE' || ct.kind !== 'METERED') return false;
+                  if (ct.billTo === 'OWNER') return true;
+                  return ct.billTo === 'OCCUPANT_OR_OWNER' && !hadOccupant;
+                });
+              }).length,
+          )
+      : 0;
+    const finalBillsPending = finalBillsOccupancy + finalBillsOwners;
     const unmatched = perms?.has('reconciliation:view')
       ? await this.db.inboundTransaction.count({ where: { matchStatus: 'UNMATCHED' } })
       : 0;
@@ -538,6 +604,29 @@ export class ReportsService {
           },
         })
       : 0;
+    const currentYear = Number(today.slice(0, 4));
+    const isDecember = Number(today.slice(5, 7)) === 12;
+    const missingBudgetFunds =
+      isDecember && perms?.has('charges:view')
+        ? await this.db.fund.findMany({
+            where: {
+              status: 'ACTIVE',
+              property: {
+                AND: [
+                  propertyScope(),
+                  propertyId ? { id: propertyId } : {},
+                  { status: 'ACTIVE', mode: { in: ['ESTATE', 'SECTIONAL'] } },
+                ],
+              },
+              AND: [
+                { budgets: { some: { year: currentYear } } },
+                { budgets: { none: { year: currentYear + 1 } } },
+              ],
+            },
+            orderBy: [{ property: { name: 'asc' } }, { name: 'asc' }],
+            select: { id: true, propertyId: true },
+          })
+        : [];
     const overdue = arrears.rows.filter((r) => r.total - r.current > 0n);
     return buildActionItems({
       uninvoicedTenancies: unbilled.filter((t) => isDueForRun(t, today)).length,
@@ -554,6 +643,13 @@ export class ReportsService {
       lateJobs,
       draftRemittances: drafts,
       leasesExpiringIn60Days: leasesExpiring,
+      fundsMissingNextBudget: missingBudgetFunds.length
+        ? {
+            count: missingBudgetFunds.length,
+            propertyId: missingBudgetFunds[0]!.propertyId,
+            fundId: missingBudgetFunds[0]!.id,
+          }
+        : undefined,
     });
   }
 

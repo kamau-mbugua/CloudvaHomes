@@ -353,6 +353,7 @@ model Property {
   applicants          Applicant[]
   viewings            Viewing[]
   waitlistEntries     WaitlistEntry[]
+  funds               Fund[]
 
   @@unique([orgId, code])
   @@index([orgId, name])
@@ -450,6 +451,7 @@ model Unit {
   maintenanceRequests MaintenanceRequest[]
   vacancies           Vacancy[]
   applicants          Applicant[]
+  chargeUnitAmounts   ChargeUnitAmount[]
 
   @@unique([propertyId, number])
   @@index([orgId, propertyId])
@@ -698,14 +700,21 @@ model ChargeType {
   unitLabel  String? // METERED: "m³", "kWh"
   unitIds    String[]     @db.Uuid // empty = every unit of the property
   /// Phase 16: who pays this charge on estate / sectional properties.
-  billTo     ChargeBillTo @default(OCCUPANT)
-  status     RecordStatus @default(ACTIVE)
-  createdAt  DateTime     @default(now())
-  updatedAt  DateTime     @updatedAt
+  billTo      ChargeBillTo @default(OCCUPANT)
+  /// Phase 16 slice 2: which fund this charge pays into (estate / sectional properties).
+  fundId      String?      @db.Uuid
+  /// Billing frequency in months: 1 = monthly, 3 = quarterly (Jan, Apr, Jul, Oct).
+  everyMonths Int          @default(1)
+  status      RecordStatus @default(ACTIVE)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
 
-  property Property      @relation(fields: [propertyId], references: [id], onDelete: Restrict)
-  meters   Meter[]
-  entries  ChargeEntry[]
+  property    Property           @relation(fields: [propertyId], references: [id], onDelete: Restrict)
+  fund        Fund?              @relation("FundCharges", fields: [fundId], references: [id], onDelete: Restrict)
+  meters      Meter[]
+  entries     ChargeEntry[]
+  budgets     FundBudget[]       @relation("BudgetChargeType")
+  unitAmounts ChargeUnitAmount[]
 
   @@unique([propertyId, name])
   @@index([orgId, propertyId])
@@ -845,9 +854,10 @@ model Invoice {
 
   tenancy        Tenancy             @relation(fields: [tenancyId], references: [id], onDelete: Restrict)
   finalBillFor   Tenancy?            @relation("TenancyFinalBill")
-  lines          InvoiceLine[]
-  creditNotes CreditNote[]
-  allocations PaymentAllocation[]
+  lines             InvoiceLine[]
+  creditNotes       CreditNote[]
+  allocations       PaymentAllocation[]
+  fundLedgerEntries FundLedgerEntry[]
 
   // + partial unique index (raw migration): one live MONTHLY / MOVE_IN invoice per tenancy per period
   @@unique([orgId, number])
@@ -1010,8 +1020,9 @@ model Payment {
   tenant      Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   channel     PaymentChannel?     @relation(fields: [channelId], references: [id], onDelete: Restrict)
   reverses    Payment?            @relation("Reversal", fields: [reversesId], references: [id], onDelete: Restrict)
-  reversedBy  Payment?            @relation("Reversal")
-  allocations PaymentAllocation[]
+  reversedBy        Payment?            @relation("Reversal")
+  allocations       PaymentAllocation[]
+  fundLedgerEntries FundLedgerEntry[]
 
   // + partial unique index (raw migration): one positive payment per channel + reference
   @@unique([orgId, number])
@@ -1029,8 +1040,9 @@ model PaymentAllocation {
   amount    BigInt // negative on reversals
   createdAt DateTime @default(now())
 
-  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
-  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  payment           Payment           @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  invoice           Invoice           @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  fundLedgerEntries FundLedgerEntry[]
 
   @@index([paymentId])
   @@index([invoiceId])
@@ -1292,6 +1304,7 @@ model RecurringExpense {
   id          String          @id @default(uuid(7)) @db.Uuid
   orgId       String          @db.Uuid
   propertyId  String          @db.Uuid
+  fundId      String?         @db.Uuid
   category    ExpenseCategory
   name        String
   payee       String?
@@ -1305,6 +1318,7 @@ model RecurringExpense {
   updatedAt   DateTime        @updatedAt
 
   property Property  @relation(fields: [propertyId], references: [id], onDelete: Restrict)
+  fund     Fund?     @relation(fields: [fundId], references: [id], onDelete: Restrict)
   expenses Expense[]
 
   @@index([status, nextDue])
@@ -1317,6 +1331,7 @@ model Expense {
   orgId              String          @db.Uuid
   propertyId         String          @db.Uuid
   unitId             String?         @db.Uuid
+  fundId             String?         @db.Uuid
   recurringExpenseId String?         @db.Uuid
   category           ExpenseCategory
   name               String
@@ -1333,8 +1348,10 @@ model Expense {
 
   property           Property            @relation(fields: [propertyId], references: [id], onDelete: Restrict)
   unit               Unit?               @relation(fields: [unitId], references: [id], onDelete: SetNull)
+  fund               Fund?               @relation(fields: [fundId], references: [id], onDelete: Restrict)
   recurring          RecurringExpense?   @relation(fields: [recurringExpenseId], references: [id], onDelete: Restrict)
   maintenanceRequest MaintenanceRequest?
+  fundLedgerEntries  FundLedgerEntry[]
 
   @@unique([recurringExpenseId, incurredOn])
   @@index([orgId, propertyId, incurredOn])
@@ -2710,4 +2727,121 @@ model WaitlistNotice {
   @@unique([entryId, vacancyId])
   @@index([vacancyId])
   @@map("waitlist_notices")
+}
+
+// ───────────────────────────── Estate funds & budgets (phase 16) ─────────────────────────────
+
+enum FundKind {
+  OPERATING
+  SINKING
+  RESERVE
+  LEVY
+}
+
+enum ApportionBasis {
+  QUOTA
+  FLOOR_AREA
+  EQUAL
+  UNIT_TYPE
+}
+
+enum FundEntryKind {
+  CONTRIBUTION
+  EXPENSE
+  ADJUSTMENT
+}
+
+/// Shared pool (operating, sinking, reserve, levy) on an ESTATE or SECTIONAL property.
+model Fund {
+  id         String       @id @default(uuid(7)) @db.Uuid
+  orgId      String       @db.Uuid
+  propertyId String       @db.Uuid
+  name       String
+  kind       FundKind
+  status     RecordStatus @default(ACTIVE)
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+
+  property          Property           @relation(fields: [propertyId], references: [id], onDelete: Restrict)
+  charges           ChargeType[]       @relation("FundCharges")
+  budgets           FundBudget[]
+  expenses          Expense[]
+  recurringExpenses RecurringExpense[]
+  ledgerEntries     FundLedgerEntry[]
+
+  @@unique([propertyId, name])
+  @@index([orgId, propertyId])
+  @@map("funds")
+}
+
+/// Yearly budget for a fund. One charge type per fund is reused across years.
+model FundBudget {
+  id              String         @id @default(uuid(7)) @db.Uuid
+  orgId           String         @db.Uuid
+  fundId          String         @db.Uuid
+  year            Int
+  amount          BigInt
+  basis           ApportionBasis
+  everyMonths     Int            @default(1) // 1 = monthly, 3 = quarterly
+  unitTypeAmounts Json?
+  chargeTypeId    String         @db.Uuid
+  createdById     String         @db.Uuid
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  fund        Fund               @relation(fields: [fundId], references: [id], onDelete: Restrict)
+  chargeType  ChargeType         @relation("BudgetChargeType", fields: [chargeTypeId], references: [id], onDelete: Restrict)
+  unitAmounts ChargeUnitAmount[]
+
+  @@unique([fundId, year])
+  @@index([chargeTypeId])
+  @@map("fund_budgets")
+}
+
+/// Per-unit billing amount per period for a budget-driven FIXED charge.
+model ChargeUnitAmount {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  orgId        String   @db.Uuid
+  chargeTypeId String   @db.Uuid
+  unitId       String   @db.Uuid
+  fromPeriod   String // "YYYY-MM"
+  amount       BigInt
+  budgetId     String?  @db.Uuid
+  createdAt    DateTime @default(now())
+
+  chargeType ChargeType  @relation(fields: [chargeTypeId], references: [id], onDelete: Restrict)
+  unit       Unit        @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  budget     FundBudget? @relation(fields: [budgetId], references: [id], onDelete: SetNull)
+
+  @@unique([chargeTypeId, unitId, fromPeriod])
+  @@index([chargeTypeId, fromPeriod])
+  @@map("charge_unit_amounts")
+}
+
+/// Append-only cash ledger for a fund (+ in, - out). Balance is the sum of its entries.
+model FundLedgerEntry {
+  id           String        @id @default(uuid(7)) @db.Uuid
+  orgId        String        @db.Uuid
+  fundId       String        @db.Uuid
+  kind         FundEntryKind
+  amount       BigInt
+  occurredAt   DateTime      @db.Date
+  paymentId    String?       @db.Uuid
+  allocationId String?       @db.Uuid
+  invoiceId    String?       @db.Uuid
+  expenseId    String?       @db.Uuid
+  memo         String?
+  createdById  String?       @db.Uuid
+  createdAt    DateTime      @default(now())
+
+  fund       Fund               @relation(fields: [fundId], references: [id], onDelete: Restrict)
+  payment    Payment?           @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  allocation PaymentAllocation? @relation(fields: [allocationId], references: [id], onDelete: Restrict)
+  invoice    Invoice?           @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  expense    Expense?           @relation(fields: [expenseId], references: [id], onDelete: Restrict)
+
+  @@index([fundId, occurredAt])
+  @@index([expenseId])
+  @@index([allocationId])
+  @@map("fund_ledger_entries")
 }

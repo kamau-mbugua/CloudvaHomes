@@ -10,6 +10,8 @@ export type Occupancy = 'OCCUPIED' | 'NOTICE' | 'VACANT';
 export type TenancyStatus = 'ACTIVE' | 'NOTICE' | 'ENDED';
 export type TenancyKind = 'OCCUPANCY' | 'OWNERSHIP';
 export type PropertyMode = 'RENTAL' | 'ESTATE' | 'SECTIONAL';
+export type FundKind = 'OPERATING' | 'SINKING' | 'RESERVE' | 'LEVY';
+export type ApportionBasis = 'QUOTA' | 'FLOOR_AREA' | 'EQUAL' | 'UNIT_TYPE';
 export type TenantStatus = 'CURRENT' | 'OWNER' | 'PAST' | 'PROSPECT';
 
 export interface Ref {
@@ -175,4 +177,64 @@ export interface Tenancy {
   unit: { id: string; number: string; property: CodedRef };
   createdAt: string;
   updatedAt: string;
+}
+
+export interface FundRef {
+  id: string;
+  name: string;
+  kind: FundKind;
+}
+
+export interface FundBudget {
+  id: string;
+  fundId: string;
+  year: number;
+  amount: number;
+  basis: ApportionBasis;
+  everyMonths: 1 | 3;
+  unitTypeAmounts: Record<string, number> | null;
+  chargeTypeId: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Fund {
+  id: string;
+  propertyId: string;
+  name: string;
+  kind: FundKind;
+  status: RecordStatus;
+  balance: number;
+  budgets: FundBudget[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FundStatementEntry {
+  id: string;
+  date: string;
+  kind: 'CONTRIBUTION' | 'EXPENSE' | 'ADJUSTMENT';
+  description: string;
+  amount: number;
+  balance: number;
+  invoiceId: string | null;
+  invoiceNumber: string | null;
+  unitNumber: string | null;
+  paymentId: string | null;
+  paymentNumber: string | null;
+  expenseId: string | null;
+  expenseName: string | null;
+  memo: string | null;
+  createdAt: string;
+}
+
+export interface FundStatement {
+  fund: { id: string; name: string; kind: FundKind; status: RecordStatus };
+  property: CodedRef;
+  from: string;
+  to: string;
+  openingBalance: number;
+  entries: FundStatementEntry[];
+  totals: { contributions: number; expenses: number; adjustments: number };
+  closingBalance: number;
 }

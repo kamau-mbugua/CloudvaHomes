@@ -54,6 +54,11 @@ export class ListExpensesQueryDto extends PaginationQueryDto {
   @IsUUID()
   unitId?: string;
 
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  fundId?: string;
+
   @ApiPropertyOptional({ enum: CATEGORIES })
   @IsOptional()
   @IsIn(CATEGORIES)
@@ -87,6 +92,11 @@ class ExpenseFieldsDto {
   @IsOptional()
   @IsUUID()
   unitId?: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @IsUUID()
+  fundId?: string | null;
 
   @ApiPropertyOptional({ enum: CATEGORIES })
   @IsOptional()
@@ -138,6 +148,11 @@ export class CreateExpenseDto {
   @IsOptional()
   @IsUUID()
   unitId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  fundId?: string;
 
   @ApiProperty({ enum: CATEGORIES })
   @IsIn(CATEGORIES)
@@ -194,6 +209,11 @@ export class ListRecurringQueryDto {
   @IsUUID()
   unitId?: string;
 
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  fundId?: string;
+
   @ApiPropertyOptional({ enum: ['ACTIVE', 'INACTIVE'] })
   @IsOptional()
   @IsIn(['ACTIVE', 'INACTIVE'])
@@ -201,6 +221,11 @@ export class ListRecurringQueryDto {
 }
 
 class RecurringFieldsDto {
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @IsUUID()
+  fundId?: string | null;
+
   @ApiPropertyOptional({ enum: CATEGORIES })
   @IsOptional()
   @IsIn(CATEGORIES)
@@ -244,6 +269,11 @@ export class CreateRecurringDto {
   @ApiProperty()
   @IsUUID()
   propertyId!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  fundId?: string;
 
   @ApiProperty({ enum: CATEGORIES })
   @IsIn(CATEGORIES)

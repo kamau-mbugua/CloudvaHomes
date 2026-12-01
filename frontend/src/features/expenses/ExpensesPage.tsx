@@ -182,6 +182,7 @@ function ExpensesTab() {
                       <td>
                         <strong>{x.name}</strong>{' '}
                         {x.recurringExpenseId ? <span className={`ad__badge ${RECURRING.tone}`}>{RECURRING.label}</span> : null}{' '}
+                        {x.fund ? <span className="ad__badge ad__badge--info">{x.fund.name}</span> : null}{' '}
                         {isVoid ? <span className={`ad__badge ${VOIDED.tone}`}>{VOIDED.label}</span> : null}
                         {x.payee || x.reference ? (
                           <span className="ad__sub">{[x.payee, x.reference ? <span key="r" className="num">{x.reference}</span> : null].filter(Boolean).map((part, i) => (

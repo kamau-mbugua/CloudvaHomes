@@ -185,10 +185,28 @@ const ACTION_LINKS: Record<ActionKind, { to: string; permission: string; label: 
     permission: 'tenancies:view',
     label: (n) => (n === 1 ? '1 lease ends within 60 days' : `${n} leases end within 60 days`),
   },
+  FUND_BUDGET_MISSING: {
+    to: '/app/properties',
+    permission: 'charges:view',
+    label: (n) =>
+      n === 1
+        ? '1 estate fund has no budget set for next year'
+        : `${n} estate funds have no budget set for next year`,
+  },
 };
 
-export function actionLink(kind: ActionKind) {
-  return ACTION_LINKS[kind];
+export function actionLink(
+  kind: ActionKind,
+  target?: { propertyId?: string; fundId?: string },
+) {
+  const base = ACTION_LINKS[kind];
+  if (kind === 'FUND_BUDGET_MISSING' && target?.propertyId) {
+    const q = target.fundId
+      ? `?tab=funds&fundId=${encodeURIComponent(target.fundId)}`
+      : '?tab=funds';
+    return { ...base, to: `/app/properties/${target.propertyId}${q}` };
+  }
+  return base;
 }
 
 /** 750 → "7.5%" (basis points). */

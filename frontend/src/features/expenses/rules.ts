@@ -11,15 +11,17 @@ import type { ExpenseCategory } from './types';
 
 // ---------------------------------------------------------------- expense form
 
-export const EXPENSE_FIELDS = ['propertyId', 'unitId', 'category', 'name', 'amount', 'incurredOn', 'payee', 'reference', 'receiptUploadId'] as const;
+export const EXPENSE_FIELDS = ['propertyId', 'unitId', 'fundId', 'category', 'name', 'amount', 'incurredOn', 'payee', 'reference', 'receiptUploadId'] as const;
 export type ExpenseField = (typeof EXPENSE_FIELDS)[number];
-export type ExpenseValues = Record<Exclude<ExpenseField, 'receiptUploadId' | 'unitId'>, string> & {
+export type ExpenseValues = Record<Exclude<ExpenseField, 'receiptUploadId' | 'unitId' | 'fundId'>, string> & {
   unitId?: string;
+  fundId?: string;
 };
 
 export interface ExpenseBody {
   propertyId: string;
   unitId?: string;
+  fundId?: string | null;
   category: ExpenseCategory;
   name: string;
   amount: number;
@@ -63,11 +65,13 @@ export function checkExpense(
 
   if (Object.keys(errors).length > 0 || !amount.ok || !isCategory(values.category)) return { ok: false, errors };
   const unitId = values.unitId?.trim();
+  const fundId = values.fundId?.trim();
   return {
     ok: true,
     body: {
       propertyId: values.propertyId,
       ...(unitId ? { unitId } : {}),
+      ...(fundId ? { fundId } : {}),
       category: values.category,
       name,
       amount: amount.minor,
@@ -81,13 +85,16 @@ export function checkExpense(
 // ---------------------------------------------------------------- recurring form
 
 export const RECURRING_FIELDS = [
-  'propertyId', 'category', 'name', 'payee', 'amount', 'everyMonths', 'dayOfMonth', 'startDate', 'endDate', 'status',
+  'propertyId', 'fundId', 'category', 'name', 'payee', 'amount', 'everyMonths', 'dayOfMonth', 'startDate', 'endDate', 'status',
 ] as const;
 export type RecurringField = (typeof RECURRING_FIELDS)[number];
-export type RecurringValues = Record<RecurringField, string>;
+export type RecurringValues = Record<Exclude<RecurringField, 'fundId'>, string> & {
+  fundId?: string;
+};
 
 export interface RecurringBody {
   propertyId?: string;
+  fundId?: string | null;
   category: ExpenseCategory;
   name: string;
   payee: string | null;
@@ -136,7 +143,9 @@ export function checkRecurring(
   if (Object.keys(errors).length > 0 || !amount.ok || every === null || day === null || !isCategory(values.category)) {
     return { ok: false, errors };
   }
+  const fundId = values.fundId?.trim();
   const body: RecurringBody = {
+    ...(fundId ? { fundId } : {}),
     category: values.category,
     name,
     payee: values.payee.trim() || null,

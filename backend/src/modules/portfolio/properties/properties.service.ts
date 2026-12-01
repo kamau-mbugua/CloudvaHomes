@@ -167,6 +167,15 @@ export class PropertiesService {
             'PROPERTY_HAS_OWNERS',
           );
         }
+        const activeFunds = await tx.fund.count({
+          where: { propertyId: id, status: 'ACTIVE' },
+        });
+        if (activeFunds > 0) {
+          throw AppError.conflict(
+            'This property has active funds. Archive them before changing it to rental.',
+            'PROPERTY_HAS_FUNDS',
+          );
+        }
         const ownerCharges = await tx.chargeType.count({
           where: {
             propertyId: id,

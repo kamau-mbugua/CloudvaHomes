@@ -5,7 +5,7 @@ import { AppError } from '../../common/errors/app-error.js';
 import { toCsv } from '../../common/http/csv.js';
 import { toSkipTake } from '../../common/http/pagination.js';
 import { pageMeta } from '../../common/http/pagination.js';
-import type { Expense, Prisma, RecurringExpense } from '../../generated/prisma/client.js';
+import type { Expense, FundKind, Prisma, RecurringExpense } from '../../generated/prisma/client.js';
 import { DB, type Db, type Tx } from '../../prisma/prisma.module.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
@@ -26,20 +26,26 @@ import type {
 import { dueDates, firstDue } from './schedule.js';
 import { UploadsService } from '../files/uploads.service.js';
 
-const PROPERTY = { property: { select: { id: true, code: true, name: true } } } as const;
+const PROPERTY = {
+  property: { select: { id: true, code: true, name: true } },
+  fund: { select: { id: true, name: true, kind: true } },
+} as const;
 const EXPENSE_INCLUDE = {
   property: { select: { id: true, code: true, name: true } },
   unit: { select: { id: true, number: true } },
+  fund: { select: { id: true, name: true, kind: true } },
 } as const;
 type ExpenseRow = Expense & {
-  property: { id: string; code: string; name: string };
+  property: { id: true extends boolean ? string : string; code: string; name: string };
   unit?: { id: string; number: string } | null;
+  fund?: { id: string; name: string; kind: FundKind } | null;
 };
 
 function snapshot(e: Expense) {
   return {
     propertyId: e.propertyId,
     unitId: e.unitId,
+    fundId: e.fundId,
     category: e.category,
     name: e.name,
     payee: e.payee,
@@ -110,6 +116,8 @@ export class ExpensesService {
         property: e.property,
         unit: e.unit ?? null,
         unitId: e.unitId ?? null,
+        fundId: e.fundId ?? null,
+        fund: e.fund ?? null,
         category: e.category,
         name: e.name,
         payee: e.payee,
@@ -137,6 +145,7 @@ export class ExpensesService {
         q.voided ? { voidedAt: { not: null } } : { voidedAt: null },
         q.propertyId ? { propertyId: q.propertyId } : {},
         q.unitId ? { unitId: q.unitId } : {},
+        q.fundId ? { fundId: q.fundId } : {},
         q.category ? { category: q.category } : {},
         q.from ? { incurredOn: { gte: parseDateOnly(q.from) } } : {},
         q.to ? { incurredOn: { lte: parseDateOnly(q.to) } } : {},
@@ -222,12 +231,42 @@ export class ExpensesService {
     }
   }
 
+  private async checkFundProperty(
+    propertyId: string,
+    fundId: string | null | undefined,
+    existingFundId?: string | null,
+  ): Promise<string | null | undefined> {
+    if (fundId === undefined || fundId === null) return fundId;
+    const prop = await this.db.property.findUnique({
+      where: { id: propertyId },
+      select: { id: true, mode: true },
+    });
+    if (!prop || prop.mode === 'RENTAL') {
+      const msg = 'Expenses on rental properties cannot be paid from a fund.';
+      throw new AppError(422, 'VALIDATION_FAILED', msg, [{ field: 'fundId', message: msg }]);
+    }
+    const fund = await this.db.fund.findFirst({
+      where: { id: fundId, propertyId },
+      select: { id: true, status: true },
+    });
+    if (!fund) {
+      const msg = 'Fund does not belong to that property.';
+      throw new AppError(422, 'VALIDATION_FAILED', msg, [{ field: 'fundId', message: msg }]);
+    }
+    if (fund.status !== 'ACTIVE' && fund.id !== existingFundId) {
+      const msg = 'Fund is archived.';
+      throw new AppError(422, 'VALIDATION_FAILED', msg, [{ field: 'fundId', message: msg }]);
+    }
+    return fund.id;
+  }
+
   async create(dto: CreateExpenseDto) {
     const ctx = orgContext();
     await this.properties.find(dto.propertyId);
     if (dto.unitId) {
       await this.checkUnitProperty(dto.propertyId, dto.unitId);
     }
+    const fundId = await this.checkFundProperty(dto.propertyId, dto.fundId);
     notInFuture(dto.incurredOn, 'incurredOn');
     const row = await this.db.$transaction(async (tx) => {
       if (dto.receiptUploadId)
@@ -237,6 +276,7 @@ export class ExpensesService {
           orgId: ctx.orgId,
           propertyId: dto.propertyId,
           unitId: dto.unitId ?? null,
+          fundId: fundId ?? null,
           category: dto.category,
           name: dto.name.trim(),
           payee: optionalText(dto.payee) ?? null,
@@ -271,6 +311,7 @@ export class ExpensesService {
     if (dto.unitId) {
       await this.checkUnitProperty(before.propertyId, dto.unitId);
     }
+    const fundId = await this.checkFundProperty(before.propertyId, dto.fundId, before.fundId);
     const row = await this.db.$transaction(async (tx) => {
       const replacing =
         dto.receiptUploadId !== undefined && dto.receiptUploadId !== before.receiptUploadId;
@@ -281,6 +322,7 @@ export class ExpensesService {
         where: { id },
         data: {
           ...(dto.unitId !== undefined ? { unitId: dto.unitId } : {}),
+          ...(fundId !== undefined ? { fundId } : {}),
           ...(dto.category !== undefined ? { category: dto.category } : {}),
           ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
           ...(dto.payee !== undefined ? { payee: optionalText(dto.payee) } : {}),
@@ -349,11 +391,16 @@ export class ExpensesService {
   // ── Recurring ──
 
   private viewRecurring(
-    r: RecurringExpense & { property: { id: string; code: string; name: string } },
+    r: RecurringExpense & {
+      property: { id: string; code: string; name: string };
+      fund?: { id: string; name: string; kind: FundKind } | null;
+    },
   ) {
     return {
       id: r.id,
       property: r.property,
+      fundId: r.fundId ?? null,
+      fund: r.fund ?? null,
       category: r.category,
       name: r.name,
       payee: r.payee,
@@ -372,6 +419,7 @@ export class ExpensesService {
       where: {
         property: propertyScope(),
         ...(q.propertyId ? { propertyId: q.propertyId } : {}),
+        ...(q.fundId ? { fundId: q.fundId } : {}),
         ...(q.status ? { status: q.status } : {}),
       },
       include: PROPERTY,
@@ -383,6 +431,7 @@ export class ExpensesService {
   async createRecurring(dto: CreateRecurringDto) {
     const ctx = orgContext();
     await this.properties.find(dto.propertyId);
+    const fundId = await this.checkFundProperty(dto.propertyId, dto.fundId);
     const { nextDue, dayOfMonth } = firstDue(dto.startDate);
     if (dto.endDate && dto.endDate < nextDue)
       throw AppError.fieldInvalid('endDate', 'The end date must be after the start');
@@ -391,6 +440,7 @@ export class ExpensesService {
         data: {
           orgId: ctx.orgId,
           propertyId: dto.propertyId,
+          fundId: fundId ?? null,
           category: dto.category,
           name: dto.name.trim(),
           payee: optionalText(dto.payee) ?? null,
@@ -418,10 +468,12 @@ export class ExpensesService {
 
   async updateRecurring(id: string, dto: UpdateRecurringDto) {
     const before = await this.findRecurring(id);
+    const fundId = await this.checkFundProperty(before.propertyId, dto.fundId, before.fundId);
     const row = await this.db.$transaction(async (tx) => {
       const updated = await tx.recurringExpense.update({
         where: { id },
         data: {
+          ...(fundId !== undefined ? { fundId } : {}),
           ...(dto.category !== undefined ? { category: dto.category } : {}),
           ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
           ...(dto.payee !== undefined ? { payee: optionalText(dto.payee) } : {}),
@@ -501,6 +553,7 @@ export class ExpensesService {
           data: dates.map((date) => ({
             orgId: r.orgId,
             propertyId: r.propertyId,
+            fundId: r.fundId,
             recurringExpenseId: r.id,
             category: r.category,
             name: r.name,

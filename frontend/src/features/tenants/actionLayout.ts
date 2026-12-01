@@ -42,7 +42,9 @@ export function tenancyActionLayout(
   } = {},
 ): { buttons: TenancyAction[]; menu: TenancyAction[] } {
   if (opts.kind === 'OWNERSHIP') {
-    return { buttons: [], menu: can.delete ? ['delete'] : [] };
+    const ownerButtons: TenancyAction[] =
+      can.invoice && status === 'ENDED' && !opts.finalBillDone ? ['finalBill'] : [];
+    return { buttons: ownerButtons, menu: can.delete ? ['delete'] : [] };
   }
   const live = status === 'ACTIVE' || status === 'NOTICE';
   const buttons: TenancyAction[] = [];

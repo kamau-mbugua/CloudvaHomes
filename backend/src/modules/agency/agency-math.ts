@@ -5,12 +5,14 @@ export interface WaterfallLine {
   refundable: boolean;
   amount: bigint;
   position: number;
+  chargeTypeId?: string | null;
 }
 
 export interface Portion {
   kind: WaterfallLine['kind'];
   refundable: boolean;
   amount: bigint; // negative when money is taken back
+  chargeTypeId?: string | null;
 }
 
 /**
@@ -31,7 +33,14 @@ export function waterfall(lines: WaterfallLine[], before: bigint, after: bigint)
   for (const l of ordered) {
     const end = start + l.amount;
     const overlap = (hi < end ? hi : end) - (lo > start ? lo : start);
-    if (overlap > 0n) out.push({ kind: l.kind, refundable: l.refundable, amount: sign * overlap });
+    if (overlap > 0n) {
+      out.push({
+        kind: l.kind,
+        refundable: l.refundable,
+        amount: sign * overlap,
+        ...(l.chargeTypeId !== undefined ? { chargeTypeId: l.chargeTypeId } : {}),
+      });
+    }
     start = end;
   }
   return out;

@@ -12,6 +12,8 @@ import { TableSkeleton } from '../../components/Loading';
 import { Sheet } from '../../components/Sheet';
 import { PropertySelect } from '../billing/ui';
 import { unwrap, unwrapList } from '../payments/rules';
+import { keys as portfolioKeys, usePropertyFunds, usePropertyOptions } from '../portfolio/api';
+import { isEstatePropertyMode } from '../portfolio/estate';
 import { splitFormError } from '../portfolio/formErrors';
 import { useForm, useListFilters } from '../portfolio/hooks';
 import { RECORD_STATUS, optionsOf } from '../portfolio/labels';
@@ -47,6 +49,7 @@ export function RecurringTab() {
   const refresh = async () => {
     await queryClient.invalidateQueries({ queryKey: keys.recurring });
     await queryClient.invalidateQueries({ queryKey: keys.expenses });
+    await queryClient.invalidateQueries({ queryKey: portfolioKeys.funds });
     await queryClient.invalidateQueries({ queryKey: reportKeys });
   };
 
@@ -130,7 +133,11 @@ export function RecurringTab() {
                 <tr key={r.id}>
                   <td>
                     <strong>{r.name}</strong>
-                    <span className="ad__sub">{categoryText(r.category)}{r.payee ? ` · ${r.payee}` : ''}</span>
+                    <span className="ad__sub">
+                      {categoryText(r.category)}
+                      {r.payee ? ` · ${r.payee}` : ''}
+                      {r.fund ? ` · Paid from ${r.fund.name}` : ''}
+                    </span>
                   </td>
                   <td>{r.property.name}<span className="ad__sub code">{r.property.code}</span></td>
                   <td>
@@ -171,6 +178,7 @@ function RecurringSheet({ item, onClose }: { item?: RecurringExpense; onClose: (
   const editing = Boolean(item);
   const form = useForm<RecurringField>({
     propertyId: item?.property.id ?? '',
+    fundId: item?.fundId ?? item?.fund?.id ?? '',
     category: item?.category ?? '',
     name: item?.name ?? '',
     payee: item?.payee ?? '',
@@ -182,6 +190,14 @@ function RecurringSheet({ item, onClose }: { item?: RecurringExpense; onClose: (
     status: item?.status ?? 'ACTIVE',
   });
   const { values, errors, set } = form;
+  const activePropertyId = item ? item.property.id : values.propertyId;
+  const properties = usePropertyOptions(canSeeProperties);
+  const selectedProperty = (properties.data?.data ?? []).find((p) => p.id === activePropertyId);
+  const showFundSelect = isEstatePropertyMode(selectedProperty?.mode) || Boolean(item?.fundId);
+  const funds = usePropertyFunds(activePropertyId, {
+    enabled: showFundSelect,
+    status: 'ACTIVE',
+  });
 
   const save = useMutation({
     mutationFn: (body: Record<string, unknown>) => (item
@@ -208,7 +224,8 @@ function RecurringSheet({ item, onClose }: { item?: RecurringExpense; onClose: (
       return;
     }
     form.setErrors({});
-    save.mutate({ ...checked.body });
+    const patchFund = item && !values.fundId?.trim() && item.fundId ? { fundId: null } : {};
+    save.mutate({ ...checked.body, ...patchFund });
   };
 
   const every = Number(values.everyMonths);
@@ -239,10 +256,22 @@ function RecurringSheet({ item, onClose }: { item?: RecurringExpense; onClose: (
           <Field id="rx-property" label="Property" error={errors.propertyId}
             hint={!canSeeProperties ? 'Your role can’t list properties.' : undefined}>
             {canSeeProperties ? (
-              <PropertySelect id="rx-property" className="" value={values.propertyId} onChange={(id) => set('propertyId', id)} />
+              <PropertySelect id="rx-property" className="" value={values.propertyId} onChange={(id) => { set('propertyId', id); set('fundId', ''); }} />
             ) : <input id="rx-property" disabled />}
           </Field>
         )}
+        {showFundSelect ? (
+          <Field id="rx-fund" label="Paid from fund" optional error={errors.fundId}>
+            <select id="rx-fund" value={values.fundId} onChange={(e) => set('fundId', e.target.value)} disabled={!activePropertyId} aria-invalid={Boolean(errors.fundId)}>
+              <option value="">None (general property expense)</option>
+              {(funds.data ?? []).map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+        ) : null}
         <Field id="rx-category" label="Category" error={errors.category}>
           <select id="rx-category" value={values.category} onChange={(e) => set('category', e.target.value)} aria-invalid={Boolean(errors.category)}>
             <option value="">Choose a category…</option>

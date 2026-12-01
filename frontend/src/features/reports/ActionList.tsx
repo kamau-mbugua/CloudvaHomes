@@ -21,7 +21,7 @@ export function ActionList({ items }: { items: ActionItem[] }) {
       ) : (
         <ul className="rp__actions-list">
           {visible.map((item) => {
-            const link = actionLink(item.kind);
+            const link = actionLink(item.kind, item);
             return (
               <li key={item.kind}>
                 <Link className={`rp__action rp__action--${item.kind.toLowerCase()}`} to={link.to}>

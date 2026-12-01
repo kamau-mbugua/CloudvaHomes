@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { ApiError, api } from '../../lib/api/client';
 import type { DataEnvelope, PageEnvelope } from '../../lib/api/types';
-import type { CatalogueItem, Landlord, Property } from './types';
+import type { CatalogueItem, Fund, Landlord, Property } from './types';
 
 /**
  * Query keys, shared reads and error messages for the portfolio screens (properties,
@@ -17,6 +17,7 @@ export const keys = {
   units: ['units'] as const,
   tenants: ['tenants'] as const,
   tenancies: ['tenancies'] as const,
+  funds: ['funds'] as const,
   catalogue: (kind: CatalogueKind) => ['catalogue', kind] as const,
 };
 
@@ -54,6 +55,23 @@ export function useLandlordOptions(enabled = true) {
     queryFn: () => api.get<PageEnvelope<Landlord>>('/landlords', { pageSize: OPTIONS_PAGE_SIZE }),
     enabled,
     staleTime: 30_000,
+  });
+}
+
+/** Active (or all) funds for an estate or sectional property (`GET /funds?propertyId=`). */
+export function usePropertyFunds(
+  propertyId: string,
+  opts: { enabled?: boolean; status?: 'ACTIVE' | 'INACTIVE' } = {},
+) {
+  const { enabled = true, status } = opts;
+  return useQuery({
+    queryKey: [...keys.funds, { propertyId, status }],
+    queryFn: () =>
+      api
+        .get<DataEnvelope<Fund[]>>('/funds', { propertyId, ...(status ? { status } : {}) })
+        .then((r) => r.data),
+    enabled: enabled && Boolean(propertyId),
+    staleTime: 20_000,
   });
 }
 
@@ -122,6 +140,12 @@ export function portfolioErrorMessage(error: unknown): string {
         return 'This property still has current unit owners. End those ownerships before changing it to Rental.';
       case 'PROPERTY_HAS_OWNER_CHARGES':
         return 'This property still has charges billed to owners. Change or remove those charges before switching to Rental.';
+      case 'PROPERTY_HAS_FUNDS':
+        return 'This property still has active funds. Archive those funds before switching to Rental.';
+      case 'FUND_IN_USE':
+        return 'This fund is still used by a current budget or an active charge type.';
+      case 'FUND_ARCHIVED':
+        return 'This fund is archived and cannot be changed.';
       case 'UNIT_HAS_OWNER':
         return 'This unit already has a current owner. End the current ownership first.';
       case 'OWNERSHIP_TENANCY':

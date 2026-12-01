@@ -70,6 +70,10 @@ export const ORG_SCOPED_MODELS = new Set<string>([
   'ApplicantDocument',
   'WaitlistEntry',
   'WaitlistNotice',
+  'Fund',
+  'FundBudget',
+  'ChargeUnitAmount',
+  'FundLedgerEntry',
 ]);
 
 const WHERE_AND = new Set([

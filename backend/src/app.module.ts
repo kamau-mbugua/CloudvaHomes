@@ -9,6 +9,7 @@ import { AgencyModule } from './modules/agency/agency.module.js';
 import { ApplicantsModule } from './modules/applicants/applicants.module.js';
 import { BillingModule } from './modules/billing/billing.module.js';
 import { ExpensesModule } from './modules/expenses/expenses.module.js';
+import { FundsModule } from './modules/funds/funds.module.js';
 import { MaintenanceModule } from './modules/maintenance/maintenance.module.js';
 import { BanksModule } from './modules/banks/banks.module.js';
 import { MpesaModule } from './modules/mpesa/mpesa.module.js';
@@ -37,6 +38,7 @@ import { PrismaModule } from './prisma/prisma.module.js';
     ReceiptsModule,
     MpesaModule,
     ExpensesModule,
+    FundsModule,
     MaintenanceModule,
     ReportsModule,
     AgencyModule,

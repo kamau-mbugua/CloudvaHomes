@@ -11,10 +11,17 @@ import { ConfirmDelete } from '../../components/ConfirmDelete';
 import { EmptyState } from '../../components/EmptyState';
 import { TableSkeleton } from '../../components/Loading';
 import { Sheet } from '../../components/Sheet';
-import { OPTIONS_PAGE_SIZE, keys as portfolioKeys, usePropertyOptions } from '../portfolio/api';
+import {
+  OPTIONS_PAGE_SIZE,
+  keys as portfolioKeys,
+  usePropertyFunds,
+  usePropertyOptions,
+} from '../portfolio/api';
 import {
   CHARGE_BILL_TO_OPTIONS,
+  CHARGE_FREQUENCY_OPTIONS,
   chargeBillToLabel,
+  chargeFrequencyLabel,
   isEstatePropertyMode,
 } from '../portfolio/estate';
 import { splitFormError } from '../portfolio/formErrors';
@@ -107,7 +114,14 @@ function usePropertyUnits(propertyId: string, enabled = true) {
 }
 
 function chargeRate(charge: ChargeType): string {
-  if (charge.kind === 'FIXED') return charge.amount !== null ? `${formatKES(charge.amount)} a month` : '—';
+  if (charge.kind === 'FIXED') {
+    if (charge.amount !== null) {
+      return charge.everyMonths === 3
+        ? `${formatKES(charge.amount)} a quarter`
+        : `${formatKES(charge.amount)} a month`;
+    }
+    return charge.isBudgetDriven ? 'Per unit (budget)' : '—';
+  }
   if (charge.kind === 'METERED') return charge.unitRate !== null ? `${formatKES(charge.unitRate)} per ${charge.unitLabel || 'unit'}` : '—';
   return 'Entered each month';
 }
@@ -139,6 +153,7 @@ function RecurringTab({ propertyId }: { propertyId: string }) {
 
   const rows = charges.data ?? [];
   const showBillTo = isEstate || rows.some((c) => c.billTo && c.billTo !== 'OCCUPANT');
+  const showFundCol = isEstate || rows.some((c) => Boolean(c.fundId));
 
   return (
     <section>
@@ -161,8 +176,10 @@ function RecurringTab({ propertyId }: { propertyId: string }) {
                   <tr>
                     <th>Charge</th>
                     <th>Kind</th>
+                    <th>Frequency</th>
                     <th>Amount</th>
                     {showBillTo ? <th>Who pays</th> : null}
+                    {showFundCol ? <th>Fund</th> : null}
                     <th>Units</th>
                     <th>Status</th>
                     <th className="ad__rowactions"><span className="nx-sr">Actions</span></th>
@@ -173,8 +190,10 @@ function RecurringTab({ propertyId }: { propertyId: string }) {
                     <tr key={c.id}>
                       <td><strong>{c.name}</strong>{c.kind === 'METERED' ? <span className="ad__sub">{c.meterCount} {c.meterCount === 1 ? 'meter' : 'meters'}</span> : null}</td>
                       <td><Badge table={CHARGE_KIND} value={c.kind} /></td>
+                      <td>{chargeFrequencyLabel(c.everyMonths)}</td>
                       <td className="num">{chargeRate(c)}</td>
                       {showBillTo ? <td>{chargeBillToLabel(c.billTo)}</td> : null}
+                      {showFundCol ? <td>{c.fund ? c.fund.name : <span className="nx-muted">—</span>}</td> : null}
                       <td>{c.unitIds.length === 0 ? 'All units' : `${c.unitIds.length} ${c.unitIds.length === 1 ? 'unit' : 'units'}`}</td>
                       <td><Badge table={RECORD_STATUS} value={c.status} /></td>
                       <td className="ad__rowactions">
@@ -201,7 +220,18 @@ function RecurringTab({ propertyId }: { propertyId: string }) {
   );
 }
 
-const CHARGE_FIELDS = ['name', 'kind', 'billTo', 'amount', 'unitRate', 'unitLabel', 'unitIds', 'status'] as const;
+const CHARGE_FIELDS = [
+  'name',
+  'kind',
+  'billTo',
+  'fundId',
+  'everyMonths',
+  'amount',
+  'unitRate',
+  'unitLabel',
+  'unitIds',
+  'status',
+] as const;
 type ChargeField = (typeof CHARGE_FIELDS)[number];
 
 function ChargeTypeSheet({
@@ -219,10 +249,14 @@ function ChargeTypeSheet({
   const toast = useToast();
   const canSeeUnits = useCan('units:view');
   const units = usePropertyUnits(propertyId, canSeeUnits);
+  const funds = usePropertyFunds(propertyId, { enabled: isEstate, status: 'ACTIVE' });
+  const isBudgetDriven = Boolean(charge?.isBudgetDriven);
   const form = useForm<ChargeField>({
     name: charge?.name ?? '',
     kind: charge?.kind ?? 'FIXED',
     billTo: charge?.billTo ?? 'OCCUPANT',
+    fundId: charge?.fundId ?? '',
+    everyMonths: String(charge?.everyMonths ?? 1),
     amount: charge?.amount != null ? minorToInput(charge.amount) : '',
     unitRate: charge?.unitRate != null ? minorToInput(charge.unitRate) : '',
     unitLabel: charge?.unitLabel ?? '',
@@ -256,7 +290,7 @@ function ChargeTypeSheet({
     event.preventDefault();
     const found: Partial<Record<ChargeField, string>> = {};
     if (!values.name.trim()) found.name = 'Name the charge, e.g. Garbage.';
-    const amount = kind === 'FIXED' ? parseAmount(values.amount) : null;
+    const amount = kind === 'FIXED' && !isBudgetDriven ? parseAmount(values.amount) : null;
     const rate = kind === 'METERED' ? parseAmount(values.unitRate) : null;
     if (amount && !amount.ok) found.amount = amount.error;
     if (rate && !rate.ok) found.unitRate = rate.error;
@@ -268,8 +302,17 @@ function ChargeTypeSheet({
     const body: Record<string, unknown> = {
       name: values.name.trim(),
       unitIds: limited ? unitIds : [],
+      // Only fixed charges can be quarterly (a month's entries and readings are billed that month).
+      everyMonths: kind === 'FIXED' && Number(values.everyMonths) === 3 ? 3 : 1,
     };
-    if (isEstate) body.billTo = values.billTo;
+    if (isEstate) {
+      body.billTo = values.billTo;
+      if (charge) {
+        body.fundId = values.fundId ? values.fundId : null;
+      } else if (values.fundId) {
+        body.fundId = values.fundId;
+      }
+    }
     if (amount?.ok) body.amount = amount.minor;
     if (rate?.ok) {
       body.unitRate = rate.minor;
@@ -284,6 +327,7 @@ function ChargeTypeSheet({
   };
 
   const unitRows = units.data?.data ?? [];
+  const fundRows = funds.data ?? [];
 
   return (
     <Sheet
@@ -311,15 +355,30 @@ function ChargeTypeSheet({
               {(Object.keys(CHARGE_KIND) as ChargeKind[]).map((k) => <option key={k} value={k}>{CHARGE_KIND[k].label}</option>)}
             </select>
           </Field>
-          {isEstate ? (
-            <Field id="ch-billTo" label="Who pays" error={errors.billTo}>
-              <select id="ch-billTo" value={values.billTo} onChange={(e) => set('billTo', e.target.value)} aria-invalid={Boolean(errors.billTo)}>
-                {CHARGE_BILL_TO_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          {kind === 'FIXED' && !isBudgetDriven ? (
+            <Field id="ch-freq" label="Frequency" error={errors.everyMonths}>
+              <select id="ch-freq" value={values.everyMonths} onChange={(e) => set('everyMonths', e.target.value)}>
+                {CHARGE_FREQUENCY_OPTIONS.map((o) => <option key={o.value} value={String(o.value)}>{o.label}</option>)}
               </select>
             </Field>
           ) : null}
-          {kind === 'FIXED' ? (
-            <Field id="ch-amount" label="Monthly amount" error={errors.amount} hint="In KES, e.g. 300.">
+          {isEstate ? (
+            <>
+              <Field id="ch-billTo" label="Who pays" error={errors.billTo}>
+                <select id="ch-billTo" value={values.billTo} onChange={(e) => set('billTo', e.target.value)} aria-invalid={Boolean(errors.billTo)}>
+                  {CHARGE_BILL_TO_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </select>
+              </Field>
+              <Field id="ch-fund" label="Fund" optional error={errors.fundId} hint="Contributions paid on this charge go into this fund.">
+                <select id="ch-fund" value={values.fundId} onChange={(e) => set('fundId', e.target.value)} disabled={isBudgetDriven} aria-invalid={Boolean(errors.fundId)}>
+                  <option value="">None (general income)</option>
+                  {fundRows.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                </select>
+              </Field>
+            </>
+          ) : null}
+          {kind === 'FIXED' && !isBudgetDriven ? (
+            <Field id="ch-amount" label={Number(values.everyMonths) === 3 ? 'Quarterly amount' : 'Monthly amount'} error={errors.amount} hint="In KES, e.g. 300.">
               <input id="ch-amount" value={values.amount} onChange={(e) => set('amount', e.target.value)} inputMode="decimal"
                 autoComplete="off" aria-invalid={Boolean(errors.amount)} />
             </Field>

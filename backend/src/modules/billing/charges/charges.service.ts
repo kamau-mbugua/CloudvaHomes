@@ -1,6 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { AppError, type ErrorDetail } from '../../../common/errors/app-error.js';
-import type { ChargeType, MoveInCharge, PropertyMode } from '../../../generated/prisma/client.js';
+import type {
+  ChargeType,
+  FundKind,
+  MoveInCharge,
+  PropertyMode,
+} from '../../../generated/prisma/client.js';
 import { violatesUnique } from '../../../prisma/errors.js';
 import { DB, type Db } from '../../../prisma/prisma.module.js';
 import { AuditService } from '../../audit/audit.service.js';
@@ -22,9 +27,16 @@ const PROPERTY = {
   property: { select: { id: true, code: true, name: true, mode: true } },
 } as const;
 
+const CHARGE_TYPE_INCLUDE = {
+  ...PROPERTY,
+  fund: { select: { id: true, name: true, kind: true } },
+  _count: { select: { meters: true, budgets: true, unitAmounts: true } },
+} as const;
+
 type ChargeRow = ChargeType & {
   property: { id: string; code: string; name: string; mode: PropertyMode };
-  _count: { meters: number };
+  fund: { id: string; name: string; kind: FundKind } | null;
+  _count: { meters: number; budgets: number; unitAmounts: number };
 };
 
 function chargeSnapshot(c: ChargeType) {
@@ -37,6 +49,8 @@ function chargeSnapshot(c: ChargeType) {
     unitLabel: c.unitLabel,
     unitIds: c.unitIds,
     billTo: c.billTo,
+    fundId: c.fundId,
+    everyMonths: c.everyMonths,
     status: c.status,
   };
 }
@@ -52,6 +66,10 @@ function toCharge(c: ChargeRow) {
     unitLabel: c.unitLabel,
     unitIds: c.unitIds,
     billTo: c.billTo,
+    fundId: c.fundId,
+    fund: c.fund,
+    everyMonths: c.everyMonths,
+    isBudgetDriven: c._count.budgets > 0,
     status: c.status,
     meterCount: c._count.meters,
     createdAt: c.createdAt,
@@ -103,6 +121,32 @@ export class ChargesService {
 
   // ── Charge types ──
 
+  private async checkFund(
+    propertyId: string,
+    mode: PropertyMode,
+    fundId: string | null | undefined,
+    existingFundId?: string | null,
+  ): Promise<string | null | undefined> {
+    if (fundId === undefined || fundId === null) return fundId;
+    if (mode === 'RENTAL') {
+      const msg = 'Charges on rental properties cannot belong to a fund.';
+      throw new AppError(422, 'VALIDATION_FAILED', msg, [{ field: 'fundId', message: msg }]);
+    }
+    const fund = await this.db.fund.findFirst({
+      where: { id: fundId, propertyId },
+      select: { id: true, status: true },
+    });
+    if (!fund) {
+      const msg = 'Fund does not belong to that property.';
+      throw new AppError(422, 'VALIDATION_FAILED', msg, [{ field: 'fundId', message: msg }]);
+    }
+    if (fund.status !== 'ACTIVE' && fund.id !== existingFundId) {
+      const msg = 'Fund is archived.';
+      throw new AppError(422, 'VALIDATION_FAILED', msg, [{ field: 'fundId', message: msg }]);
+    }
+    return fund.id;
+  }
+
   async listChargeTypes(q: ListChargesQueryDto) {
     const rows = await this.db.chargeType.findMany({
       where: {
@@ -111,7 +155,7 @@ export class ChargesService {
         ...(q.kind ? { kind: q.kind } : {}),
         ...(q.status ? { status: q.status } : {}),
       },
-      include: { ...PROPERTY, _count: { select: { meters: true } } },
+      include: CHARGE_TYPE_INCLUDE,
       orderBy: [{ property: { name: 'asc' } }, { name: 'asc' }],
     });
     return rows.map(toCharge);
@@ -127,12 +171,17 @@ export class ChargesService {
         'Only estate or sectional-title properties can bill charges to unit owners',
       );
     }
+    const fundId = await this.checkFund(dto.propertyId, prop.mode, dto.fundId);
     const details: ErrorDetail[] = [];
     if (dto.kind === 'FIXED' && dto.amount === undefined) {
       details.push({ field: 'amount', message: 'Enter the monthly amount' });
     }
     if (dto.kind === 'METERED' && dto.unitRate === undefined) {
       details.push({ field: 'unitRate', message: 'Enter the price per unit' });
+    }
+    // Entries and readings belong to one month, so only fixed charges can be billed quarterly.
+    if (dto.everyMonths === 3 && dto.kind !== 'FIXED') {
+      details.push({ field: 'everyMonths', message: 'Only fixed charges can be billed quarterly' });
     }
     if (details.length) throw AppError.validation(details);
     const unitIds = await this.checkUnits(dto.propertyId, dto.unitIds ?? []);
@@ -149,8 +198,10 @@ export class ChargesService {
             unitLabel: dto.kind === 'METERED' ? (optionalText(dto.unitLabel) ?? null) : null,
             unitIds,
             billTo,
+            fundId: fundId ?? null,
+            everyMonths: dto.everyMonths ?? 1,
           },
-          include: { ...PROPERTY, _count: { select: { meters: true } } },
+          include: CHARGE_TYPE_INCLUDE,
         });
         await this.audit.record(
           {
@@ -187,6 +238,29 @@ export class ChargesService {
     if (dto.unitRate !== undefined && before.kind !== 'METERED') {
       throw AppError.fieldInvalid('unitRate', 'Only metered charges have a unit price');
     }
+    if (dto.everyMonths === 3 && before.kind !== 'FIXED') {
+      throw AppError.fieldInvalid('everyMonths', 'Only fixed charges can be billed quarterly');
+    }
+    const fundId = await this.checkFund(
+      before.propertyId,
+      before.property.mode,
+      dto.fundId,
+      before.fundId,
+    );
+    // Fund contributions follow the charge's fund when money is allocated or reversed. Once the
+    // charge is billed, moving it to another fund would take a reversal out of a fund that never
+    // received the payment.
+    if (fundId !== undefined && fundId !== before.fundId) {
+      const billed =
+        before._count.budgets > 0 ||
+        (await this.db.invoiceLine.count({ where: { chargeTypeId: id } })) > 0;
+      if (billed) {
+        throw AppError.conflict(
+          'This charge has been billed, so its fund can’t change. Add a new charge for the fund and mark this one inactive.',
+          'CHARGE_FUND_LOCKED',
+        );
+      }
+    }
     const unitIds =
       dto.unitIds !== undefined ? await this.checkUnits(before.propertyId, dto.unitIds) : undefined;
     try {
@@ -202,9 +276,11 @@ export class ChargesService {
               : {}),
             ...(unitIds !== undefined ? { unitIds } : {}),
             ...(dto.billTo !== undefined ? { billTo: dto.billTo } : {}),
+            ...(fundId !== undefined ? { fundId } : {}),
+            ...(dto.everyMonths !== undefined ? { everyMonths: dto.everyMonths } : {}),
             ...(dto.status !== undefined ? { status: dto.status } : {}),
           },
-          include: { ...PROPERTY, _count: { select: { meters: true } } },
+          include: CHARGE_TYPE_INCLUDE,
         });
         await this.audit.record(
           {
@@ -230,7 +306,13 @@ export class ChargesService {
       this.db.invoiceLine.count({ where: { chargeTypeId: id } }),
       this.db.chargeEntry.count({ where: { chargeTypeId: id } }),
     ]);
-    if (billed || entries || before._count.meters) {
+    if (
+      billed ||
+      entries ||
+      before._count.meters ||
+      before._count.budgets ||
+      before._count.unitAmounts
+    ) {
       throw AppError.conflict(
         'This charge has been billed or has meters or amounts. Mark it inactive instead.',
         'IN_USE',
@@ -254,7 +336,7 @@ export class ChargesService {
   async findChargeType(id: string): Promise<ChargeRow> {
     const c = await this.db.chargeType.findFirst({
       where: { id, property: propertyScope() },
-      include: { ...PROPERTY, _count: { select: { meters: true } } },
+      include: CHARGE_TYPE_INCLUDE,
     });
     if (!c) throw AppError.notFound('Charge');
     return c;

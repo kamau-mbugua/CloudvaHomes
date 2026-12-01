@@ -55,10 +55,11 @@ describe('checkExpense', () => {
       expect(withoutUnit.body).not.toHaveProperty('unitId');
     }
 
-    const withUnit = checkExpense({ ...expense({ category: 'RENT' }), unitId: 'u-123' }, TODAY);
+    const withUnit = checkExpense({ ...expense({ category: 'RENT' }), unitId: 'u-123', fundId: 'fund-1' }, TODAY);
     expect(withUnit.ok).toBe(true);
     if (withUnit.ok) {
       expect(withUnit.body.unitId).toBe('u-123');
+      expect(withUnit.body.fundId).toBe('fund-1');
     }
   });
 });

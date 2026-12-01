@@ -55,12 +55,16 @@ describe('tenancyActionLayout', () => {
     }
   });
 
-  it('hides occupancy actions (notice, move-out, lease, inspection, renew, rent change, final bill) on ownership tenancies', () => {
+  it('hides occupancy actions on ownership tenancies, while offering finalBill on ended ownerships until issued or skipped', () => {
     expect(tenancyActionLayout('ACTIVE', ALL, { kind: 'OWNERSHIP' })).toEqual({
       buttons: [],
       menu: ['delete'],
     });
     expect(tenancyActionLayout('ENDED', ALL, { kind: 'OWNERSHIP' })).toEqual({
+      buttons: ['finalBill'],
+      menu: ['delete'],
+    });
+    expect(tenancyActionLayout('ENDED', ALL, { kind: 'OWNERSHIP', finalBillDone: true })).toEqual({
       buttons: [],
       menu: ['delete'],
     });

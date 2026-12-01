@@ -57,13 +57,14 @@ export class FinalBillsService {
       },
     });
     if (!t) throw AppError.notFound('Tenancy');
-    if (t.kind === 'OWNERSHIP') throw ownershipTenancyError();
+    if (t.kind === 'OWNERSHIP' && t.status !== 'ENDED') throw ownershipTenancyError();
     return t;
   }
 
   private async buildDraft(
     t: {
       id: string;
+      kind: 'OCCUPANCY' | 'OWNERSHIP';
       unitId: string;
       startDate: Date;
       endDate: Date | null;
@@ -71,12 +72,70 @@ export class FinalBillsService {
     },
     client: Db | Tx = this.db,
   ): Promise<FinalBillDraft> {
+    let billToFilter: ('OCCUPANT' | 'OWNER' | 'OCCUPANT_OR_OWNER')[];
+    const startDay = formatDateOnly(t.startDate);
+    let latestDay: string;
+
+    if (t.kind === 'OWNERSHIP') {
+      const endDate = t.endDate ?? parseDateOnly(todayInNairobi());
+      const occupyingOnEndDate = await client.tenancy.count({
+        where: {
+          unitId: t.unitId,
+          kind: 'OCCUPANCY',
+          startDate: { lte: endDate },
+          OR: [
+            { status: { in: ['ACTIVE', 'NOTICE'] }, endDate: null },
+            { endDate: { gte: endDate } },
+          ],
+        },
+      });
+      billToFilter = occupyingOnEndDate > 0 ? ['OWNER'] : ['OWNER', 'OCCUPANT_OR_OWNER'];
+      // The same dividing line as a move-out: the buyer's invoices skip readings on or before
+      // the buyer's start day, so those belong to the seller. The seller's readings run up to
+      // the end date + 7 days, but never past the next owner's start day.
+      const graceEnd = formatDateOnly(addDays(endDate, FINAL_READING_GRACE_DAYS));
+      const nextOwner = await client.tenancy.findFirst({
+        where: {
+          unitId: t.unitId,
+          kind: 'OWNERSHIP',
+          id: { not: t.id },
+          startDate: { gt: t.startDate },
+        },
+        orderBy: { startDate: 'asc' },
+        select: { startDate: true },
+      });
+      const nextOwnerStartDay = nextOwner ? formatDateOnly(nextOwner.startDate) : null;
+      latestDay = nextOwnerStartDay && nextOwnerStartDay < graceEnd ? nextOwnerStartDay : graceEnd;
+    } else {
+      billToFilter = ['OCCUPANT', 'OCCUPANT_OR_OWNER'];
+      // The same dividing line as InvoiceBuilder.monthly(): a reading taken on or before a
+      // tenancy's start day belongs to the tenancy before it. So this tenancy's readings are those
+      // after its own start day, up to move-out + 7 days, but never past the next tenancy's start
+      // day on the unit (from then on they belong to the next tenant). Every reading belongs to
+      // exactly one tenancy.
+      const graceEnd = t.endDate
+        ? formatDateOnly(addDays(t.endDate, FINAL_READING_GRACE_DAYS))
+        : todayInNairobi();
+      const next = await client.tenancy.findFirst({
+        where: {
+          unitId: t.unitId,
+          kind: 'OCCUPANCY',
+          id: { not: t.id },
+          startDate: { gt: t.startDate },
+        },
+        orderBy: { startDate: 'asc' },
+        select: { startDate: true },
+      });
+      const nextStartDay = next ? formatDateOnly(next.startDate) : null;
+      latestDay = nextStartDay && nextStartDay < graceEnd ? nextStartDay : graceEnd;
+    }
+
     const charges = await client.chargeType.findMany({
       where: {
         propertyId: t.unit.propertyId,
         status: 'ACTIVE',
         kind: 'METERED',
-        billTo: { in: ['OCCUPANT', 'OCCUPANT_OR_OWNER'] },
+        billTo: { in: billToFilter },
       },
       orderBy: { name: 'asc' },
       include: {
@@ -92,28 +151,6 @@ export class FinalBillsService {
         },
       },
     });
-
-    // The same dividing line as InvoiceBuilder.monthly(): a reading taken on or before a
-    // tenancy's start day belongs to the tenancy before it. So this tenancy's readings are those
-    // after its own start day, up to move-out + 7 days, but never past the next tenancy's start
-    // day on the unit (from then on they belong to the next tenant). Every reading belongs to
-    // exactly one tenancy.
-    const startDay = formatDateOnly(t.startDate);
-    const graceEnd = t.endDate
-      ? formatDateOnly(addDays(t.endDate, FINAL_READING_GRACE_DAYS))
-      : todayInNairobi();
-    const next = await client.tenancy.findFirst({
-      where: {
-        unitId: t.unitId,
-        kind: 'OCCUPANCY',
-        id: { not: t.id },
-        startDate: { gt: t.startDate },
-      },
-      orderBy: { startDate: 'asc' },
-      select: { startDate: true },
-    });
-    const nextStartDay = next ? formatDateOnly(next.startDate) : null;
-    const latestDay = nextStartDay && nextStartDay < graceEnd ? nextStartDay : graceEnd;
 
     let meterCount = 0;
     const lines: DraftLine[] = [];

@@ -110,13 +110,16 @@ export type ActionKind =
   | 'DEPOSIT_DISPUTES'
   | 'WORK_ORDERS_OVERDUE'
   | 'REMITTANCES_TO_APPROVE'
-  | 'LEASES_EXPIRING';
+  | 'LEASES_EXPIRING'
+  | 'FUND_BUDGET_MISSING';
 
 export interface ActionItem {
   kind: ActionKind;
   count: number;
   /** Minor units; only on OVERDUE_TENANTS. */
   amount?: number;
+  propertyId?: string;
+  fundId?: string;
 }
 
 /** GET /reports/rental-income-tax (phase 13): residential rent received in a month. */
