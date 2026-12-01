@@ -230,17 +230,17 @@ from.
 - [x] Vacancy listings on the public site (`/rent`), for landlord and agency organisations
       (slice 1: `docs/plans/2026-11-30-phase-15-slice-1-vacancy-listings.md`).
 - [x] Sharing: short link and share text (slice 1).
-- [ ] Widget for the agency's own site (slice 4).
+- [x] Widget for the agency's own site (slice 4: `/embed` with an allowed-sites list and a copy-paste snippet).
 - [x] Enquiries and viewings, with OTP and rate limits (slice 2:
       `docs/plans/2026-12-01-phase-15-slice-2-enquiries-viewings.md`).
 - [x] Applicant pipeline: enquiry and viewing stages, notes, reject and withdraw (slice 2).
 - [x] Application form, documents and approval (slice 3:
       `docs/plans/2026-12-01-phase-15-slice-3-applications.md`).
-- [ ] Waitlist.
+- [x] Waitlist (slice 4: phone-verified sign-up, texts on publish at most once every 3 days, stop link, 90 days; Legal to confirm consent wording and period).
 - [x] "Make tenant" conversion (slice 3).
 - [x] Applicant data deleted 6 months after a decision, or after the tenancy ends (slice 3;
       Legal to confirm the period).
-- [ ] Reports.
+- [x] Reports (slice 4: vacancy report with days vacant, days to let, funnel and sources, kept after the purge).
 
 ---
 
