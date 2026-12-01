@@ -4,14 +4,19 @@ import {
   runWithContext,
   withoutOrgScope,
 } from '../../common/context/request-context.js';
+import { FieldCipher } from '../../common/crypto/field-cipher.js';
 import { formatDateOnly, parseDateOnly } from '../../common/dates/date-only.js';
-import { AppError } from '../../common/errors/app-error.js';
+import { AppError, type ErrorDetail } from '../../common/errors/app-error.js';
 import { toSkipTake } from '../../common/http/pagination.js';
 import { paginated } from '../../common/http/response.js';
 import { RateLimitService } from '../../common/rate-limit/rate-limit.service.js';
+import { ENV } from '../../config/config.module.js';
+import type { Env } from '../../config/env.js';
 import type {
+  ApplicantDocumentKind,
   ApplicantSource,
   ApplicantStatus,
+  IncomeRange,
   OrgStatus,
   Prisma,
 } from '../../generated/prisma/client.js';
@@ -20,21 +25,40 @@ import { DB, type Db, type Tx } from '../../prisma/prisma.module.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { orgContext } from '../auth/decorators.js';
-import { normalizePhone } from '../auth/identifiers.js';
+import { normalizeEmail, normalizePhone } from '../auth/identifiers.js';
 import { OTP_TTL_MINUTES, OtpService } from '../auth/otp.service.js';
+import { UploadsService } from '../files/uploads.service.js';
 import { recipientsFor } from '../maintenance/task-pushes.rules.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
+import { rateKeyFor, ShortLinksService } from '../notifications/short-links.service.js';
+import { IdNumbers } from '../portfolio/id-numbers.js';
 import { assignedPropertyScope } from '../portfolio/property-scope.js';
+import { TenanciesService } from '../portfolio/tenancies/tenancies.service.js';
 import type {
   BookStaffViewingDto,
   CancelViewingDto,
   CloseApplicantDto,
+  ConvertApplicantDto,
   CreateApplicantDto,
   CreateApplicantNoteDto,
   ListApplicantsQueryDto,
   ListViewingsQueryDto,
   SaveViewingSlotsDto,
+  SubmitPublicApplicationDto,
 } from './applicants.dto.js';
+import {
+  APPLICANT_DOCUMENT_KINDS,
+  applicationInviteSmsText,
+  applicationLinkUrl,
+  APPLY_TOKEN_TTL_DAYS,
+  APPLY_TOKEN_TTL_MS,
+  decryptApplyToken,
+  encryptApplyToken,
+  generateApplyToken,
+  hashApplyToken,
+  INCOME_RANGES,
+  MAX_APPLICANT_DOCUMENTS,
+} from './application-rules.js';
 import {
   computeBookableTimes,
   enquiryOtpSmsText,
@@ -51,6 +75,7 @@ import {
 } from './viewing-times.js';
 
 const CLOSED_STATUSES: readonly ApplicantStatus[] = ['REJECTED', 'WITHDRAWN', 'CONVERTED'];
+const INVITABLE_STATUSES: readonly ApplicantStatus[] = ['ENQUIRY', 'VIEWING'];
 const EXCLUDED_ORG_STATUSES: OrgStatus[] = ['CLOSED', 'SUSPENDED'];
 const OPEN_APPLICANT_INDEX = 'applicants_one_open_per_phone_vacancy';
 const PUBLIC_SOURCES = new Set<string>(['WEBSITE', 'WHATSAPP', 'FACEBOOK']);
@@ -59,6 +84,12 @@ const hostNoApplicants = () =>
   new AppError(409, 'HOST_ORG_NO_APPLICANTS', "Short-stay hosts don't have applicants");
 const applicantClosed = () =>
   AppError.conflict('This applicant is already closed', 'APPLICANT_CLOSED');
+const vacancyClosed = () => AppError.conflict('This vacancy is closed', 'VACANCY_CLOSED');
+const siteNotPublished = () =>
+  AppError.conflict(
+    'Set up and publish your public site before sending application links',
+    'SITE_NOT_PUBLISHED',
+  );
 const viewingNotBooked = () =>
   AppError.conflict('Only a booked viewing can be changed', 'VIEWING_NOT_BOOKED');
 const viewingTimeInvalid = () =>
@@ -102,6 +133,13 @@ function parseRangeBound(raw: string | undefined, endOfDay: boolean): Date | und
   return d;
 }
 
+function splitFallbackName(fullName: string): { firstName: string; lastName: string } {
+  const parts = fullName.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return { firstName: 'Tenant', lastName: 'Applicant' };
+  if (parts.length === 1) return { firstName: parts[0]!, lastName: '-' };
+  return { firstName: parts[0]!, lastName: parts.slice(1).join(' ') };
+}
+
 export interface PublicEnquiryInput {
   name: string;
   phone: string;
@@ -127,7 +165,13 @@ export class ApplicantsService {
 
   constructor(
     @Inject(DB) private readonly db: Db,
+    @Inject(ENV) private readonly env: Env,
     private readonly prisma: PrismaService,
+    private readonly cipher: FieldCipher,
+    private readonly ids: IdNumbers,
+    private readonly uploads: UploadsService,
+    private readonly shortLinks: ShortLinksService,
+    private readonly tenancies: TenanciesService,
     private readonly audit: AuditService,
     private readonly otp: OtpService,
     private readonly rateLimit: RateLimitService,
@@ -154,6 +198,10 @@ export class ApplicantsService {
 
   private async lockProperty(tx: Tx, propertyId: string): Promise<void> {
     await tx.$queryRaw`SELECT id FROM "properties" WHERE id = ${propertyId}::uuid FOR UPDATE`;
+  }
+
+  private async lockApplicant(tx: Tx, applicantId: string): Promise<void> {
+    await tx.$queryRaw`SELECT id FROM "applicants" WHERE id = ${applicantId}::uuid FOR UPDATE`;
   }
 
   private async orgSiteBrand(
@@ -395,7 +443,6 @@ export class ApplicantsService {
       vacancyId,
     );
 
-    // Rate limits checked BEFORE viewingAt and OTP checks so every attempt (including wrong codes) counts.
     await this.rateLimit.hit({ key: `pub:enq:submit:ip:${ip}`, limit: 10, windowSeconds: 3600 });
     try {
       await this.rateLimit.hit({
@@ -415,7 +462,6 @@ export class ApplicantsService {
       throw e;
     }
 
-    // Owner adjustment #1: check viewingAt against offered & non-full times BEFORE consuming the OTP code.
     const now = new Date();
     if (requestedViewingAt) {
       const slots = await withoutOrgScope(() =>
@@ -453,7 +499,6 @@ export class ApplicantsService {
       }
     }
 
-    // Verify and consume the 6-digit phone code.
     try {
       await this.otp.verify(phone, 'RENTAL_ENQUIRY', input.code.trim());
     } catch (e) {
@@ -492,7 +537,9 @@ export class ApplicantsService {
               name,
               ...(moveInDate !== undefined ? { moveInDate } : {}),
               ...(message !== null ? { message } : {}),
-              ...(requestedViewingAt ? { status: 'VIEWING' } : {}),
+              ...(requestedViewingAt && applicant.status === 'ENQUIRY'
+                ? { status: 'VIEWING' }
+                : {}),
             },
           });
           if (message) {
@@ -525,7 +572,6 @@ export class ApplicantsService {
 
         let bookedViewing: { id: string; startsAt: Date } | null = null;
         if (requestedViewingAt) {
-          // Cancel any existing BOOKED viewing for this applicant before counting capacity (rebooking).
           await tx.viewing.updateMany({
             where: { applicantId: applicant.id, status: 'BOOKED' },
             data: { status: 'CANCELLED', cancelReason: 'Rebooked' },
@@ -602,7 +648,6 @@ export class ApplicantsService {
       }),
     );
 
-    // Post-commit best-effort notifications.
     const firstName = firstNameOf(name);
     if (committed.bookedViewing) {
       await this.sendViewingBookedAlerts({
@@ -634,6 +679,575 @@ export class ApplicantsService {
         ? { startsAt: committed.bookedViewing.startsAt.toISOString() }
         : null,
     };
+  }
+
+  // ───────────────────────────── Application Invite & Public Application (Slice 3) ─────────────────────────────
+
+  async inviteApplicant(applicantId: string) {
+    await this.assertNotHostOrg();
+    const ctx = orgContext();
+    const initial = await this.findScopedApplicant(applicantId);
+
+    if (isClosedStatus(initial.status)) throw applicantClosed();
+    if (!INVITABLE_STATUSES.includes(initial.status)) {
+      throw AppError.conflict(
+        'This applicant has already submitted an application',
+        'APPLICANT_ALREADY_APPLIED',
+      );
+    }
+    if (initial.vacancy.status === 'CLOSED') throw vacancyClosed();
+
+    const site = await this.db.hostSite.findUnique({
+      where: { orgId: ctx.orgId },
+      select: { published: true, slug: true, businessName: true },
+    });
+    if (!site || !site.published || !site.slug) {
+      throw siteNotPublished();
+    }
+
+    const token = generateApplyToken();
+    const applyTokenHash = hashApplyToken(token);
+    const applyTokenEnc = encryptApplyToken(this.cipher, ctx.orgId, token);
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + APPLY_TOKEN_TTL_MS);
+
+    const link = applicationLinkUrl(site.slug, this.env.SITE_DOMAIN, token);
+    const shortLink = await this.shortLinks.shorten(link, {
+      kind: 'application',
+      orgId: ctx.orgId,
+      days: APPLY_TOKEN_TTL_DAYS,
+    });
+
+    const target = await this.db.$transaction(async (tx) => {
+      const fresh = await this.findScopedApplicant(applicantId, tx);
+      if (isClosedStatus(fresh.status)) throw applicantClosed();
+      if (!INVITABLE_STATUSES.includes(fresh.status)) {
+        throw AppError.conflict(
+          'This applicant has already submitted an application',
+          'APPLICANT_ALREADY_APPLIED',
+        );
+      }
+      if (fresh.vacancy.status === 'CLOSED') throw vacancyClosed();
+
+      await tx.applicant.update({
+        where: { id: applicantId },
+        data: {
+          applyTokenHash,
+          applyTokenEnc,
+          applyTokenExpiresAt: expiresAt,
+          invitedAt: now,
+        },
+      });
+
+      await this.audit.record(
+        {
+          action: 'applicant.invite',
+          entity: 'applicant',
+          entityId: applicantId,
+          after: {
+            vacancyId: fresh.vacancy.id,
+            propertyId: fresh.property.id,
+            expiresAt: expiresAt.toISOString(),
+          },
+        },
+        tx,
+      );
+
+      return { phone: fresh.phone, vacancyTitle: fresh.vacancy.title };
+    });
+
+    const brand = await this.orgSiteBrand(ctx.orgId);
+    try {
+      const smsText = applicationInviteSmsText({
+        businessName: brand.businessName,
+        vacancyTitle: target.vacancyTitle,
+        shortLink,
+      });
+      await this.notifications.sendSms(
+        { kind: 'org', orgId: ctx.orgId, type: 'application_invite' },
+        target.phone,
+        smsText,
+      );
+    } catch (err) {
+      this.logger.warn({ err, orgId: ctx.orgId }, 'Could not send application_invite SMS');
+    }
+
+    return { link, shortLink, expiresAt: expiresAt.toISOString() };
+  }
+
+  async getApplicantInviteLink(applicantId: string) {
+    await this.assertNotHostOrg();
+    const ctx = orgContext();
+    const row = await this.findScopedApplicant(applicantId);
+
+    if (
+      !INVITABLE_STATUSES.includes(row.status) ||
+      row.vacancy.status === 'CLOSED' ||
+      !row.applyTokenEnc ||
+      !row.applyTokenExpiresAt ||
+      row.applyTokenExpiresAt.getTime() <= Date.now()
+    ) {
+      throw AppError.notFound('Application link');
+    }
+
+    const site = await this.db.hostSite.findUnique({
+      where: { orgId: ctx.orgId },
+      select: { published: true, slug: true },
+    });
+    if (!site || !site.published || !site.slug) {
+      throw AppError.notFound('Application link');
+    }
+
+    const token = decryptApplyToken(this.cipher, ctx.orgId, row.applyTokenEnc);
+    if (!token) throw AppError.notFound('Application link');
+
+    const link = applicationLinkUrl(site.slug, this.env.SITE_DOMAIN, token);
+    const remainingDays = Math.max(
+      1,
+      Math.ceil((row.applyTokenExpiresAt.getTime() - Date.now()) / 86_400_000),
+    );
+    const shortLink = await this.shortLinks.shorten(link, {
+      kind: 'application',
+      orgId: ctx.orgId,
+      days: remainingDays,
+    });
+
+    return {
+      link,
+      shortLink,
+      expiresAt: row.applyTokenExpiresAt.toISOString(),
+    };
+  }
+
+  private async resolvePublicApplication(rawToken: string) {
+    const clean = rawToken?.trim() ?? '';
+    if (clean.length < 16 || clean.length > 128) {
+      throw AppError.notFound('Application');
+    }
+    const tokenHash = hashApplyToken(clean);
+
+    const row = await withoutOrgScope(() =>
+      this.prisma.applicant.findUnique({
+        where: { applyTokenHash: tokenHash },
+        include: {
+          vacancy: {
+            select: {
+              id: true,
+              title: true,
+              status: true,
+              rentAmount: true,
+              property: {
+                select: {
+                  id: true,
+                  name: true,
+                  organization: {
+                    select: {
+                      id: true,
+                      name: true,
+                      kind: true,
+                      status: true,
+                      hostSite: {
+                        select: {
+                          slug: true,
+                          published: true,
+                          businessName: true,
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          documents: {
+            orderBy: [{ createdAt: 'asc' }],
+            select: { id: true, kind: true, uploadId: true },
+          },
+        },
+      }),
+    );
+
+    if (!row || !row.applyTokenExpiresAt || row.applyTokenExpiresAt.getTime() <= Date.now()) {
+      throw AppError.notFound('Application');
+    }
+    if (!INVITABLE_STATUSES.includes(row.status) || row.vacancy.status === 'CLOSED') {
+      throw AppError.notFound('Application');
+    }
+
+    const org = row.vacancy.property.organization;
+    if (
+      org.kind === 'HOST' ||
+      org.status === 'SUSPENDED' ||
+      org.status === 'CLOSED' ||
+      !org.hostSite?.published ||
+      !org.hostSite.slug
+    ) {
+      throw AppError.notFound('Application');
+    }
+
+    const knownFirst =
+      row.firstName?.trim() || (row.name.trim() ? row.name.trim().split(/\s+/)[0]! : null);
+
+    return {
+      tokenHash,
+      row,
+      businessName: org.hostSite.businessName?.trim() || org.name,
+      firstName: knownFirst,
+    };
+  }
+
+  private async hitPublicApplicationWriteLimits(rawToken: string, ip: string): Promise<void> {
+    const clean = rawToken?.trim() ?? '';
+    const tokenKey =
+      clean.length <= 128 ? hashApplyToken(clean) : hashApplyToken(clean.slice(0, 128));
+    await this.rateLimit.hit(
+      { key: `pub:app:write:tok:${tokenKey}`, limit: 20, windowSeconds: 3600 },
+      { key: `pub:app:write:ip:${rateKeyFor(ip)}`, limit: 30, windowSeconds: 3600 },
+    );
+  }
+
+  async getPublicApplication(rawToken: string, ip: string) {
+    await this.rateLimit.hit({
+      key: `pub:app:read:ip:${rateKeyFor(ip)}`,
+      limit: 60,
+      windowSeconds: 60,
+    });
+    const { row, businessName, firstName } = await this.resolvePublicApplication(rawToken);
+    return {
+      businessName,
+      vacancy: {
+        title: row.vacancy.title,
+        propertyName: row.vacancy.property.name,
+        rentAmount: row.vacancy.rentAmount,
+      },
+      firstName,
+      documents: row.documents.map((d) => ({ id: d.id, kind: d.kind })),
+    };
+  }
+
+  async uploadPublicApplicationDocument(
+    rawToken: string,
+    rawKind: string | undefined,
+    file: { buffer: Buffer; size: number } | undefined,
+    ip: string,
+  ) {
+    await this.hitPublicApplicationWriteLimits(rawToken, ip);
+    const { tokenHash, row } = await this.resolvePublicApplication(rawToken);
+
+    if (
+      !rawKind ||
+      !APPLICANT_DOCUMENT_KINDS.includes(rawKind as (typeof APPLICANT_DOCUMENT_KINDS)[number])
+    ) {
+      throw AppError.fieldInvalid(
+        'kind',
+        'Choose what this document is: ID, payslip, bank statement or other',
+      );
+    }
+    const kind = rawKind as ApplicantDocumentKind;
+
+    if (row.documents.length >= MAX_APPLICANT_DOCUMENTS) {
+      throw AppError.fieldInvalid('file', `Attach at most ${MAX_APPLICANT_DOCUMENTS} documents`);
+    }
+
+    const upload = await this.uploads.createForApplicant(
+      row.orgId,
+      row.id, // the applicant uploaded it, not the staff member who added them
+      file,
+    );
+
+    const outcome = await runWithContext(emptyContext({ orgId: row.orgId }), () =>
+      this.db.$transaction(async (tx) => {
+        await this.lockApplicant(tx, row.id);
+        const fresh = await tx.applicant.findUnique({
+          where: { id: row.id },
+          include: { vacancy: { select: { status: true } } },
+        });
+        if (
+          !fresh ||
+          fresh.applyTokenHash !== tokenHash ||
+          !fresh.applyTokenExpiresAt ||
+          fresh.applyTokenExpiresAt.getTime() <= Date.now() ||
+          !INVITABLE_STATUSES.includes(fresh.status) ||
+          fresh.vacancy.status === 'CLOSED'
+        ) {
+          await tx.upload.update({
+            where: { id: upload.id },
+            data: { attachedAt: null, createdAt: new Date(0) },
+          });
+          return { state: 'gone' as const };
+        }
+
+        const currentCount = await tx.applicantDocument.count({
+          where: { applicantId: row.id },
+        });
+        if (currentCount >= MAX_APPLICANT_DOCUMENTS) {
+          await tx.upload.update({
+            where: { id: upload.id },
+            data: { attachedAt: null, createdAt: new Date(0) },
+          });
+          return { state: 'full' as const };
+        }
+
+        await tx.upload.update({
+          where: { id: upload.id },
+          data: { attachedAt: new Date() },
+        });
+        const created = await tx.applicantDocument.create({
+          data: {
+            orgId: row.orgId,
+            applicantId: row.id,
+            uploadId: upload.id,
+            kind,
+          },
+        });
+        return { state: 'ok' as const, doc: { id: created.id, kind: created.kind } };
+      }),
+    );
+
+    if (outcome.state === 'gone') throw AppError.notFound('Application');
+    if (outcome.state === 'full') {
+      throw AppError.fieldInvalid('file', `Attach at most ${MAX_APPLICANT_DOCUMENTS} documents`);
+    }
+    return outcome.doc;
+  }
+
+  async deletePublicApplicationDocument(rawToken: string, docId: string, ip: string) {
+    await this.hitPublicApplicationWriteLimits(rawToken, ip);
+    const { tokenHash, row } = await this.resolvePublicApplication(rawToken);
+
+    await runWithContext(emptyContext({ orgId: row.orgId }), () =>
+      this.db.$transaction(async (tx) => {
+        await this.lockApplicant(tx, row.id);
+        const fresh = await tx.applicant.findUnique({
+          where: { id: row.id },
+          include: { vacancy: { select: { status: true } } },
+        });
+        if (
+          !fresh ||
+          fresh.applyTokenHash !== tokenHash ||
+          !fresh.applyTokenExpiresAt ||
+          fresh.applyTokenExpiresAt.getTime() <= Date.now() ||
+          !INVITABLE_STATUSES.includes(fresh.status) ||
+          fresh.vacancy.status === 'CLOSED'
+        ) {
+          throw AppError.notFound('Application');
+        }
+
+        const doc = await tx.applicantDocument.findFirst({
+          where: { id: docId, applicantId: row.id },
+        });
+        if (!doc) throw AppError.notFound('Document');
+
+        await tx.applicantDocument.delete({ where: { id: doc.id } });
+        await tx.upload.update({
+          where: { id: doc.uploadId },
+          data: { attachedAt: null, createdAt: new Date(0) },
+        });
+      }),
+    );
+  }
+
+  async submitPublicApplication(rawToken: string, dto: SubmitPublicApplicationDto, ip: string) {
+    await this.hitPublicApplicationWriteLimits(rawToken, ip);
+    const { tokenHash, row } = await this.resolvePublicApplication(rawToken);
+
+    const errors: ErrorDetail[] = [];
+
+    const firstName = dto.firstName?.trim() ?? '';
+    if (!firstName || firstName.length > 80) {
+      errors.push({ field: 'firstName', message: 'Enter your first name (up to 80 characters)' });
+    }
+
+    const lastName = dto.lastName?.trim() ?? '';
+    if (!lastName || lastName.length > 80) {
+      errors.push({ field: 'lastName', message: 'Enter your last name (up to 80 characters)' });
+    }
+
+    let email: string | null | undefined;
+    if (dto.email !== undefined) {
+      const trimmedEmail = dto.email.trim();
+      if (!trimmedEmail) {
+        email = null;
+      } else {
+        const normEmail = normalizeEmail(trimmedEmail);
+        if (!normEmail || normEmail.length > 160 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normEmail)) {
+          errors.push({ field: 'email', message: 'Enter a valid email address' });
+        } else {
+          email = normEmail;
+        }
+      }
+    }
+
+    const idNumber = this.ids.normalize(dto.idNumber);
+    if (!idNumber || idNumber.length < 4 || idNumber.length > 32) {
+      errors.push({ field: 'idNumber', message: 'Enter your national ID or passport number' });
+    }
+
+    let employer: string | null = null;
+    if (dto.employer !== undefined && dto.employer.trim() !== '') {
+      employer = dto.employer.trim();
+      if (employer.length > 120) {
+        errors.push({ field: 'employer', message: 'Employer must be 120 characters or fewer' });
+      }
+    }
+
+    let occupation: string | null = null;
+    if (dto.occupation !== undefined && dto.occupation.trim() !== '') {
+      occupation = dto.occupation.trim();
+      if (occupation.length > 80) {
+        errors.push({ field: 'occupation', message: 'Occupation must be 80 characters or fewer' });
+      }
+    }
+
+    if (
+      !dto.incomeRange ||
+      !INCOME_RANGES.includes(dto.incomeRange as (typeof INCOME_RANGES)[number])
+    ) {
+      errors.push({ field: 'incomeRange', message: 'Choose your monthly income range' });
+    }
+    const incomeRange = dto.incomeRange as IncomeRange;
+
+    let currentLandlordName: string | null = null;
+    if (dto.currentLandlordName !== undefined && dto.currentLandlordName.trim() !== '') {
+      currentLandlordName = dto.currentLandlordName.trim();
+      if (currentLandlordName.length > 80) {
+        errors.push({
+          field: 'currentLandlordName',
+          message: 'Current landlord name must be 80 characters or fewer',
+        });
+      }
+    }
+
+    let currentLandlordPhone: string | null = null;
+    if (dto.currentLandlordPhone !== undefined && dto.currentLandlordPhone.trim() !== '') {
+      const normPhone = normalizePhone(dto.currentLandlordPhone);
+      if (!normPhone) {
+        errors.push({
+          field: 'currentLandlordPhone',
+          message: 'Enter a valid phone number for your current landlord',
+        });
+      } else {
+        currentLandlordPhone = normPhone;
+      }
+    }
+
+    const occupants = dto.occupants;
+    if (
+      occupants === undefined ||
+      !Number.isInteger(occupants) ||
+      occupants < 1 ||
+      occupants > 20
+    ) {
+      errors.push({ field: 'occupants', message: 'Occupants must be between 1 and 20' });
+    }
+
+    let moveInDate: Date | undefined;
+    if (dto.moveInDate !== undefined && dto.moveInDate.trim() !== '') {
+      try {
+        moveInDate = parseDateOnly(dto.moveInDate.trim());
+      } catch {
+        errors.push({ field: 'moveInDate', message: 'Enter a valid move-in date (YYYY-MM-DD)' });
+      }
+    }
+
+    if (dto.consent !== true) {
+      errors.push({
+        field: 'consent',
+        message: 'Confirm your consent before sending your application',
+      });
+    }
+
+    const hasIdDocument = row.documents.some((d) => d.kind === 'ID_DOCUMENT');
+    if (!hasIdDocument) {
+      errors.push({
+        field: 'idDocument',
+        message: 'Upload a photo or scan of your national ID or passport before sending',
+      });
+    }
+
+    if (errors.length > 0) throw AppError.validation(errors);
+
+    const now = new Date();
+    const sealedId = this.ids.seal(idNumber!, row.orgId, 'applicant');
+
+    await runWithContext(emptyContext({ orgId: row.orgId }), () =>
+      this.db.$transaction(async (tx) => {
+        await this.lockApplicant(tx, row.id);
+        const fresh = await tx.applicant.findUnique({
+          where: { id: row.id },
+          include: {
+            vacancy: { select: { status: true } },
+            documents: { select: { kind: true } },
+          },
+        });
+        if (
+          !fresh ||
+          fresh.applyTokenHash !== tokenHash ||
+          !fresh.applyTokenExpiresAt ||
+          fresh.applyTokenExpiresAt.getTime() <= Date.now() ||
+          !INVITABLE_STATUSES.includes(fresh.status) ||
+          fresh.vacancy.status === 'CLOSED'
+        ) {
+          throw AppError.notFound('Application');
+        }
+        if (!fresh.documents.some((d) => d.kind === 'ID_DOCUMENT')) {
+          throw AppError.fieldInvalid(
+            'idDocument',
+            'Upload a photo or scan of your national ID or passport before sending',
+          );
+        }
+
+        await tx.applicant.update({
+          where: { id: row.id },
+          data: {
+            name: `${firstName} ${lastName}`.trim(),
+            firstName,
+            lastName,
+            ...(email !== undefined ? { email } : {}),
+            ...sealedId,
+            employer,
+            occupation,
+            incomeRange,
+            currentLandlordName,
+            currentLandlordPhone,
+            occupants: occupants!,
+            ...(moveInDate !== undefined ? { moveInDate } : {}),
+            status: 'APPLIED',
+            appliedAt: now,
+            consentAt: now,
+            applyTokenHash: null,
+            applyTokenEnc: null,
+            applyTokenExpiresAt: null,
+          },
+        });
+
+        await this.audit.record(
+          {
+            action: 'applicant.apply',
+            entity: 'applicant',
+            entityId: row.id,
+            after: {
+              vacancyId: row.vacancy.id,
+              propertyId: row.propertyId,
+              status: 'APPLIED',
+              incomeRange,
+            },
+          },
+          tx,
+        );
+      }),
+    );
+
+    await this.sendApplicationReceivedStaffAlert({
+      orgId: row.orgId,
+      propertyId: row.propertyId,
+      propertyName: row.vacancy.property.name,
+      vacancyTitle: row.vacancy.title,
+      applicantId: row.id,
+      applicantFirstName: firstName,
+    });
+
+    return { submitted: true };
   }
 
   // ───────────────────────────── Staff Notifications ─────────────────────────────
@@ -701,6 +1315,31 @@ export class ApplicantsService {
     }
   }
 
+  private async sendApplicationReceivedStaffAlert(p: {
+    orgId: string;
+    propertyId: string;
+    propertyName: string;
+    vacancyTitle: string;
+    applicantId: string;
+    applicantFirstName: string;
+  }): Promise<void> {
+    try {
+      const recipients = await this.staffRecipientsForProperty(p.orgId, p.propertyId);
+      for (const r of recipients) {
+        await this.notifications.notifyUser({
+          userId: r.userId,
+          orgId: p.orgId,
+          kind: 'APPLICATION_RECEIVED',
+          title: `Application: ${p.vacancyTitle}`,
+          body: `${p.applicantFirstName} · ${p.propertyName}`,
+          actionUrl: `/app/applicants/${p.applicantId}`,
+        });
+      }
+    } catch (err) {
+      this.logger.warn({ err, orgId: p.orgId }, 'Could not send APPLICATION_RECEIVED staff alerts');
+    }
+  }
+
   private async sendViewingBookedAlerts(p: {
     orgId: string;
     propertyId: string;
@@ -713,7 +1352,6 @@ export class ApplicantsService {
     businessName: string;
     contactPhone: string;
   }): Promise<void> {
-    // 1. Confirmation SMS to the applicant.
     try {
       const text = viewingBookedSmsText({
         businessName: p.businessName,
@@ -730,7 +1368,6 @@ export class ApplicantsService {
       this.logger.warn({ err, orgId: p.orgId }, 'Could not send viewing_booked SMS');
     }
 
-    // 2. Staff in-app + push, plus SMS fallback when recipient has no registered push device.
     try {
       const recipients = await this.staffRecipientsForProperty(p.orgId, p.propertyId);
       const timeLabel = formatViewingTimeNairobi(p.startsAt);
@@ -800,8 +1437,6 @@ export class ApplicantsService {
     vacancyId: string,
     reason: 'The unit has been let' | 'No longer available',
   ): Promise<CancelledViewingNotice[]> {
-    // Take the property lock every booking takes, so a viewing being booked right now either
-    // commits first (and is cancelled here) or waits and then sees the vacancy closed.
     const closing = await tx.vacancy.findUnique({
       where: { id: vacancyId },
       select: { propertyId: true },
@@ -858,15 +1493,109 @@ export class ApplicantsService {
     return notices;
   }
 
+  /**
+   * Called inside the same transaction when a vacancy closes (move-in or withdraw):
+   * closes every remaining open applicant (`ENQUIRY`, `VIEWING`, `APPLIED`, `APPROVED`) as
+   * `REJECTED` with `reason`, without sending any rejection SMS.
+   */
+  async closeOpenApplicantsForClosedVacancy(
+    tx: Tx,
+    vacancyId: string,
+    reason: 'The unit has been let' | 'No longer available',
+  ): Promise<void> {
+    const now = new Date();
+    const openApplicants = await tx.applicant.findMany({
+      where: {
+        vacancyId,
+        status: { notIn: [...CLOSED_STATUSES] },
+      },
+      select: {
+        id: true,
+        propertyId: true,
+        status: true,
+        viewings: {
+          where: { status: 'BOOKED' },
+          select: { id: true, startsAt: true },
+        },
+      },
+    });
+
+    for (const open of openApplicants) {
+      for (const v of open.viewings) {
+        await tx.viewing.update({
+          where: { id: v.id },
+          data: { status: 'CANCELLED', cancelReason: reason },
+        });
+        await this.audit.record(
+          {
+            action: 'viewing.cancel',
+            entity: 'viewing',
+            entityId: v.id,
+            before: { status: 'BOOKED', startsAt: v.startsAt.toISOString() },
+            after: {
+              applicantId: open.id,
+              vacancyId,
+              propertyId: open.propertyId,
+              status: 'CANCELLED',
+              startsAt: v.startsAt.toISOString(),
+            },
+          },
+          tx,
+        );
+      }
+
+      await tx.applicant.update({
+        where: { id: open.id },
+        data: {
+          status: 'REJECTED',
+          closedAt: now,
+          closeReason: reason,
+          applyTokenHash: null,
+          applyTokenEnc: null,
+          applyTokenExpiresAt: null,
+        },
+      });
+
+      await this.audit.record(
+        {
+          action: 'applicant.reject',
+          entity: 'applicant',
+          entityId: open.id,
+          before: { status: open.status },
+          after: {
+            vacancyId,
+            propertyId: open.propertyId,
+            status: 'REJECTED',
+          },
+        },
+        tx,
+      );
+    }
+  }
+
   // ───────────────────────────── Staff Applicants & Viewings API ─────────────────────────────
 
   private async findScopedApplicant(id: string, client: Db | Tx = this.db) {
     const row = await client.applicant.findFirst({
       where: { AND: [{ id }, { property: assignedPropertyScope() }] },
       include: {
-        vacancy: { select: { id: true, title: true, status: true } },
+        vacancy: {
+          select: {
+            id: true,
+            title: true,
+            status: true,
+            rentAmount: true,
+            availableFrom: true,
+          },
+        },
         unit: { select: { id: true, number: true } },
         property: { select: { id: true, name: true } },
+        approvedBy: { select: { id: true, firstName: true, lastName: true } },
+        tenancy: { select: { id: true, status: true, endDate: true } },
+        documents: {
+          orderBy: [{ createdAt: 'asc' }],
+          select: { id: true, kind: true, uploadId: true, createdAt: true },
+        },
         viewings: { orderBy: [{ startsAt: 'desc' }] },
         notes: {
           orderBy: [{ createdAt: 'desc' }],
@@ -886,6 +1615,11 @@ export class ApplicantsService {
       .sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
     const next = bookedViewings[0] ?? null;
 
+    const inviteValid =
+      INVITABLE_STATUSES.includes(row.status) &&
+      row.vacancy.status !== 'CLOSED' &&
+      Boolean(row.applyTokenExpiresAt && row.applyTokenExpiresAt.getTime() > Date.now());
+
     return {
       id: row.id,
       name: row.name,
@@ -895,13 +1629,56 @@ export class ApplicantsService {
       message: row.message,
       source: row.source,
       status: row.status,
+      // Invite state
+      invitedAt: row.invitedAt ? row.invitedAt.toISOString() : null,
+      applyTokenExpiresAt:
+        inviteValid && row.applyTokenExpiresAt ? row.applyTokenExpiresAt.toISOString() : null,
+      // Application fields (ID as hint/masked only; plain ID requires GET /applicants/:id/id-number)
+      firstName: row.firstName,
+      lastName: row.lastName,
+      idNumberHint: row.idNumberHint,
+      idNumberMasked: this.ids.masked(row.idNumberHint),
+      employer: row.employer,
+      occupation: row.occupation,
+      incomeRange: row.incomeRange,
+      currentLandlordName: row.currentLandlordName,
+      currentLandlordPhone: row.currentLandlordPhone,
+      occupants: row.occupants,
+      appliedAt: row.appliedAt ? row.appliedAt.toISOString() : null,
+      consentAt: row.consentAt ? row.consentAt.toISOString() : null,
+      // Decision & conversion
+      approvedAt: row.approvedAt ? row.approvedAt.toISOString() : null,
+      approvedBy: row.approvedBy
+        ? {
+            id: row.approvedBy.id,
+            firstName: row.approvedBy.firstName,
+            lastName: row.approvedBy.lastName,
+            name: `${row.approvedBy.firstName} ${row.approvedBy.lastName}`.trim(),
+          }
+        : null,
+      tenancyId: row.tenancyId,
+      tenancyEndDate: row.tenancy?.endDate ? formatDateOnly(row.tenancy.endDate) : null,
+      tenancyStatus: row.tenancy?.status ?? null,
+      convertedAt: row.convertedAt ? row.convertedAt.toISOString() : null,
       closedAt: row.closedAt ? row.closedAt.toISOString() : null,
       closeReason: row.closeReason,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
-      vacancy: row.vacancy,
+      vacancy: {
+        id: row.vacancy.id,
+        title: row.vacancy.title,
+        status: row.vacancy.status,
+        rentAmount: row.vacancy.rentAmount,
+        availableFrom: formatDateOnly(row.vacancy.availableFrom),
+      },
       unit: row.unit,
       property: row.property,
+      documents: row.documents.map((d) => ({
+        id: d.id,
+        kind: d.kind,
+        uploadId: d.uploadId,
+        createdAt: d.createdAt.toISOString(),
+      })),
       nextViewing: next
         ? { id: next.id, startsAt: next.startsAt.toISOString(), status: next.status }
         : null,
@@ -988,6 +1765,8 @@ export class ApplicantsService {
         message: r.message,
         source: r.source,
         status: r.status,
+        tenancyId: r.tenancyId,
+        convertedAt: r.convertedAt ? r.convertedAt.toISOString() : null,
         closedAt: r.closedAt ? r.closedAt.toISOString() : null,
         closeReason: r.closeReason,
         createdAt: r.createdAt.toISOString(),
@@ -1008,6 +1787,142 @@ export class ApplicantsService {
     return this.toApplicantDetail(await this.findScopedApplicant(id));
   }
 
+  async revealApplicantIdNumber(id: string) {
+    await this.assertNotHostOrg();
+    const { orgId } = orgContext();
+    const row = await this.findScopedApplicant(id);
+    await this.audit.record({ action: 'applicant.reveal_id', entity: 'applicant', entityId: id });
+    return { idNumber: this.ids.reveal(row.idNumberEnc, orgId, 'applicant') };
+  }
+
+  async approveApplicant(id: string) {
+    await this.assertNotHostOrg();
+    const ctx = orgContext();
+
+    await this.db.$transaction(async (tx) => {
+      const before = await this.findScopedApplicant(id, tx);
+      if (before.status !== 'APPLIED') {
+        throw AppError.conflict(
+          'Only a submitted application can be approved',
+          'APPLICANT_NOT_APPLIED',
+        );
+      }
+      if (before.vacancy.status === 'CLOSED') throw vacancyClosed();
+
+      await tx.applicant.update({
+        where: { id },
+        data: {
+          status: 'APPROVED',
+          approvedAt: new Date(),
+          approvedById: ctx.userId,
+        },
+      });
+
+      await this.audit.record(
+        {
+          action: 'applicant.approve',
+          entity: 'applicant',
+          entityId: id,
+          before: { status: before.status },
+          after: {
+            vacancyId: before.vacancy.id,
+            propertyId: before.property.id,
+            status: 'APPROVED',
+          },
+        },
+        tx,
+      );
+    });
+
+    return this.getApplicant(id);
+  }
+
+  async convertApplicantToTenant(id: string, dto: ConvertApplicantDto) {
+    await this.assertNotHostOrg();
+    const ctx = orgContext();
+    const applicant = await this.findScopedApplicant(id);
+
+    if (applicant.status !== 'APPROVED') {
+      throw AppError.conflict(
+        'Only an approved applicant can be converted into a tenant',
+        'APPLICANT_NOT_APPROVED',
+      );
+    }
+
+    const fallback = splitFallbackName(applicant.name);
+    const firstName = applicant.firstName?.trim() || fallback.firstName;
+    const lastName = applicant.lastName?.trim() || fallback.lastName;
+    const idNumber = this.ids.reveal(applicant.idNumberEnc, ctx.orgId, 'applicant') ?? undefined;
+    const rentAmount =
+      dto.rentAmount !== undefined ? dto.rentAmount : Number(applicant.vacancy.rentAmount);
+
+    return this.tenancies.moveIn(
+      {
+        unitId: applicant.unit.id,
+        tenant: {
+          firstName,
+          lastName,
+          phone: applicant.phone,
+          ...(applicant.email ? { email: applicant.email } : {}),
+          ...(idNumber ? { idNumber } : {}),
+        },
+        startDate: dto.startDate,
+        rentAmount,
+        ...(dto.billingDay !== undefined ? { billingDay: dto.billingDay } : {}),
+        ...(dto.depositHeld !== undefined ? { depositHeld: dto.depositHeld } : {}),
+        ...(dto.leaseEndDate !== undefined ? { leaseEndDate: dto.leaseEndDate } : {}),
+        ...(dto.issueMoveInInvoice !== undefined
+          ? { issueMoveInInvoice: dto.issueMoveInInvoice }
+          : {}),
+      },
+      {
+        beforeHooks: async (tx, moved) => {
+          const now = new Date();
+          const { count } = await tx.applicant.updateMany({
+            where: { id, status: 'APPROVED' },
+            data: {
+              status: 'CONVERTED',
+              tenancyId: moved.id,
+              convertedAt: now,
+              applyTokenHash: null,
+              applyTokenEnc: null,
+              applyTokenExpiresAt: null,
+            },
+          });
+          if (!count) {
+            throw AppError.conflict(
+              'Only an approved applicant can be converted into a tenant',
+              'APPLICANT_NOT_APPROVED',
+            );
+          }
+
+          await tx.viewing.updateMany({
+            where: { applicantId: id, status: 'BOOKED' },
+            data: { status: 'CANCELLED', cancelReason: null },
+          });
+
+          await this.audit.record(
+            {
+              action: 'applicant.convert',
+              entity: 'applicant',
+              entityId: id,
+              before: { status: 'APPROVED' },
+              after: {
+                vacancyId: applicant.vacancy.id,
+                propertyId: applicant.property.id,
+                unitId: applicant.unit.id,
+                tenancyId: moved.id,
+                tenantId: moved.tenantId,
+                status: 'CONVERTED',
+              },
+            },
+            tx,
+          );
+        },
+      },
+    );
+  }
+
   async createApplicant(dto: CreateApplicantDto) {
     await this.assertNotHostOrg();
     const ctx = orgContext();
@@ -1026,7 +1941,7 @@ export class ApplicantsService {
     });
     if (!vacancy) throw AppError.notFound('Vacancy');
     if (vacancy.status === 'CLOSED') {
-      throw AppError.conflict('This vacancy is closed', 'VACANCY_CLOSED');
+      throw vacancyClosed();
     }
 
     const existingOpen = await this.db.applicant.findFirst({
@@ -1180,6 +2095,9 @@ export class ApplicantsService {
           status: targetStatus,
           closedAt: now,
           closeReason,
+          applyTokenHash: null,
+          applyTokenEnc: null,
+          applyTokenExpiresAt: null,
         },
       });
 
@@ -1199,7 +2117,6 @@ export class ApplicantsService {
       );
     });
 
-    // Deliberately no SMS on reject or withdraw.
     return this.getApplicant(applicantId);
   }
 
@@ -1209,13 +2126,11 @@ export class ApplicantsService {
     const startsAt = parseStaffViewingTime(dto.startsAt, new Date());
 
     const alertData = await this.db.$transaction(async (tx) => {
-      // Same property lock as public booking and vacancy closing, then read the applicant and
-      // vacancy fresh, so a viewing is never booked on a vacancy that is closing.
       await this.lockProperty(tx, (await this.findScopedApplicant(applicantId, tx)).property.id);
       const applicant = await this.findScopedApplicant(applicantId, tx);
       if (isClosedStatus(applicant.status)) throw applicantClosed();
       if (applicant.vacancy.status === 'CLOSED') {
-        throw AppError.conflict('This vacancy is closed', 'VACANCY_CLOSED');
+        throw vacancyClosed();
       }
 
       await tx.viewing.updateMany({
@@ -1235,10 +2150,12 @@ export class ApplicantsService {
         },
       });
 
-      await tx.applicant.update({
-        where: { id: applicantId },
-        data: { status: 'VIEWING' },
-      });
+      if (applicant.status === 'ENQUIRY') {
+        await tx.applicant.update({
+          where: { id: applicantId },
+          data: { status: 'VIEWING' },
+        });
+      }
 
       await this.audit.record(
         {
@@ -1419,7 +2336,6 @@ export class ApplicantsService {
       return updated;
     });
 
-    // Only text the applicant about a viewing that is still ahead of them.
     if (cancelled.startsAt.getTime() <= Date.now()) return this.toViewingItem(cancelled);
     const brand = await this.orgSiteBrand(ctx.orgId);
     await this.sendViewingCancelledNotices([

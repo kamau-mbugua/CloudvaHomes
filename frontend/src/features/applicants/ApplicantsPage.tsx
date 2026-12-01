@@ -12,14 +12,21 @@ import { vacancyKeys } from '../vacancies/api';
 import type { VacancyListItem } from '../vacancies/types';
 import { AddApplicantSheet } from './AddApplicantSheet';
 import { applicantErrorMessage, applicantKeys } from './api';
-import { APPLICANT_SOURCE, APPLICANT_STATUS, nextViewingText } from './rules';
+import {
+  APPLICANT_SOURCE,
+  APPLICANT_STATUS,
+  applicantRetentionText,
+  nextViewingText,
+} from './rules';
 import type { ApplicantListItem } from './types';
 
-type TabKey = 'ENQUIRY' | 'VIEWING' | 'CLOSED' | '';
+type TabKey = 'ENQUIRY' | 'VIEWING' | 'APPLIED' | 'APPROVED' | 'CLOSED' | '';
 
 const TABS: { key: TabKey; label: string }[] = [
   { key: 'ENQUIRY', label: 'Enquiry' },
   { key: 'VIEWING', label: 'Viewing' },
+  { key: 'APPLIED', label: 'Applied' },
+  { key: 'APPROVED', label: 'Approved' },
   { key: 'CLOSED', label: 'Closed' },
   { key: '', label: 'All' },
 ];
@@ -32,7 +39,11 @@ export function ApplicantsPage() {
 
   const rawStatus = params.get('status');
   const tab: TabKey =
-    rawStatus === 'VIEWING' || rawStatus === 'CLOSED' || rawStatus === 'ALL'
+    rawStatus === 'VIEWING' ||
+    rawStatus === 'APPLIED' ||
+    rawStatus === 'APPROVED' ||
+    rawStatus === 'CLOSED' ||
+    rawStatus === 'ALL'
       ? rawStatus === 'ALL'
         ? ''
         : rawStatus
@@ -88,7 +99,7 @@ export function ApplicantsPage() {
       <div className="pf__head">
         <div>
           <h1>Applicants</h1>
-          <p>Enquiries and prospective tenants across your advertised vacancies.</p>
+          <p>Enquiries, viewings, applications and prospective tenants across your vacancies.</p>
         </div>
         {canUpdate ? (
           <div className="sl__headactions">
@@ -123,18 +134,18 @@ export function ApplicantsPage() {
         </div>
       </div>
 
-      <div className="ad__filters pg-gap">
+      <div className="ad__filters">
         <input
           className="ad__search"
           type="search"
-          placeholder="Search name or phone…"
+          placeholder="Search by name or phone…"
           aria-label="Search applicants"
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
         <select
           className="ad__select"
-          aria-label="Property filter"
+          aria-label="Filter by property"
           value={propertyId}
           onChange={(e) => {
             updateParam('propertyId', e.target.value);
@@ -152,7 +163,7 @@ export function ApplicantsPage() {
         {canSeeVacancies ? (
           <select
             className="ad__select"
-            aria-label="Vacancy filter"
+            aria-label="Filter by vacancy"
             value={vacancyId}
             onChange={(e) => updateParam('vacancyId', e.target.value)}
           >
@@ -167,75 +178,61 @@ export function ApplicantsPage() {
       </div>
 
       {listQuery.isPending ? (
-        <TableSkeleton />
+        <TableSkeleton rows={5} />
       ) : listQuery.isError ? (
-        <p className="ad__error" role="alert">
-          {applicantErrorMessage(listQuery.error)}
-        </p>
+        <EmptyState
+          title="Could not load applicants"
+          detail={applicantErrorMessage(listQuery.error)}
+        />
       ) : rows.length === 0 ? (
         <EmptyState
-          title="No applicants found"
-          detail="Enquiries from your public site and walk-ins added by staff appear here."
-          action={
-            canUpdate ? (
-              <button
-                type="button"
-                className="nx-btn nx-btn--sm nx-btn--primary"
-                onClick={() => setAdding(true)}
-              >
-                Add applicant
-              </button>
-            ) : undefined
-          }
+          title="No applicants in this view"
+          detail="People who enquire on your public site or are added by staff will appear here."
         />
       ) : (
-        <div className="nx-table-wrap">
-          <table className="nx-table">
+        <div className="ad__tablewrap">
+          <table className="ad__table">
             <thead>
               <tr>
                 <th>Applicant</th>
                 <th>Vacancy</th>
                 <th>Source</th>
-                <th>Stage</th>
                 <th>Next viewing</th>
-                <th />
+                <th>Status</th>
               </tr>
             </thead>
             <tbody>
-              {rows.map((a) => (
-                <tr key={a.id}>
-                  <td>
-                    <Link className="ad__link" to={`/app/applicants/${a.id}`}>
-                      <strong>{a.name}</strong>
-                    </Link>
-                    <div className="ad__sub code">{a.phone}</div>
-                  </td>
-                  <td>
-                    <div>{a.vacancy.title}</div>
-                    <div className="ad__sub">
-                      Unit {a.unit.number} · {a.property.name}
-                    </div>
-                  </td>
-                  <td>{APPLICANT_SOURCE[a.source]}</td>
-                  <td>
-                    <Badge table={APPLICANT_STATUS} value={a.status} />
-                  </td>
-                  <td>{nextViewingText(a.nextViewing)}</td>
-                  <td style={{ textAlign: 'right' }}>
-                    <Link className="nx-btn nx-btn--sm" to={`/app/applicants/${a.id}`}>
-                      Open
-                    </Link>
-                  </td>
-                </tr>
-              ))}
+              {rows.map((r) => {
+                const retention = applicantRetentionText(r);
+                return (
+                  <tr key={r.id}>
+                    <td>
+                      <Link className="ad__link" to={`/app/applicants/${r.id}`}>
+                        <strong>{r.name}</strong>
+                      </Link>
+                      <span className="ad__sub code">{r.phone}</span>
+                    </td>
+                    <td>
+                      <strong>{r.vacancy.title}</strong>
+                      <span className="ad__sub">
+                        Unit {r.unit.number} · {r.property.name}
+                      </span>
+                    </td>
+                    <td>{APPLICANT_SOURCE[r.source]}</td>
+                    <td>{nextViewingText(r.nextViewing)}</td>
+                    <td>
+                      <Badge table={APPLICANT_STATUS} value={r.status} />
+                      {retention ? <span className="ad__sub">{retention}</span> : null}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
       )}
 
-      {adding ? (
-        <AddApplicantSheet defaultVacancyId={vacancyId} onClose={() => setAdding(false)} />
-      ) : null}
+      {adding ? <AddApplicantSheet onClose={() => setAdding(false)} /> : null}
     </div>
   );
 }

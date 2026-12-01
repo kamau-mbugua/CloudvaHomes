@@ -16,6 +16,7 @@ import {
   BookStaffViewingDto,
   CancelViewingDto,
   CloseApplicantDto,
+  ConvertApplicantDto,
   CreateApplicantDto,
   CreateApplicantNoteDto,
   ListApplicantsQueryDto,
@@ -52,6 +53,39 @@ export class ApplicantsController {
   @RequirePermission('applicants:view')
   async getApplicant(@Param('id', ParseUUIDPipe) id: string) {
     return ok(await this.applicants.getApplicant(id));
+  }
+
+  @Get('applicants/:id/id-number')
+  @RequirePermission('applicants:view')
+  async revealIdNumber(@Param('id', ParseUUIDPipe) id: string) {
+    return ok(await this.applicants.revealApplicantIdNumber(id));
+  }
+
+  @Post('applicants/:id/invite')
+  @HttpCode(200)
+  @RequirePermission('applicants:update')
+  async invite(@Param('id', ParseUUIDPipe) id: string) {
+    return ok(await this.applicants.inviteApplicant(id));
+  }
+
+  @Get('applicants/:id/invite-link')
+  @RequirePermission('applicants:update')
+  async getInviteLink(@Param('id', ParseUUIDPipe) id: string) {
+    return ok(await this.applicants.getApplicantInviteLink(id));
+  }
+
+  @Post('applicants/:id/approve')
+  @HttpCode(200)
+  @RequirePermission('applicants:update')
+  async approve(@Param('id', ParseUUIDPipe) id: string) {
+    return ok(await this.applicants.approveApplicant(id));
+  }
+
+  @Post('applicants/:id/convert')
+  @HttpCode(200)
+  @RequirePermission('applicants:update', 'tenancies:create')
+  async convert(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ConvertApplicantDto) {
+    return ok(await this.applicants.convertApplicantToTenant(id, dto));
   }
 
   @Post('applicants')

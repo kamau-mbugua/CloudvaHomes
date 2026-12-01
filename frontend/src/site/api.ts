@@ -1,30 +1,47 @@
 export class PublicSiteApiError extends Error {
   readonly status: number;
   readonly code: string;
+  readonly details: { field: string; message: string }[];
 
-  constructor(status: number, code: string, message: string) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    details: { field: string; message: string }[] = [],
+  ) {
     super(message);
     this.name = 'PublicSiteApiError';
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
+  const isFormData = typeof FormData !== 'undefined' && init?.body instanceof FormData;
   const res = await fetch(`/api/v1/public${path}`, {
     ...init,
     headers: {
-      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.body && !isFormData ? { 'Content-Type': 'application/json' } : {}),
       ...(init?.headers ?? {}),
     },
   });
+  if (res.status === 204) return undefined as T;
   const json = (await res.json().catch(() => null)) as
-    | { data?: T; error?: { code?: string; message?: string } }
+    | {
+        data?: T;
+        error?: {
+          code?: string;
+          message?: string;
+          details?: { field: string; message: string }[];
+        };
+      }
     | null;
   if (!res.ok) {
     const code = json?.error?.code ?? 'REQUEST_FAILED';
     const message = json?.error?.message ?? `Request failed (${res.status})`;
-    throw new PublicSiteApiError(res.status, code, message);
+    const details = json?.error?.details ?? [];
+    throw new PublicSiteApiError(res.status, code, message, details);
   }
   return (json?.data ?? (json as unknown as T)) as T;
 }
@@ -183,6 +200,35 @@ export interface PublicBookingDetail {
   };
 }
 
+export type PublicApplicationDocumentKind =
+  | 'ID_DOCUMENT'
+  | 'PAYSLIP'
+  | 'BANK_STATEMENT'
+  | 'OTHER';
+
+export type PublicIncomeRange =
+  | 'UNDER_20K'
+  | 'FROM_20K_TO_50K'
+  | 'FROM_50K_TO_100K'
+  | 'FROM_100K_TO_250K'
+  | 'OVER_250K';
+
+export interface PublicApplicationDocument {
+  id: string;
+  kind: PublicApplicationDocumentKind;
+}
+
+export interface PublicApplicationView {
+  businessName: string;
+  vacancy: {
+    title: string;
+    propertyName: string;
+    rentAmount: number;
+  };
+  firstName: string | null;
+  documents: PublicApplicationDocument[];
+}
+
 export const publicSiteApi = {
   getSite: (slug: string) => req<PublicSiteData>(`/sites/${encodeURIComponent(slug)}`),
 
@@ -313,6 +359,54 @@ export const publicSiteApi = {
         body: JSON.stringify(body),
       },
     ),
+
+  getApplication: (token: string) =>
+    req<PublicApplicationView>(`/applications/${encodeURIComponent(token)}`),
+
+  uploadApplicationDocument: (
+    token: string,
+    kind: PublicApplicationDocumentKind,
+    file: File,
+  ) => {
+    const form = new FormData();
+    form.append('kind', kind);
+    form.append('file', file, file.name);
+    return req<PublicApplicationDocument>(
+      `/applications/${encodeURIComponent(token)}/documents`,
+      {
+        method: 'POST',
+        body: form,
+      },
+    );
+  },
+
+  deleteApplicationDocument: (token: string, documentId: string) =>
+    req<void>(
+      `/applications/${encodeURIComponent(token)}/documents/${encodeURIComponent(documentId)}`,
+      { method: 'DELETE' },
+    ),
+
+  submitApplication: (
+    token: string,
+    body: {
+      firstName: string;
+      lastName: string;
+      email?: string;
+      idNumber: string;
+      employer?: string;
+      occupation?: string;
+      incomeRange: PublicIncomeRange;
+      currentLandlordName?: string;
+      currentLandlordPhone?: string;
+      occupants: number;
+      moveInDate?: string;
+      consent: boolean;
+    },
+  ) =>
+    req<{ submitted: boolean }>(`/applications/${encodeURIComponent(token)}`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 };
 
 /** A smaller WebP size of a public photo (the API makes 160, 480 and 1024 px). */

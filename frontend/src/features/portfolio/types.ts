@@ -142,6 +142,8 @@ export interface Tenancy {
   finalBillInvoiceId?: string | null;
   finalBillInvoiceNumber?: string | null;
   finalBillSkippedReason?: string | null;
+  /** Phase 15: the application converted into this tenancy, when created via Make tenant. */
+  applicantId?: string | null;
   /** Phase 13: when the lease runs out (not a move-out). */
   leaseEndDate?: string | null;
   /** Phase 13: scheduled rent changes not applied yet, earliest first. */

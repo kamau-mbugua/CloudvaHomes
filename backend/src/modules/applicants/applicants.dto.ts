@@ -3,6 +3,7 @@ import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
+  IsBoolean,
   IsEmail,
   IsIn,
   IsInt,
@@ -19,6 +20,8 @@ import {
 } from 'class-validator';
 import { IsDateOnly } from '../../common/dates/date-only.js';
 import { PaginationQueryDto } from '../../common/http/pagination.js';
+import { IsMinorAmount } from '../portfolio/money.dto.js';
+import { APPLICANT_DOCUMENT_KINDS, INCOME_RANGES } from './application-rules.js';
 
 export const STAFF_APPLICANT_SOURCES = [
   'WEBSITE',
@@ -196,4 +199,108 @@ export class CancelViewingDto {
   @IsString()
   @MaxLength(200)
   reason?: string;
+}
+
+export class UploadApplicantDocumentDto {
+  @ApiPropertyOptional({ enum: APPLICANT_DOCUMENT_KINDS })
+  @IsOptional()
+  @IsString()
+  kind?: string;
+}
+
+/**
+ * Public application body. Fields are optional at the pipe layer so unknown/expired/used tokens
+ * always answer 404 first and rate-limit accounting runs before field-level 422 validation.
+ */
+export class SubmitPublicApplicationDto {
+  @ApiProperty()
+  @IsOptional()
+  @IsString()
+  firstName?: string;
+
+  @ApiProperty()
+  @IsOptional()
+  @IsString()
+  lastName?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  email?: string;
+
+  @ApiProperty()
+  @IsOptional()
+  @IsString()
+  idNumber?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  employer?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  occupation?: string;
+
+  @ApiProperty({ enum: INCOME_RANGES })
+  @IsOptional()
+  @IsString()
+  incomeRange?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  currentLandlordName?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  currentLandlordPhone?: string;
+
+  @ApiProperty({ minimum: 1, maximum: 20 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  occupants?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  moveInDate?: string;
+
+  @ApiProperty()
+  @IsOptional()
+  @IsBoolean()
+  consent?: boolean;
+}
+
+export class ConvertApplicantDto {
+  @IsDateOnly({ description: 'Move-in date (YYYY-MM-DD)' })
+  startDate!: string;
+
+  @IsMinorAmount({ optional: true, description: "Monthly rent; defaults to the vacancy's rent" })
+  @IsOptional()
+  rentAmount?: number;
+
+  @ApiPropertyOptional({ minimum: 1, maximum: 28 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(28)
+  billingDay?: number;
+
+  @IsMinorAmount({ optional: true, description: 'Opening deposit already held' })
+  @IsOptional()
+  depositHeld?: number;
+
+  @IsDateOnly({ optional: true, description: 'Optional lease end date (YYYY-MM-DD)' })
+  @IsOptional()
+  leaseEndDate?: string;
+
+  @ApiPropertyOptional({ description: 'Issue the move-in invoice (default true when eligible)' })
+  @IsOptional()
+  @IsBoolean()
+  issueMoveInInvoice?: boolean;
 }

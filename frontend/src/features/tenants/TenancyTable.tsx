@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { useCan } from '../../lib/auth/useAuth';
 import { formatDay } from '../../lib/dates';
 import { formatKES } from '../../lib/money';
 import { TENANCY_STATUS, personName } from '../portfolio/labels';
@@ -21,6 +22,7 @@ export function TenancyTable({
   showTenant?: boolean;
   showUnit?: boolean;
 }) {
+  const canSeeApplicants = useCan('applicants:view');
   return (
     <div className="ad__tablewrap">
       <table className="ad__table">
@@ -81,6 +83,13 @@ export function TenancyTable({
                   <span className="ad__sub">Notice period: {noticePeriodText(t.noticeDays, t.orgNoticeDays)}</span>
                 ) : null}
                 {t.status !== 'ENDED' ? <LeaseEnd leaseEndDate={t.leaseEndDate} /> : null}
+                {t.applicantId && canSeeApplicants ? (
+                  <span className="ad__sub">
+                    <Link className="ad__link" to={`/app/applicants/${t.applicantId}`}>
+                      From application
+                    </Link>
+                  </span>
+                ) : null}
               </td>
               <td className="num">{formatKES(t.depositHeld)}</td>
               <td><Badge table={TENANCY_STATUS} value={t.status} /></td>

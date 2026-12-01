@@ -147,6 +147,7 @@ export class VacanciesService implements OnModuleInit {
       open.id,
       'The unit has been let',
     );
+    await this.applicants.closeOpenApplicantsForClosedVacancy(tx, open.id, 'The unit has been let');
     await this.audit.record(
       {
         action: 'vacancy.close',
@@ -571,6 +572,7 @@ export class VacanciesService implements OnModuleInit {
         id,
         'No longer available',
       );
+      await this.applicants.closeOpenApplicantsForClosedVacancy(tx, id, 'No longer available');
       await this.audit.record(
         {
           action: 'vacancy.withdraw',

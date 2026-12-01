@@ -67,6 +67,7 @@ export const ORG_SCOPED_MODELS = new Set<string>([
   'Applicant',
   'Viewing',
   'ApplicantNote',
+  'ApplicantDocument',
 ]);
 
 const WHERE_AND = new Set([

@@ -49,7 +49,8 @@ export type OrgSmsType =
   | 'enquiry_otp'
   | 'viewing_booked'
   | 'viewing_staff'
-  | 'viewing_cancelled';
+  | 'viewing_cancelled'
+  | 'application_invite';
 
 export type OrgSmsSpec = { kind: 'org'; orgId: string; type: OrgSmsType };
 export type SmsSpec = { kind: 'platform'; type: PlatformSmsType } | OrgSmsSpec;

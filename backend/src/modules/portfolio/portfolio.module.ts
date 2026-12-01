@@ -50,6 +50,7 @@ import { UnitsService } from './units/units.service.js';
     InspectionsService,
   ],
   exports: [
+    IdNumbers,
     PropertiesService,
     UnitsService,
     TenantsService,

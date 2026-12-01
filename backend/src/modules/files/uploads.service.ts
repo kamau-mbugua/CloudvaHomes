@@ -25,6 +25,7 @@ const UPLOAD_PERMS: Record<UploadPurpose, string[]> = {
   LISTING_PHOTO: ['listings:create', 'listings:update'],
   SITE_LOGO: ['site:update'],
   VACANCY_PHOTO: ['vacancies:update'],
+  APPLICANT_DOCUMENT: ['applicants:update'],
 };
 
 export function toUpload(u: Upload) {
@@ -129,6 +130,39 @@ export class UploadsService {
         data: {
           orgId,
           purpose: 'MAINTENANCE_PHOTO',
+          key,
+          contentType,
+          size: file.size,
+          sha256: createHash('sha256').update(file.buffer).digest('hex'),
+          uploadedById,
+        },
+      }),
+    );
+    return toUpload(row);
+  }
+
+  /** Unauthenticated upload for an applicant holding a valid application link token (phase 15). */
+  async createForApplicant(
+    orgId: string,
+    uploadedById: string,
+    file: { buffer: Buffer; size: number } | undefined,
+  ) {
+    if (!file?.size) throw AppError.fieldInvalid('file', 'Choose a file');
+    if (file.size > MAX_UPLOAD_BYTES) {
+      throw AppError.fieldInvalid('file', 'Files must be 10 MB or smaller');
+    }
+    const contentType = sniffType(file.buffer);
+    if (!contentType) {
+      throw new AppError(415, 'UNSUPPORTED_FILE', 'Upload a photo (JPEG, PNG or WebP) or a PDF');
+    }
+    const id = randomUUID();
+    const key = `org/${orgId}/applicant_document/${id}`;
+    await this.storage.put(key, file.buffer, contentType);
+    const row = await withoutOrgScope(() =>
+      this.prisma.upload.create({
+        data: {
+          orgId,
+          purpose: 'APPLICANT_DOCUMENT',
           key,
           contentType,
           size: file.size,
@@ -299,6 +333,12 @@ export class UploadsService {
       if (!perms.has('vacancies:view')) return false;
       return !!(await this.db.vacancyPhoto.count({
         where: { uploadId: u.id, vacancy: { property: propertyScope() } },
+      }));
+    }
+    if (u.purpose === 'APPLICANT_DOCUMENT') {
+      if (!perms.has('applicants:view')) return false;
+      return !!(await this.db.applicantDocument.count({
+        where: { uploadId: u.id, applicant: { property: propertyScope() } },
       }));
     }
     if (u.purpose === 'SITE_LOGO') {

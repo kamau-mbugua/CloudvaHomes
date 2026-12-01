@@ -35,6 +35,7 @@ export const SMS_TYPE_LABEL: Record<string, string> = {
   viewing_booked: 'Viewing confirmation',
   viewing_staff: 'Viewing alert to staff',
   viewing_cancelled: 'Viewing cancelled',
+  application_invite: 'Application link',
 };
 
 /** Types KodiHQ sends about people's accounts, then organisations' own (filter order). */
@@ -69,6 +70,7 @@ export const ORG_TYPES = [
   'viewing_booked',
   'viewing_staff',
   'viewing_cancelled',
+  'application_invite',
 ];
 
 export function smsTypeLabel(type: string): string {

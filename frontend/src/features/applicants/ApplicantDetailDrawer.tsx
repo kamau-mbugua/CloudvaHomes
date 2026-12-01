@@ -11,23 +11,29 @@ import { useToast } from '../../lib/useToast';
 import { EmptyState } from '../../components/EmptyState';
 import { CardSkeleton } from '../../components/Loading';
 import { Sheet } from '../../components/Sheet';
-import { Badge, Fact } from '../portfolio/ui';
+import { fetchIdNumber } from '../portfolio/api';
+import type { Tenancy } from '../portfolio/types';
+import { Badge, Fact, RevealId } from '../portfolio/ui';
 import { vacancyKeys } from '../vacancies/api';
-import { applicantErrorMessage, applicantKeys } from './api';
+import { applicantErrorMessage, applicantKeys, openUploadInNewTab } from './api';
+import { MakeTenantSheet } from './MakeTenantSheet';
 import {
   APPLICANT_SOURCE,
   APPLICANT_STATUS,
+  applicantRetentionText,
+  documentKindLabel,
   formatNairobiViewingTime,
   groupViewingTimesByDay,
   hasViewingStarted,
+  incomeRangeLabel,
   isApplicantClosed,
   nairobiDateTimeToIso,
   VIEWING_STATUS,
 } from './rules';
-import type { ApplicantDetail, PropertyViewingSlots } from './types';
+import type { ApplicantDetail, ApplicantInviteLink, PropertyViewingSlots } from './types';
 
 const HALF_HOUR_OPTIONS = Array.from({ length: 28 }, (_, i) => {
-  const totalMin = (7 * 60) + i * 30; // 07:00 to 20:30
+  const totalMin = 7 * 60 + i * 30; // 07:00 to 20:30
   const hh = String(Math.floor(totalMin / 60)).padStart(2, '0');
   const mm = String(totalMin % 60).padStart(2, '0');
   return `${hh}:${mm}`;
@@ -47,8 +53,14 @@ export function ApplicantDetailDrawer() {
   const queryClient = useQueryClient();
   const toast = useToast();
   const canUpdate = useCan('applicants:update');
+  const canCreateTenancy = useCan('tenancies:create');
 
   const [copiedPhone, setCopiedPhone] = useState(false);
+  const [copiedInvite, setCopiedInvite] = useState(false);
+  const [freshInvite, setFreshInvite] = useState<ApplicantInviteLink | null>(null);
+  const [openingDocId, setOpeningDocId] = useState<string | null>(null);
+  const [makingTenant, setMakingTenant] = useState(false);
+  const [convertedTenancy, setConvertedTenancy] = useState<Tenancy | null>(null);
   const [noteBody, setNoteBody] = useState('');
   const [bookingOpen, setBookingOpen] = useState(false);
   const [customDay, setCustomDay] = useState(() => todayInNairobi());
@@ -65,6 +77,23 @@ export function ApplicantDetailDrawer() {
     enabled: Boolean(applicantId),
   });
 
+  const hasValidInviteOnServer = Boolean(
+    detail.data &&
+      (detail.data.status === 'ENQUIRY' || detail.data.status === 'VIEWING') &&
+      detail.data.vacancy.status !== 'CLOSED' &&
+      detail.data.applyTokenExpiresAt,
+  );
+
+  const inviteLinkQuery = useQuery({
+    queryKey: applicantKeys.inviteLink(applicantId),
+    queryFn: () =>
+      api
+        .get<DataEnvelope<ApplicantInviteLink>>(`/applicants/${applicantId}/invite-link`)
+        .then((r) => r.data),
+    enabled: Boolean(applicantId) && canUpdate && hasValidInviteOnServer,
+    retry: false,
+  });
+
   const propertyId = detail.data?.property.id ?? '';
   const slotsQuery = useQuery({
     queryKey: applicantKeys.slots(propertyId),
@@ -78,9 +107,33 @@ export function ApplicantDetailDrawer() {
   const invalidateAll = async () => {
     await queryClient.invalidateQueries({ queryKey: applicantKeys.all });
     await queryClient.invalidateQueries({ queryKey: applicantKeys.detail(applicantId) });
+    await queryClient.invalidateQueries({ queryKey: applicantKeys.inviteLink(applicantId) });
     await queryClient.invalidateQueries({ queryKey: ['viewings'] });
     await queryClient.invalidateQueries({ queryKey: vacancyKeys.all });
   };
+
+  const inviteMutation = useMutation({
+    mutationFn: () =>
+      api
+        .post<DataEnvelope<ApplicantInviteLink>>(`/applicants/${applicantId}/invite`, {})
+        .then((r) => r.data),
+    onSuccess: async (res) => {
+      setFreshInvite(res);
+      toast.saved('Application link sent by SMS.');
+      await invalidateAll();
+    },
+    onError: (err) => toast.failed(applicantErrorMessage(err)),
+  });
+
+  const approveMutation = useMutation({
+    mutationFn: () =>
+      api.post<DataEnvelope<ApplicantDetail>>(`/applicants/${applicantId}/approve`, {}),
+    onSuccess: async () => {
+      toast.saved('Application approved.');
+      await invalidateAll();
+    },
+    onError: (err) => toast.failed(applicantErrorMessage(err)),
+  });
 
   const addNoteMutation = useMutation({
     mutationFn: (body: string) =>
@@ -159,6 +212,18 @@ export function ApplicantDetailDrawer() {
   const a = detail.data;
   const closed = isApplicantClosed(a.status);
   const canEdit = canUpdate && !closed;
+  const canInvite =
+    canUpdate &&
+    (a.status === 'ENQUIRY' || a.status === 'VIEWING') &&
+    a.vacancy.status !== 'CLOSED';
+  const activeInvite = freshInvite ?? inviteLinkQuery.data ?? null;
+  const hasApplication =
+    Boolean(a.appliedAt) ||
+    a.documents.length > 0 ||
+    a.status === 'APPLIED' ||
+    a.status === 'APPROVED' ||
+    a.status === 'CONVERTED';
+  const retentionText = applicantRetentionText(a);
   const waDigits = a.phone.replace(/\D+/g, '');
   const today = todayInNairobi();
   const suggestedDays = groupViewingTimesByDay(slotsQuery.data?.nextTimes ?? [], today);
@@ -170,6 +235,27 @@ export function ApplicantDetailDrawer() {
       setTimeout(() => setCopiedPhone(false), 2000);
     } catch {
       toast.failed('Could not copy phone number.');
+    }
+  };
+
+  const handleCopyInviteLink = async (link: string) => {
+    try {
+      await copyText(link);
+      setCopiedInvite(true);
+      setTimeout(() => setCopiedInvite(false), 2000);
+    } catch {
+      toast.failed('Could not copy application link.');
+    }
+  };
+
+  const handleOpenDocument = async (docId: string, uploadId: string) => {
+    setOpeningDocId(docId);
+    try {
+      await openUploadInNewTab(uploadId);
+    } catch (err) {
+      toast.failed(applicantErrorMessage(err));
+    } finally {
+      setOpeningDocId(null);
     }
   };
 
@@ -202,6 +288,7 @@ export function ApplicantDetailDrawer() {
           <p className="ad__muted" style={{ margin: '0.25rem 0 0', fontSize: '0.88rem' }}>
             <span className="code">{a.phone}</span>
             {a.email ? ` · ${a.email}` : ''} · {APPLICANT_SOURCE[a.source]}
+            {retentionText ? ` · ${retentionText}` : ''}
           </p>
         </div>
 
@@ -225,6 +312,205 @@ export function ApplicantDetailDrawer() {
         </div>
       </div>
 
+      {/* Decision / Conversion banner & primary actions */}
+      {(a.status === 'APPLIED' && canUpdate && a.vacancy.status !== 'CLOSED') ||
+      (a.status === 'APPROVED' && (canUpdate || canCreateTenancy)) ||
+      a.status === 'CONVERTED' ? (
+        <section style={sectionStyle}>
+          {a.status === 'APPLIED' && canUpdate && a.vacancy.status !== 'CLOSED' ? (
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '0.75rem',
+              }}
+            >
+              <div>
+                <strong>Application ready for review</strong>
+                <div className="ad__muted" style={{ fontSize: '0.84rem' }}>
+                  Check the ID and supporting documents below, then approve or reject.
+                </div>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+                <button
+                  type="button"
+                  className="nx-btn nx-btn--sm nx-btn--primary"
+                  disabled={approveMutation.isPending}
+                  onClick={() => approveMutation.mutate()}
+                >
+                  {approveMutation.isPending ? 'Approving…' : 'Approve'}
+                </button>
+                <button
+                  type="button"
+                  className="nx-btn nx-btn--sm"
+                  onClick={() => {
+                    setClosingKind('REJECTED');
+                    setCloseReason('');
+                  }}
+                >
+                  Reject
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {a.status === 'APPROVED' ? (
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '0.75rem',
+              }}
+            >
+              <div>
+                <strong>Application approved</strong>
+                <div className="ad__muted" style={{ fontSize: '0.84rem' }}>
+                  {a.approvedAt ? `Approved ${formatDateTime(a.approvedAt)}` : 'Approved'}
+                  {a.approvedBy ? ` by ${a.approvedBy.name}` : ''}
+                </div>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+                {canUpdate && canCreateTenancy ? (
+                  <button
+                    type="button"
+                    className="nx-btn nx-btn--sm nx-btn--primary"
+                    onClick={() => setMakingTenant(true)}
+                  >
+                    Make tenant
+                  </button>
+                ) : null}
+                {canUpdate ? (
+                  <button
+                    type="button"
+                    className="nx-btn nx-btn--sm"
+                    onClick={() => {
+                      setClosingKind('REJECTED');
+                      setCloseReason('');
+                    }}
+                  >
+                    Reject
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+
+          {a.status === 'CONVERTED' ? (
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '0.75rem',
+              }}
+            >
+              <div>
+                <strong>Converted to tenant</strong>
+                <div className="ad__muted" style={{ fontSize: '0.84rem' }}>
+                  {a.convertedAt ? `Converted ${formatDateTime(a.convertedAt)}` : 'Converted'}
+                </div>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+                {convertedTenancy ? (
+                  <Link
+                    className="nx-btn nx-btn--sm nx-btn--primary"
+                    to={`/app/tenants/${convertedTenancy.tenant.id}`}
+                  >
+                    View tenant
+                  </Link>
+                ) : null}
+                {a.tenancyId ? (
+                  <Link className="nx-btn nx-btn--sm" to={`/app/units/${a.unit.id}`}>
+                    View unit & tenancy
+                  </Link>
+                ) : (
+                  <Link className="nx-btn nx-btn--sm" to="/app/tenancies">
+                    View tenancies
+                  </Link>
+                )}
+              </div>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
+      {/* Invite to apply */}
+      {canInvite || a.invitedAt ? (
+        <section style={sectionStyle}>
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '0.5rem',
+            }}
+          >
+            <div>
+              <h3 style={{ margin: 0, fontSize: '1rem' }}>Invite to apply</h3>
+              <p className="ad__muted" style={{ margin: '0.2rem 0 0', fontSize: '0.84rem' }}>
+                {activeInvite
+                  ? `Link valid until ${formatDateTime(activeInvite.expiresAt)}.`
+                  : a.invitedAt
+                    ? `Last invited ${formatDateTime(a.invitedAt)}.`
+                    : 'Send a one-time link by SMS so the applicant can fill out the form and attach their ID and payslip.'}
+              </p>
+            </div>
+            {canInvite ? (
+              <button
+                type="button"
+                className="nx-btn nx-btn--sm nx-btn--primary"
+                disabled={inviteMutation.isPending}
+                onClick={() => inviteMutation.mutate()}
+              >
+                {inviteMutation.isPending
+                  ? 'Sending…'
+                  : activeInvite || a.invitedAt
+                    ? 'Send again'
+                    : 'Invite to apply'}
+              </button>
+            ) : null}
+          </div>
+
+          {activeInvite && canInvite ? (
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: '0.5rem',
+                alignItems: 'center',
+                padding: '0.6rem 0.75rem',
+                border: '1px solid var(--border)',
+                borderRadius: '0.5rem',
+                background: 'var(--secondary)',
+              }}
+            >
+              <code
+                style={{
+                  flex: '1 1 14rem',
+                  fontSize: '0.8rem',
+                  wordBreak: 'break-all',
+                }}
+              >
+                {activeInvite.link}
+              </code>
+              <button
+                type="button"
+                className="nx-btn nx-btn--sm"
+                onClick={() => void handleCopyInviteLink(activeInvite.link)}
+              >
+                {copiedInvite ? 'Copied ✓' : 'Copy link'}
+              </button>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
       <section style={sectionStyle}>
         <dl className="pf__facts">
           <Fact label="Vacancy">
@@ -247,8 +533,66 @@ export function ApplicantDetailDrawer() {
               {a.closeReason}
             </Fact>
           ) : null}
+          {retentionText ? <Fact label="Data retention">{retentionText}</Fact> : null}
         </dl>
       </section>
+
+      {/* Application section */}
+      {hasApplication ? (
+        <section style={sectionStyle}>
+          <h3 style={{ margin: 0, fontSize: '1rem' }}>Application</h3>
+          <dl className="pf__facts">
+            <Fact label="Applicant name">
+              {a.firstName && a.lastName ? `${a.firstName} ${a.lastName}` : a.name}
+            </Fact>
+            <Fact label="ID / Passport">
+              <RevealId
+                masked={a.idNumberMasked}
+                load={() => fetchIdNumber('applicants', a.id)}
+              />
+            </Fact>
+            <Fact label="Monthly income">
+              {a.incomeRange ? incomeRangeLabel(a.incomeRange) : '—'}
+            </Fact>
+            <Fact label="Occupants">{a.occupants !== null ? String(a.occupants) : '—'}</Fact>
+            <Fact label="Employer">{a.employer || '—'}</Fact>
+            <Fact label="Occupation">{a.occupation || '—'}</Fact>
+            <Fact label="Current landlord">
+              {a.currentLandlordName || a.currentLandlordPhone
+                ? [a.currentLandlordName, a.currentLandlordPhone].filter(Boolean).join(' · ')
+                : '—'}
+            </Fact>
+            <Fact label="Consent given">
+              {a.consentAt ? formatDateTime(a.consentAt) : '—'}
+            </Fact>
+          </dl>
+
+          <div style={{ display: 'grid', gap: '0.4rem' }}>
+            <strong style={{ fontSize: '0.88rem' }}>Documents ({a.documents.length})</strong>
+            {a.documents.length === 0 ? (
+              <p className="ad__muted" style={{ margin: 0, fontSize: '0.86rem' }}>
+                No documents attached.
+              </p>
+            ) : (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+                {a.documents.map((doc) => (
+                  <button
+                    key={doc.id}
+                    type="button"
+                    className="nx-btn nx-btn--sm"
+                    disabled={openingDocId === doc.id}
+                    onClick={() => void handleOpenDocument(doc.id, doc.uploadId)}
+                  >
+                    {openingDocId === doc.id
+                      ? 'Opening…'
+                      : `${documentKindLabel(doc.kind)} ↗`}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      ) : null}
 
       <section style={sectionStyle}>
         <div
@@ -505,6 +849,14 @@ export function ApplicantDetailDrawer() {
             </button>
           </div>
         </section>
+      ) : null}
+
+      {makingTenant ? (
+        <MakeTenantSheet
+          applicant={a}
+          onConverted={(tenancy) => setConvertedTenancy(tenancy)}
+          onClose={() => setMakingTenant(false)}
+        />
       ) : null}
 
       {cancellingViewingId ? (

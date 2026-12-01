@@ -51,6 +51,7 @@ const INCLUDE = {
     select: { id: true, effectivePeriod: true, newRent: true, note: true, createdAt: true },
   },
   finalBillInvoice: { select: { id: true, number: true } },
+  applicant: { select: { id: true } },
 } satisfies Prisma.TenancyInclude;
 
 type TenancyRow = Prisma.TenancyGetPayload<{ include: typeof INCLUDE }>;
@@ -85,6 +86,7 @@ function toTenancy(t: TenancyRow) {
     finalBillInvoiceId: t.finalBillInvoiceId,
     finalBillInvoiceNumber: t.finalBillInvoice?.number ?? null,
     finalBillSkippedReason: t.finalBillSkippedReason,
+    applicantId: t.applicant?.id ?? null,
     tenant,
     unit: t.unit,
     createdAt: t.createdAt,
@@ -234,7 +236,13 @@ export class TenanciesService {
     return toTenancy(await this.find(id));
   }
 
-  async moveIn(dto: CreateTenancyDto) {
+  async moveIn(
+    dto: CreateTenancyDto,
+    opts?: {
+      /** Runs inside the move-in transaction before the move-in hooks (applicant conversion). */
+      beforeHooks?: (tx: Tx, tenancy: MovedInTenancy) => Promise<void>;
+    },
+  ) {
     const ctx = orgContext();
     const org = await this.db.organization.findUnique({
       where: { id: ctx.orgId },
@@ -320,6 +328,9 @@ export class TenanciesService {
           });
         }
         const moved = { ...created, unit: { propertyId: unit.propertyId } };
+        if (opts?.beforeHooks) {
+          await opts.beforeHooks(tx, moved);
+        }
         for (const hook of this.moveInHooks) {
           const post = await hook(tx, moved, dto.issueMoveInInvoice);
           if (post) afterCommit.push(post);

@@ -62,7 +62,10 @@ export function useLandlordOptions(enabled = true) {
  * server-side). The contract shows `{ idNumber }`; accepted with or without the usual
  * `data` envelope.
  */
-export async function fetchIdNumber(resource: 'tenants' | 'landlords', id: string): Promise<string> {
+export async function fetchIdNumber(
+  resource: 'tenants' | 'landlords' | 'applicants',
+  id: string,
+): Promise<string> {
   const body = await api.get<{ data?: { idNumber?: string }; idNumber?: string }>(`/${resource}/${id}/id-number`);
   const value = body.data?.idNumber ?? body.idNumber;
   if (!value) throw new Error('No ID number was returned.');

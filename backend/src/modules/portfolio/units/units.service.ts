@@ -320,6 +320,16 @@ export class UnitsService {
           data: { attachedAt: null, createdAt: new Date(0) },
         });
       }
+      const applicantDocs = await tx.applicantDocument.findMany({
+        where: { applicant: { unitId: id } },
+        select: { uploadId: true },
+      });
+      if (applicantDocs.length > 0) {
+        await tx.upload.updateMany({
+          where: { id: { in: applicantDocs.map((d) => d.uploadId) } },
+          data: { attachedAt: null, createdAt: new Date(0) },
+        });
+      }
       await tx.applicant.deleteMany({ where: { unitId: id } });
       await tx.vacancy.deleteMany({ where: { unitId: id } });
       await tx.unit.delete({ where: { id } });

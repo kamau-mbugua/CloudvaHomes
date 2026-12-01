@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { BrowserRouter, Link, Route, Routes } from 'react-router-dom';
 import { type PublicSiteData, photoSrc, publicSiteApi } from './api';
 import { digitsOnly } from './booking';
+import { ApplyPage } from './ApplyPage';
 import { BookingPage } from './BookingPage';
 import { BookPage } from './BookPage';
 import { HomePage } from './HomePage';
@@ -157,6 +158,7 @@ export default function GuestSiteApp({ slug }: GuestSiteAppProps) {
                 <Route path="/" element={<RentListPage site={site} />} />
                 <Route path="/rent" element={<RentListPage site={site} />} />
                 <Route path="/rent/:vacancyId" element={<RentDetailPage site={site} />} />
+                <Route path="/apply/:token" element={<ApplyPage site={site} />} />
               </>
             )}
             {(site.legalPages ?? []).map((p) => (

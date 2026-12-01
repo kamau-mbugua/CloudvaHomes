@@ -829,9 +829,14 @@ describe('Phase 15 Slice 2 — Enquiries, viewings and the applicant pipeline (e
     ).toBe(true);
     expect(smsMessagesTo(phoneEnquiry)).toHaveLength(0);
 
-    // Open applicants keep their statuses (VIEWING and ENQUIRY).
+    // Open applicants on the closed vacancy are closed as REJECTED ("The unit has been let").
     const allApps = (await get(owner, '/applicants')).data;
-    expect(allApps.map((a: { status: string }) => a.status).sort()).toEqual(['ENQUIRY', 'VIEWING']);
+    expect(allApps).toHaveLength(2);
+    expect(allApps.map((a: { status: string }) => a.status)).toEqual(['REJECTED', 'REJECTED']);
+    expect(allApps.map((a: { closeReason: string }) => a.closeReason)).toEqual([
+      'The unit has been let',
+      'The unit has been let',
+    ]);
   });
 
   it('8b. cancelling a viewing whose time has passed sends no SMS; a future one does', async () => {

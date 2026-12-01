@@ -55,6 +55,7 @@ model User {
   onboardedOrganizations Organization[]  @relation("OnboardedBy")
   witnessedSignatures    Signature[]     @relation("WitnessedSignatures")
   applicantNotes         ApplicantNote[] @relation("AuthoredApplicantNotes")
+  approvedApplicants     Applicant[]     @relation("ApprovedApplicants")
 
   @@map("users")
 }
@@ -543,6 +544,7 @@ model Tenancy {
   inspections       Inspection[]
   signatures        Signature[]
   depositSettlement DepositSettlement?
+  applicant         Applicant?
 
   @@index([orgId, status])
   @@index([unitId])
@@ -1223,8 +1225,9 @@ model Upload {
   attachedAt   DateTime?
   createdAt    DateTime      @default(now())
 
-  signature    Signature?
-  vacancyPhoto VacancyPhoto?
+  signature         Signature?
+  vacancyPhoto      VacancyPhoto?
+  applicantDocument ApplicantDocument?
 
   @@index([attachedAt, createdAt])
   @@map("uploads")
@@ -1240,6 +1243,7 @@ enum UploadPurpose {
   LISTING_PHOTO
   SITE_LOGO
   VACANCY_PHOTO
+  APPLICANT_DOCUMENT
 }
 
 enum ExpenseCategory {
@@ -2466,6 +2470,21 @@ enum ViewingStatus {
   CANCELLED
 }
 
+enum IncomeRange {
+  UNDER_20K
+  FROM_20K_TO_50K
+  FROM_50K_TO_100K
+  FROM_100K_TO_250K
+  OVER_250K
+}
+
+enum ApplicantDocumentKind {
+  ID_DOCUMENT
+  PAYSLIP
+  BANK_STATEMENT
+  OTHER
+}
+
 /// Weekly window when a property can be viewed (Nairobi wall-clock time).
 model ViewingSlot {
   id          String   @id @default(uuid(7)) @db.Uuid
@@ -2486,37 +2505,82 @@ model ViewingSlot {
   @@map("viewing_slots")
 }
 
-/// A prospective tenant who enquired about or viewed a vacancy.
+/// A prospective tenant who enquired about, viewed, or applied for a vacancy.
 model Applicant {
-  id          String          @id @default(uuid(7)) @db.Uuid
-  orgId       String          @db.Uuid
-  propertyId  String          @db.Uuid
-  unitId      String          @db.Uuid
-  vacancyId   String          @db.Uuid
-  name        String
-  phone       String // E.164
-  email       String?
-  moveInDate  DateTime?       @db.Date
-  message     String?
-  source      ApplicantSource
-  status      ApplicantStatus @default(ENQUIRY)
-  closedAt    DateTime?
-  closeReason String?
-  createdById String?         @db.Uuid
-  createdAt   DateTime        @default(now())
-  updatedAt   DateTime        @updatedAt
+  id                   String          @id @default(uuid(7)) @db.Uuid
+  orgId                String          @db.Uuid
+  propertyId           String          @db.Uuid
+  unitId               String          @db.Uuid
+  vacancyId            String          @db.Uuid
+  name                 String
+  phone                String // E.164
+  email                String?
+  moveInDate           DateTime?       @db.Date
+  message              String?
+  source               ApplicantSource
+  status               ApplicantStatus @default(ENQUIRY)
+  // ── Application link (phase 15 slice 3) ──
+  applyTokenHash       String?         @unique
+  applyTokenEnc        Bytes?
+  applyTokenExpiresAt  DateTime?
+  invitedAt            DateTime?
+  // ── Application form & sealed ID (phase 15 slice 3) ──
+  firstName            String?
+  lastName             String?
+  idNumberEnc          Bytes?
+  idNumberIndex        String?
+  idNumberHint         String?
+  employer             String?
+  occupation           String?
+  incomeRange          IncomeRange?
+  currentLandlordName  String?
+  currentLandlordPhone String? // E.164
+  occupants            Int? // 1–20
+  appliedAt            DateTime?
+  consentAt            DateTime?
+  // ── Decision & conversion (phase 15 slice 3) ──
+  approvedAt           DateTime?
+  approvedById         String?         @db.Uuid
+  tenancyId            String?         @unique @db.Uuid
+  convertedAt          DateTime?
+  /// Reserved for IPRS and CRB screening results (spec §15); unused in this slice.
+  screening            Json?
+  closedAt             DateTime?
+  closeReason          String?
+  createdById          String?         @db.Uuid
+  createdAt            DateTime        @default(now())
+  updatedAt            DateTime        @updatedAt
 
-  property Property        @relation(fields: [propertyId], references: [id], onDelete: Restrict)
-  unit     Unit            @relation(fields: [unitId], references: [id], onDelete: Restrict)
-  vacancy  Vacancy         @relation(fields: [vacancyId], references: [id], onDelete: Restrict)
-  viewings Viewing[]
-  notes    ApplicantNote[]
+  property   Property            @relation(fields: [propertyId], references: [id], onDelete: Restrict)
+  unit       Unit                @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  vacancy    Vacancy             @relation(fields: [vacancyId], references: [id], onDelete: Restrict)
+  approvedBy User?               @relation("ApprovedApplicants", fields: [approvedById], references: [id], onDelete: SetNull)
+  tenancy    Tenancy?            @relation(fields: [tenancyId], references: [id], onDelete: SetNull)
+  viewings   Viewing[]
+  notes      ApplicantNote[]
+  documents  ApplicantDocument[]
 
   // + partial unique index `applicants_one_open_per_phone_vacancy` (raw migration)
   @@index([orgId, status])
   @@index([orgId, propertyId])
   @@index([vacancyId])
+  @@index([status, closedAt])
   @@map("applicants")
+}
+
+model ApplicantDocument {
+  id          String                @id @default(uuid(7)) @db.Uuid
+  orgId       String                @db.Uuid
+  applicantId String                @db.Uuid
+  uploadId    String                @unique @db.Uuid
+  kind        ApplicantDocumentKind
+  createdAt   DateTime              @default(now())
+
+  applicant Applicant @relation(fields: [applicantId], references: [id], onDelete: Cascade)
+  upload    Upload    @relation(fields: [uploadId], references: [id], onDelete: Restrict)
+
+  @@index([orgId, applicantId])
+  @@map("applicant_documents")
 }
 
 model Viewing {

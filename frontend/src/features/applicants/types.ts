@@ -18,6 +18,15 @@ export type ApplicantStatus =
 
 export type ViewingStatus = 'BOOKED' | 'ATTENDED' | 'NO_SHOW' | 'CANCELLED';
 
+export type IncomeRange =
+  | 'UNDER_20K'
+  | 'FROM_20K_TO_50K'
+  | 'FROM_50K_TO_100K'
+  | 'FROM_100K_TO_250K'
+  | 'OVER_250K';
+
+export type ApplicantDocumentKind = 'ID_DOCUMENT' | 'PAYSLIP' | 'BANK_STATEMENT' | 'OTHER';
+
 export interface ViewingSlot {
   id?: string;
   weekday: number;
@@ -47,6 +56,8 @@ export interface ApplicantListItem {
   message: string | null;
   source: ApplicantSource;
   status: ApplicantStatus;
+  tenancyId?: string | null;
+  convertedAt?: string | null;
   closedAt: string | null;
   closeReason: string | null;
   createdAt: string;
@@ -76,8 +87,54 @@ export interface ApplicantNote {
   } | null;
 }
 
-export interface ApplicantDetail extends ApplicantListItem {
+export interface ApplicantDocumentItem {
+  id: string;
+  kind: ApplicantDocumentKind;
+  uploadId: string;
+  createdAt: string;
+}
+
+export interface ApplicantInviteLink {
+  link: string;
+  shortLink: string;
+  expiresAt: string;
+}
+
+export interface ApplicantDetail extends Omit<ApplicantListItem, 'vacancy'> {
   updatedAt: string;
+  invitedAt: string | null;
+  applyTokenExpiresAt: string | null;
+  firstName: string | null;
+  lastName: string | null;
+  idNumberHint: string | null;
+  idNumberMasked: string | null;
+  employer: string | null;
+  occupation: string | null;
+  incomeRange: IncomeRange | null;
+  currentLandlordName: string | null;
+  currentLandlordPhone: string | null;
+  occupants: number | null;
+  appliedAt: string | null;
+  consentAt: string | null;
+  approvedAt: string | null;
+  approvedBy: {
+    id: string;
+    firstName: string;
+    lastName: string;
+    name: string;
+  } | null;
+  tenancyId: string | null;
+  tenancyEndDate: string | null;
+  tenancyStatus: 'ACTIVE' | 'NOTICE' | 'ENDED' | null;
+  convertedAt: string | null;
+  vacancy: {
+    id: string;
+    title: string;
+    status: string;
+    rentAmount: number;
+    availableFrom: string;
+  };
+  documents: ApplicantDocumentItem[];
   viewings: ApplicantViewing[];
   notes: ApplicantNote[];
 }
