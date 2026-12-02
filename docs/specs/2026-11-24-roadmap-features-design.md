@@ -302,7 +302,7 @@ Voting and AGM tools, and the legal registration of the management company.
 - [x] `Property.mode` and unit owners (slice 1: ownership tenancies, one owner per unit, owner-occupiers, never counted as occupancy).
 - [x] Who pays per charge type (`ChargeType.billTo`) (slice 1: owner, occupant, or occupant falling back to the owner; M-Pesa unit references go to the occupant, else the owner).
 - [x] Funds, budgets and apportionment (slice 2: operating, sinking and reserve funds per estate; yearly budgets split by share, floor area, equally or by unit type, billed monthly or quarterly; fund ledger from payments, expenses and adjustments, with statements and CSV; closing bill for the seller on a sale).
-- [ ] Special levies.
+- [x] Special levies (slice 3: a total split by share, floor area, equally or by unit type, billed to owners as one-off invoices at once or in up to 24 monthly instalments; payments go into the levy's fund; later instalments follow a sale, unowned units are billed once they have an owner; cancelling drops unbilled instalments).
 - [ ] Owner portal: unit and fund statements, shared documents. *Revised:* owners use the tenant portal (slice 1 labels their units "Owner"); the landlord portal is unchanged.
 - [ ] Arrears flag for phase 27.
 
