@@ -307,6 +307,13 @@ Each fix has a regression test that fails without it.
 2. **The web form allowed levy names up to 100 characters; the API allows 60.** Names of
    61–100 characters failed on save with a server error. The form now stops at 60, as the brief
    says. (No test: a one-line limit.)
+3. **Owners' names were shown to anyone who can view charges.** The levy detail returned each
+   owner's name and tenant code under `charges:view` alone, so a custom role without
+   `tenants:view` could read tenant records it isn't allowed to open. (The default roles that
+   have `charges:view` also have `tenants:view`.) The owner block is now returned only to
+   callers with `tenants:view`; everyone else gets `hasOwner` and the table says "Owner on
+   record" (`levies.service.ts`, `LeviesSection.tsx`). Found by the automated security review
+   after the first commit. Test: `levies.e2e-spec.ts` test 13.
 
 Also noted, not changed:
 
