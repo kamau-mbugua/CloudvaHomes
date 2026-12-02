@@ -14,6 +14,7 @@ import { Sheet } from '../../components/Sheet';
 import { keys as billingKeys } from '../billing/api';
 import { reportKeys } from '../expenses/api';
 import { keys, portfolioErrorMessage, useCatalogue, usePropertyFunds } from './api';
+import { LeviesSection } from './LeviesSection';
 import {
   APPORTION_BASIS_OPTIONS,
   CHARGE_BILL_TO_OPTIONS,
@@ -233,6 +234,8 @@ export function FundsTab({
       {statementFund ? (
         <FundStatementSheet fund={statementFund} onClose={() => setStatementFund(null)} />
       ) : null}
+
+      <LeviesSection propertyId={propertyId} />
     </section>
   );
 }

@@ -354,6 +354,7 @@ model Property {
   viewings            Viewing[]
   waitlistEntries     WaitlistEntry[]
   funds               Fund[]
+  levies              Levy[]
 
   @@unique([orgId, code])
   @@index([orgId, name])
@@ -452,6 +453,7 @@ model Unit {
   vacancies           Vacancy[]
   applicants          Applicant[]
   chargeUnitAmounts   ChargeUnitAmount[]
+  levyCharges         LevyCharge[]
 
   @@unique([propertyId, number])
   @@index([orgId, propertyId])
@@ -715,6 +717,7 @@ model ChargeType {
   entries     ChargeEntry[]
   budgets     FundBudget[]       @relation("BudgetChargeType")
   unitAmounts ChargeUnitAmount[]
+  levy        Levy?              @relation("LevyChargeType")
 
   @@unique([propertyId, name])
   @@index([orgId, propertyId])
@@ -858,6 +861,7 @@ model Invoice {
   creditNotes       CreditNote[]
   allocations       PaymentAllocation[]
   fundLedgerEntries FundLedgerEntry[]
+  levyCharges       LevyCharge[]
 
   // + partial unique index (raw migration): one live MONTHLY / MOVE_IN invoice per tenancy per period
   @@unique([orgId, number])
@@ -2768,6 +2772,7 @@ model Fund {
   expenses          Expense[]
   recurringExpenses RecurringExpense[]
   ledgerEntries     FundLedgerEntry[]
+  levies            Levy[]
 
   @@unique([propertyId, name])
   @@index([orgId, propertyId])
@@ -2844,4 +2849,85 @@ model FundLedgerEntry {
   @@index([expenseId])
   @@index([allocationId])
   @@map("fund_ledger_entries")
+}
+
+// ───────────────────────────── Special levies (phase 16, slice 3) ─────────────────────────────
+
+enum LevyStatus {
+  DRAFT
+  ISSUED
+  CANCELLED
+}
+
+/// One-off or instalment special levy on an ESTATE or SECTIONAL property.
+model Levy {
+  id              String         @id @default(uuid(7)) @db.Uuid
+  orgId           String         @db.Uuid
+  propertyId      String         @db.Uuid
+  fundId          String         @db.Uuid
+  name            String
+  reason          String?
+  total           BigInt
+  basis           ApportionBasis
+  unitTypeAmounts Json?
+  instalments     Int // 1..24
+  firstIssueOn    DateTime       @db.Date
+  chargeTypeId    String?        @unique @db.Uuid
+  status          LevyStatus     @default(DRAFT)
+  issuedAt        DateTime?
+  issuedById      String?        @db.Uuid
+  cancelledAt     DateTime?
+  cancelledById   String?        @db.Uuid
+  cancelReason    String?
+  createdById     String         @db.Uuid
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  property       Property         @relation(fields: [propertyId], references: [id], onDelete: Restrict)
+  fund           Fund             @relation(fields: [fundId], references: [id], onDelete: Restrict)
+  chargeType     ChargeType?      @relation("LevyChargeType", fields: [chargeTypeId], references: [id], onDelete: Restrict)
+  instalmentRows LevyInstalment[]
+  charges        LevyCharge[]
+
+  @@index([orgId, propertyId, status])
+  @@index([fundId, status])
+  @@map("levies")
+}
+
+/// One scheduled instalment (1..n) of an issued levy.
+model LevyInstalment {
+  id      String   @id @default(uuid(7)) @db.Uuid
+  orgId   String   @db.Uuid
+  levyId  String   @db.Uuid
+  number  Int
+  issueOn DateTime @db.Date
+
+  levy    Levy         @relation(fields: [levyId], references: [id], onDelete: Cascade)
+  charges LevyCharge[]
+
+  @@unique([levyId, number])
+  @@index([issueOn])
+  @@map("levy_instalments")
+}
+
+/// Per-unit charge row for one levy instalment. Unique (instalmentId, unitId) keeps billing idempotent.
+model LevyCharge {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  orgId        String    @db.Uuid
+  levyId       String    @db.Uuid
+  instalmentId String    @db.Uuid
+  unitId       String    @db.Uuid
+  amount       BigInt
+  invoiceId    String?   @db.Uuid
+  billedAt     DateTime?
+
+  levy       Levy           @relation(fields: [levyId], references: [id], onDelete: Cascade)
+  instalment LevyInstalment @relation(fields: [instalmentId], references: [id], onDelete: Cascade)
+  unit       Unit           @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  invoice    Invoice?       @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+
+  @@unique([instalmentId, unitId])
+  @@index([levyId])
+  @@index([invoiceId])
+  @@map("levy_charges")
 }

@@ -24,6 +24,7 @@ export interface ChargeType {
   fund?: FundRef | null;
   everyMonths?: 1 | 3;
   isBudgetDriven?: boolean;
+  isLevyCharge?: boolean;
   amount: number | null;
   unitRate: number | null;
   unitLabel: string | null;

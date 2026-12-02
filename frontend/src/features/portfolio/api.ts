@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { ApiError, api } from '../../lib/api/client';
 import type { DataEnvelope, PageEnvelope } from '../../lib/api/types';
-import type { CatalogueItem, Fund, Landlord, Property } from './types';
+import type { CatalogueItem, Fund, Landlord, LevyStatus, LevySummary, Property } from './types';
 
 /**
  * Query keys, shared reads and error messages for the portfolio screens (properties,
@@ -18,6 +18,7 @@ export const keys = {
   tenants: ['tenants'] as const,
   tenancies: ['tenancies'] as const,
   funds: ['funds'] as const,
+  levies: ['levies'] as const,
   catalogue: (kind: CatalogueKind) => ['catalogue', kind] as const,
 };
 
@@ -69,6 +70,23 @@ export function usePropertyFunds(
     queryFn: () =>
       api
         .get<DataEnvelope<Fund[]>>('/funds', { propertyId, ...(status ? { status } : {}) })
+        .then((r) => r.data),
+    enabled: enabled && Boolean(propertyId),
+    staleTime: 20_000,
+  });
+}
+
+/** Special levies for an estate or sectional property (`GET /levies?propertyId=`). */
+export function usePropertyLevies(
+  propertyId: string,
+  opts: { enabled?: boolean; status?: LevyStatus } = {},
+) {
+  const { enabled = true, status } = opts;
+  return useQuery({
+    queryKey: [...keys.levies, { propertyId, status }],
+    queryFn: () =>
+      api
+        .get<DataEnvelope<LevySummary[]>>('/levies', { propertyId, ...(status ? { status } : {}) })
         .then((r) => r.data),
     enabled: enabled && Boolean(propertyId),
     staleTime: 20_000,
@@ -143,9 +161,17 @@ export function portfolioErrorMessage(error: unknown): string {
       case 'PROPERTY_HAS_FUNDS':
         return 'This property still has active funds. Archive those funds before switching to Rental.';
       case 'FUND_IN_USE':
-        return 'This fund is still used by a current budget or an active charge type.';
+        return 'This fund is still used by a current budget, an active charge type, or an open special levy.';
       case 'FUND_ARCHIVED':
         return 'This fund is archived and cannot be changed.';
+      case 'LEVY_NOT_DRAFT':
+        return 'Only draft levies can be edited or deleted.';
+      case 'LEVY_ALREADY_ISSUED':
+        return 'This levy has already been issued or cancelled.';
+      case 'LEVY_NOT_ISSUED':
+        return 'Only an issued levy can be cancelled.';
+      case 'LEVY_CHARGE':
+        return 'This charge belongs to a special levy and is managed from the property’s Funds & levies tab.';
       case 'UNIT_HAS_OWNER':
         return 'This unit already has a current owner. End the current ownership first.';
       case 'OWNERSHIP_TENANCY':

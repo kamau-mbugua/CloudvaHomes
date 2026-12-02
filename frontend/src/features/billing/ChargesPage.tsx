@@ -114,6 +114,7 @@ function usePropertyUnits(propertyId: string, enabled = true) {
 }
 
 function chargeRate(charge: ChargeType): string {
+  if (charge.isLevyCharge) return 'Levy';
   if (charge.kind === 'FIXED') {
     if (charge.amount !== null) {
       return charge.everyMonths === 3
@@ -189,8 +190,8 @@ function RecurringTab({ propertyId }: { propertyId: string }) {
                   {rows.map((c) => (
                     <tr key={c.id}>
                       <td><strong>{c.name}</strong>{c.kind === 'METERED' ? <span className="ad__sub">{c.meterCount} {c.meterCount === 1 ? 'meter' : 'meters'}</span> : null}</td>
-                      <td><Badge table={CHARGE_KIND} value={c.kind} /></td>
-                      <td>{chargeFrequencyLabel(c.everyMonths)}</td>
+                      <td>{c.isLevyCharge ? <span className="ad__badge ad__badge--info">Levy</span> : <Badge table={CHARGE_KIND} value={c.kind} />}</td>
+                      <td>{c.isLevyCharge ? 'Levy' : chargeFrequencyLabel(c.everyMonths)}</td>
                       <td className="num">{chargeRate(c)}</td>
                       {showBillTo ? <td>{chargeBillToLabel(c.billTo)}</td> : null}
                       {showFundCol ? <td>{c.fund ? c.fund.name : <span className="nx-muted">—</span>}</td> : null}
@@ -198,8 +199,8 @@ function RecurringTab({ propertyId }: { propertyId: string }) {
                       <td><Badge table={RECORD_STATUS} value={c.status} /></td>
                       <td className="ad__rowactions">
                         <div>
-                          {canUpdate ? <button type="button" className="nx-btn nx-btn--sm" onClick={() => setEditing(c)}>Edit</button> : null}
-                          {canDelete ? (
+                          {!c.isLevyCharge && canUpdate ? <button type="button" className="nx-btn nx-btn--sm" onClick={() => setEditing(c)}>Edit</button> : null}
+                          {!c.isLevyCharge && canDelete ? (
                             <ConfirmDelete what={c.name}
                               consequence="A charge that has been billed, or has meters, can’t be deleted — mark it inactive instead."
                               busy={remove.isPending && remove.variables?.id === c.id} onConfirm={() => remove.mutate(c)} />

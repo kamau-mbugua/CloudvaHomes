@@ -12,6 +12,7 @@ export type TenancyKind = 'OCCUPANCY' | 'OWNERSHIP';
 export type PropertyMode = 'RENTAL' | 'ESTATE' | 'SECTIONAL';
 export type FundKind = 'OPERATING' | 'SINKING' | 'RESERVE' | 'LEVY';
 export type ApportionBasis = 'QUOTA' | 'FLOOR_AREA' | 'EQUAL' | 'UNIT_TYPE';
+export type LevyStatus = 'DRAFT' | 'ISSUED' | 'CANCELLED';
 export type TenantStatus = 'CURRENT' | 'OWNER' | 'PAST' | 'PROSPECT';
 
 export interface Ref {
@@ -237,4 +238,94 @@ export interface FundStatement {
   entries: FundStatementEntry[];
   totals: { contributions: number; expenses: number; adjustments: number };
   closingBalance: number;
+}
+
+export interface LevySummary {
+  id: string;
+  propertyId: string;
+  fundId: string;
+  fund: FundRef;
+  name: string;
+  reason: string | null;
+  total: number;
+  basis: ApportionBasis;
+  unitTypeAmounts: Record<string, number> | null;
+  instalments: number;
+  firstIssueOn: string;
+  chargeTypeId: string | null;
+  status: LevyStatus;
+  issuedAt: string | null;
+  cancelledAt: string | null;
+  cancelReason: string | null;
+  ownerCount: number;
+  billedAmount: number;
+  collectedAmount: number;
+  billedChargesCount: number;
+  totalChargesCount: number;
+  waitingOwnerCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LevyScheduleRow {
+  id: string;
+  number: number;
+  issueOn: string;
+  totalAmount: number;
+  unitCount: number;
+  billedCount: number;
+  waitingOwnerCount: number;
+}
+
+export interface LevyUnitRow {
+  unitId: string;
+  unitNumber: string;
+  owner: {
+    tenancyId: string;
+    tenantId: string;
+    code: string;
+    firstName: string;
+    lastName: string;
+  } | null;
+  share: number;
+  billed: number;
+  paid: number;
+  outstanding: number;
+  waitingOwnerCount: number;
+  charges: {
+    id: string;
+    instalmentNumber: number;
+    issueOn: string;
+    amount: number;
+    invoiceId: string | null;
+    invoiceNumber: string | null;
+    invoiceStatus: string | null;
+    billedAt: string | null;
+    waitingForOwner: boolean;
+  }[];
+}
+
+export interface LevyDetail extends LevySummary {
+  schedule: LevyScheduleRow[];
+  units: LevyUnitRow[];
+}
+
+export interface LevyPreview {
+  propertyId: string;
+  fundId: string;
+  name: string;
+  basis: ApportionBasis;
+  instalments: number;
+  firstIssueOn: string;
+  total: number;
+  dates: string[];
+  instalmentTotals: number[];
+  rows: {
+    unitId: string;
+    unitNumber: string;
+    weight: number | null;
+    shareBps: number | null;
+    share: number;
+    instalments: number[];
+  }[];
 }

@@ -76,6 +76,11 @@ describe('picking property charges for a one-off invoice', () => {
     expect(chargesForUnit(all, 'u3').map((c) => c.name)).toEqual(['Garbage', 'Parking', 'Water', 'Electricity']);
   });
 
+  it("never offers a special levy's charge (fixed after review)", () => {
+    const levy = charge({ id: 'c6', name: 'Roof levy', amount: null, isLevyCharge: true });
+    expect(chargesForUnit([garbage, levy], 'u1').map((c) => c.name)).toEqual(['Garbage']);
+  });
+
   it('describes each charge', () => {
     expect(chargeOptionLabel(garbage)).toBe('Garbage · KES 300.00 a month');
     expect(chargeOptionLabel(water)).toBe('Water · KES 150.00 per m³');

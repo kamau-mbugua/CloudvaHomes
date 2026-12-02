@@ -146,6 +146,7 @@ export class InvoiceBuilder {
       where: { propertyId: t.unit.propertyId, status: 'ACTIVE' },
       orderBy: { name: 'asc' },
       include: {
+        levy: { select: { id: true } },
         budgets: { select: { id: true, year: true, everyMonths: true } },
         unitAmounts: {
           where: {
@@ -162,6 +163,7 @@ export class InvoiceBuilder {
       },
     });
     for (const c of charges) {
+      if (c.levy) continue;
       if (c.unitIds.length && !c.unitIds.includes(t.unitId)) continue;
       if (!chargeAppliesToTenancy(c.billTo, kind, unitHasOccupant)) continue;
 

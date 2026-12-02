@@ -30,12 +30,14 @@ const PROPERTY = {
 const CHARGE_TYPE_INCLUDE = {
   ...PROPERTY,
   fund: { select: { id: true, name: true, kind: true } },
+  levy: { select: { id: true } },
   _count: { select: { meters: true, budgets: true, unitAmounts: true } },
 } as const;
 
 type ChargeRow = ChargeType & {
   property: { id: string; code: string; name: string; mode: PropertyMode };
   fund: { id: string; name: string; kind: FundKind } | null;
+  levy: { id: string } | null;
   _count: { meters: number; budgets: number; unitAmounts: number };
 };
 
@@ -70,6 +72,7 @@ function toCharge(c: ChargeRow) {
     fund: c.fund,
     everyMonths: c.everyMonths,
     isBudgetDriven: c._count.budgets > 0,
+    isLevyCharge: Boolean(c.levy),
     status: c.status,
     meterCount: c._count.meters,
     createdAt: c.createdAt,
@@ -222,6 +225,12 @@ export class ChargesService {
 
   async updateChargeType(id: string, dto: UpdateChargeTypeDto) {
     const before = await this.findChargeType(id);
+    if (before.levy) {
+      throw AppError.conflict(
+        'This charge belongs to a special levy and cannot be changed or deleted here.',
+        'LEVY_CHARGE',
+      );
+    }
     if (
       dto.billTo !== undefined &&
       dto.billTo !== 'OCCUPANT' &&
@@ -302,6 +311,12 @@ export class ChargesService {
 
   async removeChargeType(id: string) {
     const before = await this.findChargeType(id);
+    if (before.levy) {
+      throw AppError.conflict(
+        'This charge belongs to a special levy and cannot be changed or deleted here.',
+        'LEVY_CHARGE',
+      );
+    }
     const [billed, entries] = await Promise.all([
       this.db.invoiceLine.count({ where: { chargeTypeId: id } }),
       this.db.chargeEntry.count({ where: { chargeTypeId: id } }),

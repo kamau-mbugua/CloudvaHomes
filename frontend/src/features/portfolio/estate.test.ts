@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   CHARGE_BILL_TO_LABELS,
   CHARGE_BILL_TO_OPTIONS,
+  ESTATE_FUND_KIND_OPTIONS,
+  LEVY_STATUS_LABELS,
   PROPERTY_MODE_LABELS,
   apportionBasisLabel,
   budgetPeriodLabel,
@@ -9,15 +11,19 @@ import {
   chargeBillToLabel,
   chargeFrequencyLabel,
   formatFundBalance,
+  formatLevyCollection,
   formatQuotaShare,
   fundKindLabel,
   isEstatePropertyMode,
   isOwnershipTenancy,
+  levyInstalmentDates,
+  levyStatusBadge,
   ownerBadgeFor,
   parseSharePercent,
   parseSignedAmount,
   propertyModeLabel,
   quotaBpsToInput,
+  splitLevyInstalments,
 } from './estate';
 
 describe('estate & ownership helpers', () => {
@@ -186,6 +192,67 @@ describe('estate & ownership helpers', () => {
       expect(parseSignedAmount('-0').ok).toBe(false);
       expect(parseSignedAmount('').ok).toBe(false);
       expect(parseSignedAmount('abc').ok).toBe(false);
+    });
+  });
+
+  describe('special levies helpers (slice 3)', () => {
+    it('exposes LEVY in fund kind options and maps levy status badges', () => {
+      expect(ESTATE_FUND_KIND_OPTIONS.some((o) => o.value === 'LEVY')).toBe(true);
+      expect(fundKindLabel('LEVY')).toBe('Special levy');
+      expect(LEVY_STATUS_LABELS).toEqual({
+        DRAFT: 'Draft',
+        ISSUED: 'Issued',
+        CANCELLED: 'Cancelled',
+      });
+      expect(levyStatusBadge('DRAFT')).toEqual({ label: 'Draft', tone: 'ad__badge--info' });
+      expect(levyStatusBadge('ISSUED')).toEqual({ label: 'Issued', tone: 'ad__badge--ok' });
+      expect(levyStatusBadge('CANCELLED')).toEqual({ label: 'Cancelled', tone: 'ad__badge--off' });
+    });
+
+    it('splits unit shares across instalments with remainder on instalment 1', () => {
+      expect(splitLevyInstalments(100_000, 1)).toEqual([100_000]);
+      expect(splitLevyInstalments(100_000, 3)).toEqual([33_334, 33_333, 33_333]);
+      expect(splitLevyInstalments(100_004, 6)).toEqual([
+        16_669, 16_667, 16_667, 16_667, 16_667, 16_667,
+      ]);
+      expect(splitLevyInstalments(10_000, 0)).toEqual([]);
+    });
+
+    it('computes monthly instalment dates across year-end and caps repeat days at 28', () => {
+      expect(levyInstalmentDates('2026-11-15', 4)).toEqual([
+        '2026-11-15',
+        '2026-12-15',
+        '2027-01-15',
+        '2027-02-15',
+      ]);
+      expect(levyInstalmentDates('2026-12-31', 4)).toEqual([
+        '2026-12-31',
+        '2027-01-28',
+        '2027-02-28',
+        '2027-03-28',
+      ]);
+      expect(levyInstalmentDates('2026-01-30', 3)).toEqual([
+        '2026-01-30',
+        '2026-02-28',
+        '2026-03-28',
+      ]);
+    });
+
+    it('formats collected-so-far vs total levy progress', () => {
+      expect(formatLevyCollection(0, 10_000_000)).toEqual({
+        collectedText: 'KES 0.00',
+        totalText: 'KES 100,000.00',
+        percent: 0,
+        text: 'KES 0.00 of KES 100,000.00 (0%)',
+      });
+      expect(formatLevyCollection(4_000_000, 10_000_000)).toEqual({
+        collectedText: 'KES 40,000.00',
+        totalText: 'KES 100,000.00',
+        percent: 40,
+        text: 'KES 40,000.00 of KES 100,000.00 (40%)',
+      });
+      expect(formatLevyCollection(10_000_000, 10_000_000).percent).toBe(100);
+      expect(formatLevyCollection(0, 0).percent).toBe(0);
     });
   });
 });

@@ -282,7 +282,13 @@ export class InvoicesService {
       const valid = new Set(
         (
           await this.db.chargeType.findMany({
-            where: { id: { in: picked }, propertyId: tenancy.unit.propertyId, status: 'ACTIVE' },
+            where: {
+              id: { in: picked },
+              propertyId: tenancy.unit.propertyId,
+              status: 'ACTIVE',
+              // A special levy's charge is billed only through its instalments (phase 16).
+              levy: { is: null },
+            },
             select: { id: true },
           })
         ).map((c) => c.id),

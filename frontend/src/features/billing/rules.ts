@@ -100,9 +100,12 @@ export function checkAdhocLines(drafts: DraftLine[]): CheckedLines {
   return { ok: true, lines, total: lines.reduce((sum, l) => sum + l.amount, 0) };
 }
 
-/** The property's charges a one-off invoice for this unit can pick: active, and for this unit. */
+/**
+ * The property's charges a one-off invoice for this unit can pick: active, for this unit, and not
+ * a special levy's charge (a levy is billed only through its instalments).
+ */
 export function chargesForUnit(charges: ChargeType[], unitId: string | undefined): ChargeType[] {
-  return charges.filter((c) => c.status === 'ACTIVE' && (!c.unitIds.length || (unitId !== undefined && c.unitIds.includes(unitId))));
+  return charges.filter((c) => c.status === 'ACTIVE' && !c.isLevyCharge && (!c.unitIds.length || (unitId !== undefined && c.unitIds.includes(unitId))));
 }
 
 /** How a charge reads in the picker: "Garbage · KES 300 a month", "Water · KES 150 per m³". */

@@ -125,11 +125,12 @@ export const FUND_KIND_LABELS: Record<FundKind, string> = {
   LEVY: 'Special levy',
 };
 
-/** Fund kinds selectable in slice 2 (LEVY is reserved for slice 3). */
+/** Fund kinds selectable on estate and sectional properties. */
 export const ESTATE_FUND_KIND_OPTIONS: { value: FundKind; label: string }[] = [
   { value: 'OPERATING', label: FUND_KIND_LABELS.OPERATING },
   { value: 'SINKING', label: FUND_KIND_LABELS.SINKING },
   { value: 'RESERVE', label: FUND_KIND_LABELS.RESERVE },
+  { value: 'LEVY', label: FUND_KIND_LABELS.LEVY },
 ];
 
 export function fundKindLabel(kind?: FundKind | string | null): string {
@@ -258,4 +259,86 @@ export function parseSignedAmount(
     return { ok: false, error: 'The adjustment amount cannot be zero.' };
   }
   return { ok: true, minor: negative ? -parsed.minor : parsed.minor };
+}
+
+// ── Special levies (phase 16, slice 3) ──
+
+export type LevyStatus = 'DRAFT' | 'ISSUED' | 'CANCELLED';
+
+export const LEVY_STATUS_LABELS: Record<LevyStatus, string> = {
+  DRAFT: 'Draft',
+  ISSUED: 'Issued',
+  CANCELLED: 'Cancelled',
+};
+
+export function levyStatusBadge(status: LevyStatus): { label: string; tone: string } {
+  switch (status) {
+    case 'ISSUED':
+      return { label: LEVY_STATUS_LABELS.ISSUED, tone: 'ad__badge--ok' };
+    case 'CANCELLED':
+      return { label: LEVY_STATUS_LABELS.CANCELLED, tone: 'ad__badge--off' };
+    case 'DRAFT':
+    default:
+      return { label: LEVY_STATUS_LABELS.DRAFT, tone: 'ad__badge--info' };
+  }
+}
+
+/**
+ * Splits a unit's minor-unit share across `instalments` (1..24) using integer arithmetic:
+ * `floor(share / n)` per instalment, with `share % n` added to instalment 1.
+ */
+export function splitLevyInstalments(share: number, instalments: number): number[] {
+  if (!Number.isInteger(instalments) || instalments < 1) return [];
+  const total = Math.max(0, Math.trunc(share));
+  const base = Math.floor(total / instalments);
+  const rem = total - base * instalments;
+  return Array.from({ length: instalments }, (_, i) => (i === 0 ? base + rem : base));
+}
+
+/**
+ * Computes the `YYYY-MM-DD` schedule for `instalments` starting on `firstIssueOn`:
+ * instalment 1 is `firstIssueOn`; subsequent instalments fall monthly on `min(day, 28)`.
+ */
+export function levyInstalmentDates(firstIssueOn: string, instalments: number): string[] {
+  if (!Number.isInteger(instalments) || instalments < 1) return [];
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(firstIssueOn);
+  if (!match) return [];
+  const baseY = Number(match[1]);
+  const baseM = Number(match[2]);
+  const cappedDay = Math.min(Number(match[3]), 28);
+  const dates: string[] = [firstIssueOn];
+  for (let i = 1; i < instalments; i++) {
+    const totalMonths = baseY * 12 + (baseM - 1) + i;
+    const y = Math.floor(totalMonths / 12);
+    const m = (totalMonths % 12) + 1;
+    dates.push(
+      `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(cappedDay).padStart(2, '0')}`,
+    );
+  }
+  return dates;
+}
+
+export interface LevyCollectionDisplay {
+  collectedText: string;
+  totalText: string;
+  percent: number;
+  text: string;
+}
+
+/** Formats collected-so-far vs total levy (minor units) with integer percentage. */
+export function formatLevyCollection(
+  collectedMinor: number,
+  totalMinor: number,
+): LevyCollectionDisplay {
+  const collected = Math.max(0, Math.trunc(collectedMinor));
+  const total = Math.max(0, Math.trunc(totalMinor));
+  const percent = total > 0 ? Math.min(100, Math.floor((collected * 100) / total)) : 0;
+  const collectedText = formatKES(collected);
+  const totalText = formatKES(total);
+  return {
+    collectedText,
+    totalText,
+    percent,
+    text: `${collectedText} of ${totalText} (${percent}%)`,
+  };
 }

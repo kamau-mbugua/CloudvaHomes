@@ -3,6 +3,7 @@
 */5   *  *   *   *    /usr/local/bin/job.sh payout-sweep
 *     *  *   *   *    /usr/local/bin/job.sh broadcast-sweep
 30    0  *   *   *    /usr/local/bin/job.sh invoice-run
+40    0  *   *   *    /usr/local/bin/job.sh levy-instalments
 45    0  *   *   *    /usr/local/bin/job.sh late-fees
 15    1  *   *   *    /usr/local/bin/job.sh recurring-expenses
 20    1  *   *   *    /usr/local/bin/job.sh upload-cleanup

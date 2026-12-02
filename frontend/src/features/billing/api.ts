@@ -90,6 +90,8 @@ export function billingErrorMessage(error: unknown, overrides: Record<string, st
         return 'It is already in use (billed, or with meters or readings), so it can’t be deleted. Mark it inactive instead.';
       case 'NAME_TAKEN':
         return 'This property already has a charge with that name. Choose a different one.';
+      case 'LEVY_CHARGE':
+        return 'This charge belongs to a special levy and cannot be changed or deleted here.';
       default:
         return portfolioErrorMessage(error);
     }

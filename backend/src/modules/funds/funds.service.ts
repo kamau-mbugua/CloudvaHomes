@@ -182,17 +182,24 @@ export class FundsService {
     try {
       const updated = await this.db.$transaction(async (tx) => {
         if (nextStatus === 'INACTIVE' && before.status === 'ACTIVE') {
-          const [budgetCount, activeChargeCount] = await Promise.all([
-            tx.fundBudget.count({
-              where: { fundId: id, year: { gte: currentYear } },
-            }),
-            tx.chargeType.count({
-              where: { fundId: id, status: 'ACTIVE' },
-            }),
-          ]);
-          if (budgetCount > 0 || activeChargeCount > 0) {
+          const budgetCount = await tx.fundBudget.count({
+            where: { fundId: id, year: { gte: currentYear } },
+          });
+          const activeChargeCount = await tx.chargeType.count({
+            where: { fundId: id, status: 'ACTIVE' },
+          });
+          const openLevyCount = await tx.levy.count({
+            where: {
+              fundId: id,
+              OR: [
+                { status: 'DRAFT' },
+                { status: 'ISSUED', charges: { some: { invoiceId: null } } },
+              ],
+            },
+          });
+          if (budgetCount > 0 || activeChargeCount > 0 || openLevyCount > 0) {
             throw AppError.conflict(
-              'This fund is referenced by a current budget or an active charge type.',
+              'This fund is referenced by a current budget, an active charge type, or an open special levy.',
               'FUND_IN_USE',
             );
           }
