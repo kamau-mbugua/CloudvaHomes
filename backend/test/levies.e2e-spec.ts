@@ -1113,4 +1113,45 @@ describe('Phase 16 slice 3 — Estate special levies & instalments (e2e)', () =>
     expect(res.error.details[0].field).toBe('lines.0.chargeTypeId');
     expect((await get(agency, `/invoices?tenancyId=${f.owners.o1.id}`)).data).toHaveLength(0);
   });
+
+  it("13. shows owners' names on a levy only to staff who can view tenants", async () => {
+    await setClock('2026-05-10');
+    const f = await setUpFourUnitEstate();
+    const draft = (
+      await post(agency, '/levies', {
+        propertyId: f.estate.id,
+        fundId: f.levyFund.id,
+        name: 'Gate Automation',
+        basis: 'EQUAL',
+        total: KES(40_000),
+        instalments: 1,
+        firstIssueOn: '2026-05-10',
+      })
+    ).data;
+    await post(agency, `/levies/${draft.id}/issue`, {}, 200);
+
+    const role = (
+      await post(agency, '/roles', {
+        name: 'Charges Viewer',
+        permissions: ['properties:view', 'units:view', 'charges:view'],
+      })
+    ).data;
+    await post(agency, '/users/invitations', {
+      firstName: 'cv',
+      lastName: 'viewer',
+      email: 'charges-viewer@example.invalid',
+      roleId: role.id,
+    });
+    const viewer = await acceptInvite(t, 'charges-viewer@example.invalid');
+
+    const seen = (await get(viewer, `/levies/${draft.id}`)).data;
+    expect(seen.units).toHaveLength(4);
+    for (const u of seen.units) {
+      expect(u.hasOwner).toBe(true);
+      expect(u.owner).toBeNull();
+    }
+
+    const full = (await get(agency, `/levies/${draft.id}`)).data;
+    expect(full.units.every((u: any) => u.hasOwner && u.owner?.firstName)).toBe(true);
+  });
 });

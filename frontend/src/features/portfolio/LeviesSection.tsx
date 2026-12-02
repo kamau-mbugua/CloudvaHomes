@@ -949,6 +949,8 @@ function LevyDetailSheet({ levyId, onClose }: { levyId: string; onClose: () => v
                           {u.owner.firstName} {u.owner.lastName}{' '}
                           <span className="ad__sub">{u.owner.code}</span>
                         </>
+                      ) : u.hasOwner ? (
+                        <span className="nx-muted">Owner on record</span>
                       ) : u.waitingOwnerCount > 0 ? (
                         <span className="ad__badge ad__badge--warn">Waiting for an owner</span>
                       ) : (

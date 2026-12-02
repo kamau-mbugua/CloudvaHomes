@@ -280,6 +280,8 @@ export interface LevyScheduleRow {
 export interface LevyUnitRow {
   unitId: string;
   unitNumber: string;
+  /** True when the unit has a current owner, even if `owner` is hidden (no tenants:view). */
+  hasOwner: boolean;
   owner: {
     tenancyId: string;
     tenantId: string;

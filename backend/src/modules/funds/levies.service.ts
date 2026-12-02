@@ -275,6 +275,8 @@ export class LeviesService {
     });
     const ownerByUnit = new Map(currentOwners.map((o) => [o.unitId, o]));
     const ownedUnitIds = new Set(currentOwners.map((o) => o.unitId));
+    // Owners' names and codes are tenant records: only callers who can view tenants see them.
+    const seeOwners = orgContext().permissions.has('tenants:view');
 
     const summary = this.viewSummary(levy, ownedUnitIds, currentOwners.length, today);
 
@@ -303,6 +305,7 @@ export class LeviesService {
       {
         unitId: string;
         unitNumber: string;
+        hasOwner: boolean;
         owner: {
           tenancyId: string;
           tenantId: string;
@@ -336,15 +339,17 @@ export class LeviesService {
         u = {
           unitId: c.unitId,
           unitNumber: c.unit.number,
-          owner: own
-            ? {
-                tenancyId: own.id,
-                tenantId: own.tenant.id,
-                code: own.tenant.code,
-                firstName: own.tenant.firstName,
-                lastName: own.tenant.lastName,
-              }
-            : null,
+          hasOwner: Boolean(own),
+          owner:
+            own && seeOwners
+              ? {
+                  tenancyId: own.id,
+                  tenantId: own.tenant.id,
+                  code: own.tenant.code,
+                  firstName: own.tenant.firstName,
+                  lastName: own.tenant.lastName,
+                }
+              : null,
           share: 0n,
           billed: 0n,
           paid: 0n,
