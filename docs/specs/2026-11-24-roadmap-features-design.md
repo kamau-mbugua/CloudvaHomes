@@ -756,9 +756,12 @@ and `ApprovalRequest` (entity, amount, requestedBy, decidedBy, status).
 - [x] Organisations can require a second code for staff: off, staff who handle money, or all
   staff (Settings → Organisation → Details; changing it needs a step-up code). Uses the SMS
   `ADMIN_2FA` code after a password sign-in.
-- [ ] Authenticator apps (TOTP) and recovery codes.
-- [ ] Remember the device for 30 days.
-- [ ] Two-factor on by default for platform staff.
+- [x] Authenticator apps (TOTP) and recovery codes (slice 1: staff and KodiHQ staff set one up
+  on the web account page; asked at every password sign-in, with the SMS or email code as a
+  fallback; 10 one-time recovery codes; the app keeps using the sent code).
+- [x] Remember the device for 30 days (slice 1: web only, not for KodiHQ staff; forgotten on
+  request, when the authenticator is turned off, or after a password change).
+- [x] Two-factor on by default for platform staff (slice 1: switched on by the migration).
 - [ ] Step-up: authenticator as a method, a 10-minute window (5 minutes today), and the added
   actions (payouts, remittances, payout accounts, API keys).
 - [ ] Maker–checker approvals and `APPROVALS_PENDING`.
