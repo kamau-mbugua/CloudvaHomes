@@ -14,9 +14,16 @@ import { Splash } from '../../components/Splash';
 import { EyeIcon } from './EyeIcon';
 import { AuthLayout } from './AuthLayout';
 import { CodeInput } from './CodeInput';
+import { TwoFactorSignInStep } from './TwoFactorSignInStep';
 import { authErrorMessage } from './authErrors';
 import { useAppConfig } from './useAppConfig';
 import { useCountdown } from './useCountdown';
+import {
+  initialTwoFactorEntryMode,
+  isRecoveryCodeInput,
+  normaliseRecoveryCode,
+  type TwoFactorEntryMode,
+} from '../account/twoFactorRules';
 
 /**
  * Sign in — the pos-react auth layout with KodiHQ branding.
@@ -54,6 +61,10 @@ export function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [phone, setPhone] = useState('');
   const [code, setCode] = useState('');
+  const [recoveryCode, setRecoveryCode] = useState('');
+  const [rememberDevice, setRememberDevice] = useState(false);
+  const [twoFactorEntry, setTwoFactorEntry] = useState<TwoFactorEntryMode>('code');
+  const [fallbackSent, setFallbackSent] = useState(false);
   const [codeError, setCodeError] = useState<string | null>(null);
   const [twoFactor, setTwoFactor] = useState<AdminTwoFactorChallenge | null>(null);
   const countdown = useCountdown(RESEND_SECONDS);
@@ -70,7 +81,11 @@ export function LoginPage() {
     onSuccess: (result) => {
       if ('requiresTwoFactor' in result.data) {
         setTwoFactor(result.data);
+        setTwoFactorEntry(initialTwoFactorEntryMode(result.data));
+        setFallbackSent(false);
         setCode('');
+        setRecoveryCode('');
+        setRememberDevice(false);
         setCodeError(null);
         setMode('admin-2fa');
         return;
@@ -80,9 +95,20 @@ export function LoginPage() {
   });
 
   const verifyAdminTwoFactor = useMutation({
-    mutationFn: (body: { challengeToken: string; code: string }) =>
+    mutationFn: (body: { challengeToken: string; code: string; rememberDevice?: boolean }) =>
       api.post<DataEnvelope<SessionPayload>>('/auth/login/2fa', body, { skipAuthRetry: true }),
     onSuccess: (result) => finish(result.data),
+  });
+
+  const sendFallbackCode = useMutation({
+    mutationFn: (challengeToken: string) =>
+      api.post('/auth/login/2fa/send-code', { challengeToken }, { skipAuthRetry: true }),
+    onSuccess: () => {
+      setFallbackSent(true);
+      setTwoFactorEntry('code');
+      setCode('');
+      setCodeError(null);
+    },
   });
 
   const requestOtp = useMutation({
@@ -131,6 +157,7 @@ export function LoginPage() {
     requestOtp.reset();
     verifyOtp.reset();
     verifyAdminTwoFactor.reset();
+    sendFallbackCode.reset();
     setCodeError(null);
     if (to === 'otp-phone' && !phone.trim() && identifier.trim()) {
       setPhone(identifier.trim());
@@ -139,11 +166,31 @@ export function LoginPage() {
   };
 
   if (mode === 'admin-2fa' && twoFactor) {
-    const error = codeError ?? (verifyAdminTwoFactor.isError ? authErrorMessage(verifyAdminTwoFactor.error)
-      : login.isError ? authErrorMessage(login.error) : null);
+    const error =
+      codeError ??
+      (verifyAdminTwoFactor.isError
+        ? authErrorMessage(verifyAdminTwoFactor.error)
+        : sendFallbackCode.isError
+          ? authErrorMessage(sendFallbackCode.error)
+          : login.isError
+            ? authErrorMessage(login.error)
+            : null);
 
     const submitAdminTwoFactor = (event: FormEvent) => {
       event.preventDefault();
+      if (twoFactorEntry === 'recovery') {
+        if (!isRecoveryCodeInput(recoveryCode)) {
+          setCodeError('Enter an 8-character recovery code, e.g. 7KQ4-M2XD.');
+          return;
+        }
+        setCodeError(null);
+        verifyAdminTwoFactor.mutate({
+          challengeToken: twoFactor.challengeToken,
+          code: normaliseRecoveryCode(recoveryCode),
+          ...(twoFactor.rememberAvailable && rememberDevice ? { rememberDevice: true } : {}),
+        });
+        return;
+      }
       if (!isOtpCode(code)) {
         setCodeError('Enter the 6-digit verification code.');
         return;
@@ -152,49 +199,42 @@ export function LoginPage() {
       verifyAdminTwoFactor.mutate({
         challengeToken: twoFactor.challengeToken,
         code: code.replace(/\s/g, ''),
+        ...(twoFactor.rememberAvailable && rememberDevice ? { rememberDevice: true } : {}),
       });
+    };
+
+    const requestSentCode = () => {
+      verifyAdminTwoFactor.reset();
+      sendFallbackCode.reset();
+      setCodeError(null);
+      sendFallbackCode.mutate(twoFactor.challengeToken);
     };
 
     return (
       <AuthLayout>
-        <form className="au__form" onSubmit={submitAdminTwoFactor} key="admin-2fa">
-          <div className="au__step">
-            <h1>Confirm it’s you</h1>
-            <p className="au__lede">
-              Enter the 6-digit verification code sent via {twoFactor.channel === 'SMS' ? 'SMS' : 'email'} to{' '}
-              <strong>{twoFactor.destinationMasked}</strong>.
-            </p>
-
-            <div className="au__field">
-              <div className="au__labelrow">
-                <label htmlFor="admin-2fa-code">Verification code</label>
-                <button type="button" className="au__link" onClick={() => switchTo('password')}>Back to sign in</button>
-              </div>
-              <CodeInput id="admin-2fa-code" value={code} onChange={setCode} autoFocus />
-            </div>
-          </div>
-
-          {error ? <p className="au__error" role="alert">{error}</p> : null}
-
-          <button className="au__submit" type="submit" disabled={verifyAdminTwoFactor.isPending || login.isPending}>
-            {verifyAdminTwoFactor.isPending ? 'Verifying…' : 'Verify & sign in'}
-          </button>
-
-          <p className="au__note">
-            <button
-              type="button"
-              className="au__link"
-              disabled={login.isPending || verifyAdminTwoFactor.isPending}
-              onClick={() => {
-                verifyAdminTwoFactor.reset();
-                setCodeError(null);
-                login.mutate({ identifier: identifier.trim(), password });
-              }}
-            >
-              {login.isPending ? 'Sending…' : 'Resend code'}
-            </button>
-          </p>
-        </form>
+        <TwoFactorSignInStep
+          challenge={twoFactor}
+          entryMode={twoFactorEntry}
+          fallbackSent={fallbackSent}
+          code={code}
+          recoveryCode={recoveryCode}
+          rememberDevice={rememberDevice}
+          error={error}
+          verifying={verifyAdminTwoFactor.isPending}
+          sendingCode={sendFallbackCode.isPending || login.isPending}
+          onCodeChange={setCode}
+          onRecoveryCodeChange={setRecoveryCode}
+          onRememberDeviceChange={setRememberDevice}
+          onSwitchEntryMode={(nextMode) => {
+            verifyAdminTwoFactor.reset();
+            setCodeError(null);
+            setTwoFactorEntry(nextMode);
+          }}
+          onSendFallbackCode={requestSentCode}
+          onResendCode={requestSentCode}
+          onBackToPassword={() => switchTo('password')}
+          onSubmit={submitAdminTwoFactor}
+        />
       </AuthLayout>
     );
   }

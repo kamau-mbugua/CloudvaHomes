@@ -12,7 +12,7 @@ import { addDays, todayInNairobi } from '../billing/billing-math.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { RolesService } from '../roles/roles.service.js';
 import { DEFAULT_RULES } from '../stays/rules/terms.js';
-import type { RegisterOrganizationDto } from './auth.dto.js';
+import type { ClientKind, RegisterOrganizationDto } from './auth.dto.js';
 import { hashPassword, verifyPassword } from './crypto.js';
 import { authContext, requireStepUp } from './decorators.js';
 import {
@@ -25,8 +25,7 @@ import {
 import { OTP_TTL_MINUTES, OtpService } from './otp.service.js';
 import { type IssuedSession, SessionsService } from './sessions.service.js';
 import { TokensService } from './tokens.service.js';
-import { staffNeedsSecondCode } from './staff-two-factor.js';
-import { ALL_PERMISSIONS } from '../roles/permissions.js';
+import { TwoFactorService } from './two-factor.service.js';
 import { SmsAccountsService } from '../notifications/sms/sms-accounts.service.js';
 
 export interface AdminTwoFactorChallenge {
@@ -35,6 +34,9 @@ export interface AdminTwoFactorChallenge {
   expiresAt: string;
   channel: 'EMAIL' | 'SMS';
   destinationMasked: string;
+  method: 'AUTHENTICATOR' | 'CODE';
+  fallbackAvailable?: boolean;
+  rememberAvailable?: boolean;
 }
 
 export type LoginResult =
@@ -52,6 +54,8 @@ function maskContact(value: string): string {
 
 const MIN = 60;
 const HOUR = 3600;
+/** Second-step codes one person may try per hour, across all their sign-in attempts. */
+export const TWO_FACTOR_TRIES_PER_HOUR = 20;
 
 /**
  * Sign-in flows. Rules that apply throughout:
@@ -70,6 +74,7 @@ export class AuthService {
     private readonly rateLimit: RateLimitService,
     private readonly notifications: NotificationsService,
     private readonly audit: AuditService,
+    private readonly twoFactor: TwoFactorService,
     @Optional() @Inject(DB) private readonly db?: Db,
   ) {}
 
@@ -257,7 +262,11 @@ export class AuthService {
     return this.sessions.start(userId, orgId);
   }
 
-  async login(identifier: string, password: string): Promise<LoginResult> {
+  async login(
+    identifier: string,
+    password: string,
+    opts: { client?: ClientKind; trustedDeviceToken?: string } = {},
+  ): Promise<LoginResult> {
     const invalid = AppError.unauthenticated(
       'INVALID_CREDENTIALS',
       'Wrong email/phone or password',
@@ -281,21 +290,62 @@ export class AuthService {
 
     await this.rateLimit.reset(`login:id:${id.value}`);
 
+    const client: ClientKind = opts.client ?? 'web';
     const isOperator = user.isPlatformAdmin || user.platformRole !== null;
-    let secondCode: { preferSms: boolean } | null = null;
-    if (isOperator) {
-      const settings = await this.prisma.platformSettings.findUnique({ where: { id: 1 } });
-      if (settings?.requireAdminTwoFactor) {
-        secondCode = { preferSms: settings.adminTwoFactorChannel === 'SMS' };
+    const hasAuthenticator = user.twoFactorEnabledAt !== null && user.totpSecretEnc !== null;
+
+    const settings = isOperator
+      ? await this.prisma.platformSettings.findUnique({ where: { id: 1 } })
+      : null;
+
+    const operatorNeeds2fa = isOperator && Boolean(settings?.requireAdminTwoFactor);
+    const orgNeeds2fa = !isOperator && (await this.twoFactor.staffNeedSecondCode(user.id));
+    const needsSecondStep = hasAuthenticator || operatorNeeds2fa || orgNeeds2fa;
+
+    if (needsSecondStep) {
+      // Remembered browser: web only, never for KodiHQ operators.
+      if (
+        client === 'web' &&
+        !isOperator &&
+        (await this.twoFactor.verifyTrustedDeviceToken(user.id, opts.trustedDeviceToken))
+      ) {
+        const session = await this.sessions.start(user.id, null);
+        await this.audit.record({
+          action: 'auth.login',
+          entity: 'user',
+          entityId: user.id,
+          actorId: user.id,
+          orgId: null,
+          after: { method: 'password+trusted-device' },
+        });
+        return { kind: 'session', session };
       }
-    } else if (await this.staffNeedSecondCode(user.id)) {
-      // Phase 26: an organisation asks its staff (or those who handle money) for a second code.
-      secondCode = { preferSms: true };
-    }
-    if (secondCode) {
-      const useSms = (secondCode.preferSms && !!user.phone) || (!user.email && !!user.phone);
-      const destination = useSms ? user.phone : user.email;
-      if (!destination) {
+
+      const contact = this.resolveTwoFactorContact(
+        user,
+        isOperator ? settings?.adminTwoFactorChannel === 'SMS' : true,
+      );
+
+      // Web + authenticator on: ask for the authenticator code without sending an SMS/email up front.
+      if (hasAuthenticator && client === 'web') {
+        const { token, expiresAt } = await this.tokens.signAdminTwoFactorChallenge(user.id);
+        return {
+          kind: 'two_factor',
+          challenge: {
+            requiresTwoFactor: true,
+            challengeToken: token,
+            expiresAt: expiresAt.toISOString(),
+            method: 'AUTHENTICATOR',
+            fallbackAvailable: contact !== null,
+            channel: contact?.channel ?? 'EMAIL',
+            destinationMasked: contact?.masked ?? '',
+            rememberAvailable: !isOperator,
+          },
+        };
+      }
+
+      // Otherwise (no authenticator, or mobile client): send the SMS/email code as today.
+      if (!contact) {
         throw AppError.conflict(
           'Add an email address or phone number to this account before using two-step sign-in',
           'NO_CONTACT',
@@ -303,7 +353,7 @@ export class AuthService {
       }
       const code = await this.otp.issue(user.id, 'ADMIN_2FA', user.id);
       await this.deliverCode(
-        useSms ? { phone: destination } : { email: destination },
+        contact.channel === 'SMS' ? { phone: contact.destination } : { email: contact.destination },
         'admin-2fa',
         code,
         OTP_TTL_MINUTES.ADMIN_2FA,
@@ -315,8 +365,10 @@ export class AuthService {
           requiresTwoFactor: true,
           challengeToken: token,
           expiresAt: expiresAt.toISOString(),
-          channel: useSms ? 'SMS' : 'EMAIL',
-          destinationMasked: maskContact(destination),
+          channel: contact.channel,
+          destinationMasked: contact.masked,
+          method: 'CODE',
+          ...(client === 'web' ? { rememberAvailable: !isOperator } : {}),
         },
       };
     }
@@ -333,55 +385,162 @@ export class AuthService {
     return { kind: 'session', session };
   }
 
-  /** Phase 26: whether an organisation this person actively works for wants a second code. */
-  private async staffNeedSecondCode(userId: string): Promise<boolean> {
-    const memberships = await this.prisma.membership.findMany({
-      where: {
-        userId,
-        status: 'ACTIVE',
-        organization: { status: { not: 'CLOSED' }, staffTwoFactor: { not: 'OFF' } },
-      },
-      select: {
-        organization: { select: { staffTwoFactor: true } },
-        role: { select: { permissions: true, systemKey: true } },
-      },
-    });
-    // Owners hold every permission (their role lists none).
-    return staffNeedsSecondCode(
-      memberships.map((m) => ({
-        rule: m.organization.staffTwoFactor,
-        permissions: m.role.systemKey === 'OWNER' ? [...ALL_PERMISSIONS] : m.role.permissions,
-      })),
+  /**
+   * Fallback destination rule (Clarification #2):
+   * - KodiHQ staff follow `PlatformSettings.adminTwoFactorChannel` (falling back if only one contact exists);
+   * - organisation staff get SMS when they have a phone, else email.
+   */
+  private resolveTwoFactorContact(
+    user: { email: string | null; phone: string | null },
+    preferSms: boolean,
+  ): { channel: 'SMS' | 'EMAIL'; destination: string; masked: string } | null {
+    const useSms = (preferSms && !!user.phone) || (!user.email && !!user.phone);
+    const destination = useSms ? user.phone : user.email;
+    if (!destination) return null;
+    return {
+      channel: useSms ? 'SMS' : 'EMAIL',
+      destination,
+      masked: maskContact(destination),
+    };
+  }
+
+  /** `POST /auth/login/2fa/send-code`: sends the SMS/email fallback code for a web challenge. */
+  async sendTwoFactorFallbackCode(challengeToken: string): Promise<void> {
+    const { userId, jti } = await this.tokens.verifyTwoFactorChallenge(challengeToken);
+    await this.twoFactor.assertChallengeAlive(jti);
+
+    await this.rateLimit.hit(
+      { key: `2fa-send:user:${userId}`, limit: 5, windowSeconds: 15 * MIN },
+      { key: `2fa-send:ip:${this.ip()}`, limit: 10, windowSeconds: HOUR },
+    );
+
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user || user.status !== 'ACTIVE') {
+      throw AppError.unauthenticated(
+        'INVALID_CODE',
+        'That verification session has expired. Please sign in again.',
+      );
+    }
+
+    const isOperator = user.isPlatformAdmin || user.platformRole !== null;
+    const settings = isOperator
+      ? await this.prisma.platformSettings.findUnique({ where: { id: 1 } })
+      : null;
+    const contact = this.resolveTwoFactorContact(
+      user,
+      isOperator ? settings?.adminTwoFactorChannel === 'SMS' : true,
+    );
+    if (!contact) {
+      throw AppError.conflict(
+        'Add an email address or phone number to this account before using two-step sign-in',
+        'NO_CONTACT',
+      );
+    }
+
+    const code = await this.otp.issue(user.id, 'ADMIN_2FA', user.id);
+    await this.deliverCode(
+      contact.channel === 'SMS' ? { phone: contact.destination } : { email: contact.destination },
+      'admin-2fa',
+      code,
+      OTP_TTL_MINUTES.ADMIN_2FA,
     );
   }
 
-  async verifyAdminTwoFactor(challengeToken: string, code: string): Promise<IssuedSession> {
+  async verifyAdminTwoFactor(
+    challengeToken: string,
+    code: string,
+    opts: { client?: ClientKind; rememberDevice?: boolean } = {},
+  ): Promise<{ session: IssuedSession; trustedDevice?: { rawToken: string; expiresAt: Date } }> {
+    const invalidCode = () =>
+      AppError.unauthenticated(
+        'INVALID_CODE',
+        'That code is wrong or has expired. Please sign in again.',
+      );
+
     await this.rateLimit.hit({
       key: `admin-2fa-verify:ip:${this.ip()}`,
       limit: 20,
       windowSeconds: 15 * MIN,
     });
-    const userId = await this.tokens.verifyAdminTwoFactorChallenge(challengeToken);
-    await this.otp.verify(userId, 'ADMIN_2FA', code);
+    const { userId, jti, expiresAt } = await this.tokens.verifyTwoFactorChallenge(challengeToken);
+    // Per person as well as per IP: a correct password gives a fresh challenge every time, so
+    // without this, guesses spread over many addresses would be limited only per challenge.
+    await this.rateLimit.hit({
+      key: `2fa-verify:user:${userId}`,
+      limit: TWO_FACTOR_TRIES_PER_HOUR,
+      windowSeconds: HOUR,
+    });
+    await this.twoFactor.claimChallengeAttempt(jti, expiresAt);
+
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
-    // The challenge is only issued when a second code is required (operators, or staff whose
-    // organisation asks for it), so any active account holding a valid one may finish.
-    if (!user || user.status !== 'ACTIVE') {
-      throw AppError.unauthenticated(
-        'INVALID_CODE',
-        'That code is wrong or has expired. Please sign in again.',
-      );
+    if (!user || user.status !== 'ACTIVE') throw invalidCode();
+
+    const trimmed = code.trim();
+    const compact = trimmed.replace(/\s+/g, '');
+    let method: 'password+2fa' | 'password+authenticator' | 'password+recovery';
+
+    const verifySentCode = async () => {
+      try {
+        await this.otp.verify(user.id, 'ADMIN_2FA', compact);
+      } catch {
+        throw invalidCode();
+      }
+    };
+
+    if (/^\d{6}$/.test(compact)) {
+      if (user.twoFactorEnabledAt !== null && user.totpSecretEnc !== null) {
+        const outcome = await this.twoFactor.verifyLoginTotp(
+          {
+            id: user.id,
+            totpSecretEnc: user.totpSecretEnc,
+            totpLastStep: user.totpLastStep,
+          },
+          compact,
+        );
+        if (outcome === 'matched') {
+          await this.prisma.otpCode.updateMany({
+            where: { target: user.id, purpose: 'ADMIN_2FA', usedAt: null },
+            data: { usedAt: new Date() },
+          });
+          method = 'password+authenticator';
+        } else if (outcome === 'replayed_or_raced') {
+          throw invalidCode();
+        } else {
+          await verifySentCode();
+          method = 'password+2fa';
+        }
+      } else {
+        await verifySentCode();
+        method = 'password+2fa';
+      }
+    } else if (user.twoFactorEnabledAt !== null) {
+      const okRecovery = await this.twoFactor.verifyAndConsumeRecoveryCode(user.id, trimmed);
+      if (!okRecovery) throw invalidCode();
+      method = 'password+recovery';
+    } else {
+      throw invalidCode();
     }
+
+    await this.twoFactor.consumeChallengeOnce(jti, expiresAt);
+    await this.rateLimit.reset(`2fa-verify:user:${user.id}`);
+
     const session = await this.sessions.start(user.id, null);
+    const client: ClientKind = opts.client ?? 'web';
+    const isOperator = user.isPlatformAdmin || user.platformRole !== null;
+    const trustedDevice =
+      opts.rememberDevice === true && client === 'web' && !isOperator
+        ? await this.twoFactor.issueTrustedDevice(user.id)
+        : undefined;
+
     await this.audit.record({
       action: 'auth.login',
       entity: 'user',
       entityId: user.id,
       actorId: user.id,
       orgId: null,
-      after: { method: 'password+2fa' },
+      after: { method },
     });
-    return session;
+    return { session, trustedDevice };
   }
 
   /** Always resolves (202) — whether the email/number is registered is not disclosed. */
@@ -496,6 +655,7 @@ export class AuthService {
       data: { passwordHash: await hashPassword(newPassword), mustChangePassword: false },
     });
     await this.sessions.revokeAllForUser(user.id);
+    await this.twoFactor.revokeTrustedDevicesOnPasswordChange(user.id);
     await this.audit.record({
       action: 'auth.password_reset',
       entity: 'user',
@@ -579,6 +739,7 @@ export class AuthService {
       data: { passwordHash: await hashPassword(newPassword), mustChangePassword: false },
     });
     await this.sessions.revokeAllForUser(user.id, ctx.sessionId);
+    await this.twoFactor.revokeTrustedDevicesOnPasswordChange(user.id);
     await this.audit.record({
       action: user.passwordHash === null ? 'auth.password_set' : 'auth.password_change',
       entity: 'user',

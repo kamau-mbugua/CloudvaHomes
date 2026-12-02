@@ -93,12 +93,19 @@ export class AccountDeletionService {
             defaultLandlordId: null,
             defaultHomeId: null,
             defaultPlace: null,
+            totpSecretEnc: null,
+            twoFactorEnabledAt: null,
+            totpLastStep: null,
+            totpPendingEnc: null,
+            totpPendingAt: null,
           },
         });
         await tx.refreshToken.updateMany({
           where: { userId: user.id, revokedAt: null },
           data: { revokedAt: now },
         });
+        await tx.recoveryCode.deleteMany({ where: { userId: user.id } });
+        await tx.trustedDevice.deleteMany({ where: { userId: user.id } });
         await tx.deviceToken.deleteMany({ where: { userId: user.id } });
         await tx.membership.updateMany({
           where: { userId: user.id, status: { not: 'INACTIVE' } },
@@ -249,6 +256,8 @@ export class AccountDeletionService {
         },
       });
       await tx.refreshToken.deleteMany({ where: { userId: id } });
+      await tx.recoveryCode.deleteMany({ where: { userId: id } });
+      await tx.trustedDevice.deleteMany({ where: { userId: id } });
       await tx.otpCode.deleteMany({ where: { userId: id } });
       await tx.userNotification.deleteMany({ where: { userId: id } });
       await tx.deviceToken.deleteMany({ where: { userId: id } });

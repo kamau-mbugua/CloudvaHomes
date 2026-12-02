@@ -11,6 +11,7 @@ import { AuthService } from './auth/auth.service.js';
 import { OtpService } from './auth/otp.service.js';
 import { SessionsService } from './auth/sessions.service.js';
 import { TokensService } from './auth/tokens.service.js';
+import { TwoFactorService } from './auth/two-factor.service.js';
 import { JobsGuard, JobTokenVerifier } from './jobs/job-auth.js';
 import { NotificationsModule } from './notifications/notifications.module.js';
 import {
@@ -49,6 +50,7 @@ import { UsersService } from './users/users.service.js';
     TokensService,
     SessionsService,
     OtpService,
+    TwoFactorService,
     AuthService,
     AccountDeletionService,
     JobTokenVerifier,

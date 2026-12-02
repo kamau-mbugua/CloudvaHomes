@@ -1,8 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { errors as joseErrors, jwtVerify, SignJWT } from 'jose';
 import { ENV } from '../../config/config.module.js';
 import type { Env } from '../../config/env.js';
 import { AppError } from '../../common/errors/app-error.js';
+import { sha256 } from './crypto.js';
 
 export const ACCESS_TTL_SECONDS = 15 * 60;
 export const STEP_UP_TTL_SECONDS = 5 * 60;
@@ -92,6 +94,7 @@ export class TokensService {
     const token = await new SignJWT({ typ: 'admin_2fa' })
       .setProtectedHeader({ alg: 'HS256' })
       .setSubject(userId)
+      .setJti(randomUUID())
       .setIssuer(ISSUER)
       .setAudience(AUDIENCE)
       .setIssuedAt()
@@ -100,16 +103,28 @@ export class TokensService {
     return { token, expiresAt };
   }
 
-  async verifyAdminTwoFactorChallenge(token: string): Promise<string> {
+  async verifyTwoFactorChallenge(
+    token: string,
+  ): Promise<{ userId: string; jti: string; expiresAt: Date }> {
     try {
       const payload = await this.verify(token, 'admin_2fa');
-      return payload.sub!;
+      const jti =
+        typeof payload.jti === 'string' && payload.jti.length > 0 ? payload.jti : sha256(token);
+      const expiresAt = payload.exp
+        ? new Date(payload.exp * 1000)
+        : new Date(Date.now() + ADMIN_2FA_TTL_SECONDS * 1000);
+      return { userId: payload.sub!, jti, expiresAt };
     } catch {
       throw AppError.unauthenticated(
         'INVALID_CODE',
         'That verification session has expired. Please sign in again.',
       );
     }
+  }
+
+  async verifyAdminTwoFactorChallenge(token: string): Promise<string> {
+    const verified = await this.verifyTwoFactorChallenge(token);
+    return verified.userId;
   }
 
   private async verify(token: string, typ: string) {

@@ -18,8 +18,12 @@ const REDACT_PATHS = [
   '*.token',
   '*.accessToken',
   '*.refreshToken',
+  '*.trustedDeviceToken',
+  '*.challengeToken',
   '*.secret',
   '*.secrets',
+  '*.otpauthUrl',
+  '*.recoveryCodes',
 ];
 
 // Pino numeric levels → Cloud Logging severities, so logs are filterable by severity in GCP.

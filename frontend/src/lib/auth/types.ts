@@ -25,12 +25,41 @@ export interface SessionUser {
   defaultHomeId?: string | null;
 }
 
+export type TwoFactorChallengeMethod = 'AUTHENTICATOR' | 'CODE';
+
 export interface AdminTwoFactorChallenge {
   requiresTwoFactor: true;
   challengeToken: string;
   expiresAt: string;
   channel: 'EMAIL' | 'SMS';
   destinationMasked: string;
+  method?: TwoFactorChallengeMethod;
+  fallbackAvailable?: boolean;
+  rememberAvailable?: boolean;
+}
+
+export type TwoFactorRequiredBy = 'NONE' | 'ORGANISATION' | 'KODIHQ';
+
+export interface TrustedBrowser {
+  id: string;
+  device: string;
+  createdAt: string;
+  lastUsedAt: string;
+  expiresAt: string;
+}
+
+export interface TwoFactorStatus {
+  available: boolean;
+  authenticator: { enabledAt: string } | null;
+  recoveryCodesLeft: number;
+  required: TwoFactorRequiredBy;
+  trustedDevices: TrustedBrowser[];
+}
+
+export interface AuthenticatorSetup {
+  secret: string;
+  otpauthUrl: string;
+  expiresAt: string;
 }
 
 export type OrgKind = 'LANDLORD' | 'AGENCY' | 'HOST';

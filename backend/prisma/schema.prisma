@@ -46,11 +46,19 @@ model User {
   /// When the purge job erased what was kept after the 30-day grace period (name, the email
   /// and phone above, the reason). The row itself stays for the records that point at it.
   purgedAt           DateTime?
+  // ── Authenticator app (phase 26) ──
+  totpSecretEnc      Bytes?
+  twoFactorEnabledAt DateTime?
+  totpLastStep       Int?
+  totpPendingEnc     Bytes?
+  totpPendingAt      DateTime?
   createdAt          DateTime      @default(now())
   updatedAt          DateTime      @updatedAt
 
   memberships            Membership[]
   refreshTokens          RefreshToken[]
+  recoveryCodes          RecoveryCode[]
+  trustedDevices         TrustedDevice[]
   invitationsSent        Invitation[]    @relation("InvitedBy")
   onboardedOrganizations Organization[]  @relation("OnboardedBy")
   witnessedSignatures    Signature[]     @relation("WitnessedSignatures")
@@ -254,6 +262,38 @@ enum OtpPurpose {
   GUEST_BOOKING
   INSPECTION_SIGN
   RENTAL_ENQUIRY
+}
+
+/// One-time recovery codes for an authenticator app (phase 26). Stored hashed with JWT_SECRET.
+model RecoveryCode {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  userId    String    @db.Uuid
+  codeHash  String    @unique
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("recovery_codes")
+}
+
+/// Browser remembered for 30 days after passing two-step sign-in on the web (phase 26).
+model TrustedDevice {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  userId     String    @db.Uuid
+  tokenHash  String    @unique
+  userAgent  String?
+  ip         String?
+  createdAt  DateTime  @default(now())
+  lastUsedAt DateTime  @default(now())
+  expiresAt  DateTime
+  revokedAt  DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("trusted_devices")
 }
 
 // ───────────────────────────── Portfolio ─────────────────────────────

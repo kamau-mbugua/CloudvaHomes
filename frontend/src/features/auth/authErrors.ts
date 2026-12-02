@@ -10,7 +10,7 @@ export function authErrorMessage(error: unknown): string {
       case 'INVALID_CREDENTIALS':
         return 'That email or phone number and password do not match. Check both and try again.';
       case 'INVALID_CODE':
-        return 'That code is wrong or has expired. Check the latest message, or send a new code.';
+        return 'That code is wrong or has expired. Check your code and try again.';
       case 'RATE_LIMITED':
         return error.message || 'Too many attempts. Wait a little and try again.';
       case 'INVITATION_INVALID':

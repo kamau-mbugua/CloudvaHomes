@@ -257,9 +257,32 @@ export class AdminTwoFactorVerifyDto extends ClientDto {
   @MaxLength(1024)
   challengeToken!: string;
 
+  @ApiProperty({ example: '123456', description: '6-digit code or XXXX-XXXX recovery code' })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(64)
+  code!: string;
+
+  @ApiPropertyOptional({ description: 'Remember this browser for 30 days (web only)' })
+  @IsOptional()
+  @IsBoolean()
+  rememberDevice?: boolean;
+}
+
+export class SendTwoFactorCodeDto {
+  @ApiProperty()
+  @IsString()
+  @MinLength(10)
+  @MaxLength(1024)
+  challengeToken!: string;
+}
+
+export class ConfirmAuthenticatorDto {
   @ApiProperty({ example: '123456' })
   @IsString()
-  @Matches(/^\d{6}$/, { message: 'code must be 6 digits' })
+  @Matches(/^\d{6}$/, {
+    message: 'Enter the 6-digit code from your authenticator app',
+  })
   code!: string;
 }
 

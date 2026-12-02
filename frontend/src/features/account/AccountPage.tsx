@@ -12,6 +12,7 @@ import { useToast } from '../../lib/useToast';
 import { settingsErrorMessage } from '../settings/api';
 import { DevicesSection } from './Devices';
 import { DeleteAccountSection } from './DeleteAccount';
+import { TwoFactorSection } from './TwoFactorSection';
 
 /**
  * `/app/account` — your own name and password. Email and phone are how you sign in, so
@@ -81,7 +82,18 @@ export function AccountPage() {
           </div>
         </div>
 
-        {tab === 'profile' ? <ProfileSection /> : tab === 'password' ? <PasswordSection /> : tab === 'devices' ? <DevicesSection /> : <DeleteAccountSection />}
+        {tab === 'profile' ? (
+          <ProfileSection />
+        ) : tab === 'password' ? (
+          <>
+            <PasswordSection />
+            <TwoFactorSection />
+          </>
+        ) : tab === 'devices' ? (
+          <DevicesSection />
+        ) : (
+          <DeleteAccountSection />
+        )}
       </div>
     </div>
   );

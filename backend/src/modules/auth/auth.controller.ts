@@ -28,6 +28,7 @@ import {
   AppConfigQueryDto,
   ChangePasswordDto,
   type ClientKind,
+  ConfirmAuthenticatorDto,
   DeleteAccountDto,
   ForgotPasswordDto,
   LoginDto,
@@ -36,6 +37,7 @@ import {
   RefreshDto,
   RegisterOrganizationDto,
   ResetPasswordDto,
+  SendTwoFactorCodeDto,
   StepUpVerifyDto,
   SwitchContextDto,
   SwitchOrgDto,
@@ -50,8 +52,10 @@ import {
   Public,
 } from './decorators.js';
 import { type IssuedSession, REFRESH_TTL_DAYS, SessionsService } from './sessions.service.js';
+import { TRUSTED_DEVICE_TTL_DAYS, TwoFactorService } from './two-factor.service.js';
 
 export const REFRESH_COOKIE = 'hodi_rt';
+export const TRUSTED_DEVICE_COOKIE = 'hodi_td';
 const COOKIE_PATH = '/api/v1/auth';
 
 /**
@@ -96,12 +100,28 @@ export class AuthController {
   @Public()
   @Post('login')
   @HttpCode(200)
-  async login(@Body() dto: LoginDto, @Res({ passthrough: true }) res: Response) {
-    const result = await this.auth.login(dto.identifier, dto.password);
+  async login(
+    @Body() dto: LoginDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const trustedDeviceToken = req.cookies?.[TRUSTED_DEVICE_COOKIE] as string | undefined;
+    const result = await this.auth.login(dto.identifier, dto.password, {
+      client: dto.client,
+      trustedDeviceToken,
+    });
     if (result.kind === 'two_factor') {
       return ok(result.challenge);
     }
     return this.respond(res, result.session, dto.client);
+  }
+
+  @Public()
+  @Post('login/2fa/send-code')
+  @HttpCode(202)
+  async sendTwoFactorCode(@Body() dto: SendTwoFactorCodeDto) {
+    await this.auth.sendTwoFactorFallbackCode(dto.challengeToken);
+    return ok({ sent: true });
   }
 
   @Public()
@@ -111,11 +131,17 @@ export class AuthController {
     @Body() dto: AdminTwoFactorVerifyDto,
     @Res({ passthrough: true }) res: Response,
   ) {
-    return this.respond(
-      res,
-      await this.auth.verifyAdminTwoFactor(dto.challengeToken, dto.code),
-      dto.client,
-    );
+    const out = await this.auth.verifyAdminTwoFactor(dto.challengeToken, dto.code, {
+      client: dto.client,
+      rememberDevice: dto.rememberDevice,
+    });
+    if (out.trustedDevice && (dto.client ?? 'web') === 'web') {
+      res.cookie(TRUSTED_DEVICE_COOKIE, out.trustedDevice.rawToken, {
+        ...this.cookie,
+        maxAge: TRUSTED_DEVICE_TTL_DAYS * 24 * 3600 * 1000,
+      });
+    }
+    return this.respond(res, out.session, dto.client);
   }
 
   @Public()
@@ -275,13 +301,24 @@ export class AuthController {
 @AllowWhenSuspended()
 @Controller('me')
 export class MeController {
+  private readonly authCookie: CookieOptions;
+
   constructor(
     private readonly sessions: SessionsService,
     private readonly auth: AuthService,
+    private readonly twoFactor: TwoFactorService,
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly deletion: AccountDeletionService,
-  ) {}
+    @Inject(ENV) env: Env,
+  ) {
+    this.authCookie = {
+      httpOnly: true,
+      secure: env.NODE_ENV === 'production',
+      sameSite: 'strict',
+      path: COOKIE_PATH,
+    };
+  }
 
   /** The session object (without tokens) for the current access token. */
   @AllowWhenMustChangePassword()
@@ -341,8 +378,53 @@ export class MeController {
   @AllowWhenMustChangePassword()
   @Post('password')
   @HttpCode(204)
-  async changePassword(@Body() dto: ChangePasswordDto) {
+  async changePassword(@Body() dto: ChangePasswordDto, @Res({ passthrough: true }) res: Response) {
     await this.auth.changePassword(dto.currentPassword, dto.newPassword);
+    res.clearCookie(TRUSTED_DEVICE_COOKIE, this.authCookie);
+  }
+
+  /** Two-step sign-in status, recovery-code count and remembered browsers (phase 26). */
+  @Get('two-factor')
+  async twoFactorStatus() {
+    return ok(await this.twoFactor.getStatus(authContext().userId));
+  }
+
+  @Post('two-factor/authenticator')
+  @HttpCode(200)
+  async startAuthenticator() {
+    return ok(await this.twoFactor.startSetup());
+  }
+
+  @Post('two-factor/authenticator/confirm')
+  @HttpCode(200)
+  async confirmAuthenticator(@Body() dto: ConfirmAuthenticatorDto) {
+    return ok(await this.twoFactor.confirmSetup(dto.code));
+  }
+
+  @Delete('two-factor/authenticator')
+  @HttpCode(204)
+  async disableAuthenticator(@Res({ passthrough: true }) res: Response) {
+    await this.twoFactor.disable();
+    res.clearCookie(TRUSTED_DEVICE_COOKIE, this.authCookie);
+  }
+
+  @Post('two-factor/recovery-codes')
+  @HttpCode(200)
+  async regenerateRecoveryCodes() {
+    return ok(await this.twoFactor.regenerateRecoveryCodes());
+  }
+
+  @Delete('trusted-devices/:id')
+  @HttpCode(204)
+  async revokeTrustedDevice(@Param('id', ParseUUIDPipe) id: string) {
+    await this.twoFactor.revokeTrustedDevice(authContext().userId, id);
+  }
+
+  @Delete('trusted-devices')
+  @HttpCode(204)
+  async revokeAllTrustedDevices(@Res({ passthrough: true }) res: Response) {
+    await this.twoFactor.revokeAllTrustedDevices(authContext().userId);
+    res.clearCookie(TRUSTED_DEVICE_COOKIE, this.authCookie);
   }
 
   /**
