@@ -303,8 +303,8 @@ Voting and AGM tools, and the legal registration of the management company.
 - [x] Who pays per charge type (`ChargeType.billTo`) (slice 1: owner, occupant, or occupant falling back to the owner; M-Pesa unit references go to the occupant, else the owner).
 - [x] Funds, budgets and apportionment (slice 2: operating, sinking and reserve funds per estate; yearly budgets split by share, floor area, equally or by unit type, billed monthly or quarterly; fund ledger from payments, expenses and adjustments, with statements and CSV; closing bill for the seller on a sale).
 - [x] Special levies (slice 3: a total split by share, floor area, equally or by unit type, billed to owners as one-off invoices at once or in up to 24 monthly instalments; payments go into the levy's fund; later instalments follow a sale, unowned units are billed once they have an owner; cancelling drops unbilled instalments).
-- [ ] Owner portal: unit and fund statements, shared documents. *Revised:* owners use the tenant portal (slice 1 labels their units "Owner"); the landlord portal is unchanged.
-- [ ] Arrears flag for phase 27.
+- [x] Owner portal: unit and fund statements, shared documents (slice 4: a statement per unit for staff and owners; fund statements with contributions as monthly totals and spending itemised; documents staff share with all current owners; owners or everyone as a notice audience; company names on tenants and owners). *Revised:* owners use the tenant portal (slice 1 labels their units "Owner"); the landlord portal is unchanged.
+- [x] Arrears flag for phase 27 (slice 4: off by default; set per estate in days; shown only to staff who can view invoices; nothing is restricted until phase 27; the wording goes to Legal first).
 
 ---
 
