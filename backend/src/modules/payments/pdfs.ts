@@ -18,6 +18,7 @@ type ReceiptInput = Awaited<ReturnType<PaymentsService['forReceipt']>> & {
   };
 };
 type StatementInput = Awaited<ReturnType<AccountsService['forStatementPdf']>>;
+type UnitStatementInput = Awaited<ReturnType<AccountsService['forUnitStatementPdf']>>;
 
 const METHOD = {
   MPESA_PAYBILL: 'M-Pesa paybill',
@@ -54,8 +55,9 @@ export function renderReceiptPdf({
   );
 
   // Two-column sharp bordered accounting summary grid
+  const company = p.tenant.companyName?.trim() || null;
   const gridTop = yAfterHeader;
-  const gridHeight = 78;
+  const gridHeight = company ? 90 : 78;
   const halfWidth = width / 2;
 
   doc.save();
@@ -80,16 +82,31 @@ export function renderReceiptPdf({
     .fontSize(7)
     .fillColor(PDF_BRAND.muted)
     .text('RECEIVED FROM', left + padX, gridTop + 10, { width: colW });
-  doc
-    .font('Helvetica-Bold')
-    .fontSize(11)
-    .fillColor(PDF_BRAND.ink)
-    .text(
-      `${p.tenant.firstName} ${p.tenant.lastName} (${p.tenant.code})`,
-      left + padX,
-      gridTop + 22,
-      { width: colW },
-    );
+  if (company) {
+    doc
+      .font('Helvetica-Bold')
+      .fontSize(11)
+      .fillColor(PDF_BRAND.ink)
+      .text(`${company} (${p.tenant.code})`, left + padX, gridTop + 22, { width: colW });
+    doc
+      .font('Helvetica')
+      .fontSize(8.5)
+      .fillColor(PDF_BRAND.inkSecondary)
+      .text(`Attn: ${p.tenant.firstName} ${p.tenant.lastName}`, left + padX, doc.y + 2, {
+        width: colW,
+      });
+  } else {
+    doc
+      .font('Helvetica-Bold')
+      .fontSize(11)
+      .fillColor(PDF_BRAND.ink)
+      .text(
+        `${p.tenant.firstName} ${p.tenant.lastName} (${p.tenant.code})`,
+        left + padX,
+        gridTop + 22,
+        { width: colW },
+      );
+  }
   doc
     .font('Helvetica')
     .fontSize(8.5)
@@ -294,35 +311,101 @@ export function renderReceiptPdf({
   return bytes;
 }
 
+function statementPartyMeta(tenant: {
+  code: string;
+  firstName: string;
+  lastName: string;
+  companyName?: string | null;
+}): [string, string][] {
+  const company = tenant.companyName?.trim() || null;
+  if (company) {
+    return [
+      ['Billed to', `${company} (${tenant.code})`],
+      ['Attn', `${tenant.firstName} ${tenant.lastName}`],
+    ];
+  }
+  return [['Tenant', `${tenant.firstName} ${tenant.lastName} (${tenant.code})`]];
+}
+
 export function renderStatementPdf({ statement: s, org }: StatementInput): Promise<Buffer> {
-  const { doc, bytes, left, right } = a4(`Statement ${s.tenant.code}`, org.name);
+  return renderStatementLayout({
+    docTitle: `Statement ${s.tenant.code}`,
+    heading: 'Statement',
+    org,
+    tenant: s.tenant,
+    from: s.from,
+    to: s.to,
+    openingBalance: s.openingBalance,
+    closingBalance: s.closingBalance,
+    entries: s.entries,
+    depositHeld: s.depositHeld,
+    showDepositKpi: true,
+    footerRef: `Statement ${s.tenant.code}`,
+  });
+}
+
+export function renderUnitStatementPdf({ statement: s, org }: UnitStatementInput): Promise<Buffer> {
+  const heading = `Unit statement — ${s.property.name} ${s.unit.number}`;
+  return renderStatementLayout({
+    docTitle: heading,
+    heading,
+    org,
+    tenant: s.tenant,
+    from: s.from,
+    to: s.to,
+    openingBalance: s.openingBalance,
+    closingBalance: s.closingBalance,
+    entries: s.entries,
+    depositHeld: 0n,
+    showDepositKpi: false,
+    footerRef: `${s.property.code}-${s.unit.number}`,
+  });
+}
+
+function renderStatementLayout(input: {
+  docTitle: string;
+  heading: string;
+  org: StatementInput['org'];
+  tenant: StatementInput['statement']['tenant'];
+  from: string;
+  to: string;
+  openingBalance: bigint;
+  closingBalance: bigint;
+  entries: StatementInput['statement']['entries'];
+  depositHeld: bigint;
+  showDepositKpi: boolean;
+  footerRef: string;
+}): Promise<Buffer> {
+  const { org, tenant } = input;
+  const { doc, bytes, left, right } = a4(input.docTitle, org.name);
   const width = right - left;
 
   const yAfterHeader = header(
     doc,
     org,
-    'Statement',
-    [
-      ['Tenant', `${s.tenant.firstName} ${s.tenant.lastName} (${s.tenant.code})`],
-      ['From', s.from],
-      ['To', s.to],
-    ],
+    input.heading,
+    [...statementPartyMeta(tenant), ['From', input.from], ['To', input.to]],
     {
-      label: s.closingBalance > 0n ? 'Balance owing' : 'Up to date',
-      tone: s.closingBalance > 0n ? 'warning' : 'success',
+      label: input.closingBalance > 0n ? 'Balance owing' : 'Up to date',
+      tone: input.closingBalance > 0n ? 'warning' : 'success',
     },
   );
 
   // KPI summary strip (sharp accounting boxes)
   const stripY = yAfterHeader;
   const stripH = 44;
-  const boxW = width / 3;
 
-  const kpis: [string, string][] = [
-    ['OPENING BALANCE', `KES ${money(s.openingBalance)}`],
-    ['CLOSING BALANCE', `KES ${money(s.closingBalance)}`],
-    ['DEPOSIT HELD', `KES ${money(s.depositHeld)}`],
-  ];
+  const kpis: [string, string][] = input.showDepositKpi
+    ? [
+        ['OPENING BALANCE', `KES ${money(input.openingBalance)}`],
+        ['CLOSING BALANCE', `KES ${money(input.closingBalance)}`],
+        ['DEPOSIT HELD', `KES ${money(input.depositHeld)}`],
+      ]
+    : [
+        ['OPENING BALANCE', `KES ${money(input.openingBalance)}`],
+        ['CLOSING BALANCE', `KES ${money(input.closingBalance)}`],
+      ];
+  const boxW = width / kpis.length;
 
   doc.save();
   doc
@@ -395,7 +478,7 @@ export function renderStatementPdf({ statement: s, org }: StatementInput): Promi
     const rowH = Math.max(descH + 9, 18);
 
     if (y + rowH > doc.page.height - 90) {
-      footer(doc, undefined, `Statement ${s.tenant.code}`);
+      footer(doc, undefined, input.footerRef);
       doc.addPage();
       y = 36;
       drawTableHeader();
@@ -432,8 +515,8 @@ export function renderStatementPdf({ statement: s, org }: StatementInput): Promi
     rowIdx += 1;
   };
 
-  row([s.from, '', 'Opening balance', '', '', money(s.openingBalance)]);
-  for (const e of s.entries) {
+  row([input.from, '', 'Opening balance', '', '', money(input.openingBalance)]);
+  for (const e of input.entries) {
     row([
       e.date,
       e.reference,
@@ -443,22 +526,22 @@ export function renderStatementPdf({ statement: s, org }: StatementInput): Promi
       money(e.balance),
     ]);
   }
-  row([s.to, '', 'Closing balance', '', '', money(s.closingBalance)], true);
+  row([input.to, '', 'Closing balance', '', '', money(input.closingBalance)], true);
 
   doc
     .font('Helvetica-Bold')
     .fontSize(9.5)
     .fillColor(PDF_BRAND.ink)
-    .text(balanceText(s.closingBalance), left, y + 12);
-  if (s.depositHeld > 0n) {
+    .text(balanceText(input.closingBalance), left, y + 12);
+  if (input.showDepositKpi && input.depositHeld > 0n) {
     doc
       .font('Helvetica')
       .fontSize(9)
       .fillColor(PDF_BRAND.inkSecondary)
-      .text(`Deposit held: KES ${money(s.depositHeld)}`, left, doc.y + 3);
+      .text(`Deposit held: KES ${money(input.depositHeld)}`, left, doc.y + 3);
   }
 
-  footer(doc, `Please quote ${s.tenant.code} when paying.`, `Statement ${s.tenant.code}`);
+  footer(doc, `Please quote ${tenant.code} when paying.`, input.footerRef);
   doc.end();
   return bytes;
 }

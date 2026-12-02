@@ -11,6 +11,7 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ValidateIf,
 } from 'class-validator';
 import { PaginationQueryDto } from '../../../common/http/pagination.js';
 
@@ -84,6 +85,20 @@ export class CreatePropertyDto {
   @IsIn(PROPERTY_MODES)
   mode?: (typeof PROPERTY_MODES)[number];
 
+  @ApiPropertyOptional({
+    minimum: 1,
+    maximum: 365,
+    nullable: true,
+    description:
+      'Estate / sectional only: days past due before a unit is flagged in arrears (null = off)',
+  })
+  @ValidateIf((_, v) => v !== undefined && v !== null)
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(365)
+  restrictAmenitiesAfterDays?: number | null;
+
   @ApiPropertyOptional({ description: 'Required for agencies; not allowed for landlords' })
   @IsOptional()
   @IsUUID()
@@ -139,6 +154,20 @@ export class UpdatePropertyDto {
   @IsOptional()
   @IsIn(PROPERTY_MODES)
   mode?: (typeof PROPERTY_MODES)[number];
+
+  @ApiPropertyOptional({
+    minimum: 1,
+    maximum: 365,
+    nullable: true,
+    description:
+      'Estate / sectional only: days past due before a unit is flagged in arrears (null = off)',
+  })
+  @ValidateIf((_, v) => v !== undefined && v !== null)
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(365)
+  restrictAmenitiesAfterDays?: number | null;
 
   @ApiPropertyOptional({ description: 'Agencies only: move the property to another landlord' })
   @IsOptional()

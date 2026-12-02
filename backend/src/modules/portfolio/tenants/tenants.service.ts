@@ -17,6 +17,7 @@ import { KRA_PIN } from '../../organizations/organizations.dto.js';
 import { nextCode } from '../codes.js';
 import { optionalEmail, optionalPhone, optionalText, requiredPhone, upper } from '../fields.js';
 import { IdNumbers } from '../id-numbers.js';
+import { cleanCompanyName, partyName } from '../party-name.js';
 import { tenantScope } from '../property-scope.js';
 import { CURRENT, OCCUPYING, OWNING } from '../units/units.service.js';
 import type {
@@ -58,6 +59,7 @@ function snapshot(t: Tenant) {
     code: t.code,
     firstName: t.firstName,
     lastName: t.lastName,
+    companyName: t.companyName,
     phone: t.phone,
     email: t.email,
     kraPin: t.kraPin,
@@ -137,6 +139,7 @@ export class TenantsService {
       code: t.code,
       firstName: t.firstName,
       lastName: t.lastName,
+      companyName: t.companyName,
       phone: t.phone,
       email: t.email,
       idNumberMasked: this.ids.masked(t.idNumberHint),
@@ -187,6 +190,7 @@ export class TenantsService {
               OR: [
                 { firstName: { contains: term, mode: 'insensitive' } },
                 { lastName: { contains: term, mode: 'insensitive' } },
+                { companyName: { contains: term, mode: 'insensitive' } },
                 { code: { contains: term, mode: 'insensitive' } },
                 { email: { contains: term, mode: 'insensitive' } },
                 { phone: { contains: term.replace(/\s/g, '') } },
@@ -227,10 +231,10 @@ export class TenantsService {
   ) {
     const all = await this.db.tenant.findMany({
       where,
-      select: { id: true, firstName: true, lastName: true, code: true },
+      select: { id: true, firstName: true, lastName: true, companyName: true, code: true },
     });
     const balances = await this.balances(all.map((t) => t.id));
-    const name = (t: (typeof all)[number]) => `${t.firstName} ${t.lastName} ${t.code}`;
+    const name = (t: (typeof all)[number]) => `${partyName(t)} ${t.code}`;
     all.sort((a, b) => {
       const d = (balances.get(a.id) ?? 0n) - (balances.get(b.id) ?? 0n);
       if (d !== 0n) return (d > 0n ? 1 : -1) * (desc ? -1 : 1);
@@ -325,6 +329,7 @@ export class TenantsService {
       where: { phone },
       select: {
         id: true,
+        companyName: true,
         email: true,
         kraPin: true,
         emergencyContactName: true,
@@ -334,6 +339,8 @@ export class TenantsService {
     });
     if (existingInOrg) {
       const patch: Prisma.TenantUpdateInput = {};
+      const companyName = cleanCompanyName(dto.companyName);
+      if (!existingInOrg.companyName && companyName) patch.companyName = companyName;
       if (!existingInOrg.email && email) patch.email = email;
       const kraPin = upper(dto.kraPin);
       if (!existingInOrg.kraPin && kraPin) patch.kraPin = kraPin;
@@ -368,6 +375,7 @@ export class TenantsService {
   async createInTx(tx: Tx, dto: CreateTenantDto): Promise<string> {
     const { orgId } = orgContext();
     const phone = requiredPhone('phone', dto.phone);
+    const companyName = cleanCompanyName(dto.companyName) ?? null;
     const idNumber = this.ids.normalize(dto.idNumber);
     await this.assertUnique(tx, phone, idNumber);
     const created = await tx.tenant.create({
@@ -376,6 +384,7 @@ export class TenantsService {
         code: await nextCode(tx, orgId, 'tenant', 'T', 5),
         firstName: dto.firstName.trim(),
         lastName: dto.lastName.trim(),
+        companyName,
         phone,
         email: optionalEmail('email', dto.email) ?? null,
         kraPin: upper(dto.kraPin) ?? null,
@@ -454,6 +463,7 @@ export class TenantsService {
     const { orgId } = orgContext();
     const before = await this.find(id);
     const phone = dto.phone !== undefined ? requiredPhone('phone', dto.phone) : undefined;
+    const companyName = cleanCompanyName(dto.companyName);
     const phoneChanged = phone !== undefined && phone !== before.phone;
     const idNumber = dto.idNumber !== undefined ? this.ids.normalize(dto.idNumber) : undefined;
     let portalUserId: string | null = before.userId;
@@ -464,6 +474,7 @@ export class TenantsService {
         data: {
           ...(dto.firstName !== undefined ? { firstName: dto.firstName.trim() } : {}),
           ...(dto.lastName !== undefined ? { lastName: dto.lastName.trim() } : {}),
+          ...(companyName !== undefined ? { companyName } : {}),
           ...(phone !== undefined ? { phone } : {}),
           // Signing an inspection waits 7 days after a number change (inspection signing).
           ...(phoneChanged ? { phoneChangedAt: new Date() } : {}),

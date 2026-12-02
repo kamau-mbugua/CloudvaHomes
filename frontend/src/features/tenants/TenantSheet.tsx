@@ -21,7 +21,7 @@ import { Field } from '../portfolio/ui';
  */
 
 const FIELDS = [
-  'firstName', 'lastName', 'phone', 'email', 'idNumber', 'kraPin',
+  'firstName', 'lastName', 'companyName', 'phone', 'email', 'idNumber', 'kraPin',
   'emergencyContactName', 'emergencyContactPhone', 'notes',
 ] as const;
 type TenantField = (typeof FIELDS)[number];
@@ -32,6 +32,7 @@ export function TenantSheet({ tenant, onClose }: { tenant?: Tenant; onClose: () 
   const form = useForm<TenantField>({
     firstName: tenant?.firstName ?? '',
     lastName: tenant?.lastName ?? '',
+    companyName: tenant?.companyName ?? '',
     phone: tenant?.phone ?? '',
     email: tenant?.email ?? '',
     idNumber: '',
@@ -83,6 +84,7 @@ export function TenantSheet({ tenant, onClose }: { tenant?: Tenant; onClose: () 
     const body: Record<string, unknown> = {
       firstName: values.firstName.trim(),
       lastName: values.lastName.trim(),
+      companyName: clean(values.companyName),
       phone: values.phone.trim(),
       email: clean(values.email),
       kraPin: clean(values.kraPin),
@@ -122,6 +124,7 @@ export function TenantSheet({ tenant, onClose }: { tenant?: Tenant; onClose: () 
         <div className="fm__grid sheet-grid">
           {input('firstName', 'First name')}
           {input('lastName', 'Last name')}
+          {input('companyName', 'Company', {}, true, 'If a company or trust rents or owns the unit.')}
           {input('phone', 'Phone', { type: 'tel', inputMode: 'tel', placeholder: '0712 345 678' })}
           {input('email', 'Email', { type: 'email' }, true)}
           {input('idNumber', 'ID or passport number', {}, true,

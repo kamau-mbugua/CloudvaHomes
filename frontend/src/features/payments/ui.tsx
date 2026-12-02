@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { SortHeader, type TableSort } from '../../components/SortHeader';
 import { formatDateTime, formatDay } from '../../lib/dates';
 import { formatKES } from '../../lib/money';
-import { personName } from '../portfolio/labels';
+import { partyNameWithContact } from '../portfolio/estate';
 import { REVERSAL, REVERSED } from './labels';
 import { isReversal, methodText } from './rules';
 import type { Payment } from './types';
@@ -67,7 +67,7 @@ export function PaymentsTable({
                 </td>
                 {showTenant ? (
                   <td>
-                    {personName(p.tenant)}
+                    {partyNameWithContact(p.tenant)}
                     <span className="ad__sub code">{p.tenant.code} · {p.tenant.phone}</span>
                   </td>
                 ) : null}

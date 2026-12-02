@@ -9,8 +9,13 @@ import { AuditService } from '../audit/audit.service.js';
 import { orgContext } from '../auth/decorators.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { allowedPropertyIds, propertyScope } from '../portfolio/property-scope.js';
-import { broadcastRecipients, noticeSmsText, type Recipient } from './broadcast-rules.js';
-import type { Prisma } from '../../generated/prisma/client.js';
+import {
+  broadcastRecipients,
+  noticeSmsText,
+  type BroadcastAudienceKind,
+  type Recipient,
+} from './broadcast-rules.js';
+import type { BroadcastAudience, Prisma } from '../../generated/prisma/client.js';
 import type { CreateBroadcastDto } from './broadcasts.dto.js';
 import { MessagesService } from './messages.service.js';
 import { SmsService } from '../notifications/sms/sms.service.js';
@@ -38,25 +43,41 @@ export class BroadcastsService {
   ) {}
 
   /** The properties, each visible to the caller (property-limited staff included). */
-  private async properties(ids: string[]) {
+  private async properties(ids: string[], audience: BroadcastAudience = 'OCCUPANTS') {
     const unique = [...new Set(ids)];
     const found = await this.db.property.findMany({
       where: { AND: [{ id: { in: unique } }, propertyScope()] },
-      select: { id: true },
+      select: { id: true, mode: true },
     });
     if (found.length !== unique.length) throw AppError.notFound('Property');
+    if (audience !== 'OCCUPANTS' && !found.some((p) => p.mode !== 'RENTAL')) {
+      throw AppError.fieldInvalid(
+        'audience',
+        'Owners can only be selected when at least one estate or sectional-title property is chosen',
+      );
+    }
     return unique;
   }
 
-  private async recipients(propertyIds: string[]): Promise<Recipient[]> {
+  private async recipients(
+    propertyIds: string[],
+    audience: BroadcastAudienceKind = 'OCCUPANTS',
+  ): Promise<Recipient[]> {
+    const kindFilter: Prisma.TenancyWhereInput =
+      audience === 'OCCUPANTS'
+        ? { kind: 'OCCUPANCY' }
+        : audience === 'OWNERS'
+          ? { kind: 'OWNERSHIP' }
+          : {};
     const rows = await this.db.tenancy.findMany({
       where: {
-        kind: 'OCCUPANCY',
+        ...kindFilter,
         status: { in: ['ACTIVE', 'NOTICE'] },
         unit: { propertyId: { in: propertyIds } },
       },
       orderBy: { tenant: { firstName: 'asc' } },
       select: {
+        kind: true,
         status: true,
         tenant: { select: { id: true, phone: true, email: true, userId: true, firstName: true } },
       },
@@ -69,12 +90,14 @@ export class BroadcastsService {
         userId: r.tenant.userId,
         firstName: r.tenant.firstName,
         status: r.status,
+        kind: r.kind,
       })),
+      audience,
     );
   }
 
-  async preview(propertyIds: string[], text?: string) {
-    const list = await this.recipients(await this.properties(propertyIds));
+  async preview(propertyIds: string[], text?: string, audience: BroadcastAudience = 'OCCUPANTS') {
+    const list = await this.recipients(await this.properties(propertyIds, audience), audience);
     const counts = {
       recipients: list.length,
       withEmail: list.filter((r) => r.email).length,
@@ -96,14 +119,15 @@ export class BroadcastsService {
 
   async create(dto: CreateBroadcastDto) {
     const ctx = orgContext();
-    const propertyIds = await this.properties(dto.propertyIds);
+    const audience = dto.audience ?? 'OCCUPANTS';
+    const propertyIds = await this.properties(dto.propertyIds, audience);
     const last = await this.db.broadcast.findFirst({
       orderBy: { createdAt: 'desc' },
       select: { createdAt: true },
     });
     const since = last ? (Date.now() - last.createdAt.getTime()) / 1000 : Infinity;
     if (since < RATE_SECONDS) throw AppError.rateLimited(Math.ceil(RATE_SECONDS - since));
-    const recipients = (await this.recipients(propertyIds)).length;
+    const recipients = (await this.recipients(propertyIds, audience)).length;
     const sms = noticeSmsText(await this.orgName(ctx.orgId), dto.text);
     await this.sms.bulkUnits(ctx.orgId, sms, recipients, true);
     const row = await this.db.$transaction(async (tx) => {
@@ -111,6 +135,7 @@ export class BroadcastsService {
         data: {
           orgId: ctx.orgId,
           propertyIds,
+          audience,
           text: dto.text.trim(),
           alsoEmail: dto.alsoEmail ?? false,
           recipients,
@@ -123,7 +148,7 @@ export class BroadcastsService {
           entity: 'broadcast',
           entityId: b.id,
           before: null,
-          after: { propertyIds, recipients, alsoEmail: b.alsoEmail, text: b.text },
+          after: { propertyIds, audience, recipients, alsoEmail: b.alsoEmail, text: b.text },
         },
         tx,
       );
@@ -162,7 +187,7 @@ export class BroadcastsService {
       ).map((m) => m.tenantId),
     );
     const subject = `Notice from ${org.name}`;
-    for (const r of await this.recipients(b.propertyIds)) {
+    for (const r of await this.recipients(b.propertyIds, b.audience)) {
       if (done.has(r.tenantId)) continue;
       await this.messages.sms({
         orgId: b.orgId,

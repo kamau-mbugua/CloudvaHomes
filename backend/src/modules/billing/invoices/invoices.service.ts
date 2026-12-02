@@ -30,7 +30,16 @@ import type {
 const LIST_INCLUDE = {
   tenancy: {
     select: {
-      tenant: { select: { id: true, code: true, firstName: true, lastName: true, phone: true } },
+      tenant: {
+        select: {
+          id: true,
+          code: true,
+          firstName: true,
+          lastName: true,
+          companyName: true,
+          phone: true,
+        },
+      },
       unit: {
         select: {
           id: true,

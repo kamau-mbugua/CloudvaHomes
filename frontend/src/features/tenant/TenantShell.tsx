@@ -13,7 +13,7 @@ import { tenantErrorMessage, useConsolidatedOverview } from './api';
 import { homeText } from './rules';
 import { ALL_HOMES } from './scope';
 import { TenantSidebar } from './TenantSidebar';
-import { TENANT_MENU } from './tenantMenu';
+import { tenantMenuFor } from './tenantMenu';
 import type { TenantContext } from './tenantContext';
 import { useHomeScope } from './useHomeScope';
 
@@ -32,7 +32,11 @@ export function TenantShell() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const overview = useConsolidatedOverview();
   const [scope, setScope] = useHomeScope(overview.data);
-  const page = TENANT_MENU.find((m) => (m.end ? pathname === m.to : pathname.startsWith(m.to)))?.label ?? 'Dashboard';
+  const menu = tenantMenuFor(overview.data?.tenancies);
+  const page =
+    pathname.startsWith('/tenant/funds')
+      ? 'Fund statements'
+      : menu.find((m) => (m.end ? pathname === m.to : pathname.startsWith(m.to)))?.label ?? 'Dashboard';
 
   useEffect(() => {
     document.title = `${page} · KodiHQ`;
@@ -54,6 +58,7 @@ export function TenantShell() {
     <div className={`ms tsh ${drawerOpen ? 'is-drawer-open' : ''}`}>
       <TenantSidebar
         collapsed={collapsed}
+        tenancies={overview.data?.tenancies}
         onToggleCollapsed={() => setCollapsed((was) => { writeStored(COLLAPSED_KEY, was ? '0' : '1'); return !was; })}
         onNavigate={() => setDrawerOpen(false)}
       />

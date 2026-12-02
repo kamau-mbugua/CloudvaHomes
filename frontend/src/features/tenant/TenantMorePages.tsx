@@ -8,8 +8,22 @@ import { Pager } from '../../components/Pager';
 import { PasswordSection, ProfileSection } from '../account/AccountPage';
 import { DeleteAccountSection } from '../account/DeleteAccount';
 import { DevicesSection } from '../account/Devices';
-import { downloadPaymentCertificate, downloadTenantLeasePdf, downloadTenantSignedLease, tenantErrorMessage, useTenantNotices } from './api';
-import { formatQuotaShare, isOwnershipTenancy } from '../portfolio/estate';
+import {
+  downloadPaymentCertificate,
+  downloadTenantEstateDocument,
+  downloadTenantLeasePdf,
+  downloadTenantSignedLease,
+  tenantErrorMessage,
+  useTenantEstateDocuments,
+  useTenantNotices,
+} from './api';
+import {
+  estateDocumentCategoryLabel,
+  formatQuotaShare,
+  isOwnershipTenancy,
+  partyName,
+} from '../portfolio/estate';
+import { personName } from '../portfolio/labels';
 import { homeText, movedOutReadOnlyLabel, noticeLink } from './rules';
 import { useTenantContext } from './tenantContext';
 import { TenantInspections } from './TenantInspections';
@@ -36,6 +50,12 @@ function HomeDocuments({ home }: { home: ConsolidatedTenancy }) {
   const toast = useToast();
   const [busy, setBusy] = useState<string | null>(null);
   const isOwner = isOwnershipTenancy(home);
+  const canReadEstateDocs = isOwner && home.status !== 'ENDED';
+  const propertyId = typeof home.property === 'object' ? (home.property.id ?? '') : '';
+  const estateDocs = useTenantEstateDocuments(home.tenantId, canReadEstateDocs);
+  const sharedDocs = (estateDocs.data ?? []).filter(
+    (d) => !propertyId || d.property.id === propertyId,
+  );
   const run = async (what: string, job: () => Promise<void>) => {
     setBusy(what);
     try {
@@ -65,10 +85,56 @@ function HomeDocuments({ home }: { home: ConsolidatedTenancy }) {
         {!isOwner && home.leaseEndDate ? <div><dt>Lease ends</dt><dd>{formatDay(home.leaseEndDate)}</dd></div> : null}
       </dl>
       {isOwner ? (
-        <p className="ad__muted">
-          Service charge invoices and account statements for this unit are under{' '}
-          <Link to="/tenant/invoices">Invoices</Link> and <Link to="/tenant/statement">Statement</Link>.
-        </p>
+        <>
+          <p className="ad__muted">
+            Service charge invoices and statements are under{' '}
+            <Link to="/tenant/invoices">Invoices</Link>, <Link to="/tenant/statement">Statement</Link>
+            {canReadEstateDocs ? (
+              <>
+                {' '}and <Link to="/tenant/funds">Fund statements</Link>
+              </>
+            ) : null}
+            .
+          </p>
+          {canReadEstateDocs ? (
+            estateDocs.isError ? (
+              <p className="ad__error" role="alert">
+                {tenantErrorMessage(estateDocs.error, home.orgName)}
+              </p>
+            ) : estateDocs.isPending ? (
+              <CardSkeleton count={1} />
+            ) : sharedDocs.length > 0 ? (
+              <ul className="tp__rows">
+                {sharedDocs.map((doc) => (
+                  <li key={doc.id} className="tp__row tp__row--static">
+                    <span className="tp__rowmain">
+                      <strong>{doc.title}</strong>
+                      <span className="ad__sub">
+                        {estateDocumentCategoryLabel(doc.category)} · {formatDay(doc.createdAt.slice(0, 10))}
+                      </span>
+                    </span>
+                    <span className="tp__rowamt">
+                      <button
+                        type="button"
+                        className="nx-btn nx-btn--sm"
+                        disabled={busy !== null}
+                        onClick={() =>
+                          void run(`doc-${doc.id}`, () =>
+                            downloadTenantEstateDocument(home.tenantId, doc),
+                          )
+                        }
+                      >
+                        {busy === `doc-${doc.id}` ? 'Opening…' : 'Open'}
+                      </button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="ad__muted">No estate documents have been shared yet.</p>
+            )
+          ) : null}
+        </>
       ) : (
         <>
           <div className="pf__actions">
@@ -125,7 +191,7 @@ export function TenantNoticesPage() {
 }
 
 export function TenantProfilePage() {
-  const { accounts } = useTenantContext();
+  const { accounts, overview } = useTenantContext();
   return (
     <div className="ow__stack">
       <h1 className="ow__h1">My profile</h1>
@@ -138,11 +204,21 @@ export function TenantProfilePage() {
       <section className="ag__card">
         <h3>You rent from</h3>
         <ul className="tp__rows">
-          {accounts.map((a) => (
-            <li key={a.tenantId} className="tp__row tp__row--static">
-              <span className="tp__rowmain"><strong>{a.organization.name}</strong><span className="ad__sub">Account {a.name}</span></span>
-            </li>
-          ))}
+          {accounts.map((a) => {
+            const ov = overview.accounts.find((x) => x.tenant.id === a.tenantId)?.tenant;
+            const displayName = ov ? partyName(ov) : a.name;
+            return (
+              <li key={a.tenantId} className="tp__row tp__row--static">
+                <span className="tp__rowmain">
+                  <strong>{a.organization.name}</strong>
+                  <span className="ad__sub">
+                    Account {displayName}
+                    {ov?.companyName ? ` · Attn: ${personName(ov)}` : ''}
+                  </span>
+                </span>
+              </li>
+            );
+          })}
         </ul>
       </section>
       <section className="ag__card"><DevicesSection /></section>

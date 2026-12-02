@@ -1,7 +1,15 @@
 import { useQuery } from '@tanstack/react-query';
 import { ApiError, api } from '../../lib/api/client';
 import type { DataEnvelope, PageEnvelope } from '../../lib/api/types';
-import type { CatalogueItem, Fund, Landlord, LevyStatus, LevySummary, Property } from './types';
+import type {
+  CatalogueItem,
+  EstateDocument,
+  Fund,
+  Landlord,
+  LevyStatus,
+  LevySummary,
+  Property,
+} from './types';
 
 /**
  * Query keys, shared reads and error messages for the portfolio screens (properties,
@@ -19,6 +27,7 @@ export const keys = {
   tenancies: ['tenancies'] as const,
   funds: ['funds'] as const,
   levies: ['levies'] as const,
+  estateDocuments: ['estate-documents'] as const,
   catalogue: (kind: CatalogueKind) => ['catalogue', kind] as const,
 };
 
@@ -87,6 +96,19 @@ export function usePropertyLevies(
     queryFn: () =>
       api
         .get<DataEnvelope<LevySummary[]>>('/levies', { propertyId, ...(status ? { status } : {}) })
+        .then((r) => r.data),
+    enabled: enabled && Boolean(propertyId),
+    staleTime: 20_000,
+  });
+}
+
+/** Shared documents for an estate or sectional property (`GET /estate-documents?propertyId=`). */
+export function useEstateDocuments(propertyId: string, enabled = true) {
+  return useQuery({
+    queryKey: [...keys.estateDocuments, { propertyId }],
+    queryFn: () =>
+      api
+        .get<DataEnvelope<EstateDocument[]>>('/estate-documents', { propertyId })
         .then((r) => r.data),
     enabled: enabled && Boolean(propertyId),
     staleTime: 20_000,

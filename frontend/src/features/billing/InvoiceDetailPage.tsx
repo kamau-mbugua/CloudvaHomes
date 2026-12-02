@@ -15,8 +15,9 @@ import { EmptyState } from '../../components/EmptyState';
 import { CardSkeleton } from '../../components/Loading';
 import { Sheet } from '../../components/Sheet';
 import { splitFormError } from '../portfolio/formErrors';
+import { partyNameWithContact } from '../portfolio/estate';
 import { useForm } from '../portfolio/hooks';
-import { personName } from '../portfolio/labels';
+import { labelFor } from '../portfolio/labels';
 import { Breadcrumbs, Fact, Field } from '../portfolio/ui';
 import { AFTER_INVOICE_KEYS, billingErrorMessage, downloadInvoicePdf, keys } from './api';
 import { INVOICE_KIND, LINE_KIND } from './labels';
@@ -27,7 +28,6 @@ import { PAYMENT_METHOD } from '../payments/labels';
 import { RecordPaymentSheet } from '../payments/RecordPaymentSheet';
 import { StkRequestDialog } from '../mpesa/StkRequestDialog';
 import { SignedAmount } from '../payments/ui';
-import { labelFor } from '../portfolio/labels';
 
 /**
  * One invoice: who and what it bills, its lines, credit notes and balance. Invoices are
@@ -88,7 +88,7 @@ export function InvoiceDetailPage() {
           <h1><span className="code">{inv.number}</span> <InvoiceBadges invoice={inv} /></h1>
           <p>
             {INVOICE_KIND[inv.kind]?.label ?? inv.kind} invoice for {formatPeriod(inv.period, true)} ·{' '}
-            {canSeeTenants ? <Link to={`/app/tenants/${inv.tenant.id}`}>{personName(inv.tenant)}</Link> : personName(inv.tenant)} ·{' '}
+            {canSeeTenants ? <Link to={`/app/tenants/${inv.tenant.id}`}>{partyNameWithContact(inv.tenant)}</Link> : partyNameWithContact(inv.tenant)} ·{' '}
             {canSeeUnits ? <Link to={`/app/units/${inv.unit.id}`}>{inv.unit.number}</Link> : inv.unit.number}, {inv.property.name}
           </p>
         </div>
@@ -159,7 +159,7 @@ export function InvoiceDetailPage() {
             {inv.lateFeeKeptBy ? (
               <Fact label="Kept by">{inv.lateFeeKeptBy === 'AGENCY' ? 'The agency (not paid out to the landlord)' : 'The landlord (paid out with the rent)'}</Fact>
             ) : null}
-            <Fact label="Tenant"><>{personName(inv.tenant)}<span className="ad__sub code">{inv.tenant.code} · {inv.tenant.phone}</span></></Fact>
+            <Fact label="Tenant"><>{partyNameWithContact(inv.tenant)}<span className="ad__sub code">{inv.tenant.code} · {inv.tenant.phone}</span></></Fact>
             <Fact label="Unit">{inv.unit.number}, {inv.property.name}</Fact>
             <Fact label="Created">{formatDateTime(inv.createdAt)}</Fact>
           </dl>

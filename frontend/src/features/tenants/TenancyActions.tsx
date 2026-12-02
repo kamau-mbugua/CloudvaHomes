@@ -10,6 +10,7 @@ import { ConfirmDialog } from '../../components/ConfirmDelete';
 import { MoreMenu, type MoreMenuItem } from '../../components/MoreMenu';
 import { tenancyActionLayout, type TenancyAction } from './actionLayout';
 import { FinalBillSheet } from './FinalBillSheet';
+import { UnitStatementSheet } from './UnitStatementSheet';
 import { checkOwnNoticeDays } from './leaseTerms';
 import { RenewLeaseSheet, RentChangeSheet } from './LeaseSheets';
 import { InspectionSheet } from './InspectionSheet';
@@ -65,7 +66,8 @@ export function TenancyActions({ tenancy, size = 'sm' }: { tenancy: TenancyLike;
   const canUpdate = useCan('tenancies:update');
   const canDelete = useCan('tenancies:delete');
   const canInvoice = useCan('invoices:create');
-  const [dialog, setDialog] = useState<'notice' | 'noticePeriod' | 'moveOut' | 'finalBill' | 'moveInInvoice' | 'signedLease' | 'withdraw' | 'waive' | 'delete' | 'renew' | 'rentChange' | 'inspectIn' | 'inspectOut' | null>(null);
+  const canSeeInvoices = useCan('invoices:view');
+  const [dialog, setDialog] = useState<'notice' | 'noticePeriod' | 'moveOut' | 'finalBill' | 'unitStatement' | 'moveInInvoice' | 'signedLease' | 'withdraw' | 'waive' | 'delete' | 'renew' | 'rentChange' | 'inspectIn' | 'inspectOut' | null>(null);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
 
   const who = personName(tenancy.tenant);
@@ -119,7 +121,7 @@ export function TenancyActions({ tenancy, size = 'sm' }: { tenancy: TenancyLike;
 
   const layout = tenancyActionLayout(
     tenancy.status,
-    { view: canView, update: canUpdate, delete: canDelete, invoice: canInvoice },
+    { view: canView, update: canUpdate, delete: canDelete, invoice: canInvoice, invoiceView: canSeeInvoices },
     {
       kind: tenancy.kind,
       hasSignedLease: tenancy.hasSignedLease,
@@ -136,6 +138,7 @@ export function TenancyActions({ tenancy, size = 'sm' }: { tenancy: TenancyLike;
     noticePeriod: { label: 'Notice period', onSelect: () => setDialog('noticePeriod') },
     moveOut: { label: 'Move out', onSelect: () => setDialog('moveOut') },
     finalBill: { label: 'Final bill', onSelect: () => setDialog('finalBill') },
+    unitStatement: { label: 'Unit statement', onSelect: () => setDialog('unitStatement') },
     leasePdf: { label: downloadingPdf ? 'Preparing lease PDF…' : 'Lease PDF', onSelect: () => void downloadLeasePdf(), disabled: downloadingPdf },
     attachLease: { label: tenancy.hasSignedLease ? 'Signed lease' : 'Attach signed lease', onSelect: () => setDialog('signedLease') },
     moveInInvoice: { label: 'Issue move-in invoice', onSelect: () => setDialog('moveInInvoice') },
@@ -195,6 +198,7 @@ export function TenancyActions({ tenancy, size = 'sm' }: { tenancy: TenancyLike;
       {dialog === 'notice' ? <NoticeDialog tenancy={tenancy} who={who} onClose={() => setDialog(null)} onDone={refresh} /> : null}
       {dialog === 'noticePeriod' ? <NoticePeriodDialog tenancy={tenancy} who={who} onClose={() => setDialog(null)} onDone={refresh} /> : null}
       {dialog === 'finalBill' ? <FinalBillSheet tenancyId={tenancy.id} who={who} onClose={() => setDialog(null)} /> : null}
+      {dialog === 'unitStatement' ? <UnitStatementSheet tenancyId={tenancy.id} onClose={() => setDialog(null)} /> : null}
       {dialog === 'moveInInvoice' ? (
         <MoveInInvoiceDialog
           tenancyId={tenancy.id}

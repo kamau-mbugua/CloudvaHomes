@@ -17,6 +17,7 @@ import { EmptyState } from '../../components/EmptyState';
 import { TableSkeleton } from '../../components/Loading';
 import { Pager } from '../../components/Pager';
 import { keys, portfolioErrorMessage, usePropertyOptions } from '../portfolio/api';
+import { partyName } from '../portfolio/estate';
 import { TENANT_STATUS, personName } from '../portfolio/labels';
 import type { Tenant } from '../portfolio/types';
 import { useListFilters } from '../portfolio/hooks';
@@ -185,7 +186,8 @@ export function TenantsPage() {
               {rows.map((tenant) => (
                 <tr key={tenant.id}>
                   <td>
-                    <Link className="ad__link" to={`/app/tenants/${tenant.id}`}><strong>{personName(tenant)}</strong></Link>
+                    <Link className="ad__link" to={`/app/tenants/${tenant.id}`}><strong>{partyName(tenant)}</strong></Link>
+                    {tenant.companyName ? <span className="ad__sub">{personName(tenant)}</span> : null}
                     <span className="ad__sub code">{tenant.code}</span>
                   </td>
                   <td>

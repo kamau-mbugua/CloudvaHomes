@@ -14,6 +14,7 @@ import {
   hasVisiblePortalTenancy,
   tenantAccountBalances,
 } from '../tenant-portal/tenancy-visibility.js';
+import { partyName } from '../portfolio/party-name.js';
 
 export const REFRESH_TTL_DAYS = 30;
 /**
@@ -77,6 +78,7 @@ export interface SessionPayload {
   tenantOf: {
     tenantId: string;
     name: string;
+    companyName?: string | null;
     organization: { id: string; name: string };
     units: {
       tenancyId: string;
@@ -612,6 +614,7 @@ export class SessionsService {
         id: true,
         firstName: true,
         lastName: true,
+        companyName: true,
         organization: { select: { id: true, name: true } },
         tenancies: {
           select: {
@@ -749,7 +752,8 @@ export class SessionsService {
       })),
       tenantOf: tenancies.map((t) => ({
         tenantId: t.id,
-        name: `${t.firstName} ${t.lastName}`,
+        name: partyName(t),
+        ...(t.companyName ? { companyName: t.companyName } : {}),
         organization: t.organization,
         units: t.tenancies
           .filter((tc) => tc.status !== 'ENDED')

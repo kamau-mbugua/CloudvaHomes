@@ -37,10 +37,11 @@ import { Public, RequirePermission } from '../auth/decorators.js';
 import { renderInvoicePdf } from '../billing/invoices/invoice-pdf.js';
 import { sendFile } from '../files/uploads.controller.js';
 import { MAX_UPLOAD_BYTES } from '../files/uploads.service.js';
+import { renderOwnerFundStatementPdf } from '../funds/owner-fund-statement-pdf.js';
 import { JobsGuard } from '../jobs/job-auth.js';
 import { CreateTenantMaintenanceRequestDto } from '../maintenance/maintenance.dto.js';
 import { StatementQueryDto } from '../payments/payments.dto.js';
-import { renderReceiptPdf, renderStatementPdf } from '../payments/pdfs.js';
+import { renderReceiptPdf, renderStatementPdf, renderUnitStatementPdf } from '../payments/pdfs.js';
 import { renderPaymentCertificatePdf } from './payment-certificate-pdf.js';
 import { PaymentCertificatesService } from './payment-certificates.service.js';
 import { currentContext } from '../../common/context/request-context.js';
@@ -433,6 +434,70 @@ export class TenantPortalController {
     @Res({ passthrough: true }) res: Response,
   ) {
     const { upload, data } = await this.portal.leaseDocument(id, tenancyId);
+    return sendFile(res, upload, data);
+  }
+
+  @Get(':id/tenancies/:tenancyId/statement')
+  async unitStatement(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('tenancyId', ParseUUIDPipe) tenancyId: string,
+    @Query() q: StatementQueryDto,
+  ) {
+    return ok(await this.portal.unitStatement(id, tenancyId, q));
+  }
+
+  @Get(':id/tenancies/:tenancyId/statement/pdf')
+  @ApiProduces('application/pdf')
+  async unitStatementPdf(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('tenancyId', ParseUUIDPipe) tenancyId: string,
+    @Query() q: StatementQueryDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const data = await this.portal.unitStatementPdf(id, tenancyId, q);
+    const filename = `unit-statement-${data.statement.property.code}-${data.statement.unit.number}.pdf`;
+    return pdf(res, filename, await renderUnitStatementPdf(data));
+  }
+
+  @Get(':id/funds')
+  async funds(@Param('id', ParseUUIDPipe) id: string) {
+    return ok(await this.portal.fundsList(id));
+  }
+
+  @Get(':id/funds/:fundId/statement')
+  async fundStatement(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('fundId', ParseUUIDPipe) fundId: string,
+    @Query() q: StatementQueryDto,
+  ) {
+    return ok(await this.portal.fundStatement(id, fundId, q));
+  }
+
+  @Get(':id/funds/:fundId/statement/pdf')
+  @ApiProduces('application/pdf')
+  async fundStatementPdf(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('fundId', ParseUUIDPipe) fundId: string,
+    @Query() q: StatementQueryDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const data = await this.portal.fundStatementPdf(id, fundId, q);
+    const filename = `fund-statement-${data.statement.property.code}-${data.statement.fund.name.replace(/[^A-Za-z0-9_-]+/g, '-')}.pdf`;
+    return pdf(res, filename, await renderOwnerFundStatementPdf(data));
+  }
+
+  @Get(':id/documents')
+  async estateDocuments(@Param('id', ParseUUIDPipe) id: string) {
+    return ok(await this.portal.estateDocuments(id));
+  }
+
+  @Get(':id/documents/:documentId/file')
+  async estateDocumentFile(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('documentId', ParseUUIDPipe) documentId: string,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const { upload, data } = await this.portal.estateDocumentFile(id, documentId);
     return sendFile(res, upload, data);
   }
 }

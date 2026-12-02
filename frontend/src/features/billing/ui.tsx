@@ -5,7 +5,7 @@ import { formatKES } from '../../lib/money';
 import { formatPeriod, isPeriod, shiftPeriod } from '../../lib/periods';
 import { useCan } from '../../lib/auth/useAuth';
 import { portfolioErrorMessage, usePropertyOptions } from '../portfolio/api';
-import { personName } from '../portfolio/labels';
+import { partyNameWithContact } from '../portfolio/estate';
 import { Badge } from '../portfolio/ui';
 import { INVOICE_KIND, INVOICE_STATUS, OVERDUE } from './labels';
 import type { Invoice } from './types';
@@ -115,7 +115,7 @@ export function InvoicesTable({
               </td>
               {showTenant ? (
                 <td>
-                  {personName(inv.tenant)}
+                  {partyNameWithContact(inv.tenant)}
                   <span className="ad__sub code">{inv.tenant.code} · {inv.tenant.phone}</span>
                 </td>
               ) : null}

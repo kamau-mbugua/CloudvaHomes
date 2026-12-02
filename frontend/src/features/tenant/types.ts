@@ -5,14 +5,25 @@
  * the contract says "same shapes".
  */
 
-import type { ChannelKind } from '../payments/types';
-import type { TenancyKind, TenancyStatus } from '../portfolio/types';
+import type { ChannelKind, StatementEntry } from '../payments/types';
+import type {
+  CodedRef,
+  EstateDocumentCategory,
+  FundKind,
+  RecordStatus,
+  TenancyKind,
+  TenancyStatus,
+  TenantRef,
+} from '../portfolio/types';
 
 /** One row of `GET /tenant/accounts`. */
 export interface TenantAccount {
   tenantId: string;
   code: string;
   name: string;
+  firstName?: string;
+  lastName?: string;
+  companyName?: string | null;
   organization: { id: string; name: string };
 }
 
@@ -80,7 +91,15 @@ export interface PortalOpenInvoice {
 
 /** `GET /tenant/accounts/:id`. */
 export interface TenantOverview {
-  tenant: { id: string; code: string; firstName: string; lastName: string; phone?: string | null; email?: string | null };
+  tenant: {
+    id: string;
+    code: string;
+    firstName: string;
+    lastName: string;
+    companyName?: string | null;
+    phone?: string | null;
+    email?: string | null;
+  };
   organization: { name: string; phone: string | null; email: string | null };
   /** What they owe now. Never negative in practice; credit is separate. */
   balance: number;
@@ -142,4 +161,55 @@ export interface TenantNotice {
   createdAt: string;
   tenantId: string;
   orgName: string | null;
+}
+
+export interface UnitStatement {
+  tenancy: { id: string; kind: TenancyKind };
+  unit: { id: string; number: string };
+  property: CodedRef;
+  tenant: TenantRef;
+  from: string;
+  to: string;
+  openingBalance: number;
+  closingBalance: number;
+  entries: StatementEntry[];
+}
+
+export interface PortalFund {
+  id: string;
+  propertyId: string;
+  property: CodedRef;
+  name: string;
+  kind: FundKind;
+  status: RecordStatus;
+  balance: number;
+}
+
+export interface PortalFundStatementEntry {
+  date: string;
+  kind: 'CONTRIBUTION' | 'EXPENSE' | 'ADJUSTMENT';
+  description: string;
+  amount: number;
+  balance: number;
+}
+
+export interface PortalFundStatement {
+  fund: { id: string; name: string; kind: FundKind; status: RecordStatus };
+  property: CodedRef;
+  from: string;
+  to: string;
+  openingBalance: number;
+  entries: PortalFundStatementEntry[];
+  totals: { contributions: number; expenses: number; adjustments: number };
+  closingBalance: number;
+}
+
+export interface PortalEstateDocument {
+  id: string;
+  title: string;
+  category: EstateDocumentCategory;
+  property: CodedRef;
+  contentType: string;
+  size: number;
+  createdAt: string;
 }

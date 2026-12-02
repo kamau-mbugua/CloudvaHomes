@@ -27,6 +27,7 @@ import {
   formatQuotaShare,
   fundKindLabel,
   levyStatusBadge,
+  partyNameWithContact,
 } from './estate';
 import type { ApportionBasis } from './estate';
 import { splitFormError } from './formErrors';
@@ -946,7 +947,7 @@ function LevyDetailSheet({ levyId, onClose }: { levyId: string; onClose: () => v
                     <td>
                       {u.owner ? (
                         <>
-                          {u.owner.firstName} {u.owner.lastName}{' '}
+                          {partyNameWithContact(u.owner)}{' '}
                           <span className="ad__sub">{u.owner.code}</span>
                         </>
                       ) : u.hasOwner ? (

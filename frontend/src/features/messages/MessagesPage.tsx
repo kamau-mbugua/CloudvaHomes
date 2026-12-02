@@ -10,6 +10,12 @@ import { TableSkeleton } from '../../components/Loading';
 import { Pager } from '../../components/Pager';
 import { Sheet } from '../../components/Sheet';
 import { portfolioErrorMessage, usePropertyOptions } from '../portfolio/api';
+import {
+  BROADCAST_AUDIENCE_OPTIONS,
+  broadcastAudienceLabel,
+  isEstatePropertyMode,
+  type BroadcastAudience,
+} from '../portfolio/estate';
 import { useListFilters } from '../portfolio/hooks';
 import { useSmsAccount } from '../sms/api';
 import { MAX_BROADCAST_LENGTH, broadcastSummary, counterLabel, noticeSmsText, smsSegments, unitsLine, type BroadcastCounts } from './rules';
@@ -17,6 +23,7 @@ import { MAX_BROADCAST_LENGTH, broadcastSummary, counterLabel, noticeSmsText, sm
 interface Broadcast extends BroadcastCounts {
   id: string;
   propertyIds: string[];
+  audience?: BroadcastAudience;
   text: string;
   createdAt: string;
 }
@@ -75,7 +82,15 @@ export function MessagesPage() {
                 <tr key={b.id}>
                   <td>{formatDateTime(b.createdAt)}</td>
                   <td className="ms__text">{b.text}</td>
-                  <td>{b.propertyIds.map((id) => names.get(id) ?? 'A property').join(', ')}</td>
+                  <td>
+                    {b.propertyIds.map((id) => names.get(id) ?? 'A property').join(', ')}
+                    {b.audience && b.audience !== 'OCCUPANTS' ? (
+                      <>
+                        {' '}
+                        <span className="ad__badge ad__badge--info">{broadcastAudienceLabel(b.audience)}</span>
+                      </>
+                    ) : null}
+                  </td>
                   <td className={b.failed ? 'ms__warn' : undefined}>{broadcastSummary(b)}</td>
                 </tr>
               ))}
@@ -89,24 +104,37 @@ export function MessagesPage() {
   );
 }
 
+const LEGEND: Record<BroadcastAudience, string> = {
+  OCCUPANTS: 'Send to the current tenants of',
+  OWNERS: 'Send to the current owners of',
+  EVERYONE: 'Send to the current owners and tenants of',
+};
+
 function BroadcastSheet({ onClose }: { onClose: () => void }) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const properties = usePropertyOptions(true);
   const [picked, setPicked] = useState<string[]>([]);
+  const [audience, setAudience] = useState<BroadcastAudience>('OCCUPANTS');
   const [text, setText] = useState('');
   const [alsoEmail, setAlsoEmail] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const propRows = properties.data?.data ?? [];
+  const hasEstatePicked = propRows.some((p) => picked.includes(p.id) && isEstatePropertyMode(p.mode));
+  const effectiveAudience: BroadcastAudience = hasEstatePicked ? audience : 'OCCUPANTS';
+  // Owners aren't tenants: say "people" once owners can be in the audience.
+  const recipientWord = effectiveAudience === 'OCCUPANTS' ? 'tenants' : 'people';
+
   const preview = useMutation({
-    mutationFn: (propertyIds: string[]) =>
-      api.post<DataEnvelope<{ recipients: number; withEmail: number; withPortal: number }>>('/broadcasts/preview', { propertyIds }),
+    mutationFn: (input: { propertyIds: string[]; audience: BroadcastAudience }) =>
+      api.post<DataEnvelope<{ recipients: number; withEmail: number; withPortal: number }>>('/broadcasts/preview', input),
   });
   const { mutate: runPreview } = preview;
   useEffect(() => {
-    if (picked.length) runPreview(picked);
-  }, [picked, runPreview]);
+    if (picked.length) runPreview({ propertyIds: picked, audience: effectiveAudience });
+  }, [picked, effectiveAudience, runPreview]);
   const counts = picked.length ? preview.data?.data : undefined;
   const smsAccount = useSmsAccount(useCan('sms:view'));
   const orgName = useSession().activeOrganization?.name ?? '';
@@ -114,7 +142,13 @@ function BroadcastSheet({ onClose }: { onClose: () => void }) {
   const units = text.trim() && counts ? unitsLine(smsSegments(smsText), counts.recipients, smsAccount.data ?? null) : null;
 
   const send = useMutation({
-    mutationFn: () => api.post('/broadcasts', { propertyIds: picked, text: text.trim(), alsoEmail }),
+    mutationFn: () =>
+      api.post('/broadcasts', {
+        propertyIds: picked,
+        audience: effectiveAudience,
+        text: text.trim(),
+        alsoEmail,
+      }),
     onSuccess: async () => {
       toast.saved(`Sending your notice to ${counts?.recipients ?? 'the'} tenants.`);
       await queryClient.invalidateQueries({ queryKey: KEY });
@@ -146,7 +180,7 @@ function BroadcastSheet({ onClose }: { onClose: () => void }) {
         <>
           <button type="button" className="nx-btn" onClick={() => setConfirming(false)} disabled={send.isPending}>Back</button>
           <button type="button" className="nx-btn nx-btn--primary" onClick={() => send.mutate()} disabled={send.isPending}>
-            {send.isPending ? 'Sending…' : `Send to ${counts?.recipients} tenants`}
+            {send.isPending ? 'Sending…' : `Send to ${counts?.recipients} ${recipientWord}`}
           </button>
         </>
       ) : (
@@ -160,7 +194,7 @@ function BroadcastSheet({ onClose }: { onClose: () => void }) {
         <>
           <blockquote className="ms__quote" aria-label="The SMS tenants get">{smsText}</blockquote>
           <p>
-            {counts?.recipients} tenants get an SMS ({counterLabel(text.trim(), counts?.recipients ?? 0, orgName).split(' · ').slice(1).join(' · ')}).
+            {counts?.recipients} {recipientWord} get an SMS ({counterLabel(text.trim(), counts?.recipients ?? 0, orgName).split(' · ').slice(1).join(' · ')}).
             {alsoEmail ? ` ${counts?.withEmail} also ${counts?.withEmail === 1 ? 'gets' : 'get'} an email.` : ''}{' '}
             {counts?.withPortal} {counts?.withPortal === 1 ? 'sees' : 'see'} it in the tenant app.
           </p>
@@ -169,18 +203,35 @@ function BroadcastSheet({ onClose }: { onClose: () => void }) {
       ) : (
         <>
           <fieldset className="ms__props">
-            <legend>Send to the current tenants of</legend>
-            {(properties.data?.data ?? []).map((p) => (
+            <legend>{LEGEND[effectiveAudience]}</legend>
+            {propRows.map((p) => (
               <label key={p.id} className="fld__check">
                 <input type="checkbox" checked={picked.includes(p.id)} onChange={() => toggle(p.id)} />
                 {p.name}
               </label>
             ))}
           </fieldset>
+          {hasEstatePicked ? (
+            <label className="fld" htmlFor="bc-audience">
+              <span>Send to</span>
+              <select
+                id="bc-audience"
+                className="nx-select"
+                value={effectiveAudience}
+                onChange={(e) => setAudience(e.target.value as BroadcastAudience)}
+              >
+                {BROADCAST_AUDIENCE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
           <p className="ad__muted" role="status">
             {!picked.length ? 'Choose one or more properties.'
-              : preview.isPending ? 'Counting tenants…'
-              : counts ? `${counts.recipients} tenants · ${counts.withEmail} have email · ${counts.withPortal} use the tenant app` : null}
+              : preview.isPending ? `Counting ${recipientWord}…`
+              : counts ? `${counts.recipients} ${recipientWord} · ${counts.withEmail} have email · ${counts.withPortal} use the tenant app` : null}
           </p>
           <label className="fld" htmlFor="bc-text">
             <span>Notice</span>

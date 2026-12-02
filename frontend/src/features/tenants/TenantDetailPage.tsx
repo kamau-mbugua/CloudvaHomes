@@ -11,6 +11,7 @@ import { ConfirmDelete } from '../../components/ConfirmDelete';
 import { EmptyState } from '../../components/EmptyState';
 import { CardSkeleton, TableSkeleton } from '../../components/Loading';
 import { fetchIdNumber, keys, portfolioErrorMessage } from '../portfolio/api';
+import { partyName } from '../portfolio/estate';
 import { TENANT_STATUS, personName } from '../portfolio/labels';
 import type { Tenancy, Tenant } from '../portfolio/types';
 import { Badge, Breadcrumbs, Fact, RevealId } from '../portfolio/ui';
@@ -77,7 +78,7 @@ export function TenantDetailPage() {
     onError: (error) => toast.failed(portfolioErrorMessage(error)),
   });
 
-  useDocumentTitle(tenant.data ? personName(tenant.data) : undefined);
+  useDocumentTitle(tenant.data ? partyName(tenant.data) : undefined);
   if (tenant.isPending) return <CardSkeleton count={3} />;
   if (tenant.isError) {
     return (
@@ -97,12 +98,15 @@ export function TenantDetailPage() {
 
   return (
     <div className="pg pf__page">
-      <Breadcrumbs trail={[{ label: 'Tenants', to: '/app/tenants' }, { label: personName(t) }]} />
+      <Breadcrumbs trail={[{ label: 'Tenants', to: '/app/tenants' }, { label: partyName(t) }]} />
 
       <div className="pf__head">
         <div>
-          <h1>{personName(t)} <Badge table={TENANT_STATUS} value={t.status} /></h1>
-          <p><span className="code">{t.code}</span> · <span className="num">{t.phone}</span>{t.email ? ` · ${t.email}` : ''}</p>
+          <h1>{partyName(t)} <Badge table={TENANT_STATUS} value={t.status} /></h1>
+          <p>
+            {t.companyName ? <>Attn: {personName(t)} · </> : null}
+            <span className="code">{t.code}</span> · <span className="num">{t.phone}</span>{t.email ? ` · ${t.email}` : ''}
+          </p>
         </div>
         <div className="sl__headactions">
           {/* A current tenant's main action is "Record payment" (money tiles below); moving
@@ -172,6 +176,7 @@ export function TenantDetailPage() {
           <section className="fm__section">
             <h2>Profile</h2>
             <dl className="pf__facts">
+              {t.companyName ? <Fact label="Company">{t.companyName}</Fact> : null}
               <Fact label="Phone"><span className="num">{t.phone}</span></Fact>
               <Fact label="Email">{t.email}</Fact>
               <Fact label="ID number">

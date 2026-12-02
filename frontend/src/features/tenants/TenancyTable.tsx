@@ -2,8 +2,8 @@ import { Link } from 'react-router-dom';
 import { useCan } from '../../lib/auth/useAuth';
 import { formatDay } from '../../lib/dates';
 import { formatKES } from '../../lib/money';
-import { formatQuotaShare, isOwnershipTenancy, ownerBadgeFor } from '../portfolio/estate';
-import { TENANCY_STATUS, personName } from '../portfolio/labels';
+import { formatQuotaShare, isOwnershipTenancy, ownerBadgeFor, partyNameWithContact } from '../portfolio/estate';
+import { TENANCY_STATUS } from '../portfolio/labels';
 import type { Tenancy } from '../portfolio/types';
 import { Badge } from '../portfolio/ui';
 import { TenancyActions } from './TenancyActions';
@@ -46,7 +46,7 @@ export function TenancyTable({
               <tr key={t.id}>
                 {showTenant ? (
                   <td>
-                    <Link className="ad__link" to={`/app/tenants/${t.tenant.id}`}><strong>{personName(t.tenant)}</strong></Link>
+                    <Link className="ad__link" to={`/app/tenants/${t.tenant.id}`}><strong>{partyNameWithContact(t.tenant)}</strong></Link>
                     <span className="ad__sub code">{t.tenant.code} · {t.tenant.phone}</span>
                   </td>
                 ) : null}

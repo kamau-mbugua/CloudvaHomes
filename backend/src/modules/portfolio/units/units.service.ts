@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { currentContext } from '../../../common/context/request-context.js';
 import { formatDateOnly, formatDateOnlyOrNull } from '../../../common/dates/date-only.js';
 import { AppError, type ErrorDetail } from '../../../common/errors/app-error.js';
 import { parseCsv, toCsv } from '../../../common/http/csv.js';
@@ -9,10 +10,12 @@ import { violatesUnique } from '../../../prisma/errors.js';
 import { DB, type Db, type Tx } from '../../../prisma/prisma.module.js';
 import { AuditService } from '../../audit/audit.service.js';
 import { orgContext } from '../../auth/decorators.js';
+import { todayInNairobi } from '../../billing/billing-math.js';
 import { CatalogService } from '../catalog/catalog.service.js';
 import { optionalText } from '../fields.js';
 import { PropertiesService } from '../properties/properties.service.js';
 import { propertyScope, unitScope } from '../property-scope.js';
+import { unitArrears, type UnitArrearsResult } from './unit-arrears.js';
 import {
   type BulkCreateUnitsDto,
   type CreateUnitDto,
@@ -42,13 +45,30 @@ export const ownershipTenancyError = () =>
   );
 
 const INCLUDE = {
-  property: { select: { id: true, code: true, name: true, mode: true } },
+  property: {
+    select: {
+      id: true,
+      code: true,
+      name: true,
+      mode: true,
+      restrictAmenitiesAfterDays: true,
+    },
+  },
   unitType: { select: { id: true, name: true } },
   category: { select: { id: true, name: true } },
   tenancies: {
     where: { status: { in: [...CURRENT] } },
     include: {
-      tenant: { select: { id: true, code: true, firstName: true, lastName: true, phone: true } },
+      tenant: {
+        select: {
+          id: true,
+          code: true,
+          firstName: true,
+          lastName: true,
+          companyName: true,
+          phone: true,
+        },
+      },
     },
   },
 } satisfies Prisma.UnitInclude;
@@ -106,11 +126,93 @@ export class UnitsService {
     return new Map(rows.map((r) => [r.id, r.name]));
   }
 
+  /**
+   * Computes per-unit arrears flags (`overdueAmount`, `oldestOverdueDays`, `restricted`) for a
+   * property using each unit's current owner's and current occupant's invoices on that unit.
+   */
+  async arrearsFlags(propertyId: string): Promise<Map<string, UnitArrearsResult>> {
+    const property = await this.properties.find(propertyId);
+    const units = await this.db.unit.findMany({
+      where: { propertyId },
+      select: {
+        id: true,
+        tenancies: {
+          where: { status: { in: [...CURRENT] } },
+          select: { id: true },
+        },
+      },
+    });
+    const out = new Map<string, UnitArrearsResult>();
+    if (!units.length) return out;
+
+    const today = todayInNairobi();
+    const tenancyToUnit = new Map<string, string>();
+    for (const u of units) {
+      for (const t of u.tenancies) tenancyToUnit.set(t.id, u.id);
+    }
+
+    const tenancyIds = [...tenancyToUnit.keys()];
+    const invoices = tenancyIds.length
+      ? await this.db.invoice.findMany({
+          where: {
+            unitId: { in: units.map((u) => u.id) },
+            tenancyId: { in: tenancyIds },
+            status: { in: ['ISSUED', 'PARTIALLY_PAID'] },
+          },
+          select: {
+            unitId: true,
+            dueDate: true,
+            total: true,
+            amountPaid: true,
+            creditedAmount: true,
+            status: true,
+          },
+        })
+      : [];
+
+    const byUnit = new Map<string, typeof invoices>();
+    for (const inv of invoices) {
+      let arr = byUnit.get(inv.unitId);
+      if (!arr) {
+        arr = [];
+        byUnit.set(inv.unitId, arr);
+      }
+      arr.push(inv);
+    }
+
+    for (const u of units) {
+      const unitInvs = (byUnit.get(u.id) ?? []).map((i) => ({
+        dueDate: formatDateOnly(i.dueDate),
+        total: i.total,
+        amountPaid: i.amountPaid,
+        creditedAmount: i.creditedAmount,
+        status: i.status,
+      }));
+      out.set(u.id, unitArrears(unitInvs, today, property.restrictAmenitiesAfterDays));
+    }
+    return out;
+  }
+
   private async toUnits(rows: UnitRow[]) {
     const names = await this.features([...new Set(rows.flatMap((r) => r.featureIds))]);
+    const perms = currentContext()?.permissions;
+    const canSeeArrears = Boolean(perms?.has('units:view') && perms?.has('invoices:view'));
+    const estatePropIds = canSeeArrears
+      ? [...new Set(rows.filter((r) => r.property.mode !== 'RENTAL').map((r) => r.property.id))]
+      : [];
+    const arrearsByUnit = new Map<string, UnitArrearsResult>();
+    for (const pid of estatePropIds) {
+      const flags = await this.arrearsFlags(pid);
+      for (const [uid, val] of flags) arrearsByUnit.set(uid, val);
+    }
+
     return rows.map((u) => {
       const current = u.tenancies.find((t) => t.kind === 'OCCUPANCY');
       const owner = u.tenancies.find((t) => t.kind === 'OWNERSHIP');
+      const arrears =
+        canSeeArrears && u.property.mode !== 'RENTAL'
+          ? (arrearsByUnit.get(u.id) ?? null)
+          : undefined;
       return {
         id: u.id,
         number: u.number,
@@ -149,6 +251,7 @@ export class UnitsService {
               tenant: owner.tenant,
             }
           : null,
+        ...(arrears !== undefined ? { arrears } : {}),
         createdAt: u.createdAt,
         updatedAt: u.updatedAt,
       };
@@ -190,6 +293,7 @@ export class UnitsService {
                         OR: [
                           { firstName: { contains: term, mode: 'insensitive' } },
                           { lastName: { contains: term, mode: 'insensitive' } },
+                          { companyName: { contains: term, mode: 'insensitive' } },
                           { phone: { contains: term.replace(/\s/g, '') } },
                         ],
                       },

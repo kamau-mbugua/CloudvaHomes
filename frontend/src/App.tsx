@@ -109,6 +109,7 @@ const TenantDashboard = lazy(() => import('./features/tenant/TenantDashboard').t
 const TenantInvoicesPage = lazy(() => import('./features/tenant/TenantPortal').then((m) => ({ default: m.TenantInvoicesPage })));
 const TenantInvoicePage = lazy(() => import('./features/tenant/TenantPortal').then((m) => ({ default: m.TenantInvoicePage })));
 const TenantStatementPage = lazy(() => import('./features/tenant/TenantPortal').then((m) => ({ default: m.TenantStatementPage })));
+const TenantFundStatementsPage = lazy(() => import('./features/tenant/TenantFundStatementsPage').then((m) => ({ default: m.TenantFundStatementsPage })));
 const TenantPaymentsPage = lazy(() => import('./features/tenant/TenantPortal').then((m) => ({ default: m.TenantPaymentsPage })));
 const TenantRequestsPage = lazy(() => import('./features/tenant/TenantPortal').then((m) => ({ default: m.TenantRequestsPage })));
 
@@ -338,6 +339,7 @@ export default function App() {
                   />
                 </Route>
                 <Route path="statement" element={<TenantStatementPage />} />
+                <Route path="funds" element={<TenantFundStatementsPage />} />
                 <Route path="payments" element={<TenantPaymentsPage />} />
                 <Route path="requests" element={<TenantRequestsPage />} />
                 <Route path="documents" element={<TenantDocumentsPage />} />

@@ -8,10 +8,12 @@ import { useCan } from '../../lib/auth/useAuth';
 import { formatDay, isDay, todayInNairobi } from '../../lib/dates';
 import { useToast } from '../../lib/useToast';
 import { Sheet } from '../../components/Sheet';
+import { UnitStatementSheet } from '../tenants/UnitStatementSheet';
 import { OCCUPANCY_KEYS, keys, portfolioErrorMessage } from './api';
 import {
   formatQuotaShare,
   parseSharePercent,
+  partyNameWithContact,
   quotaBpsToInput,
 } from './estate';
 import { splitFormError } from './formErrors';
@@ -30,8 +32,12 @@ export function OwnerCard({ unit }: { unit: Unit }) {
   const canCreate = useCan('tenancies:create');
   const canUpdate = useCan('tenancies:update');
   const canSeeTenants = useCan('tenants:view');
-  const [dialog, setDialog] = useState<'add' | 'share' | 'end' | null>(null);
+  const canSeeTenancies = useCan('tenancies:view');
+  const canSeeInvoices = useCan('invoices:view');
+  const canSeeStatement = canSeeTenancies && canSeeInvoices;
+  const [dialog, setDialog] = useState<'add' | 'share' | 'end' | 'statement' | null>(null);
   const owner = unit.currentOwner ?? null;
+  const arrearsThreshold = unit.property.restrictAmenitiesAfterDays ?? null;
 
   return (
     <section className="fm__section">
@@ -54,13 +60,21 @@ export function OwnerCard({ unit }: { unit: Unit }) {
             <strong>
               {canSeeTenants ? (
                 <Link className="ad__link" to={`/app/tenants/${owner.tenant.id}`}>
-                  {personName(owner.tenant)}
+                  {partyNameWithContact(owner.tenant)}
                 </Link>
               ) : (
-                personName(owner.tenant)
+                partyNameWithContact(owner.tenant)
               )}
             </strong>{' '}
             <span className="ad__badge ad__badge--info">Owner</span>
+            {unit.arrears?.restricted ? (
+              <>
+                {' '}
+                <span className="ad__badge ad__badge--bad">
+                  Over {arrearsThreshold ?? unit.arrears.oldestOverdueDays} days in arrears
+                </span>
+              </>
+            ) : null}
             <span className="ad__sub code">
               {owner.tenant.code} · {owner.tenant.phone}
             </span>
@@ -69,23 +83,36 @@ export function OwnerCard({ unit }: { unit: Unit }) {
               {owner.billingDay}
             </span>
           </div>
-          {canUpdate ? (
+          {canSeeStatement || canUpdate ? (
             <div className="ad__rowactions">
               <div>
-                <button
-                  type="button"
-                  className="nx-btn nx-btn--sm"
-                  onClick={() => setDialog('share')}
-                >
-                  Edit share
-                </button>
-                <button
-                  type="button"
-                  className="nx-btn nx-btn--sm"
-                  onClick={() => setDialog('end')}
-                >
-                  End ownership
-                </button>
+                {canSeeStatement ? (
+                  <button
+                    type="button"
+                    className="nx-btn nx-btn--sm"
+                    onClick={() => setDialog('statement')}
+                  >
+                    Unit statement
+                  </button>
+                ) : null}
+                {canUpdate ? (
+                  <>
+                    <button
+                      type="button"
+                      className="nx-btn nx-btn--sm"
+                      onClick={() => setDialog('share')}
+                    >
+                      Edit share
+                    </button>
+                    <button
+                      type="button"
+                      className="nx-btn nx-btn--sm"
+                      onClick={() => setDialog('end')}
+                    >
+                      End ownership
+                    </button>
+                  </>
+                ) : null}
               </div>
             </div>
           ) : null}
@@ -101,6 +128,9 @@ export function OwnerCard({ unit }: { unit: Unit }) {
       {dialog === 'end' && owner ? (
         <EndOwnershipSheet unit={unit} owner={owner} onClose={() => setDialog(null)} />
       ) : null}
+      {dialog === 'statement' && owner ? (
+        <UnitStatementSheet tenancyId={owner.id} onClose={() => setDialog(null)} />
+      ) : null}
     </section>
   );
 }
@@ -112,6 +142,7 @@ const ADD_OWNER_FIELDS = [
   'quotaBps',
   'firstName',
   'lastName',
+  'companyName',
   'phone',
   'email',
   'idNumber',
@@ -132,6 +163,7 @@ function AddOwnerSheet({ unit, onClose }: { unit: Unit; onClose: () => void }) {
     quotaBps: '',
     firstName: '',
     lastName: '',
+    companyName: '',
     phone: '',
     email: '',
     idNumber: '',
@@ -210,6 +242,7 @@ function AddOwnerSheet({ unit, onClose }: { unit: Unit; onClose: () => void }) {
       body.tenant = {
         firstName: values.firstName.trim(),
         lastName: values.lastName.trim(),
+        companyName: optional(values.companyName),
         phone: values.phone.trim(),
         email: optional(values.email),
         idNumber: optional(values.idNumber),
@@ -295,7 +328,7 @@ function AddOwnerSheet({ unit, onClose }: { unit: Unit; onClose: () => void }) {
                     className={`pf__result ${picked?.id === t.id ? 'is-on' : ''}`}
                     onClick={() => setPicked(t)}
                   >
-                    <strong>{personName(t)}</strong>
+                    <strong>{partyNameWithContact(t)}</strong>
                     <span className="code">
                       {t.code} · {t.phone}
                     </span>
@@ -332,6 +365,21 @@ function AddOwnerSheet({ unit, onClose }: { unit: Unit; onClose: () => void }) {
                 onChange={(e) => set('lastName', e.target.value)}
                 autoComplete="off"
                 aria-invalid={Boolean(errors.lastName)}
+              />
+            </Field>
+            <Field
+              id="ow-companyName"
+              label="Company"
+              error={errors.companyName}
+              optional
+              hint="If a company or trust owns the unit."
+            >
+              <input
+                id="ow-companyName"
+                value={values.companyName}
+                onChange={(e) => set('companyName', e.target.value)}
+                autoComplete="off"
+                aria-invalid={Boolean(errors.companyName)}
               />
             </Field>
             <Field id="ow-phone" label="Phone" error={errors.phone}>

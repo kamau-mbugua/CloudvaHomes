@@ -26,6 +26,7 @@ const UPLOAD_PERMS: Record<UploadPurpose, string[]> = {
   SITE_LOGO: ['site:update'],
   VACANCY_PHOTO: ['vacancies:update'],
   APPLICANT_DOCUMENT: ['applicants:update'],
+  ESTATE_DOCUMENT: ['properties:update'],
 };
 
 export function toUpload(u: Upload) {
@@ -214,6 +215,15 @@ export class UploadsService {
     return { upload: u, data: await this.storage.get(u.key) };
   }
 
+  /** Serves an attached ESTATE_DOCUMENT after the caller's ownership has been verified. */
+  async estateDocumentFile(id: string) {
+    const u = await this.db.upload.findFirst({
+      where: { id, purpose: 'ESTATE_DOCUMENT', attachedAt: { not: null } },
+    });
+    if (!u) throw AppError.notFound('Document');
+    return { upload: u, data: await this.storage.get(u.key) };
+  }
+
   /** Public site photo: published LISTING_PHOTO, published VACANCY_PHOTO, or published SITE_LOGO. */
   async publicPhotoContent(id: string) {
     return withoutOrgScope(async () => {
@@ -339,6 +349,12 @@ export class UploadsService {
       if (!perms.has('applicants:view')) return false;
       return !!(await this.db.applicantDocument.count({
         where: { uploadId: u.id, applicant: { property: propertyScope() } },
+      }));
+    }
+    if (u.purpose === 'ESTATE_DOCUMENT') {
+      if (!perms.has('properties:view')) return false;
+      return !!(await this.db.estateDocument.count({
+        where: { uploadId: u.id, property: propertyScope() },
       }));
     }
     if (u.purpose === 'SITE_LOGO') {

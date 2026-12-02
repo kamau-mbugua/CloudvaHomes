@@ -5,6 +5,7 @@ import {
   ArrayMinSize,
   IsArray,
   IsBoolean,
+  IsIn,
   IsOptional,
   IsString,
   IsUUID,
@@ -12,7 +13,10 @@ import {
   MinLength,
 } from 'class-validator';
 
-/** Which properties' current tenants get the notice. */
+export const BROADCAST_AUDIENCES = ['OCCUPANTS', 'OWNERS', 'EVERYONE'] as const;
+export type BroadcastAudienceValue = (typeof BROADCAST_AUDIENCES)[number];
+
+/** Which properties' current tenants or owners get the notice. */
 export class BroadcastTargetDto {
   @ApiProperty({ type: [String], description: 'Properties whose current tenants get the notice' })
   @IsArray()
@@ -20,6 +24,15 @@ export class BroadcastTargetDto {
   @ArrayMaxSize(100)
   @IsUUID('all', { each: true })
   propertyIds!: string[];
+
+  @ApiPropertyOptional({
+    enum: BROADCAST_AUDIENCES,
+    default: 'OCCUPANTS',
+    description: 'Who receives the notice: occupants, unit owners, or everyone',
+  })
+  @IsOptional()
+  @IsIn(BROADCAST_AUDIENCES)
+  audience?: BroadcastAudienceValue;
 }
 
 export class BroadcastPreviewDto extends BroadcastTargetDto {

@@ -13,6 +13,7 @@ export type PropertyMode = 'RENTAL' | 'ESTATE' | 'SECTIONAL';
 export type FundKind = 'OPERATING' | 'SINKING' | 'RESERVE' | 'LEVY';
 export type ApportionBasis = 'QUOTA' | 'FLOOR_AREA' | 'EQUAL' | 'UNIT_TYPE';
 export type LevyStatus = 'DRAFT' | 'ISSUED' | 'CANCELLED';
+export type EstateDocumentCategory = 'AGM_MINUTES' | 'ACCOUNTS' | 'RULES' | 'NOTICE' | 'OTHER';
 export type TenantStatus = 'CURRENT' | 'OWNER' | 'PAST' | 'PROSPECT';
 
 export interface Ref {
@@ -51,6 +52,8 @@ export interface Property {
   use?: 'RESIDENTIAL' | 'COMMERCIAL';
   /** Phase 16: RENTAL (default), ESTATE or SECTIONAL. */
   mode?: PropertyMode;
+  /** Phase 16 slice 4: days past due before a unit is flagged in arrears (null = off). */
+  restrictAmenitiesAfterDays?: number | null;
   status: RecordStatus;
   /** Always set in an agency, always null in a landlord organisation. */
   landlord: CodedRef | null;
@@ -75,6 +78,7 @@ export interface TenantRef {
   code: string;
   firstName: string;
   lastName: string;
+  companyName?: string | null;
   phone: string;
 }
 
@@ -87,7 +91,7 @@ export interface Unit {
   description: string | null;
   status: RecordStatus;
   readiness?: UnitReadiness | null;
-  property: CodedRef & { mode?: PropertyMode };
+  property: CodedRef & { mode?: PropertyMode; restrictAmenitiesAfterDays?: number | null };
   unitType: Ref | null;
   category: Ref | null;
   features: Ref[];
@@ -110,6 +114,12 @@ export interface Unit {
     quotaBps: number | null;
     tenant: TenantRef;
   } | null;
+  /** Phase 16 slice 4: present for staff with `invoices:view` on estate/sectional properties. */
+  arrears?: {
+    overdueAmount: number;
+    oldestOverdueDays: number;
+    restricted: boolean;
+  } | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -119,6 +129,7 @@ export interface Tenant {
   code: string;
   firstName: string;
   lastName: string;
+  companyName?: string | null;
   phone: string;
   email: string | null;
   idNumberMasked: string | null;
@@ -288,6 +299,7 @@ export interface LevyUnitRow {
     code: string;
     firstName: string;
     lastName: string;
+    companyName?: string | null;
   } | null;
   share: number;
   billed: number;
@@ -330,4 +342,17 @@ export interface LevyPreview {
     share: number;
     instalments: number[];
   }[];
+}
+
+export interface EstateDocument {
+  id: string;
+  propertyId: string;
+  property: CodedRef;
+  title: string;
+  category: EstateDocumentCategory;
+  uploadId: string;
+  contentType: string;
+  size: number;
+  createdAt: string;
+  updatedAt: string;
 }

@@ -8,6 +8,7 @@ import {
   Matches,
   MaxLength,
   MinLength,
+  ValidateIf,
 } from 'class-validator';
 import { PaginationQueryDto } from '../../../common/http/pagination.js';
 import { sortValues } from '../../../common/http/sort.js';
@@ -63,6 +64,12 @@ export class CreateTenantDto {
   @MinLength(1)
   @MaxLength(80)
   lastName!: string;
+
+  @ApiPropertyOptional({ description: 'Company name when billed through a company (2–120 chars)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  companyName?: string;
 
   @ApiProperty({ example: '0712345678' })
   @IsString()
@@ -121,6 +128,14 @@ export class UpdateTenantDto {
   @MinLength(1)
   @MaxLength(80)
   lastName?: string;
+
+  @ApiPropertyOptional({
+    description: 'Company name (2–120 chars); empty string or null clears it',
+  })
+  @ValidateIf((_, v) => v !== undefined && v !== null)
+  @IsString()
+  @MaxLength(120)
+  companyName?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()

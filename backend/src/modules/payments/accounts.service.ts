@@ -13,7 +13,7 @@ import { DepositSettlementService } from './deposit-settlement/deposit-settlemen
 import { LedgerService } from './ledger.service.js';
 import { PaymentsService, receiptNumber } from './payments.service.js';
 import type { SettleDepositDto } from './payments.dto.js';
-import { buildStatement, type RawEntry } from './statement.js';
+import { buildStatement, buildUnitPaymentEntries, type RawEntry } from './statement.js';
 
 const KIND_LABEL = {
   MONTHLY: 'Monthly invoice',
@@ -110,6 +110,7 @@ export class AccountsService {
         code: tenant.code,
         firstName: tenant.firstName,
         lastName: tenant.lastName,
+        companyName: tenant.companyName,
         phone: tenant.phone,
       },
       from,
@@ -122,6 +123,128 @@ export class AccountsService {
 
   async forStatementPdf(tenantId: string, q: { from?: string; to?: string }) {
     const statement = await this.statement(tenantId, q);
+    const orgId = currentContext()?.orgId ?? orgContext().orgId;
+    const org = await this.db.organization.findUniqueOrThrow({
+      where: { id: orgId },
+      select: { name: true, phone: true, email: true, kraPin: true },
+    });
+    return { statement, org };
+  }
+
+  /**
+   * Statement for one tenancy (any kind): its non-void invoices, credit notes on them, and each
+   * payment's allocations to them (one line per payment, reversals likewise). Closing balance
+   * equals what is owed on that tenancy's invoices.
+   */
+  async unitStatement(tenancyId: string, q: { from?: string; to?: string }) {
+    const t = await this.db.tenancy.findFirst({
+      where: { AND: [{ id: tenancyId }, tenancyScope()] },
+      include: {
+        tenant: {
+          select: {
+            id: true,
+            code: true,
+            firstName: true,
+            lastName: true,
+            companyName: true,
+            phone: true,
+          },
+        },
+        unit: {
+          select: {
+            id: true,
+            number: true,
+            property: { select: { id: true, code: true, name: true } },
+          },
+        },
+      },
+    });
+    if (!t) throw AppError.notFound('Tenancy');
+
+    const [invoices, notes, allocations] = await Promise.all([
+      this.db.invoice.findMany({ where: { tenancyId, status: { not: 'VOID' } } }),
+      this.db.creditNote.findMany({
+        where: { invoice: { tenancyId, status: { not: 'VOID' } } },
+        include: { invoice: { select: { number: true, id: true } } },
+      }),
+      this.db.paymentAllocation.findMany({
+        where: { invoice: { tenancyId, status: { not: 'VOID' } } },
+        include: {
+          payment: {
+            select: {
+              id: true,
+              number: true,
+              method: true,
+              amount: true,
+              receivedAt: true,
+              reference: true,
+              reversalReason: true,
+              createdAt: true,
+              reverses: { select: { number: true } },
+            },
+          },
+        },
+      }),
+    ]);
+
+    const raw: RawEntry[] = [
+      ...invoices.map((i) => ({
+        date: formatDateOnly(i.issueDate),
+        type: 'INVOICE' as const,
+        reference: i.number,
+        description: `${KIND_LABEL[i.kind]} ${i.period}`,
+        amount: i.total,
+        at: i.createdAt,
+        invoiceId: i.id,
+      })),
+      ...notes.map((n) => ({
+        date: nairobiDate(n.createdAt),
+        type: 'CREDIT_NOTE' as const,
+        reference: n.number,
+        description: `Credit on ${n.invoice.number}: ${n.reason}`,
+        amount: -n.amount,
+        at: n.createdAt,
+        invoiceId: n.invoice.id,
+      })),
+      ...buildUnitPaymentEntries(
+        allocations.map((a) => ({
+          amount: a.amount,
+          payment: {
+            id: a.payment.id,
+            number: a.payment.number,
+            method: a.payment.method,
+            amount: a.payment.amount,
+            receivedAt: formatDateOnly(a.payment.receivedAt),
+            reference: a.payment.reference,
+            reversalReason: a.payment.reversalReason,
+            createdAt: a.payment.createdAt,
+            reversesNumber: a.payment.reverses?.number ?? null,
+          },
+        })),
+      ),
+    ];
+
+    const first = raw.map((e) => e.date).sort((a, b) => a.localeCompare(b))[0];
+    const today = todayInNairobi();
+    const from = q.from ?? first ?? today;
+    const to = q.to ?? today;
+    if (from > to) {
+      throw AppError.fieldInvalid('from', 'The start date must be before the end date');
+    }
+
+    return {
+      tenancy: { id: t.id, kind: t.kind },
+      unit: { id: t.unit.id, number: t.unit.number },
+      property: t.unit.property,
+      tenant: t.tenant,
+      from,
+      to,
+      ...buildStatement(raw, from, to),
+    };
+  }
+
+  async forUnitStatementPdf(tenancyId: string, q: { from?: string; to?: string }) {
+    const statement = await this.unitStatement(tenancyId, q);
     const orgId = currentContext()?.orgId ?? orgContext().orgId;
     const org = await this.db.organization.findUniqueOrThrow({
       where: { id: orgId },

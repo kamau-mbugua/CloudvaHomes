@@ -14,8 +14,8 @@ import { CardSkeleton } from '../../components/Loading';
 import { Sheet } from '../../components/Sheet';
 import { INVOICE_KIND } from '../billing/labels';
 import { splitFormError } from '../portfolio/formErrors';
+import { partyNameWithContact } from '../portfolio/estate';
 import { useForm } from '../portfolio/hooks';
-import { personName } from '../portfolio/labels';
 import { Breadcrumbs, Fact, Field } from '../portfolio/ui';
 import { ReceiptActions } from '../receipts/ReceiptActions';
 import { rentReceiptRef } from '../receipts/receipts';
@@ -89,7 +89,7 @@ export function PaymentDetailPage() {
           <h1><span className="code">{p.number}</span> <PaymentBadges payment={p} /></h1>
           <p>
             {reversal ? 'Reversal for ' : 'From '}
-            {canSeeTenants ? <Link to={`/app/tenants/${p.tenant.id}`}>{personName(p.tenant)}</Link> : personName(p.tenant)}
+            {canSeeTenants ? <Link to={`/app/tenants/${p.tenant.id}`}>{partyNameWithContact(p.tenant)}</Link> : partyNameWithContact(p.tenant)}
             {' · '}<span className="code">{p.tenant.code}</span> · received {formatDay(p.receivedAt)}
           </p>
         </div>
@@ -147,7 +147,7 @@ export function PaymentDetailPage() {
             <Fact label="Reference"><span className="num">{p.reference}</span></Fact>
             <Fact label="Received on">{formatDay(p.receivedAt)}</Fact>
             <Fact label="Paid by">{p.paidBy}</Fact>
-            <Fact label="Tenant"><>{personName(p.tenant)}<span className="ad__sub code">{p.tenant.code} · {p.tenant.phone}</span></></Fact>
+            <Fact label="Tenant"><>{partyNameWithContact(p.tenant)}<span className="ad__sub code">{p.tenant.code} · {p.tenant.phone}</span></></Fact>
             <Fact label="Recorded">{`${formatDateTime(p.createdAt)}${p.recordedBy ? ` by ${p.recordedBy.name}` : ''}`}</Fact>
             {p.inboundId ? (
               <Fact label="Source">

@@ -8,7 +8,17 @@ import { unwrap, unwrapList } from '../payments/rules';
 import type { Payment, Statement } from '../payments/types';
 import type { MaintenanceRequestItem } from '../maintenance/types';
 import type { Upload } from '../uploads/api';
-import type { ActivityItem, ConsolidatedOverview, MonthlyPoint, TenantNotice, TenantOverview } from './types';
+import type {
+  ActivityItem,
+  ConsolidatedOverview,
+  MonthlyPoint,
+  PortalEstateDocument,
+  PortalFund,
+  PortalFundStatement,
+  TenantNotice,
+  TenantOverview,
+  UnitStatement,
+} from './types';
 
 /**
  * Reads, PDF downloads and error messages for the tenant portal. Only
@@ -103,6 +113,58 @@ export function useTenantStatement(tenantId: string, range: { from?: string; to?
   });
 }
 
+export function useTenantUnitStatement(
+  tenantId: string,
+  tenancyId: string,
+  range: { from?: string; to?: string },
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: [...keys.account(tenantId), 'unit-statement', tenancyId, range],
+    queryFn: () =>
+      api
+        .get<unknown>(`${base(tenantId)}/tenancies/${encodeURIComponent(tenancyId)}/statement`, range)
+        .then((body) => unwrap<UnitStatement>(body)),
+    enabled: enabled && Boolean(tenantId) && Boolean(tenancyId),
+  });
+}
+
+export function useTenantFunds(tenantId: string, enabled = true) {
+  return useQuery({
+    queryKey: [...keys.account(tenantId), 'funds'],
+    queryFn: () =>
+      api.get<unknown>(`${base(tenantId)}/funds`).then((body) => unwrapList<PortalFund>(body)),
+    enabled: enabled && Boolean(tenantId),
+  });
+}
+
+export function useTenantFundStatement(
+  tenantId: string,
+  fundId: string,
+  range: { from?: string; to?: string },
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: [...keys.account(tenantId), 'fund-statement', fundId, range],
+    queryFn: () =>
+      api
+        .get<unknown>(`${base(tenantId)}/funds/${encodeURIComponent(fundId)}/statement`, range)
+        .then((body) => unwrap<PortalFundStatement>(body)),
+    enabled: enabled && Boolean(tenantId) && Boolean(fundId),
+  });
+}
+
+export function useTenantEstateDocuments(tenantId: string, enabled = true) {
+  return useQuery({
+    queryKey: [...keys.account(tenantId), 'documents'],
+    queryFn: () =>
+      api
+        .get<unknown>(`${base(tenantId)}/documents`)
+        .then((body) => unwrapList<PortalEstateDocument>(body)),
+    enabled: enabled && Boolean(tenantId),
+  });
+}
+
 /** Paged; only `page` is sent (the server's default page size). */
 export function useTenantPayments(tenantId: string, page = 1) {
   return useQuery({
@@ -155,6 +217,51 @@ export async function downloadTenantStatement(tenantId: string, code: string | u
   const blob = await api.blob(`${base(tenantId)}/statement/pdf`, range);
   const span = range.from || range.to ? `-${range.from ?? 'start'}-to-${range.to ?? 'today'}` : '';
   saveBlob(blob, `Statement-${code || 'tenant'}${span}.pdf`, 'application/pdf');
+}
+
+export async function downloadTenantUnitStatement(
+  tenantId: string,
+  tenancyId: string,
+  unitNumber: string | undefined,
+  range: { from?: string; to?: string },
+): Promise<void> {
+  const blob = await api.blob(
+    `${base(tenantId)}/tenancies/${encodeURIComponent(tenancyId)}/statement/pdf`,
+    range,
+  );
+  const span = range.from || range.to ? `-${range.from ?? 'start'}-to-${range.to ?? 'today'}` : '';
+  saveBlob(blob, `Unit-statement-${unitNumber || 'unit'}${span}.pdf`, 'application/pdf');
+}
+
+export async function downloadTenantFundStatement(
+  tenantId: string,
+  fundId: string,
+  fundName: string,
+  range: { from?: string; to?: string },
+): Promise<void> {
+  const blob = await api.blob(
+    `${base(tenantId)}/funds/${encodeURIComponent(fundId)}/statement/pdf`,
+    range,
+  );
+  const safeName = fundName.replace(/[^A-Za-z0-9_-]+/g, '-');
+  saveBlob(blob, `Fund-statement-${safeName || 'fund'}.pdf`, 'application/pdf');
+}
+
+export async function downloadTenantEstateDocument(
+  tenantId: string,
+  doc: { id: string; title: string; contentType: string },
+): Promise<void> {
+  const blob = await api.blob(`${base(tenantId)}/documents/${encodeURIComponent(doc.id)}/file`);
+  const ext =
+    doc.contentType === 'application/pdf'
+      ? 'pdf'
+      : doc.contentType === 'image/png'
+        ? 'png'
+        : doc.contentType === 'image/webp'
+          ? 'webp'
+          : 'jpg';
+  const safeTitle = doc.title.replace(/[^A-Za-z0-9_-]+/g, '-');
+  saveBlob(blob, `${safeTitle || 'document'}.${ext}`, blob.type || doc.contentType);
 }
 
 /** Phase 23: a payment history certificate (last 12 months) with a code anyone can check. */

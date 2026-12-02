@@ -333,10 +333,12 @@ model Property {
   /// Residential rent is subject to monthly rental income tax (MRI, phase 13); commercial isn't.
   use        PropertyUse  @default(RESIDENTIAL)
   /// Phase 16: rental property, estate, or sectional-title development.
-  mode       PropertyMode @default(RENTAL)
-  status     RecordStatus @default(ACTIVE)
-  createdAt  DateTime     @default(now())
-  updatedAt  DateTime     @updatedAt
+  mode                       PropertyMode @default(RENTAL)
+  /// Phase 16 slice 4: days past due before a unit is flagged in arrears (null = off, 1–365).
+  restrictAmenitiesAfterDays Int?
+  status                     RecordStatus @default(ACTIVE)
+  createdAt                  DateTime     @default(now())
+  updatedAt                  DateTime     @updatedAt
 
   organization        Organization         @relation(fields: [orgId], references: [id], onDelete: Cascade)
   landlord            Landlord?            @relation(fields: [landlordId], references: [id], onDelete: Restrict)
@@ -355,6 +357,7 @@ model Property {
   waitlistEntries     WaitlistEntry[]
   funds               Fund[]
   levies              Levy[]
+  estateDocuments     EstateDocument[]
 
   @@unique([orgId, code])
   @@index([orgId, name])
@@ -485,6 +488,8 @@ model Tenant {
   code                  String // "T00042" — paybill account reference
   firstName             String
   lastName              String
+  /// Phase 16 slice 4: optional company name for corporate owners/tenants (2–120 chars).
+  companyName           String?
   phone                 String // E.164
   /// Last time staff changed `phone` (null = never since created). Signing on the phone waits
   /// 7 days after a change, so a number swapped by staff can't receive the tenant's code.
@@ -1273,6 +1278,7 @@ model Upload {
   signature         Signature?
   vacancyPhoto      VacancyPhoto?
   applicantDocument ApplicantDocument?
+  estateDocument    EstateDocument?
 
   @@index([attachedAt, createdAt])
   @@map("uploads")
@@ -1289,6 +1295,7 @@ enum UploadPurpose {
   SITE_LOGO
   VACANCY_PHOTO
   APPLICANT_DOCUMENT
+  ESTATE_DOCUMENT
 }
 
 enum ExpenseCategory {
@@ -1702,12 +1709,19 @@ enum MessageKind {
   BROADCAST // phase 13: a notice to the tenants of chosen properties
 }
 
-/// A notice to every current tenant of some properties (phase 13): SMS always, plus an
-/// optional email copy and an in-app notice/push for tenants with portal access.
+enum BroadcastAudience {
+  OCCUPANTS
+  OWNERS
+  EVERYONE
+}
+
+/// A notice to every current tenant or owner of some properties (phase 13 & phase 16 slice 4):
+/// SMS always, plus an optional email copy and an in-app notice/push for portal users.
 model Broadcast {
-  id          String          @id @default(uuid(7)) @db.Uuid
-  orgId       String          @db.Uuid
-  propertyIds String[]        @db.Uuid
+  id          String            @id @default(uuid(7)) @db.Uuid
+  orgId       String            @db.Uuid
+  propertyIds String[]          @db.Uuid
+  audience    BroadcastAudience @default(OCCUPANTS)
   text        String
   alsoEmail   Boolean         @default(false)
   status      BroadcastStatus @default(QUEUED)
@@ -2930,4 +2944,33 @@ model LevyCharge {
   @@index([levyId])
   @@index([invoiceId])
   @@map("levy_charges")
+}
+
+// ───────────────────────────── Shared estate documents (phase 16, slice 4) ─────────────────────────────
+
+enum EstateDocumentCategory {
+  AGM_MINUTES
+  ACCOUNTS
+  RULES
+  NOTICE
+  OTHER
+}
+
+/// A document (AGM minutes, audited accounts, rules, notices) shared with all current owners of an estate.
+model EstateDocument {
+  id          String                 @id @default(uuid(7)) @db.Uuid
+  orgId       String                 @db.Uuid
+  propertyId  String                 @db.Uuid
+  title       String
+  category    EstateDocumentCategory
+  uploadId    String                 @unique @db.Uuid
+  createdById String                 @db.Uuid
+  createdAt   DateTime               @default(now())
+  updatedAt   DateTime               @updatedAt
+
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  upload   Upload   @relation(fields: [uploadId], references: [id], onDelete: Restrict)
+
+  @@index([orgId, propertyId, createdAt])
+  @@map("estate_documents")
 }

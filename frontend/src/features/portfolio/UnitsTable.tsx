@@ -9,7 +9,7 @@ import { useToast } from '../../lib/useToast';
 import { ConfirmDelete } from '../../components/ConfirmDelete';
 import { MoveInSheet } from '../tenants/MoveInSheet';
 import { keys, portfolioErrorMessage } from './api';
-import { isEstatePropertyMode } from './estate';
+import { isEstatePropertyMode, partyNameWithContact } from './estate';
 import { OCCUPANCY, RECORD_STATUS, UNIT_READINESS, personName } from './labels';
 import type { Unit } from './types';
 import { UnitSheet } from './UnitSheet';
@@ -95,12 +95,27 @@ export function UnitsTable({ rows, showProperty = true }: { rows: Unit[]; showPr
                     <td>
                       {unit.currentOwner ? (
                         <>
-                          {canSeeTenants
-                            ? <Link className="ad__link" to={`/app/tenants/${unit.currentOwner.tenant.id}`}>{personName(unit.currentOwner.tenant)}</Link>
-                            : personName(unit.currentOwner.tenant)}
+                          {canSeeTenants ? (
+                            <Link
+                              className="ad__link"
+                              to={`/app/tenants/${unit.currentOwner.tenant.id}`}
+                            >
+                              {partyNameWithContact(unit.currentOwner.tenant)}
+                            </Link>
+                          ) : (
+                            partyNameWithContact(unit.currentOwner.tenant)
+                          )}
                           <span className="ad__sub num">{unit.currentOwner.tenant.phone}</span>
                         </>
-                      ) : <span className="ad__muted">—</span>}
+                      ) : (
+                        <span className="ad__muted">—</span>
+                      )}
+                      {unit.arrears?.restricted &&
+                      unit.property.restrictAmenitiesAfterDays != null ? (
+                        <span className="ad__badge ad__badge--warn">
+                          Over {unit.property.restrictAmenitiesAfterDays} days in arrears
+                        </span>
+                      ) : null}
                     </td>
                   ) : null}
                   <td>

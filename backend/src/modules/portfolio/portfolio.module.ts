@@ -9,6 +9,8 @@ import {
   UnitTypesController,
 } from './catalog/catalog.controller.js';
 import { CatalogService } from './catalog/catalog.service.js';
+import { EstateDocumentsController } from './estate-documents/estate-documents.controller.js';
+import { EstateDocumentsService } from './estate-documents/estate-documents.service.js';
 import { IdNumbers } from './id-numbers.js';
 import { LandlordsController } from './landlords/landlords.controller.js';
 import { LandlordsService } from './landlords/landlords.service.js';
@@ -37,6 +39,7 @@ import { UnitsService } from './units/units.service.js';
     TenantsController,
     TenanciesController,
     InspectionsController,
+    EstateDocumentsController,
   ],
   providers: [
     IdNumbers,
@@ -48,6 +51,7 @@ import { UnitsService } from './units/units.service.js';
     TenanciesService,
     RentChangesService,
     InspectionsService,
+    EstateDocumentsService,
   ],
   exports: [
     IdNumbers,
@@ -57,6 +61,7 @@ import { UnitsService } from './units/units.service.js';
     TenanciesService,
     RentChangesService,
     InspectionsService,
+    EstateDocumentsService,
   ],
 })
 export class PortfolioModule {}

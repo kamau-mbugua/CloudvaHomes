@@ -46,6 +46,7 @@ const INCLUDE = {
       code: true,
       firstName: true,
       lastName: true,
+      companyName: true,
       phone: true,
       organization: { select: { noticeDays: true } },
     },

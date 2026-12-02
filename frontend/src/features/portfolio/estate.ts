@@ -342,3 +342,90 @@ export function formatLevyCollection(
     text: `${collectedText} of ${totalText} (${percent}%)`,
   };
 }
+
+// ── Owner view, shared documents, broadcast audiences & company owners (phase 16, slice 4) ──
+
+export interface NamedParty {
+  firstName: string;
+  lastName: string;
+  companyName?: string | null;
+}
+
+/** Company name when set, else `"First Last"`. */
+export function partyName(p: NamedParty): string {
+  const company = p.companyName?.trim();
+  if (company) return company;
+  return `${p.firstName} ${p.lastName}`.trim();
+}
+
+/** `"Company Ltd (First Last)"` when `companyName` is set, else `"First Last"`. */
+export function partyNameWithContact(p: NamedParty): string {
+  const person = `${p.firstName} ${p.lastName}`.trim();
+  const company = p.companyName?.trim();
+  if (!company) return person;
+  return person ? `${company} (${person})` : company;
+}
+
+export type EstateDocumentCategory = 'AGM_MINUTES' | 'ACCOUNTS' | 'RULES' | 'NOTICE' | 'OTHER';
+
+export const ESTATE_DOCUMENT_CATEGORY_LABELS: Record<EstateDocumentCategory, string> = {
+  AGM_MINUTES: 'AGM minutes',
+  ACCOUNTS: 'Audited accounts',
+  RULES: 'Estate rules & by-laws',
+  NOTICE: 'Notice',
+  OTHER: 'Other',
+};
+
+export const ESTATE_DOCUMENT_CATEGORY_OPTIONS: {
+  value: EstateDocumentCategory;
+  label: string;
+}[] = [
+  { value: 'AGM_MINUTES', label: ESTATE_DOCUMENT_CATEGORY_LABELS.AGM_MINUTES },
+  { value: 'ACCOUNTS', label: ESTATE_DOCUMENT_CATEGORY_LABELS.ACCOUNTS },
+  { value: 'RULES', label: ESTATE_DOCUMENT_CATEGORY_LABELS.RULES },
+  { value: 'NOTICE', label: ESTATE_DOCUMENT_CATEGORY_LABELS.NOTICE },
+  { value: 'OTHER', label: ESTATE_DOCUMENT_CATEGORY_LABELS.OTHER },
+];
+
+export function estateDocumentCategoryLabel(
+  category?: EstateDocumentCategory | string | null,
+): string {
+  if (category && category in ESTATE_DOCUMENT_CATEGORY_LABELS) {
+    return ESTATE_DOCUMENT_CATEGORY_LABELS[category as EstateDocumentCategory];
+  }
+  return ESTATE_DOCUMENT_CATEGORY_LABELS.OTHER;
+}
+
+export type BroadcastAudience = 'OCCUPANTS' | 'OWNERS' | 'EVERYONE';
+
+export const BROADCAST_AUDIENCE_LABELS: Record<BroadcastAudience, string> = {
+  OCCUPANTS: 'Occupants',
+  OWNERS: 'Owners',
+  EVERYONE: 'Everyone',
+};
+
+export const BROADCAST_AUDIENCE_OPTIONS: { value: BroadcastAudience; label: string }[] = [
+  { value: 'OCCUPANTS', label: BROADCAST_AUDIENCE_LABELS.OCCUPANTS },
+  { value: 'OWNERS', label: BROADCAST_AUDIENCE_LABELS.OWNERS },
+  { value: 'EVERYONE', label: BROADCAST_AUDIENCE_LABELS.EVERYONE },
+];
+
+export function broadcastAudienceLabel(audience?: BroadcastAudience | string | null): string {
+  if (audience && audience in BROADCAST_AUDIENCE_LABELS) {
+    return BROADCAST_AUDIENCE_LABELS[audience as BroadcastAudience];
+  }
+  return BROADCAST_AUDIENCE_LABELS.OCCUPANTS;
+}
+
+/**
+ * Portal menu rule: "Fund statements" appears only when the signed-in account currently owns
+ * at least one unit (`kind === 'OWNERSHIP'` and `status` in `ACTIVE | NOTICE`).
+ */
+export function hasCurrentOwnership(
+  tenancies?: readonly { kind?: TenancyKind | string | null; status?: string | null }[] | null,
+): boolean {
+  if (!tenancies) return false;
+  return tenancies.some(
+    (t) => t.kind === 'OWNERSHIP' && (t.status === 'ACTIVE' || t.status === 'NOTICE'),
+  );
+}

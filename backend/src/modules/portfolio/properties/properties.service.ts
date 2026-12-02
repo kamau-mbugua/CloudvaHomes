@@ -39,6 +39,7 @@ function snapshot(p: PropertyRow) {
     floors: p.floors,
     use: p.use,
     mode: p.mode,
+    restrictAmenitiesAfterDays: p.restrictAmenitiesAfterDays,
     landlordId: p.landlordId,
     status: p.status,
   };
@@ -54,6 +55,7 @@ function toProperty(p: PropertyRow, occ: Occupancy = NO_UNITS) {
     floors: p.floors,
     use: p.use,
     mode: p.mode,
+    restrictAmenitiesAfterDays: p.restrictAmenitiesAfterDays,
     status: p.status,
     landlord: p.landlord,
     ...occ,
@@ -115,6 +117,13 @@ export class PropertiesService {
     if (dto.mode !== undefined) {
       await this.assertNotHostForMode(orgId);
     }
+    const mode = dto.mode ?? 'RENTAL';
+    if (dto.restrictAmenitiesAfterDays != null && mode === 'RENTAL') {
+      throw AppError.fieldInvalid(
+        'restrictAmenitiesAfterDays',
+        'Only estate or sectional-title properties can set an arrears restriction',
+      );
+    }
     const landlordId = await this.checkLandlord(dto.landlordId, true);
     const row = await this.write(async (tx) => {
       const created = await tx.property.create({
@@ -126,7 +135,8 @@ export class PropertiesService {
           county: optionalText(dto.county) ?? null,
           floors: dto.floors ?? 1,
           use: dto.use ?? 'RESIDENTIAL',
-          mode: dto.mode ?? 'RENTAL',
+          mode,
+          restrictAmenitiesAfterDays: dto.restrictAmenitiesAfterDays ?? null,
           landlordId,
         },
         include: INCLUDE,
@@ -149,6 +159,13 @@ export class PropertiesService {
     const before = await this.find(id);
     if (dto.mode !== undefined) {
       await this.assertNotHostForMode(orgContext().orgId);
+    }
+    const nextMode = dto.mode ?? before.mode;
+    if (dto.restrictAmenitiesAfterDays != null && nextMode === 'RENTAL') {
+      throw AppError.fieldInvalid(
+        'restrictAmenitiesAfterDays',
+        'Only estate or sectional-title properties can set an arrears restriction',
+      );
     }
     const landlordId =
       dto.landlordId !== undefined ? await this.checkLandlord(dto.landlordId, false) : undefined;
@@ -199,6 +216,11 @@ export class PropertiesService {
           ...(dto.floors !== undefined ? { floors: dto.floors } : {}),
           ...(dto.use !== undefined ? { use: dto.use } : {}),
           ...(dto.mode !== undefined ? { mode: dto.mode } : {}),
+          ...(nextMode === 'RENTAL'
+            ? { restrictAmenitiesAfterDays: null }
+            : dto.restrictAmenitiesAfterDays !== undefined
+              ? { restrictAmenitiesAfterDays: dto.restrictAmenitiesAfterDays }
+              : {}),
           ...(landlordId !== undefined ? { landlordId } : {}),
           ...(dto.status !== undefined ? { status: dto.status } : {}),
         },

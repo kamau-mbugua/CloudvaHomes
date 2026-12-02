@@ -11,6 +11,7 @@ import { EmptyState } from '../../components/EmptyState';
 import { CardSkeleton, TableSkeleton } from '../../components/Loading';
 import { Pager } from '../../components/Pager';
 import { ViewingSlotsCard } from '../applicants/ViewingSlotsCard';
+import { EstateDocumentsTab } from './EstateDocumentsTab';
 import { FundsTab } from './FundsTab';
 import { keys, portfolioErrorMessage } from './api';
 import { isEstatePropertyMode, propertyModeLabel } from './estate';
@@ -44,8 +45,15 @@ export function PropertyDetailPage() {
   const [page, setPage] = useState(1);
   const tabParam = searchParams.get('tab');
   const initialFundId = searchParams.get('fundId') || undefined;
-  const [rawTab, setRawTab] = useState<'units' | 'funds' | 'details'>(
-    tabParam === 'funds' ? 'funds' : tabParam === 'details' ? 'details' : 'units',
+  type PropertyTab = 'units' | 'funds' | 'documents' | 'details';
+  const [rawTab, setRawTab] = useState<PropertyTab>(
+    tabParam === 'funds'
+      ? 'funds'
+      : tabParam === 'documents'
+        ? 'documents'
+        : tabParam === 'details'
+          ? 'details'
+          : 'units',
   );
 
   const canUpdate = useCan('properties:update');
@@ -97,14 +105,21 @@ export function PropertyDetailPage() {
   const where = [p.location, p.county].filter(Boolean).join(', ');
   const isEstate = isEstatePropertyMode(p.mode);
   const canSeeFunds = isEstate && canSeeCharges;
-  const activeRawTab = tabParam === 'funds' && canSeeFunds ? 'funds' : rawTab;
-  const tab: 'units' | 'funds' | 'details' =
+  const activeRawTab: PropertyTab =
+    tabParam === 'funds' && canSeeFunds
+      ? 'funds'
+      : tabParam === 'documents' && isEstate
+        ? 'documents'
+        : rawTab;
+  const tab: PropertyTab =
     activeRawTab === 'funds' && canSeeFunds
       ? 'funds'
-      : !canSeeUnits || activeRawTab === 'details'
-        ? 'details'
-        : 'units';
-  const selectTab = (next: 'units' | 'funds' | 'details') => {
+      : activeRawTab === 'documents' && isEstate
+        ? 'documents'
+        : !canSeeUnits || activeRawTab === 'details'
+          ? 'details'
+          : 'units';
+  const selectTab = (next: PropertyTab) => {
     setRawTab(next);
     if (tabParam || initialFundId) {
       setSearchParams(next === 'units' ? {} : { tab: next }, { replace: true });
@@ -155,7 +170,7 @@ export function PropertyDetailPage() {
         <div className="ad__stat"><span className="ad__stat__label">Vacant</span><span className="ad__stat__value num">{p.vacantCount}</span></div>
       </div>
 
-      {canSeeUnits || canSeeFunds ? (
+      {canSeeUnits || canSeeFunds || isEstate ? (
         <div className="pf__tabsrow">
           <div className="pf__tabs" role="tablist" aria-label="Property sections">
             {canSeeUnits ? (
@@ -180,6 +195,17 @@ export function PropertyDetailPage() {
                 Funds
               </button>
             ) : null}
+            {isEstate ? (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'documents'}
+                className="pf__tab"
+                onClick={() => selectTab('documents')}
+              >
+                Documents
+              </button>
+            ) : null}
             <button
               type="button"
               role="tab"
@@ -197,6 +223,8 @@ export function PropertyDetailPage() {
         <FundsTab propertyId={p.id} initialFundId={initialFundId} />
       ) : null}
 
+      {tab === 'documents' && isEstate ? <EstateDocumentsTab propertyId={p.id} /> : null}
+
       {tab === 'details' ? (
         <>
           <section className="fm__section">
@@ -204,6 +232,13 @@ export function PropertyDetailPage() {
             <dl className="pf__facts">
               <Fact label="Code"><span className="code">{p.code}</span></Fact>
               <Fact label="Type">{propertyModeLabel(p.mode)}</Fact>
+              {isEstate ? (
+                <Fact label="Arrears flag">
+                  {p.restrictAmenitiesAfterDays != null
+                    ? `Over ${p.restrictAmenitiesAfterDays} days past due`
+                    : 'Off'}
+                </Fact>
+              ) : null}
               <Fact label="Floors">{p.floors != null ? String(p.floors) : null}</Fact>
               <Fact label="Location">{p.location}</Fact>
               <Fact label="County">{p.county}</Fact>

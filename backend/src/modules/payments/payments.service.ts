@@ -36,7 +36,16 @@ const METHOD_NAMES: Record<string, string> = {
 };
 
 const LIST_INCLUDE = {
-  tenant: { select: { id: true, code: true, firstName: true, lastName: true, phone: true } },
+  tenant: {
+    select: {
+      id: true,
+      code: true,
+      firstName: true,
+      lastName: true,
+      companyName: true,
+      phone: true,
+    },
+  },
   channel: { select: { id: true, name: true, kind: true } },
   reversedBy: { select: { id: true, number: true } },
 } satisfies Prisma.PaymentInclude;

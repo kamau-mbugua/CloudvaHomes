@@ -1,7 +1,8 @@
 import { NavLink } from 'react-router-dom';
 import { ChevronIcon } from '../../app/icons';
 import { WorkspaceSwitcher } from '../../app/WorkspaceSwitcher';
-import { TENANT_MENU } from './tenantMenu';
+import type { TenancyKind } from '../portfolio/estate';
+import { tenantMenuFor } from './tenantMenu';
 
 /**
  * The tenant side menu: the workspace switcher at the top (replacing both the static
@@ -9,13 +10,16 @@ import { TENANT_MENU } from './tenantMenu';
  */
 export function TenantSidebar({
   collapsed,
+  tenancies,
   onToggleCollapsed,
   onNavigate,
 }: {
   collapsed: boolean;
+  tenancies?: readonly { kind?: TenancyKind | string | null; status?: string | null }[] | null;
   onToggleCollapsed: () => void;
   onNavigate: () => void;
 }) {
+  const menu = tenantMenuFor(tenancies);
   return (
     <nav className={`sb ${collapsed ? 'is-collapsed' : ''}`} aria-label="Tenant menu">
       <div className="sb__brand">
@@ -32,7 +36,7 @@ export function TenantSidebar({
       </div>
 
       <div className="sb__scroll">
-        {TENANT_MENU.map((m) => (
+        {menu.map((m) => (
           <NavLink
             key={m.to}
             to={m.to}

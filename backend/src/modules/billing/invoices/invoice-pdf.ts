@@ -69,8 +69,9 @@ export function renderInvoicePdf({
   );
 
   // Two-column sharp bordered accounting summary grid: BILL TO (left) and PROPERTY & UNIT (right)
+  const company = i.tenant.companyName?.trim() || null;
   const gridTop = yAfterHeader;
-  const gridHeight = 76;
+  const gridHeight = company ? 88 : 76;
   const halfWidth = width / 2;
 
   doc.save();
@@ -95,16 +96,31 @@ export function renderInvoicePdf({
     .fontSize(7)
     .fillColor(PDF_BRAND.muted)
     .text('BILLED TO', left + padX, gridTop + 10, { width: colW });
-  doc
-    .font('Helvetica-Bold')
-    .fontSize(10.5)
-    .fillColor(PDF_BRAND.ink)
-    .text(
-      `${i.tenant.firstName} ${i.tenant.lastName} (${i.tenant.code})`,
-      left + padX,
-      gridTop + 22,
-      { width: colW },
-    );
+  if (company) {
+    doc
+      .font('Helvetica-Bold')
+      .fontSize(10.5)
+      .fillColor(PDF_BRAND.ink)
+      .text(`${company} (${i.tenant.code})`, left + padX, gridTop + 22, { width: colW });
+    doc
+      .font('Helvetica')
+      .fontSize(8.5)
+      .fillColor(PDF_BRAND.inkSecondary)
+      .text(`Attn: ${i.tenant.firstName} ${i.tenant.lastName}`, left + padX, doc.y + 2, {
+        width: colW,
+      });
+  } else {
+    doc
+      .font('Helvetica-Bold')
+      .fontSize(10.5)
+      .fillColor(PDF_BRAND.ink)
+      .text(
+        `${i.tenant.firstName} ${i.tenant.lastName} (${i.tenant.code})`,
+        left + padX,
+        gridTop + 22,
+        { width: colW },
+      );
+  }
   doc
     .font('Helvetica')
     .fontSize(8.5)

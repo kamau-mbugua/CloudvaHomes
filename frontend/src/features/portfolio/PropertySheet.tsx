@@ -7,7 +7,7 @@ import { useSession } from '../../lib/auth/useAuth';
 import { useToast } from '../../lib/useToast';
 import { Sheet } from '../../components/Sheet';
 import { keys, portfolioErrorMessage, useLandlordOptions } from './api';
-import { PROPERTY_MODE_OPTIONS } from './estate';
+import { PROPERTY_MODE_OPTIONS, isEstatePropertyMode } from './estate';
 import { splitFormError } from './formErrors';
 import type { Property } from './types';
 import { nullable, optional, wholeNumber } from './forms';
@@ -20,7 +20,18 @@ import { Field } from './ui';
  * rejects one).
  */
 
-const FIELDS = ['name', 'code', 'location', 'county', 'floors', 'use', 'mode', 'landlordId', 'status'] as const;
+const FIELDS = [
+  'name',
+  'code',
+  'location',
+  'county',
+  'floors',
+  'use',
+  'mode',
+  'restrictAmenitiesAfterDays',
+  'landlordId',
+  'status',
+] as const;
 type PropertyField = (typeof FIELDS)[number];
 
 export function PropertySheet({
@@ -51,6 +62,10 @@ export function PropertySheet({
     floors: property?.floors != null ? String(property.floors) : '',
     use: property?.use ?? 'RESIDENTIAL',
     mode: property?.mode ?? 'RENTAL',
+    restrictAmenitiesAfterDays:
+      property?.restrictAmenitiesAfterDays != null
+        ? String(property.restrictAmenitiesAfterDays)
+        : '',
     landlordId: property?.landlord?.id ?? landlordId ?? '',
     status: property?.status ?? 'ACTIVE',
   });
@@ -89,6 +104,21 @@ export function PropertySheet({
     const found: Partial<Record<PropertyField, string>> = {};
     const code = values.code.trim().toUpperCase();
     const floors = wholeNumber(values.floors);
+    const isEstate = showMode && isEstatePropertyMode(values.mode);
+    const arrearsRaw = values.restrictAmenitiesAfterDays.trim();
+    let arrearsDays: number | null = null;
+    if (isEstate && arrearsRaw) {
+      if (!/^\d+$/.test(arrearsRaw)) {
+        found.restrictAmenitiesAfterDays = 'Enter a whole number of days (1 to 365), or leave blank.';
+      } else {
+        const n = Number(arrearsRaw);
+        if (n < 1 || n > 365) {
+          found.restrictAmenitiesAfterDays = 'Enter between 1 and 365 days, or leave blank.';
+        } else {
+          arrearsDays = n;
+        }
+      }
+    }
     if (!values.name.trim()) found.name = 'Give the property a name.';
     if (!/^[A-Z0-9]{2,10}$/.test(code)) found.code = '2 to 10 letters or digits, e.g. KIL or BLK2.';
     if (Number.isNaN(floors)) found.floors = 'A whole number.';
@@ -106,6 +136,7 @@ export function PropertySheet({
           floors,
           use: values.use,
           ...(showMode ? { mode: values.mode } : {}),
+          ...(isEstate ? { restrictAmenitiesAfterDays: arrearsDays } : {}),
           status: values.status,
         }
       : {
@@ -116,6 +147,7 @@ export function PropertySheet({
           floors: floors ?? undefined,
           use: values.use,
           ...(showMode ? { mode: values.mode } : {}),
+          ...(isEstate && arrearsDays !== null ? { restrictAmenitiesAfterDays: arrearsDays } : {}),
         };
     if (isAgency) body.landlordId = values.landlordId;
     save.mutate(body);
@@ -191,6 +223,27 @@ export function PropertySheet({
                 ) : null}
                 {landlordRows.map((l) => <option key={l.id} value={l.id}>{l.name} ({l.code})</option>)}
               </select>
+            </Field>
+          ) : null}
+
+          {showMode && isEstatePropertyMode(values.mode) ? (
+            <Field
+              id="pr-arrears"
+              label="Arrears — flag units past due after (days)"
+              optional
+              wide
+              error={errors.restrictAmenitiesAfterDays}
+              hint="Leave blank to keep off. Flags units with invoices overdue by more than this many days (1–365)."
+            >
+              <input
+                id="pr-arrears"
+                inputMode="numeric"
+                placeholder="Off (e.g. 30)"
+                value={values.restrictAmenitiesAfterDays}
+                onChange={(e) => set('restrictAmenitiesAfterDays', e.target.value)}
+                autoComplete="off"
+                aria-invalid={Boolean(errors.restrictAmenitiesAfterDays)}
+              />
             </Field>
           ) : null}
 

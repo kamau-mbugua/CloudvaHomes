@@ -21,13 +21,19 @@ import { PrismaService } from '../../prisma/prisma.service.js';
 import { authContext } from '../auth/decorators.js';
 import { InvoicesService } from '../billing/invoices/invoices.service.js';
 import { UploadsService } from '../files/uploads.service.js';
+import { FundLedgerService } from '../funds/fund-ledger.service.js';
+import { FundsService } from '../funds/funds.service.js';
+import { assertFundStatementWindow, toOwnerFundStatement } from '../funds/owner-fund-statement.js';
 import type { CreateTenantMaintenanceRequestDto } from '../maintenance/maintenance.dto.js';
 import { MaintenanceService } from '../maintenance/maintenance.service.js';
 import { StkService } from '../mpesa/stk.service.js';
 import { AccountsService } from '../payments/accounts.service.js';
 import { PaymentsService } from '../payments/payments.service.js';
+import { EstateDocumentsService } from '../portfolio/estate-documents/estate-documents.service.js';
+import { partyName } from '../portfolio/party-name.js';
 import { TenanciesService } from '../portfolio/tenancies/tenancies.service.js';
 import { TenantsService } from '../portfolio/tenants/tenants.service.js';
+import { OWNING } from '../portfolio/units/units.service.js';
 import { TenantAccountsService } from './tenant-accounts.service.js';
 import { PaymentCertificatesService } from './payment-certificates.service.js';
 import {
@@ -62,6 +68,9 @@ export class TenantPortalService {
     private readonly inspectionRecords: InspectionsService,
     private readonly certificates: PaymentCertificatesService,
     private readonly settlements: DepositSettlementService,
+    private readonly funds: FundsService,
+    private readonly fundLedger: FundLedgerService,
+    private readonly estateDocs: EstateDocumentsService,
   ) {}
 
   async mine() {
@@ -73,6 +82,7 @@ export class TenantPortalService {
         code: true,
         firstName: true,
         lastName: true,
+        companyName: true,
         organization: { select: { id: true, name: true } },
         tenancies: { select: { status: true, endDate: true } },
       },
@@ -88,7 +98,10 @@ export class TenantPortalService {
       .map((r) => ({
         tenantId: r.id,
         code: r.code,
-        name: `${r.firstName} ${r.lastName}`,
+        name: partyName(r),
+        firstName: r.firstName,
+        lastName: r.lastName,
+        companyName: r.companyName,
         organization: r.organization,
       }));
   }
@@ -162,6 +175,7 @@ export class TenantPortalService {
           code: tenant.code,
           firstName: tenant.firstName,
           lastName: tenant.lastName,
+          companyName: tenant.companyName,
           phone: tenant.phone,
         },
         organization: org,
@@ -747,5 +761,93 @@ export class TenantPortalService {
       if (t.tenant.id !== tenantId) throw AppError.notFound('Tenancy');
       return this.tenancies.leaseDocument(tenancyId);
     });
+  }
+
+  /** Phase 16 slice 4: statement for one tenancy on this account. */
+  unitStatement(tenantId: string, tenancyId: string, q: { from?: string; to?: string }) {
+    return this.as(tenantId, async () => {
+      await this.ownTenancy(tenantId, tenancyId);
+      return this.accounts.unitStatement(tenancyId, q);
+    });
+  }
+
+  unitStatementPdf(tenantId: string, tenancyId: string, q: { from?: string; to?: string }) {
+    return this.as(tenantId, async () => {
+      await this.ownTenancy(tenantId, tenancyId);
+      return this.accounts.forUnitStatementPdf(tenancyId, q);
+    });
+  }
+
+  /** Distinct properties where `tenantId` currently owns a unit (`OWNING`). */
+  private async ownedPropertyIds(tenantId: string): Promise<string[]> {
+    const rows = await this.db.tenancy.findMany({
+      where: { tenantId, ...OWNING },
+      select: { unit: { select: { propertyId: true } } },
+    });
+    return [...new Set(rows.map((r) => r.unit.propertyId))];
+  }
+
+  /** Phase 16 slice 4: funds on properties where this account currently owns a unit. */
+  fundsList(tenantId: string) {
+    return this.as(tenantId, async () => {
+      const propertyIds = await this.ownedPropertyIds(tenantId);
+      if (!propertyIds.length) return [];
+      const rows = await this.db.fund.findMany({
+        where: { propertyId: { in: propertyIds } },
+        include: { property: { select: { id: true, code: true, name: true } } },
+        orderBy: [{ status: 'asc' }, { name: 'asc' }],
+      });
+      const balances = await this.fundLedger.balances(rows.map((r) => r.id));
+      return rows.map((f) => ({
+        id: f.id,
+        propertyId: f.propertyId,
+        property: f.property,
+        name: f.name,
+        kind: f.kind,
+        status: f.status,
+        balance: balances.get(f.id) ?? 0n,
+      }));
+    });
+  }
+
+  /** Phase 16 slice 4: owner-safe fund statement (monthly contributions, itemised spending). */
+  fundStatement(tenantId: string, fundId: string, q: { from?: string; to?: string }) {
+    return this.as(tenantId, async () => {
+      const propertyIds = await this.ownedPropertyIds(tenantId);
+      if (!propertyIds.length) throw AppError.notFound('Fund');
+      const fund = await this.db.fund.findFirst({
+        where: { id: fundId, propertyId: { in: propertyIds } },
+        select: { id: true },
+      });
+      if (!fund) throw AppError.notFound('Fund');
+
+      const today = todayInNairobi();
+      const from = q.from ?? `${today.slice(0, 4)}-01-01`;
+      const to = q.to ?? today;
+      assertFundStatementWindow(from, to, 24);
+
+      const staffStmt = await this.funds.statement(fund.id, { from, to });
+      return toOwnerFundStatement(staffStmt);
+    });
+  }
+
+  fundStatementPdf(tenantId: string, fundId: string, q: { from?: string; to?: string }) {
+    return this.as(tenantId, async () => {
+      const statement = await this.fundStatement(tenantId, fundId, q);
+      const org = await this.db.organization.findUniqueOrThrow({
+        where: { id: currentContext()!.orgId! },
+        select: { name: true, phone: true, email: true, kraPin: true },
+      });
+      return { statement, org };
+    });
+  }
+
+  /** Phase 16 slice 4: shared estate documents for properties where this account currently owns a unit. */
+  estateDocuments(tenantId: string) {
+    return this.as(tenantId, () => this.estateDocs.listForOwner(tenantId));
+  }
+
+  estateDocumentFile(tenantId: string, documentId: string) {
+    return this.as(tenantId, () => this.estateDocs.fileForOwner(tenantId, documentId));
   }
 }

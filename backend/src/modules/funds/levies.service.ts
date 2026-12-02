@@ -270,7 +270,9 @@ export class LeviesService {
         id: true,
         unitId: true,
         quotaBps: true,
-        tenant: { select: { id: true, code: true, firstName: true, lastName: true } },
+        tenant: {
+          select: { id: true, code: true, firstName: true, lastName: true, companyName: true },
+        },
       },
     });
     const ownerByUnit = new Map(currentOwners.map((o) => [o.unitId, o]));
@@ -312,6 +314,7 @@ export class LeviesService {
           code: string;
           firstName: string;
           lastName: string;
+          companyName: string | null;
         } | null;
         share: bigint;
         billed: bigint;
@@ -348,6 +351,7 @@ export class LeviesService {
                   code: own.tenant.code,
                   firstName: own.tenant.firstName,
                   lastName: own.tenant.lastName,
+                  companyName: own.tenant.companyName,
                 }
               : null,
           share: 0n,

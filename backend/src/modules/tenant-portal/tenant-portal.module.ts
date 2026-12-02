@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { BillingModule } from '../billing/billing.module.js';
 import { FilesModule } from '../files/files.module.js';
+import { FundsModule } from '../funds/funds.module.js';
 import { JobsGuard, JobTokenVerifier } from '../jobs/job-auth.js';
 import { MaintenanceModule } from '../maintenance/maintenance.module.js';
 import { MpesaModule } from '../mpesa/mpesa.module.js';
@@ -26,6 +27,7 @@ import { TenantNoticesController } from './tenant-notices.controller.js';
     PortfolioModule,
     BillingModule,
     PaymentsModule,
+    FundsModule,
     MpesaModule,
     FilesModule,
     MaintenanceModule,

@@ -25,7 +25,7 @@ import {
   StatementQueryDto,
 } from './payments.dto.js';
 import { PaymentsService } from './payments.service.js';
-import { renderReceiptPdf, renderStatementPdf } from './pdfs.js';
+import { renderReceiptPdf, renderStatementPdf, renderUnitStatementPdf } from './pdfs.js';
 
 function pdf(res: Response, filename: string, data: Buffer) {
   res.setHeader('Content-Type', 'application/pdf');
@@ -123,6 +123,25 @@ export class PaymentsController {
   ) {
     const data = await this.accounts.forStatementPdf(id, q);
     return pdf(res, `statement-${data.statement.tenant.code}.pdf`, await renderStatementPdf(data));
+  }
+
+  @Get('tenancies/:id/statement')
+  @RequirePermission('tenancies:view', 'invoices:view')
+  async unitStatement(@Param('id', ParseUUIDPipe) id: string, @Query() q: StatementQueryDto) {
+    return ok(await this.accounts.unitStatement(id, q));
+  }
+
+  @Get('tenancies/:id/statement/pdf')
+  @RequirePermission('tenancies:view', 'invoices:view')
+  @ApiProduces('application/pdf')
+  async unitStatementPdf(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() q: StatementQueryDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const data = await this.accounts.forUnitStatementPdf(id, q);
+    const filename = `unit-statement-${data.statement.property.code}-${data.statement.unit.number}.pdf`;
+    return pdf(res, filename, await renderUnitStatementPdf(data));
   }
 
   @Get('tenancies/:id/deposit')

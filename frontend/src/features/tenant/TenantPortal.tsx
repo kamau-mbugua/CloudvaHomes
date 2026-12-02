@@ -19,6 +19,7 @@ import { checkStatementRange, isReversal, methodText } from '../payments/rules';
 import type { Payment, StatementEntry } from '../payments/types';
 import { PaymentBadges, SignedAmount } from '../payments/ui';
 import { labelFor, optionsOf } from '../portfolio/labels';
+import { isOwnershipTenancy } from '../portfolio/estate';
 import { Sheet } from '../../components/Sheet';
 import { Field } from '../portfolio/ui';
 import {
@@ -28,13 +29,13 @@ import {
 } from '../maintenance/types';
 import {
   createTenantRequest, downloadTenantInvoice, downloadTenantReceipt,
-  downloadTenantStatement,
+  downloadTenantStatement, downloadTenantUnitStatement,
   keys as tenantKeys, tenantErrorMessage, uploadTenantPhoto,
-  useTenantInvoice, useTenantInvoices, useTenantOverview, useTenantPayments, useTenantRequests, useTenantStatement,
+  useTenantInvoice, useTenantInvoices, useTenantOverview, useTenantPayments, useTenantRequests, useTenantStatement, useTenantUnitStatement,
 } from './api';
 import { PaySheet } from './PaySheet';
 import { currentTenancies, homeText } from './rules';
-import type { PortalTenancy } from './types';
+import type { ConsolidatedTenancy, PortalTenancy } from './types';
 import { useScopedAccounts, useTenantContext } from './tenantContext';
 import { HowToPayCard } from './HowToPay';
 import type { TenantOf } from '../../lib/auth/types';
@@ -257,16 +258,43 @@ function entryHref(entry: StatementEntry, search: string): string | null {
 }
 
 export function TenantStatementPage() {
+  const { overview, scope } = useTenantContext();
   const today = todayInNairobi();
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
+  const [view, setView] = useState<'unit' | 'account'>('unit');
   const rangeError = checkStatementRange(from, to);
   const range = { from: from || undefined, to: to || undefined };
   const sections = useScopedAccounts();
+  const selectedHome =
+    scope.kind === 'home' ? overview.tenancies.find((t) => t.id === scope.tenancyId) : undefined;
+  const isOwnerHome = Boolean(selectedHome && isOwnershipTenancy(selectedHome));
 
   return (
     <div className="ow__stack">
       <h1 className="ow__h1">Statement</h1>
+      {isOwnerHome ? (
+        <div className="pf__tabs" role="tablist" aria-label="Statement scope">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === 'unit'}
+            className="pf__tab"
+            onClick={() => setView('unit')}
+          >
+            This unit
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === 'account'}
+            className="pf__tab"
+            onClick={() => setView('account')}
+          >
+            My account
+          </button>
+        </div>
+      ) : null}
       <div className="tp__range">
         <label className="tp__date">
           <span>From</span>
@@ -280,10 +308,75 @@ export function TenantStatementPage() {
           {from || to ? <button type="button" className="nx-btn" onClick={() => { setFrom(''); setTo(''); }}>All time</button> : null}
         </div>
       </div>
-      {rangeError ? <p className="ad__error" role="alert">{rangeError}</p> : sections.map((sec) => (
-        <StatementSection key={sec.account.tenantId} account={sec.account} heading={sec.heading} note={sec.note} range={range} />
-      ))}
+      {rangeError ? (
+        <p className="ad__error" role="alert">{rangeError}</p>
+      ) : isOwnerHome && selectedHome && view === 'unit' ? (
+        <UnitStatementSection home={selectedHome} range={range} />
+      ) : (
+        sections.map((sec) => (
+          <StatementSection key={sec.account.tenantId} account={sec.account} heading={sec.heading} note={sec.note} range={range} />
+        ))
+      )}
     </div>
+  );
+}
+
+/** One owned unit's statement (`GET /tenant/accounts/:id/tenancies/:tenancyId/statement`). */
+function UnitStatementSection({
+  home,
+  range,
+}: {
+  home: ConsolidatedTenancy;
+  range: { from?: string; to?: string };
+}) {
+  const { overview } = useTenantContext();
+  const statement = useTenantUnitStatement(home.tenantId, home.id, range);
+  const orgName = home.orgName;
+  const s = statement.data;
+  const search = `?of=${encodeURIComponent(home.tenantId)}`;
+  const ways = overview.accounts.find((a) => a.tenant.id === home.tenantId)?.howToPay ?? [];
+  const unitNum = typeof home.unit === 'object' ? home.unit.number : home.unit;
+
+  return (
+    <section className="tps__section" aria-label={homeText(home)}>
+      <div className="tp__cardhead">
+        <h2 className="ad__h2">{homeText(home)}</h2>
+        <DownloadButton
+          orgName={orgName}
+          className="nx-btn nx-btn--sm"
+          run={() => downloadTenantUnitStatement(home.tenantId, home.id, unitNum, range)}
+        />
+      </div>
+      {statement.isError ? (
+        <p className="ad__error" role="alert">{tenantErrorMessage(statement.error, orgName)}</p>
+      ) : statement.isPending || !s ? (
+        <Loading />
+      ) : (
+        <section className="ag__card">
+          <ul className="ag__lines">
+            <li className="ag__line ag__line--edge">
+              <span>Opening · {formatDay(s.from)}</span>
+              <SignedAmount minor={s.openingBalance} />
+            </li>
+            {s.entries.length === 0 ? (
+              <li className="ag__line ad__muted">Nothing in this period.</li>
+            ) : (
+              s.entries.map((e, i) => (
+                <StatementRow key={`${e.type}-${e.reference ?? ''}-${i}`} entry={e} href={entryHref(e, search)} />
+              ))
+            )}
+            <li className="ag__line ag__line--edge">
+              <span>Closing · {formatDay(s.to)}</span>
+              <SignedAmount minor={s.closingBalance} />
+            </li>
+          </ul>
+          <p className="hint">
+            Invoices, credit notes and payment allocations for this unit only. Unallocated account credit is shown under “My account”.
+          </p>
+        </section>
+      )}
+      <HowToPayCard ways={ways} orgName={orgName} />
+    </section>
   );
 }
 

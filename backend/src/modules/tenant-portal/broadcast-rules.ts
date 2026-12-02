@@ -1,5 +1,7 @@
 /** Pure rules for tenant broadcasts (phase 13). */
 
+export type BroadcastAudienceKind = 'OCCUPANTS' | 'OWNERS' | 'EVERYONE';
+
 export interface BroadcastRow {
   tenantId: string;
   phone: string;
@@ -7,15 +9,25 @@ export interface BroadcastRow {
   userId: string | null;
   firstName: string;
   status: 'ACTIVE' | 'NOTICE' | 'ENDED';
+  kind?: 'OCCUPANCY' | 'OWNERSHIP';
 }
 
-export type Recipient = Omit<BroadcastRow, 'status'>;
+export type Recipient = Omit<BroadcastRow, 'status' | 'kind'>;
 
-/** Current tenants (ACTIVE or NOTICE), one entry per tenant however many units they rent. */
-export function broadcastRecipients(rows: readonly BroadcastRow[]): Recipient[] {
+/**
+ * Current recipients (ACTIVE or NOTICE) for the chosen audience, one entry per person
+ * however many units they rent or own (an owner-occupier is included once).
+ */
+export function broadcastRecipients(
+  rows: readonly BroadcastRow[],
+  audience: BroadcastAudienceKind = 'OCCUPANTS',
+): Recipient[] {
   const seen = new Map<string, Recipient>();
-  for (const { status, ...r } of rows) {
-    if (status === 'ENDED' || seen.has(r.tenantId)) continue;
+  for (const { status, kind = 'OCCUPANCY', ...r } of rows) {
+    if (status === 'ENDED') continue;
+    if (audience === 'OCCUPANTS' && kind !== 'OCCUPANCY') continue;
+    if (audience === 'OWNERS' && kind !== 'OWNERSHIP') continue;
+    if (seen.has(r.tenantId)) continue;
     seen.set(r.tenantId, r);
   }
   return [...seen.values()];

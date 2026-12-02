@@ -1,19 +1,26 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BROADCAST_AUDIENCE_LABELS,
+  BROADCAST_AUDIENCE_OPTIONS,
   CHARGE_BILL_TO_LABELS,
   CHARGE_BILL_TO_OPTIONS,
+  ESTATE_DOCUMENT_CATEGORY_LABELS,
+  ESTATE_DOCUMENT_CATEGORY_OPTIONS,
   ESTATE_FUND_KIND_OPTIONS,
   LEVY_STATUS_LABELS,
   PROPERTY_MODE_LABELS,
   apportionBasisLabel,
+  broadcastAudienceLabel,
   budgetPeriodLabel,
   buildBudgetPreviewDisplay,
   chargeBillToLabel,
   chargeFrequencyLabel,
+  estateDocumentCategoryLabel,
   formatFundBalance,
   formatLevyCollection,
   formatQuotaShare,
   fundKindLabel,
+  hasCurrentOwnership,
   isEstatePropertyMode,
   isOwnershipTenancy,
   levyInstalmentDates,
@@ -21,10 +28,13 @@ import {
   ownerBadgeFor,
   parseSharePercent,
   parseSignedAmount,
+  partyName,
+  partyNameWithContact,
   propertyModeLabel,
   quotaBpsToInput,
   splitLevyInstalments,
 } from './estate';
+import { TENANT_MENU, tenantMenuFor } from '../tenant/tenantMenu';
 
 describe('estate & ownership helpers', () => {
   describe('Who pays labels', () => {
@@ -253,6 +263,87 @@ describe('estate & ownership helpers', () => {
       });
       expect(formatLevyCollection(10_000_000, 10_000_000).percent).toBe(100);
       expect(formatLevyCollection(0, 0).percent).toBe(0);
+    });
+  });
+
+  describe('owner view, documents, broadcast audiences & company owners (slice 4)', () => {
+    it('maps broadcast audiences in plain English', () => {
+      expect(BROADCAST_AUDIENCE_LABELS).toEqual({
+        OCCUPANTS: 'Occupants',
+        OWNERS: 'Owners',
+        EVERYONE: 'Everyone',
+      });
+      expect(BROADCAST_AUDIENCE_OPTIONS).toEqual([
+        { value: 'OCCUPANTS', label: 'Occupants' },
+        { value: 'OWNERS', label: 'Owners' },
+        { value: 'EVERYONE', label: 'Everyone' },
+      ]);
+      expect(broadcastAudienceLabel('OWNERS')).toBe('Owners');
+      expect(broadcastAudienceLabel('EVERYONE')).toBe('Everyone');
+      expect(broadcastAudienceLabel(undefined)).toBe('Occupants');
+    });
+
+    it('formats partyName and partyNameWithContact with and without companyName', () => {
+      expect(partyName({ firstName: 'Alice', lastName: 'Owner', companyName: null })).toBe(
+        'Alice Owner',
+      );
+      expect(partyName({ firstName: 'Alice', lastName: 'Owner', companyName: '   ' })).toBe(
+        'Alice Owner',
+      );
+      expect(
+        partyName({
+          firstName: 'Alice',
+          lastName: 'Owner',
+          companyName: '  Acme Holdings Ltd ',
+        }),
+      ).toBe('Acme Holdings Ltd');
+
+      expect(
+        partyNameWithContact({ firstName: 'Alice', lastName: 'Owner', companyName: null }),
+      ).toBe('Alice Owner');
+      expect(
+        partyNameWithContact({
+          firstName: 'Alice',
+          lastName: 'Owner',
+          companyName: 'Acme Holdings Ltd',
+        }),
+      ).toBe('Acme Holdings Ltd (Alice Owner)');
+    });
+
+    it('maps estate document categories in plain English', () => {
+      expect(ESTATE_DOCUMENT_CATEGORY_LABELS).toEqual({
+        AGM_MINUTES: 'AGM minutes',
+        ACCOUNTS: 'Audited accounts',
+        RULES: 'Estate rules & by-laws',
+        NOTICE: 'Notice',
+        OTHER: 'Other',
+      });
+      expect(ESTATE_DOCUMENT_CATEGORY_OPTIONS).toHaveLength(5);
+      expect(estateDocumentCategoryLabel('AGM_MINUTES')).toBe('AGM minutes');
+      expect(estateDocumentCategoryLabel('ACCOUNTS')).toBe('Audited accounts');
+      expect(estateDocumentCategoryLabel('RULES')).toBe('Estate rules & by-laws');
+      expect(estateDocumentCategoryLabel('NOTICE')).toBe('Notice');
+      expect(estateDocumentCategoryLabel(undefined)).toBe('Other');
+    });
+
+    it('shows "Fund statements" in the portal menu only for current unit owners', () => {
+      expect(hasCurrentOwnership(undefined)).toBe(false);
+      expect(hasCurrentOwnership([])).toBe(false);
+      expect(hasCurrentOwnership([{ kind: 'OCCUPANCY', status: 'ACTIVE' }])).toBe(false);
+      expect(hasCurrentOwnership([{ kind: 'OWNERSHIP', status: 'ENDED' }])).toBe(false);
+      expect(hasCurrentOwnership([{ kind: 'OWNERSHIP', status: 'ACTIVE' }])).toBe(true);
+      expect(hasCurrentOwnership([{ kind: 'OWNERSHIP', status: 'NOTICE' }])).toBe(true);
+
+      // Pure occupant or former owner: unchanged menu without /tenant/funds
+      expect(tenantMenuFor([{ kind: 'OCCUPANCY', status: 'ACTIVE' }])).toEqual(TENANT_MENU);
+      expect(tenantMenuFor([{ kind: 'OWNERSHIP', status: 'ENDED' }])).toEqual(TENANT_MENU);
+      expect(TENANT_MENU.some((m) => m.to === '/tenant/funds')).toBe(false);
+
+      // Current owner: /tenant/funds inserted right after /tenant/statement
+      const ownerMenu = tenantMenuFor([{ kind: 'OWNERSHIP', status: 'ACTIVE' }]);
+      const paths = ownerMenu.map((m) => m.to);
+      expect(paths).toContain('/tenant/funds');
+      expect(paths.indexOf('/tenant/funds')).toBe(paths.indexOf('/tenant/statement') + 1);
     });
   });
 });
