@@ -714,7 +714,17 @@ want events.
     - `GET /payment-channels`;
     - audit entries that name the key.
   - Other resources stay read-only for now.
-- [ ] Webhooks with signing, retries, delivery log and the outbox.
+- [x] Webhooks with signing, retries, delivery log and the outbox. (Slice 3:
+  - owners manage up to 10 HTTPS endpoints in Settings → Organisation, with a step-up code to
+    create, change the URL, rotate or delete;
+  - six events (`payment.received`, `invoice.issued`, `tenancy.started`, `tenancy.notice`,
+    `booking.confirmed`, `maintenance.created`), written to an outbox in the same transaction;
+  - an every-minute sweep signs each delivery with `X-KodiHQ-Signature` and retries for 24
+    hours;
+  - an endpoint failing for 3 days is switched off and its owners are told;
+  - a delivery log with resend, and a test event;
+  - outgoing requests reach public addresses only.
+  - `applicant.created` and `remittance.paid` come in slice 4.)
 - [ ] Bank adapters.
 
 ---
