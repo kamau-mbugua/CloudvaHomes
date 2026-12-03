@@ -9,6 +9,7 @@ import {
   onboardOrg,
   resetDb,
   type Session,
+  stepUp,
   type TestApp,
 } from './helpers.js';
 
@@ -32,8 +33,13 @@ describe('Payments (e2e)', () => {
   let owner: Session;
   let other: Session;
 
-  const post = async (s: Session, path: string, body: object, status = 200) =>
-    check(await t.http().post(`/api/v1${path}`).set(auth(s)).send(body), status);
+  const post = async (
+    s: Session,
+    path: string,
+    body: object,
+    status = 200,
+    headers: Record<string, string> = {},
+  ) => check(await t.http().post(`/api/v1${path}`).set(auth(s)).set(headers).send(body), status);
   const get = async (s: Session, path: string, status = 200) =>
     check(await t.http().get(`/api/v1${path}`).set(auth(s)), status);
   const patch = async (s: Session, path: string, body: object, status = 200) =>
@@ -116,12 +122,14 @@ describe('Payments (e2e)', () => {
     const { invoiceIds } = (await post(s, '/invoices/run', { date: RUN_DATE })).data;
     const cash = (await post(s, '/payment-channels', { kind: 'CASH', name: 'Office cash' }, 201))
       .data;
+    const sUp = await stepUp(t, s, s === other ? '+254700000061' : '+254700000060');
     const mpesa = (
       await post(
         s,
         '/payment-channels',
         { kind: 'MPESA_PAYBILL', name: 'Paybill', shortcode: '522522' },
         201,
+        { 'X-Step-Up': sUp },
       )
     ).data;
     return { p, u, ty, tenantId: ty.tenant.id, old, rent: invoiceIds[0] as string, cash, mpesa };

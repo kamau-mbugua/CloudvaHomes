@@ -185,15 +185,16 @@ describe('Stays — Public booking site API (e2e)', () => {
 
     let stkCallbackToken = '';
     if (withMpesa) {
+      const header = await stepUp(t, host, OWNER.phone);
       const channel = (
         await post(
           host,
           '/payment-channels',
           { kind: 'MPESA_PAYBILL', name: 'Cozy Paybill', shortcode: '600222' },
           201,
+          { 'X-Step-Up': header },
         )
       ).data;
-      const header = await stepUp(t, host, OWNER.phone);
       const configured = (
         await put(
           host,

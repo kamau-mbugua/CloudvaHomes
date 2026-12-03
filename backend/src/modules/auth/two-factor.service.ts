@@ -507,13 +507,13 @@ export class TwoFactorService {
 
   /**
    * Verifies a 6-digit TOTP code against the user's confirmed secret and atomically advances
-   * `totpLastStep`. Returns:
+   * `totpLastStep` (shared across sign-in and step-up). Returns:
    * - `'matched'` when valid and atomically claimed;
    * - `'replayed_or_raced'` when the code matched a TOTP step in the ±1 window, but `step <= totpLastStep`
-   *   or lost the atomic claim (must fail immediately with `INVALID_CODE` per Clarification #3);
-   * - `'no_match'` when the 6-digit code is not a TOTP match (caller may check sent `ADMIN_2FA` OTP).
+   *   or lost the atomic claim (must fail immediately with `INVALID_CODE`);
+   * - `'no_match'` when the 6-digit code is not a TOTP match (caller may check a sent OTP).
    */
-  async verifyLoginTotp(
+  async verifyTotp(
     user: { id: string; totpSecretEnc: Uint8Array; totpLastStep: number | null },
     digits: string,
   ): Promise<'matched' | 'replayed_or_raced' | 'no_match'> {

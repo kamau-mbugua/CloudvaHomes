@@ -43,6 +43,12 @@ export type LoginResult =
   | { kind: 'session'; session: IssuedSession }
   | { kind: 'two_factor'; challenge: AdminTwoFactorChallenge };
 
+export interface StepUpOptions {
+  authenticator: boolean;
+  codeChannel: 'SMS' | 'EMAIL' | null;
+  destinationMasked: string | null;
+}
+
 function maskContact(value: string): string {
   if (value.includes('@')) {
     const [local = '', domain = ''] = value.split('@');
@@ -56,6 +62,8 @@ const MIN = 60;
 const HOUR = 3600;
 /** Second-step codes one person may try per hour, across all their sign-in attempts. */
 export const TWO_FACTOR_TRIES_PER_HOUR = 20;
+/** Step-up codes one person may try per hour (`POST /auth/step-up/verify`). */
+export const STEP_UP_TRIES_PER_HOUR = 10;
 
 /**
  * Sign-in flows. Rules that apply throughout:
@@ -489,7 +497,7 @@ export class AuthService {
 
     if (/^\d{6}$/.test(compact)) {
       if (user.twoFactorEnabledAt !== null && user.totpSecretEnc !== null) {
-        const outcome = await this.twoFactor.verifyLoginTotp(
+        const outcome = await this.twoFactor.verifyTotp(
           {
             id: user.id,
             totpSecretEnc: user.totpSecretEnc,
@@ -748,6 +756,27 @@ export class AuthService {
     });
   }
 
+  async getStepUpOptions(): Promise<StepUpOptions> {
+    const ctx = authContext();
+    const user = await this.prisma.user.findUniqueOrThrow({
+      where: { id: ctx.userId },
+      select: {
+        phone: true,
+        email: true,
+        twoFactorEnabledAt: true,
+        totpSecretEnc: true,
+      },
+    });
+    const authenticator = user.twoFactorEnabledAt !== null && user.totpSecretEnc !== null;
+    const codeChannel: 'SMS' | 'EMAIL' | null = user.phone ? 'SMS' : user.email ? 'EMAIL' : null;
+    const target = user.phone ?? user.email;
+    return {
+      authenticator,
+      codeChannel,
+      destinationMasked: target ? maskContact(target) : null,
+    };
+  }
+
   async requestStepUp(): Promise<void> {
     const ctx = authContext();
     const user = await this.prisma.user.findUniqueOrThrow({ where: { id: ctx.userId } });
@@ -765,15 +794,48 @@ export class AuthService {
   }
 
   async verifyStepUp(code: string): Promise<{ stepUpToken: string; expiresAt: string }> {
-    const ctx = authContext();
-    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: ctx.userId } });
-    const target = user.phone ?? user.email;
-    if (!target)
-      throw AppError.unauthenticated(
+    const invalidCode = () =>
+      AppError.unauthenticated(
         'INVALID_CODE',
         'That code is wrong or has expired. Request a new one.',
       );
-    await this.otp.verify(target, 'STEP_UP', code);
+
+    const ctx = authContext();
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: ctx.userId } });
+    await this.rateLimit.hit({
+      key: `step-up-verify:user:${user.id}`,
+      limit: STEP_UP_TRIES_PER_HOUR,
+      windowSeconds: HOUR,
+    });
+
+    if (user.twoFactorEnabledAt !== null && user.totpSecretEnc !== null) {
+      const outcome = await this.twoFactor.verifyTotp(
+        {
+          id: user.id,
+          totpSecretEnc: user.totpSecretEnc,
+          totpLastStep: user.totpLastStep,
+        },
+        code,
+      );
+      if (outcome === 'matched') {
+        await this.prisma.otpCode.updateMany({
+          where: { userId: user.id, purpose: 'STEP_UP', usedAt: null },
+          data: { usedAt: new Date() },
+        });
+      } else if (outcome === 'replayed_or_raced') {
+        throw invalidCode();
+      } else {
+        const target = user.phone ?? user.email;
+        if (!target) throw invalidCode();
+        await this.otp.verify(target, 'STEP_UP', code);
+      }
+    } else {
+      const target = user.phone ?? user.email;
+      if (!target) throw invalidCode();
+      await this.otp.verify(target, 'STEP_UP', code);
+    }
+
+    await this.rateLimit.reset(`step-up-verify:user:${user.id}`);
     const { token, expiresAt } = await this.tokens.signStepUp(user.id, ctx.sessionId);
     return { stepUpToken: token, expiresAt: expiresAt.toISOString() };
   }

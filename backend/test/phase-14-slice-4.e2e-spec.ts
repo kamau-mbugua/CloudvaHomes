@@ -181,6 +181,7 @@ describe('Move-out follow-ups: phone security, notice period, landlord notice, f
           ...(propertyIds ? { propertyIds } : {}),
         },
         201,
+        { 'X-Step-Up': step },
       )
     ).data;
     await put(

@@ -625,8 +625,16 @@ class StaffApi {
       Channel.fromJson(r),
   ];
 
-  Future<Channel> createChannel(Json body) async =>
-      Channel.fromJson(_data(await _api.post('/payment-channels', body: body)));
+  Future<Channel> createChannel(Json body, {String? stepUpToken}) async =>
+      Channel.fromJson(
+        _data(
+          await _api.post(
+            '/payment-channels',
+            body: body,
+            headers: stepUpToken == null ? null : {'X-Step-Up': stepUpToken},
+          ),
+        ),
+      );
 
   Future<List<Json>> landlords() async =>
       _rows(await _api.get('/landlords', query: {'pageSize': 100}));

@@ -9,6 +9,7 @@ export const REQUEST_ID_HEADER = 'x-request-id';
 const REDACT_PATHS = [
   'req.headers.authorization',
   'req.headers.cookie',
+  'req.headers["x-step-up"]',
   'res.headers["set-cookie"]',
   '*.password',
   '*.passwordHash',
@@ -18,6 +19,7 @@ const REDACT_PATHS = [
   '*.token',
   '*.accessToken',
   '*.refreshToken',
+  '*.stepUpToken',
   '*.trustedDeviceToken',
   '*.challengeToken',
   '*.secret',

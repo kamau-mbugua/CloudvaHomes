@@ -8,7 +8,7 @@ import type { PaymentChannel, Prisma } from '../../../generated/prisma/client.js
 import { violatesUnique } from '../../../prisma/errors.js';
 import { DB, type Db } from '../../../prisma/prisma.module.js';
 import { AuditService } from '../../audit/audit.service.js';
-import { orgContext } from '../../auth/decorators.js';
+import { orgContext, requireStepUp } from '../../auth/decorators.js';
 import { optionalText } from '../../portfolio/fields.js';
 import { allowedPropertyIds } from '../../portfolio/property-scope.js';
 import type { CreateChannelDto, ListChannelsQueryDto, UpdateChannelDto } from './channels.dto.js';
@@ -98,6 +98,20 @@ export class ChannelsService {
   async create(dto: CreateChannelDto) {
     const { orgId } = orgContext();
     const propertyIds = await this.checkProperties(dto.propertyIds ?? []);
+    const shortcode = optionalText(dto.shortcode) ?? null;
+    const bankName = optionalText(dto.bankName) ?? null;
+    const accountNumber = optionalText(dto.accountNumber) ?? null;
+    const accountName = optionalText(dto.accountName) ?? null;
+    if (
+      MPESA_KINDS.has(dto.kind) ||
+      dto.kind === 'BANK_ACCOUNT' ||
+      shortcode !== null ||
+      bankName !== null ||
+      accountNumber !== null ||
+      accountName !== null
+    ) {
+      requireStepUp();
+    }
     try {
       return await this.db.$transaction(async (tx) => {
         const row = await tx.paymentChannel.create({
@@ -105,10 +119,10 @@ export class ChannelsService {
             orgId,
             kind: dto.kind,
             name: dto.name.trim(),
-            shortcode: optionalText(dto.shortcode) ?? null,
-            bankName: optionalText(dto.bankName) ?? null,
-            accountNumber: optionalText(dto.accountNumber) ?? null,
-            accountName: optionalText(dto.accountName) ?? null,
+            shortcode,
+            bankName,
+            accountNumber,
+            accountName,
             propertyIds,
           },
         });
@@ -132,6 +146,13 @@ export class ChannelsService {
   async update(id: string, dto: UpdateChannelDto) {
     const before = await this.find(id);
     const propertyIds = dto.propertyIds ? await this.checkProperties(dto.propertyIds) : undefined;
+    const destinationChanged =
+      (dto.shortcode !== undefined && optionalText(dto.shortcode) !== before.shortcode) ||
+      (dto.bankName !== undefined && optionalText(dto.bankName) !== before.bankName) ||
+      (dto.accountNumber !== undefined &&
+        optionalText(dto.accountNumber) !== before.accountNumber) ||
+      (dto.accountName !== undefined && optionalText(dto.accountName) !== before.accountName);
+    if (destinationChanged) requireStepUp();
     try {
       return await this.db.$transaction(async (tx) => {
         const row = await tx.paymentChannel.update({

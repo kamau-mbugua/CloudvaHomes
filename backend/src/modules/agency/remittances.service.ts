@@ -9,7 +9,7 @@ import { violatesUnique } from '../../prisma/errors.js';
 import { DB, type Db, type Tx } from '../../prisma/prisma.module.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
-import { orgContext } from '../auth/decorators.js';
+import { orgContext, requireStepUp } from '../auth/decorators.js';
 import { periodOf, todayInNairobi } from '../billing/billing-math.js';
 import { nextCode } from '../portfolio/codes.js';
 import { landlordScope } from '../portfolio/property-scope.js';
@@ -264,6 +264,7 @@ export class RemittancesService {
         'SAME_PERSON',
       );
     }
+    requireStepUp();
     await this.db.$transaction(async (tx) => {
       const { count } = await tx.remittance.updateMany({
         where: { id, status: 'DRAFT' },
@@ -290,6 +291,7 @@ export class RemittancesService {
     const paidAt = dto.paidAt ?? todayInNairobi();
     if (paidAt > todayInNairobi())
       throw AppError.fieldInvalid('paidAt', 'The date can’t be in the future');
+    requireStepUp();
     const landlord = await this.db.landlord.findUniqueOrThrow({ where: { id: r.landlordId } });
     const masked = landlord.payoutMethod === dto.method ? landlord.payoutHint : null;
     await this.db.$transaction((tx) =>

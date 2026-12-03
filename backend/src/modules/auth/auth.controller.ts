@@ -270,6 +270,12 @@ export class AuthController {
   }
 
   @ApiBearerAuth()
+  @Get('step-up')
+  async stepUpOptions() {
+    return ok(await this.auth.getStepUpOptions());
+  }
+
+  @ApiBearerAuth()
   @Post('step-up/request')
   @HttpCode(202)
   async stepUpRequest() {

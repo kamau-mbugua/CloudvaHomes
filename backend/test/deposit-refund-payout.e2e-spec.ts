@@ -924,7 +924,8 @@ describe('Deposit refund by M-Pesa B2C & move-out statement PDF (phase 14, slice
       201,
     );
     const abe = await acceptInvite(t, 'abe-dual@example.invalid');
-    await post(abe, `/remittances/${rem.id}/approve`, {});
+    const abeUp = await stepUp(t, abe, 'abe-dual@example.invalid');
+    await post(abe, `/remittances/${rem.id}/approve`, {}, 200, { 'X-Step-Up': abeUp });
 
     // Also set up an approved deposit refund of KES 30,000 in the same agency.
     const dep = await setUpTenancy({ orgOwner: agency, landlordId: lucy.id, phone: '0711000886' });

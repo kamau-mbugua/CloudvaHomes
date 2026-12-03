@@ -128,15 +128,16 @@ describe('M-Pesa (e2e)', () => {
       )
     ).data;
     const { invoiceIds } = (await post(owner, '/invoices/run', { date: RUN_DATE })).data;
+    const header = await stepUp(t, owner, OWNER.phone);
     const channel = (
       await post(
         owner,
         '/payment-channels',
         { kind: 'MPESA_PAYBILL', name: 'Paybill', shortcode: '600000' },
         201,
+        { 'X-Step-Up': header },
       )
     ).data;
-    const header = await stepUp(t, owner, OWNER.phone);
     const configured = (
       await put(
         owner,
@@ -207,12 +208,14 @@ describe('M-Pesa (e2e)', () => {
   });
 
   it('Daraja credentials are write-only, need step-up, and give the channel its webhook URLs', async () => {
+    const createUp = await stepUp(t, owner, OWNER.phone);
     const ch = (
       await post(
         owner,
         '/payment-channels',
         { kind: 'MPESA_PAYBILL', name: 'Paybill', shortcode: '600000' },
         201,
+        { 'X-Step-Up': createUp },
       )
     ).data;
     expect(ch.daraja).toEqual({

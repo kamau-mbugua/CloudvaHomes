@@ -152,6 +152,7 @@ describe('Banks & payouts (e2e)', () => {
           accountName: 'Bank Agency',
         },
         201,
+        up(),
       )
     ).data;
     return { p, tom, ann, annInvoice, bank };
@@ -426,7 +427,8 @@ describe('Banks & payouts (e2e)', () => {
       201,
     );
     const abe = await acceptInvite(t, 'abe-b@example.invalid');
-    await post(abe, `/remittances/${r.id}/approve`, {}, 200);
+    const abeUp = await stepUp(t, abe, 'abe-b@example.invalid');
+    await post(abe, `/remittances/${r.id}/approve`, {}, 200, { 'X-Step-Up': abeUp });
     return { lucy, r, abe };
   }
 

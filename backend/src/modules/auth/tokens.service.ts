@@ -7,7 +7,7 @@ import { AppError } from '../../common/errors/app-error.js';
 import { sha256 } from './crypto.js';
 
 export const ACCESS_TTL_SECONDS = 15 * 60;
-export const STEP_UP_TTL_SECONDS = 5 * 60;
+export const STEP_UP_TTL_SECONDS = 10 * 60;
 export const ADMIN_2FA_TTL_SECONDS = 15 * 60;
 const ISSUER = 'hodi';
 const AUDIENCE = 'hodi-api';

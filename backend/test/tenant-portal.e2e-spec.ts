@@ -122,15 +122,16 @@ describe('Tenant portal & reminders (e2e)', () => {
     const tom = await mk(units[0].id, 'Tom', '0711000701');
     const ann = await mk(units[1].id, 'Ann', '0711000702');
     await post(owner, '/invoices/run', { date: RUN_DATE });
+    const header = await stepUp(t, owner, OWNER.phone);
     const channel = (
       await post(
         owner,
         '/payment-channels',
         { kind: 'MPESA_PAYBILL', name: 'Paybill', shortcode: '600111' },
         201,
+        { 'X-Step-Up': header },
       )
     ).data;
-    const header = await stepUp(t, owner, OWNER.phone);
     const configured = (
       await put(
         owner,

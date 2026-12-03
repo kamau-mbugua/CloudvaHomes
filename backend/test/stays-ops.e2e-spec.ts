@@ -1,4 +1,6 @@
+import { formatDateOnly, parseDateOnly } from '../src/common/dates/date-only.js';
 import { hashPassword } from '../src/modules/auth/crypto.js';
+import { addDays } from '../src/modules/billing/billing-math.js';
 import { outbox } from '../src/modules/notifications/senders.js';
 import { nairobiToday } from '../src/modules/stays/bookings/booking-view.js';
 import {
@@ -23,6 +25,9 @@ function latestOtpFromSms(phone: string): string {
   }
   throw new Error(`No 6-digit OTP found in outbox for ${phone}`);
 }
+
+/** A date `n` days from today in Nairobi, so the stays below never fall into the past. */
+const day = (n: number) => formatDateOnly(addDays(parseDateOnly(nairobiToday()), n));
 
 describe('Stays — Guests and cleaning tasks (e2e)', () => {
   let t: TestApp;
@@ -96,15 +101,15 @@ describe('Stays — Guests and cleaning tasks (e2e)', () => {
       })
       .expect(200);
 
-    // Create two stays: first 2026-12-01..2026-12-03, next check-in 2026-12-05..2026-12-07
+    // Create two stays: the first ends tomorrow, the next starts two days after that.
     const b1 = await t
       .http()
       .post('/api/v1/host/bookings')
       .set(auth(owner))
       .send({
         listingId,
-        checkIn: '2026-12-01',
-        checkOut: '2026-12-03',
+        checkIn: day(-2),
+        checkOut: day(1),
         guests: 2,
         guest: { name: 'Grace Njeri', phone: '+254722333444', email: 'grace@example.invalid' },
         confirm: true,
@@ -119,8 +124,8 @@ describe('Stays — Guests and cleaning tasks (e2e)', () => {
       .set(auth(owner))
       .send({
         listingId,
-        checkIn: '2026-12-05',
-        checkOut: '2026-12-07',
+        checkIn: day(3),
+        checkOut: day(5),
         guests: 2,
         guest: { name: 'Peter Otieno', phone: '+254722555666' },
         confirm: true,
@@ -175,7 +180,7 @@ describe('Stays — Guests and cleaning tasks (e2e)', () => {
     });
     const caretaker = await login(t, 'caretaker-ops@example.invalid');
 
-    // Caretaker lists OPEN cleaning tasks -> sees task with nextCheckIn = 2026-12-05
+    // Caretaker lists OPEN cleaning tasks -> sees task with nextCheckIn = the second stay's check-in
     const openRes = await t
       .http()
       .get('/api/v1/host/cleaning?status=OPEN')
@@ -184,7 +189,7 @@ describe('Stays — Guests and cleaning tasks (e2e)', () => {
     expect(openRes.body.data).toHaveLength(1);
     const task = openRes.body.data[0];
     expect(task.unit.id).toBe(unitId);
-    expect(task.nextCheckIn).toBe('2026-12-05');
+    expect(task.nextCheckIn).toBe(day(3));
     // The card says whose stay left the unit to clean.
     expect(task.booking.guestName).toBe('Grace Njeri');
 
@@ -266,8 +271,8 @@ describe('Stays — Guests and cleaning tasks (e2e)', () => {
       .post('/api/v1/public/sites/kilifi-stays/bookings')
       .send({
         listingId,
-        checkIn: '2026-12-10',
-        checkOut: '2026-12-12',
+        checkIn: day(8),
+        checkOut: day(10),
         guests: 1,
         name: 'Grace Njeri',
         phone: '+254722333444',

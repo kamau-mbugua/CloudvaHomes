@@ -12,6 +12,7 @@ import {
   onboardOrg,
   resetDb,
   type Session,
+  stepUp,
   type TestApp,
 } from './helpers.js';
 
@@ -240,13 +241,20 @@ describe('Phase 16 slice 2 — Estate funds, budgets, apportionment and closing 
       })
     ).data;
 
+    const agencyUp = await stepUp(t, agency, AGENCY_OWNER.phone);
     const channel = (
-      await post(agency, '/payment-channels', {
-        kind: 'BANK_ACCOUNT',
-        name: 'Estate Collection Account',
-        bankName: 'Equity Bank',
-        accountNumber: '0123456789',
-      })
+      await post(
+        agency,
+        '/payment-channels',
+        {
+          kind: 'BANK_ACCOUNT',
+          name: 'Estate Collection Account',
+          bankName: 'Equity Bank',
+          accountNumber: '0123456789',
+        },
+        201,
+        { 'X-Step-Up': agencyUp },
+      )
     ).data;
 
     return {

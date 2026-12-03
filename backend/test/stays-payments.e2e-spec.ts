@@ -119,15 +119,16 @@ describe('Stays — Payments, refunds, M-Pesa prompts and booking matching (e2e)
       )
     ).data;
 
+    const header = await stepUp(t, host, OWNER.phone);
     const channel = (
       await post(
         host,
         '/payment-channels',
         { kind: 'MPESA_PAYBILL', name: 'Coral Paybill', shortcode: '600111' },
         201,
+        { 'X-Step-Up': header },
       )
     ).data;
-    const header = await stepUp(t, host, OWNER.phone);
     const configured = (
       await put(
         host,

@@ -94,6 +94,8 @@ class LoggingInterceptor extends Interceptor {
       for (final e in headers.entries)
         if (e.key.toLowerCase() == 'authorization')
           e.key: _maskAuth(e.value?.toString() ?? '')
+        else if (e.key.toLowerCase() == 'x-step-up')
+          e.key: '***REDACTED***'
         else
           e.key: e.value,
     };

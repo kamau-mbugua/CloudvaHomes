@@ -6,6 +6,7 @@ import {
   onboardOrg,
   resetDb,
   type Session,
+  stepUp,
   type TestApp,
 } from './helpers.js';
 
@@ -287,10 +288,12 @@ describe('Host site settings & listings API (e2e)', () => {
     const before = await t.http().get('/api/v1/host/site').set(auth(owner)).expect(200);
     expect(before.body.data.guestPayments).toEqual({ paybill: false, mpesaPrompt: false });
 
+    const hostUp = await stepUp(t, owner, '+254700000405');
     await t
       .http()
       .post('/api/v1/payment-channels')
       .set(auth(owner))
+      .set('X-Step-Up', hostUp)
       .send({ kind: 'MPESA_PAYBILL', name: 'Stays Paybill', shortcode: '600333' })
       .expect(201);
 

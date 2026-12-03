@@ -1157,14 +1157,20 @@ describe('Phase 16 slice 1 — Estate mode, unit owners and who pays (e2e)', () 
     const f = await setUpEstateFixture({ withCharges: true });
     await post(agency, '/invoices/run', { date: RUN_DATE }, 200);
 
-    const channel = (
-      await post(agency, '/payment-channels', {
-        kind: 'MPESA_PAYBILL',
-        name: 'Estate Paybill',
-        shortcode: '600160',
-      })
-    ).data;
     const header = await stepUp(t, agency, AGENCY_OWNER.phone);
+    const channel = (
+      await post(
+        agency,
+        '/payment-channels',
+        {
+          kind: 'MPESA_PAYBILL',
+          name: 'Estate Paybill',
+          shortcode: '600160',
+        },
+        201,
+        { 'X-Step-Up': header },
+      )
+    ).data;
     const configured = (
       await put(
         agency,
@@ -1310,14 +1316,20 @@ describe('Phase 16 slice 1 — Estate mode, unit owners and who pays (e2e)', () 
     // Issue LAST_PERIOD invoices (due LAST_START + 7 <= TODAY) so due invoices fall inside the certificate window.
     await post(agency, '/invoices/run', { date: LAST_START }, 200);
 
-    const channel = (
-      await post(agency, '/payment-channels', {
-        kind: 'MPESA_PAYBILL',
-        name: 'Portal Paybill',
-        shortcode: '600169',
-      })
-    ).data;
     const header = await stepUp(t, agency, AGENCY_OWNER.phone);
+    const channel = (
+      await post(
+        agency,
+        '/payment-channels',
+        {
+          kind: 'MPESA_PAYBILL',
+          name: 'Portal Paybill',
+          shortcode: '600169',
+        },
+        201,
+        { 'X-Step-Up': header },
+      )
+    ).data;
     const configured = (
       await put(
         agency,

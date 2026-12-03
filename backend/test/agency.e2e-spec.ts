@@ -348,10 +348,15 @@ describe('Agency accounting (e2e)', () => {
       201,
     );
     const abe = await acceptInvite(t, 'abe@example.invalid');
-    const approved = (await post(abe, `/remittances/${r.id}/approve`, {}, 200)).data;
+    const abeUp = await stepUp(t, abe, 'abe@example.invalid');
+    const approved = (
+      await post(abe, `/remittances/${r.id}/approve`, {}, 200, { 'X-Step-Up': abeUp })
+    ).data;
     expect(approved).toMatchObject({ status: 'APPROVED', approvedBy: { id: abe.body.user.id } });
     const paid = (
-      await post(abe, `/remittances/${r.id}/pay`, { method: 'BANK', reference: 'FT0001' }, 200)
+      await post(abe, `/remittances/${r.id}/pay`, { method: 'BANK', reference: 'FT0001' }, 200, {
+        'X-Step-Up': abeUp,
+      })
     ).data;
     expect(paid).toMatchObject({ status: 'PAID', payoutMasked: 'Test Bank •••• 6789' });
     expect((await account(x.lucy.id)).balances.payable).toBe(0);

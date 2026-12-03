@@ -9,6 +9,7 @@ import '../../../core/money.dart';
 import '../../../core/theme.dart';
 import '../../../core/widgets/common.dart';
 import '../../../core/widgets/paged_list.dart';
+import '../../../core/widgets/step_up_prompt.dart';
 import '../staff_api.dart';
 import '../staff_models.dart';
 import '../staff_widgets.dart';
@@ -1676,17 +1677,22 @@ class StaffChannelsScreen extends ConsumerWidget {
     );
     if (ok != true || !context.mounted || nameCtrl.text.trim().isEmpty) return;
     try {
-      await ref.read(staffApiProvider).createChannel({
-        'kind': kind,
-        'name': nameCtrl.text.trim(),
-        if (shortcodeCtrl.text.trim().isNotEmpty)
-          'shortcode': shortcodeCtrl.text.trim(),
-      });
+      await withStepUp(
+        context,
+        (token) => ref.read(staffApiProvider).createChannel({
+          'kind': kind,
+          'name': nameCtrl.text.trim(),
+          if (shortcodeCtrl.text.trim().isNotEmpty)
+            'shortcode': shortcodeCtrl.text.trim(),
+        }, stepUpToken: token),
+      );
       ref.invalidate(_allChannelsProvider);
       ref.invalidate(channelsProvider);
       if (context.mounted) showMessage(context, 'Payment channel added.');
     } on ApiError catch (e) {
-      if (context.mounted) showMessage(context, staffErrorMessage(e));
+      if (e.code != 'STEP_UP_REQUIRED' && context.mounted) {
+        showMessage(context, staffErrorMessage(e));
+      }
     }
   }
 }
