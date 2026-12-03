@@ -348,5 +348,16 @@ Report any check you could not run and why.
   - the list shows deposit statements to the person who sent them → tests 6 and 7;
   - remittance notices reach people limited to some properties → test 8;
   - `PATCH depositRefundSecondApprover: true` doesn't create the rule → test 2.
-- **Checks after review:** backend Prettier, tsc, lint, unit (408) and e2e (58 files, 470 tests)
+- **Security follow-up after the commit: the remittance approver could settle an unconfirmed
+  M-Pesa payout.** The brief listed recording a remittance paid by hand but missed
+  `POST /remittances/:id/payout/resolve`. Answering "not paid" puts the remittance back to
+  approved, so it can be sent again. Under a rule, the approver could therefore set up a second
+  payment. The deposit-refund version was already covered.
+  - The check is now one helper, `RemittancesService.assertNotApproverUnderRule`, used by both
+    `pay` and `PayoutsService.resolve` (`409 SAME_PERSON`). In `resolve` it comes after the "no
+    unconfirmed payout" check and before any write.
+  - Test 11 in `approvals.e2e-spec.ts`: the sender loses contact, so the payout is unconfirmed;
+    the approver answering → `409 SAME_PERSON`; the sender answering → 200, and the remittance is
+    approved again. It fails without the check.
+- **Checks after review:** backend Prettier, tsc, lint, unit (408) and e2e (58 files, 471 tests)
   pass; frontend tsc, lint and tests (818) pass.
