@@ -416,7 +416,10 @@ export class WebhookSweepService {
               `${settingsUrl}\n`,
           })
           .catch((err) =>
-            this.logger.warn({ err, orgId, email }, 'Failed to send webhook disabled email'),
+            this.logger.warn(
+              { err, orgId, userId: owner.userId },
+              'Failed to send webhook disabled email',
+            ),
           );
       }
     } catch (err) {

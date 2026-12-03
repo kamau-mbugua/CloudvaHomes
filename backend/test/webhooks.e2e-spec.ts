@@ -375,7 +375,7 @@ describe('Phase 25, slice 3: webhooks (e2e)', () => {
       .http()
       .patch(`/api/v1/webhook-endpoints/${created.id}`)
       .set(auth(owner))
-      .send({ url: 'https://hooks.example.com/changed' })
+      .send({ url: 'https://hooks.example.com/changed/tok-9f3a?sig=q1' })
       .expect(403);
     expect(urlPatchNoStep.body.error.code).toBe('STEP_UP_REQUIRED');
 
@@ -385,7 +385,7 @@ describe('Phase 25, slice 3: webhooks (e2e)', () => {
       .patch(`/api/v1/webhook-endpoints/${created.id}`)
       .set(auth(owner))
       .set('x-step-up', suPatchUrl)
-      .send({ url: 'https://hooks.example.com/changed' })
+      .send({ url: 'https://hooks.example.com/changed/tok-9f3a?sig=q1' })
       .expect(200);
 
     // Disable & enable need NO step-up
@@ -438,6 +438,12 @@ describe('Phase 25, slice 3: webhooks (e2e)', () => {
     const auditJson = JSON.stringify(audits);
     expect(auditJson).not.toContain(created.secret);
     expect(auditJson).not.toContain(rotatedSecret);
+    // Only the origin of a URL is audited: paths and queries can carry the receiver's token.
+    expect(auditJson).not.toContain('tok-9f3a');
+    const urlAudit = audits.find((a) => a.action === 'webhook_endpoint.update');
+    expect((urlAudit?.after as { urlOrigin?: string } | null)?.urlOrigin).toBe(
+      'https://hooks.example.com',
+    );
 
     // Create 9 more endpoints (up to 10 total), then 11th -> 409 WEBHOOK_LIMIT
     await clearRateLimits(t.prisma);

@@ -155,12 +155,10 @@ export function assertWebhookUrl(raw: string): URL {
 }
 
 export class WebhookBlockedAddressError extends Error {
-  constructor(hostname: string, address?: string) {
-    super(
-      address
-        ? `Refused non-public address ${address} resolved for ${hostname}`
-        : `Could not resolve a public address for ${hostname}`,
-    );
+  // The resolved address is deliberately left out: this text reaches the delivery log, and naming
+  // the private IP a host resolved to would let a customer map internal DNS.
+  constructor(hostname: string) {
+    super(`${hostname} did not resolve to a public address`);
     this.name = 'WebhookBlockedAddressError';
   }
 }
@@ -274,7 +272,7 @@ export async function sendWebhook(
         if (!allowBlocked) {
           for (const entry of addresses) {
             if (isBlockedAddress(entry.address)) {
-              callback(new WebhookBlockedAddressError(hostname, entry.address), '', 4);
+              callback(new WebhookBlockedAddressError(hostname), '', 4);
               return;
             }
           }

@@ -146,7 +146,9 @@ function auditSnapshot(row: {
   disabledReason?: string | null;
 }) {
   return {
-    url: row.url,
+    // Origin only: receivers often put a token in the path or query, and the audit log is
+    // readable by roles that cannot see the endpoint list.
+    urlOrigin: new URL(row.url).origin,
     description: row.description,
     events: row.events,
     secretPrefix: row.secretPrefix,

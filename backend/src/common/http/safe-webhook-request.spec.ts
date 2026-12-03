@@ -272,7 +272,7 @@ describe('safe-webhook-request', () => {
       );
       expect(nipRes.ok).toBe(false);
       expect(nipRes.statusCode).toBeNull();
-      expect(nipRes.error).toMatch(/Refused non-public address 127\.0\.0\.1/);
+      expect(nipRes.error).toBe('127.0.0.1.nip.io did not resolve to a public address');
       expect(tcpConnections).toBe(beforeConnections);
     });
 
@@ -299,7 +299,8 @@ describe('safe-webhook-request', () => {
 
       expect(mixedRes.ok).toBe(false);
       expect(mixedRes.statusCode).toBeNull();
-      expect(mixedRes.error).toMatch(/169\.254\.169\.254/);
+      expect(mixedRes.error).toMatch(/did not resolve to a public address/);
+      expect(mixedRes.error).not.toContain('169.254.169.254');
       expect(tcpConnections).toBe(beforeConnections);
     });
 
