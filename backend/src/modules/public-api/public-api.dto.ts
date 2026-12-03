@@ -1,6 +1,29 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsInt, IsISO8601, IsOptional, IsString, IsUUID, Max, Min } from 'class-validator';
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsISO8601,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Max,
+  MaxLength,
+  Min,
+  MinLength,
+  ValidateNested,
+} from 'class-validator';
+import { IsDateOnly } from '../../common/dates/date-only.js';
+import {
+  MAINTENANCE_CATEGORIES,
+  MAINTENANCE_PRIORITIES,
+  type MaintenanceCategoryValue,
+  type MaintenancePriorityValue,
+} from '../maintenance/maintenance.dto.js';
+import { IsMinorAmount } from '../portfolio/money.dto.js';
 
 export const PUBLIC_DEFAULT_LIMIT = 50;
 export const PUBLIC_MAX_LIMIT = 100;
@@ -829,4 +852,125 @@ export class PublicMaintenanceRequestListResponseDto {
 export class PublicMaintenanceRequestDetailResponseDto {
   @ApiProperty({ type: PublicMaintenanceRequestDto })
   data!: PublicMaintenanceRequestDto;
+}
+
+// ───────────────────────────── Payment Channels & Write Inputs ─────────────────────────────
+
+export class PublicPaymentChannelDto {
+  @ApiProperty({ format: 'uuid' })
+  id!: string;
+
+  @ApiProperty({ example: 'Paybill 522522' })
+  name!: string;
+
+  @ApiProperty({
+    enum: ['MPESA_PAYBILL', 'MPESA_TILL', 'BANK_ACCOUNT', 'CASH', 'CHEQUE'],
+  })
+  kind!: 'MPESA_PAYBILL' | 'MPESA_TILL' | 'BANK_ACCOUNT' | 'CASH' | 'CHEQUE';
+
+  @ApiProperty({ enum: ['ACTIVE', 'INACTIVE'] })
+  status!: 'ACTIVE' | 'INACTIVE';
+
+  @ApiProperty({
+    type: [String],
+    description: 'Property UUIDs covered by this channel; empty means all properties.',
+  })
+  propertyIds!: string[];
+}
+
+export class PublicPaymentChannelListResponseDto {
+  @ApiProperty({ type: [PublicPaymentChannelDto] })
+  data!: PublicPaymentChannelDto[];
+
+  @ApiProperty({ type: String, nullable: true })
+  nextCursor!: string | null;
+}
+
+export class PublicPaymentAllocationInputDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  invoiceId!: string;
+
+  @IsMinorAmount({ description: 'Amount to allocate to this invoice in integer minor units (> 0)' })
+  amount!: number;
+}
+
+export class PublicCreatePaymentDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  tenantId!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  channelId!: string;
+
+  @IsMinorAmount({ description: 'Amount received in integer minor units (cents, > 0)' })
+  amount!: number;
+
+  @IsDateOnly({ description: 'Date the payment was received (YYYY-MM-DD, not in the future)' })
+  receivedAt!: string;
+
+  @ApiPropertyOptional({ example: 'QJK3X7YB2M', description: 'M-Pesa code, cheque or slip number' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  reference?: string;
+
+  @ApiPropertyOptional({ maxLength: 120 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  paidBy?: string;
+
+  @ApiPropertyOptional({
+    type: [PublicPaymentAllocationInputDto],
+    description: 'Optional explicit invoice allocations; omit to allocate oldest due first.',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(100)
+  @ValidateNested({ each: true })
+  @Type(() => PublicPaymentAllocationInputDto)
+  allocations?: PublicPaymentAllocationInputDto[];
+
+  @ApiPropertyOptional({
+    default: true,
+    description: 'Whether to send the tenant a payment receipt (default true).',
+  })
+  @IsOptional()
+  @IsBoolean()
+  notifyTenant?: boolean;
+}
+
+export class PublicCreateMaintenanceRequestDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  unitId!: string;
+
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  tenantId?: string;
+
+  @ApiPropertyOptional({ enum: MAINTENANCE_CATEGORIES })
+  @IsOptional()
+  @IsIn(MAINTENANCE_CATEGORIES)
+  category?: MaintenanceCategoryValue;
+
+  @ApiPropertyOptional({ enum: MAINTENANCE_PRIORITIES })
+  @IsOptional()
+  @IsIn(MAINTENANCE_PRIORITIES)
+  priority?: MaintenancePriorityValue;
+
+  @ApiProperty({ minLength: 3, maxLength: 160 })
+  @IsString()
+  @MinLength(3)
+  @MaxLength(160)
+  title!: string;
+
+  @ApiProperty({ minLength: 3, maxLength: 2000 })
+  @IsString()
+  @MinLength(3)
+  @MaxLength(2000)
+  description!: string;
 }

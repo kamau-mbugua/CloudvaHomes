@@ -515,12 +515,13 @@ export class PaymentsService {
         });
       }
       if (tenantRow?.orgId && !opts.resend) {
+        const callerCtx = currentContext();
         await this.notifications.notifyOrgStaff(tenantRow.orgId, {
           kind: 'PAYMENT_RECEIVED',
           title: `Payment received · KES ${money(payment.amount)}`,
           body: `${payment.tenant.firstName} ${payment.tenant.lastName} (${payment.tenant.code}) · Receipt ${payment.number}`,
           actionUrl: '/app/payments',
-          excludeUserId: currentContext()?.userId ?? null,
+          excludeUserId: callerCtx?.apiKeyId ? null : (callerCtx?.userId ?? null),
         });
       }
       if (tenantRow?.email) {

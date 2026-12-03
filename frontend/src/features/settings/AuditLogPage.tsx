@@ -3,13 +3,13 @@ import { useSearchParams } from 'react-router-dom';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { api } from '../../lib/api/client';
 import type { PageEnvelope } from '../../lib/api/types';
-import { displayName } from '../../lib/auth/permissions';
 import type { AuditEntry } from '../../lib/auth/types';
 import { formatDateTime, nairobiDayBoundary } from '../../lib/dates';
 import { EmptyState } from '../../components/EmptyState';
 import { TableSkeleton } from '../../components/Loading';
 import { Pager } from '../../components/Pager';
 import { keys, settingsErrorMessage } from './api';
+import { formatAuditActorLabel } from './apiKeysRules';
 
 /**
  * Settings → Audit log: every sensitive change, newest first, with what it looked like
@@ -126,7 +126,7 @@ export function AuditLogPage() {
                     <tr className={expanded ? 'is-expanded' : undefined}>
                       <td className="audit__when"><span className="num">{formatDateTime(entry.createdAt)}</span></td>
                       <td>
-                        {actorName(entry)}
+                        {formatAuditActorLabel(entry)}
                         {entry.ip ? <span className="ad__sub num">{entry.ip}</span> : null}
                       </td>
                       <td><code className="audit__action">{entry.action}</code></td>
@@ -180,11 +180,6 @@ function JsonBlock({ title, value }: { title: string; value: unknown }) {
       {value == null ? <p className="ad__muted">Nothing</p> : <pre className="num">{JSON.stringify(value, null, 2)}</pre>}
     </div>
   );
-}
-
-function actorName(entry: AuditEntry): string {
-  if (entry.actor) return entry.actor.name || displayName(entry.actor);
-  return entry.actorId ? `User ${shortId(entry.actorId)}` : 'System';
 }
 
 function shortId(id: string): string {

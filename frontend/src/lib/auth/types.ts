@@ -207,7 +207,7 @@ export interface Role {
 export interface PermissionGroup {
   group: string;
   label: string;
-  permissions: { key: string; label: string }[];
+  permissions: { key: string; label: string; access?: 'read' | 'write' }[];
 }
 
 export interface Organization {
@@ -266,6 +266,7 @@ export interface AuditEntry {
   entityId: string | null;
   actorId: string | null;
   actor?: { id: string; firstName?: string; lastName?: string; name?: string } | null;
+  apiKey?: { id: string; name: string; prefix: string } | null;
   before: unknown;
   after: unknown;
   ip: string | null;

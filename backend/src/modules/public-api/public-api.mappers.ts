@@ -5,6 +5,7 @@ import type {
   PublicBookingDto,
   PublicInvoiceDto,
   PublicMaintenanceRequestDto,
+  PublicPaymentChannelDto,
   PublicPaymentDto,
   PublicPropertyDto,
   PublicTenancyDto,
@@ -124,6 +125,14 @@ export const PAYMENT_PUBLIC_SELECT = {
   reversedBy: { select: { id: true } },
 } satisfies Prisma.PaymentSelect;
 
+export const PAYMENT_CHANNEL_PUBLIC_SELECT = {
+  id: true,
+  name: true,
+  kind: true,
+  status: true,
+  propertyIds: true,
+} satisfies Prisma.PaymentChannelSelect;
+
 export const VACANCY_PUBLIC_SELECT = {
   id: true,
   propertyId: true,
@@ -202,6 +211,9 @@ type TenantPublicRow = Prisma.TenantGetPayload<{ select: typeof TENANT_PUBLIC_SE
 type TenancyPublicRow = Prisma.TenancyGetPayload<{ select: typeof TENANCY_PUBLIC_SELECT }>;
 type InvoicePublicRow = Prisma.InvoiceGetPayload<{ select: typeof INVOICE_PUBLIC_SELECT }>;
 type PaymentPublicRow = Prisma.PaymentGetPayload<{ select: typeof PAYMENT_PUBLIC_SELECT }>;
+type PaymentChannelPublicRow = Prisma.PaymentChannelGetPayload<{
+  select: typeof PAYMENT_CHANNEL_PUBLIC_SELECT;
+}>;
 type VacancyPublicRow = Prisma.VacancyGetPayload<{ select: typeof VACANCY_PUBLIC_SELECT }>;
 type BookingPublicRow = Prisma.BookingGetPayload<{ select: typeof BOOKING_PUBLIC_SELECT }>;
 type MaintenancePublicRow = Prisma.MaintenanceRequestGetPayload<{
@@ -336,6 +348,16 @@ export function toPublicPayment(r: PaymentPublicRow): PublicPaymentDto {
     reversedById: r.reversedBy?.id ?? null,
     reversalReason: r.reversalReason,
     createdAt: r.createdAt.toISOString(),
+  };
+}
+
+export function toPublicPaymentChannel(r: PaymentChannelPublicRow): PublicPaymentChannelDto {
+  return {
+    id: r.id,
+    name: r.name,
+    kind: r.kind,
+    status: r.status,
+    propertyIds: r.propertyIds,
   };
 }
 

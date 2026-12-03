@@ -18,6 +18,8 @@ export interface RequestContext {
   sessionId: string | null;
   /** API key authenticating a `/api/public/v1` request, or null for session/public calls. */
   apiKeyId: string | null;
+  /** Display name of the authenticating API key, when `apiKeyId` is set. */
+  apiKeyName: string | null;
   isPlatformAdmin: boolean;
   platformRole: 'SUPERADMIN' | 'SALESPERSON' | null;
   isOwner: boolean;
@@ -45,6 +47,7 @@ export function emptyContext(partial: Partial<RequestContext> = {}): RequestCont
     orgStatus: null,
     sessionId: null,
     apiKeyId: null,
+    apiKeyName: null,
     isPlatformAdmin: false,
     platformRole: null,
     isOwner: false,

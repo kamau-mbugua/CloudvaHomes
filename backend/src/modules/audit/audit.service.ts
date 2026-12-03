@@ -67,6 +67,7 @@ export class AuditService {
       data: {
         orgId,
         actorId: entry.actorId !== undefined ? entry.actorId : (ctx?.userId ?? null),
+        apiKeyId: ctx?.apiKeyId ?? null,
         action: entry.action,
         entity: entry.entity,
         entityId: entry.entityId ?? null,

@@ -10,9 +10,11 @@ import {
   buildUpdateApiKeyPayload,
   defaultSelectedScopes,
   describeApiKeyScopes,
+  formatAuditActorLabel,
   formatKeyPrefix,
   isActiveOrgOwner,
   publicApiDocsUrl,
+  readScopeKeys,
   validateApiKeyForm,
 } from './apiKeysRules';
 
@@ -21,37 +23,43 @@ const SAMPLE_GROUPS: PermissionGroup[] = [
     group: 'portfolio',
     label: 'Properties & units',
     permissions: [
-      { key: 'properties:view', label: 'View properties' },
-      { key: 'units:view', label: 'View units' },
+      { key: 'properties:view', label: 'View properties', access: 'read' },
+      { key: 'units:view', label: 'View units', access: 'read' },
     ],
   },
   {
     group: 'tenants',
     label: 'Tenants',
     permissions: [
-      { key: 'tenants:view', label: 'View tenants' },
-      { key: 'tenancies:view', label: 'View tenancies (move-in / move-out)' },
+      { key: 'tenants:view', label: 'View tenants', access: 'read' },
+      { key: 'tenancies:view', label: 'View tenancies (move-in / move-out)', access: 'read' },
     ],
   },
   {
     group: 'billing',
     label: 'Billing',
-    permissions: [{ key: 'invoices:view', label: 'View invoices' }],
+    permissions: [{ key: 'invoices:view', label: 'View invoices', access: 'read' }],
   },
   {
     group: 'money',
     label: 'Money',
-    permissions: [{ key: 'payments:view', label: 'View payments' }],
+    permissions: [
+      { key: 'payments:view', label: 'View payments', access: 'read' },
+      { key: 'payments:create', label: 'Add payments', access: 'write' },
+    ],
   },
   {
     group: 'vacancies',
     label: 'Vacancies',
-    permissions: [{ key: 'vacancies:view', label: 'View vacancies' }],
+    permissions: [{ key: 'vacancies:view', label: 'View vacancies', access: 'read' }],
   },
   {
     group: 'maintenance',
     label: 'Maintenance',
-    permissions: [{ key: 'maintenance:view', label: 'View maintenance requests' }],
+    permissions: [
+      { key: 'maintenance:view', label: 'View maintenance requests', access: 'read' },
+      { key: 'maintenance:create', label: 'Add maintenance requests', access: 'write' },
+    ],
   },
 ];
 
@@ -114,12 +122,14 @@ describe('API keys owner visibility', () => {
   });
 });
 
-describe('API keys scope grouping and default scopes', () => {
-  it('ticks every offered scope across all groups by default and renders group headings and scope labels', () => {
+describe('API keys scope grouping, write-scope defaults, and labels', () => {
+  it('ticks read scopes by default while leaving write scopes unticked and labelled "Can make changes"', () => {
     const defaults = defaultSelectedScopes(SAMPLE_GROUPS);
+    const readOnlyKeys = readScopeKeys(SAMPLE_GROUPS);
     const allKeys = allOfferedScopeKeys(SAMPLE_GROUPS);
 
-    expect(allKeys).toEqual([
+    expect(allKeys).toHaveLength(10);
+    expect(readOnlyKeys).toEqual([
       'properties:view',
       'units:view',
       'tenants:view',
@@ -129,7 +139,9 @@ describe('API keys scope grouping and default scopes', () => {
       'vacancies:view',
       'maintenance:view',
     ]);
-    expect([...defaults]).toEqual(allKeys);
+    expect([...defaults]).toEqual(readOnlyKeys);
+    expect(defaults.has('payments:create')).toBe(false);
+    expect(defaults.has('maintenance:create')).toBe(false);
 
     const html = renderToStaticMarkup(
       createElement(ApiKeysScopeFieldsets, {
@@ -145,29 +157,39 @@ describe('API keys scope grouping and default scopes', () => {
         expect(html).toContain(perm.label.replace(/&/g, '&amp;'));
       }
     }
-    // 6 group checkboxes + 8 individual scope checkboxes = 14 checked boxes.
+    // Both write scopes show the "Can make changes" badge
+    expect((html.match(/Can make changes/g) ?? []).length).toBe(2);
+
+    // 4 pure-read group checkboxes (portfolio, tenants, billing, vacancies) + 8 read scope checkboxes = 12 checked;
+    // Money & Maintenance groups have 1 read ticked + 1 write unticked (indeterminate, not checked).
     const checkedCount = (html.match(/checked=""/g) ?? []).length;
-    expect(checkedCount).toBe(14);
+    expect(checkedCount).toBe(12);
   });
 
-  it('describes full vs partial scope selections, validates form fields, and omits scopes on rename-only edits', () => {
-    const allKeys = allOfferedScopeKeys(SAMPLE_GROUPS);
-    expect(describeApiKeyScopes(allKeys, SAMPLE_GROUPS)).toBe('All read scopes (8)');
-    expect(describeApiKeyScopes(['properties:view', 'payments:view'], SAMPLE_GROUPS)).toBe(
-      'View properties, View payments',
+  it('summarises read-only vs write-capable keys, validates form fields, and omits scopes on rename-only edits', () => {
+    const readOnlyKeys = readScopeKeys(SAMPLE_GROUPS);
+    expect(describeApiKeyScopes(readOnlyKeys, SAMPLE_GROUPS)).toBe('All read scopes (8)');
+    expect(describeApiKeyScopes([...readOnlyKeys, 'payments:create'], SAMPLE_GROUPS)).toBe(
+      'All read scopes (8) · Can make changes: Add payments',
+    );
+    expect(describeApiKeyScopes(['properties:view', 'maintenance:create'], SAMPLE_GROUPS)).toBe(
+      'View properties · Can make changes: Add maintenance requests',
+    );
+    expect(describeApiKeyScopes(['payments:create'], SAMPLE_GROUPS)).toBe(
+      'Can make changes: Add payments',
     );
     expect(formatKeyPrefix('khq_abcd1234')).toBe('khq_abcd1234…');
 
-    expect(validateApiKeyForm('  ', new Set(allKeys))).toEqual({ name: 'Give the API key a name.' });
+    expect(validateApiKeyForm('  ', new Set(readOnlyKeys))).toEqual({ name: 'Give the API key a name.' });
     expect(validateApiKeyForm('Sync', new Set())).toEqual({ scopes: 'Select at least one scope.' });
-    expect(validateApiKeyForm('Sync', new Set(['properties:view']))).toEqual({});
+    expect(validateApiKeyForm('Sync', new Set(['payments:create']))).toEqual({});
 
-    const existing = { name: 'Old name', scopes: ['properties:view', 'payments:view'] };
+    const existing = { name: 'Old name', scopes: ['properties:view', 'payments:create'] };
     expect(
       buildUpdateApiKeyPayload(
         existing,
         'New name',
-        new Set(['payments:view', 'properties:view']),
+        new Set(['payments:create', 'properties:view']),
         SAMPLE_GROUPS,
       ),
     ).toEqual({ name: 'New name' });
@@ -176,16 +198,44 @@ describe('API keys scope grouping and default scopes', () => {
       buildUpdateApiKeyPayload(
         existing,
         'New name',
-        new Set(['payments:view', 'tenants:view']),
+        new Set(['payments:create', 'tenants:view']),
         SAMPLE_GROUPS,
       ),
-    ).toEqual({ name: 'New name', scopes: ['tenants:view', 'payments:view'] });
+    ).toEqual({ name: 'New name', scopes: ['tenants:view', 'payments:create'] });
 
     expect(publicApiDocsUrl(undefined)).toBe('/api/public/v1/docs');
     expect(publicApiDocsUrl('/api/v1')).toBe('/api/public/v1/docs');
     expect(publicApiDocsUrl('https://api.kodihq.co.ke/api/v1')).toBe(
       'https://api.kodihq.co.ke/api/public/v1/docs',
     );
+  });
+});
+
+describe('audit log actor label for API keys', () => {
+  it('formats key-authored audit rows with creator name, key name, and prefix, and leaves human/system rows unchanged', () => {
+    expect(
+      formatAuditActorLabel({
+        actorId: 'u-1',
+        actor: { id: 'u-1', name: 'Olive Owner' },
+        apiKey: { id: 'k-1', name: 'Accounting sync', prefix: 'khq_abcd1234' },
+      }),
+    ).toBe('Olive Owner · via API key Accounting sync (khq_abcd1234…)');
+
+    expect(
+      formatAuditActorLabel({
+        actorId: 'u-1',
+        actor: { id: 'u-1', name: 'Olive Owner' },
+        apiKey: null,
+      }),
+    ).toBe('Olive Owner');
+
+    expect(
+      formatAuditActorLabel({
+        actorId: null,
+        actor: null,
+        apiKey: null,
+      }),
+    ).toBe('System');
   });
 });
 

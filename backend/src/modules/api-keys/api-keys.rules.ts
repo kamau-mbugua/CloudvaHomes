@@ -2,7 +2,7 @@ import { AppError } from '../../common/errors/app-error.js';
 import type { OrgKind } from '../../generated/prisma/client.js';
 import { API_KEY_PREFIX } from '../auth/auth.guard.js';
 import { randomToken, sha256 } from '../auth/crypto.js';
-import { PERMISSION_CATALOGUE, type PermissionGroup } from '../roles/permissions.js';
+import { PERMISSION_CATALOGUE } from '../roles/permissions.js';
 
 export const MAX_ACTIVE_API_KEYS = 10;
 export const API_KEY_DISPLAY_PREFIX_LEN = 12;
@@ -16,6 +16,17 @@ const COMMON_PUBLIC_READ_SCOPES = [
   'payments:view',
   'maintenance:view',
 ] as const;
+
+const COMMON_PUBLIC_WRITE_SCOPES = ['payments:create', 'maintenance:create'] as const;
+const PUBLIC_WRITE_SCOPE_SET = new Set<string>(COMMON_PUBLIC_WRITE_SCOPES);
+
+export type ApiKeyScopeAccess = 'read' | 'write';
+
+export interface ApiKeyScopeGroup {
+  group: string;
+  label: string;
+  permissions: { key: string; label: string; access: ApiKeyScopeAccess }[];
+}
 
 export interface GeneratedApiKeySecret {
   /** Shown once on create/rotate: `khq_` + 32 random bytes as base64url. */
@@ -35,8 +46,8 @@ export function generateApiKeySecret(): GeneratedApiKeySecret {
   };
 }
 
-/** Allowed public API read scopes for an organisation kind, in catalogue order. */
-export function allowedApiKeyScopesForKind(kind: OrgKind): string[] {
+/** Read-only public API scopes for an organisation kind, in catalogue order (the default set). */
+export function readApiKeyScopesForKind(kind: OrgKind): string[] {
   const allowed = new Set<string>(COMMON_PUBLIC_READ_SCOPES);
   if (kind === 'HOST') {
     allowed.add('bookings:view');
@@ -48,26 +59,45 @@ export function allowedApiKeyScopesForKind(kind: OrgKind): string[] {
   );
 }
 
-/** Grouped and labelled public API scopes offered to an organisation of `kind`. */
-export function apiKeyScopeCatalogueForKind(kind: OrgKind): PermissionGroup[] {
+/** Every public API scope (read + write) offered to an organisation of `kind`, in catalogue order. */
+export function allowedApiKeyScopesForKind(kind: OrgKind): string[] {
+  const allowed = new Set<string>([...COMMON_PUBLIC_READ_SCOPES, ...COMMON_PUBLIC_WRITE_SCOPES]);
+  if (kind === 'HOST') {
+    allowed.add('bookings:view');
+  } else {
+    allowed.add('vacancies:view');
+  }
+  return PERMISSION_CATALOGUE.flatMap((g) =>
+    g.permissions.filter((p) => allowed.has(p.key)).map((p) => p.key),
+  );
+}
+
+/** Grouped and labelled public API scopes offered to an organisation of `kind`, tagged read/write. */
+export function apiKeyScopeCatalogueForKind(kind: OrgKind): ApiKeyScopeGroup[] {
   const allowed = new Set(allowedApiKeyScopesForKind(kind));
   return PERMISSION_CATALOGUE.map((g) => ({
     group: g.group,
     label: g.label,
-    permissions: g.permissions.filter((p) => allowed.has(p.key)),
+    permissions: g.permissions
+      .filter((p) => allowed.has(p.key))
+      .map((p) => ({
+        key: p.key,
+        label: p.label,
+        access: (PUBLIC_WRITE_SCOPE_SET.has(p.key) ? 'write' : 'read') as ApiKeyScopeAccess,
+      })),
   })).filter((g) => g.permissions.length > 0);
 }
 
 /**
- * Validates and normalises requested scopes (or defaults `undefined` to all allowed read scopes
- * for `kind`). Throws 422 when empty or containing any unknown, write, or wrong-kind scope.
+ * Validates and normalises requested scopes. Omitting `rawScopes` (`undefined`) grants read scopes
+ * only — a key never receives a write scope unless an owner explicitly selects it.
  */
 export function resolveApiKeyScopes(rawScopes: string[] | undefined, kind: OrgKind): string[] {
-  const allowedOrdered = allowedApiKeyScopesForKind(kind);
-  if (rawScopes === undefined) return allowedOrdered;
+  if (rawScopes === undefined) return readApiKeyScopesForKind(kind);
   if (!Array.isArray(rawScopes) || rawScopes.length === 0) {
     throw AppError.fieldInvalid('scopes', 'Select at least one scope for the API key');
   }
+  const allowedOrdered = allowedApiKeyScopesForKind(kind);
   const allowedSet = new Set(allowedOrdered);
   const invalid = rawScopes.filter((s) => typeof s !== 'string' || !allowedSet.has(s));
   if (invalid.length > 0) {

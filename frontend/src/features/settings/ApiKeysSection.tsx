@@ -422,7 +422,15 @@ export function ApiKeysScopeFieldsets({
                       checked={selected.has(perm.key)}
                       onChange={() => onChange(toggleOne(selected, perm.key))}
                     />
-                    {perm.label}
+                    <span>
+                      {perm.label}
+                      {perm.access === 'write' ? (
+                        <>
+                          {' '}
+                          <span className="ad__badge ad__badge--warn">Can make changes</span>
+                        </>
+                      ) : null}
+                    </span>
                   </label>
                 ))}
               </div>

@@ -76,10 +76,14 @@ export function buildPublicOpenApiDocument(app: INestApplication): OpenAPIObject
   const config = new DocumentBuilder()
     .setTitle('KodiHQ Public API')
     .setDescription(
-      'KodiHQ server-to-server read API (`/api/public/v1`).\n\n' +
+      'KodiHQ server-to-server API (`/api/public/v1`).\n\n' +
         '- **Authentication:** Send an organisation API key in `Authorization: Bearer khq_...`.\n' +
         '- **Money & dates:** Money values are integer minor units (cents) paired with `currency: "KES"`. ' +
         'Calendar dates use `YYYY-MM-DD`; timestamps use ISO-8601.\n' +
+        '- **Idempotency (`POST` routes):** Every `POST` request must carry an `Idempotency-Key` header of ' +
+        '1–100 visible ASCII characters (`!`–`~`, no spaces). Keys are namespaced per API key and kept permanently ' +
+        'with the created record: retrying the same request returns `201` with the original body and `Idempotent-Replayed: true`; ' +
+        'reusing an `Idempotency-Key` with different parameters returns `409 IDEMPOTENCY_MISMATCH`.\n' +
         '- **Cursor pagination:** List endpoints order records by `id` ascending and accept `limit` (1–100, default 50) ' +
         'and `cursor` (opaque base64url-encoded UUID returned in `nextCursor`). `nextCursor` is `null` on the final page.\n' +
         '- **Error format:** Errors return `{ error: { code, message, details }, requestId }`.',

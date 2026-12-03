@@ -124,6 +124,7 @@ export class AuthGuard implements CanActivate {
       select: {
         id: true,
         orgId: true,
+        name: true,
         scopes: true,
         createdById: true,
         lastUsedAt: true,
@@ -170,6 +171,7 @@ export class AuthGuard implements CanActivate {
     ctx.userId = apiKey.createdById;
     ctx.sessionId = null;
     ctx.apiKeyId = apiKey.id;
+    ctx.apiKeyName = apiKey.name;
     ctx.orgId = apiKey.orgId;
     ctx.orgStatus = apiKey.organization.status;
     ctx.isOwner = false;

@@ -2,9 +2,16 @@ import { Inject, Injectable } from '@nestjs/common';
 import { AppError } from '../../common/errors/app-error.js';
 import { DB, type Db } from '../../prisma/prisma.module.js';
 import { orgContext } from '../auth/decorators.js';
+import { MaintenanceService } from '../maintenance/maintenance.service.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
+import { PaymentsService } from '../payments/payments.service.js';
 import { decodeCursor, encodeCursor } from './cursor.js';
+import { buildPublicIdempotencyKey } from './idempotency.js';
 import {
   PUBLIC_DEFAULT_LIMIT,
+  type PublicCreateMaintenanceRequestDto,
+  type PublicCreatePaymentDto,
+  type PublicCursorQueryDto,
   type PublicInvoicesQueryDto,
   type PublicMaintenanceQueryDto,
   type PublicPaymentsQueryDto,
@@ -16,6 +23,7 @@ import {
   BOOKING_PUBLIC_SELECT,
   INVOICE_PUBLIC_SELECT,
   MAINTENANCE_PUBLIC_SELECT,
+  PAYMENT_CHANNEL_PUBLIC_SELECT,
   PAYMENT_PUBLIC_SELECT,
   PROPERTY_PUBLIC_SELECT,
   TENANCY_PUBLIC_SELECT,
@@ -24,6 +32,7 @@ import {
   toPublicInvoice,
   toPublicMaintenanceRequest,
   toPublicPayment,
+  toPublicPaymentChannel,
   toPublicProperty,
   toPublicTenancy,
   toPublicTenant,
@@ -60,9 +69,22 @@ function paginateRows<R extends { id: string }, T>(
   };
 }
 
+function requireApiKeyContext() {
+  const ctx = orgContext();
+  if (!ctx.apiKeyId) {
+    throw AppError.unauthenticated('API_KEY_REQUIRED', 'Use a KodiHQ API key');
+  }
+  return ctx as typeof ctx & { apiKeyId: string };
+}
+
 @Injectable()
 export class PublicApiService {
-  constructor(@Inject(DB) private readonly db: Db) {}
+  constructor(
+    @Inject(DB) private readonly db: Db,
+    private readonly payments: PaymentsService,
+    private readonly maintenance: MaintenanceService,
+    private readonly notifications: NotificationsService,
+  ) {}
 
   async listProperties(q: PublicUpdatedListQueryDto) {
     orgContext();
@@ -243,6 +265,30 @@ export class PublicApiService {
     return toPublicPayment(row);
   }
 
+  async createPayment(dto: PublicCreatePaymentDto, rawIdempotencyKey: string | undefined) {
+    const ctx = requireApiKeyContext();
+    const storedKey = buildPublicIdempotencyKey(ctx.apiKeyId, rawIdempotencyKey);
+    const created = await this.payments.create(dto, storedKey);
+    return {
+      data: await this.getPayment(created.id),
+      replayed: Boolean(created.replayed),
+    };
+  }
+
+  async listPaymentChannels(q: PublicCursorQueryDto) {
+    orgContext();
+    const limit = q.limit ?? PUBLIC_DEFAULT_LIMIT;
+    const afterId = q.cursor !== undefined ? decodeCursor(q.cursor) : undefined;
+
+    const rows = await this.db.paymentChannel.findMany({
+      where: afterId ? { id: { gt: afterId } } : undefined,
+      select: PAYMENT_CHANNEL_PUBLIC_SELECT,
+      orderBy: { id: 'asc' },
+      take: limit + 1,
+    });
+    return paginateRows(rows, limit, toPublicPaymentChannel);
+  }
+
   async listVacancies(q: PublicUpdatedListQueryDto) {
     orgContext();
     const limit = q.limit ?? PUBLIC_DEFAULT_LIMIT;
@@ -331,5 +377,34 @@ export class PublicApiService {
     });
     if (!row) throw AppError.notFound('Maintenance request');
     return toPublicMaintenanceRequest(row);
+  }
+
+  async createMaintenanceRequest(
+    dto: PublicCreateMaintenanceRequestDto,
+    rawIdempotencyKey: string | undefined,
+  ) {
+    const ctx = requireApiKeyContext();
+    const storedKey = buildPublicIdempotencyKey(ctx.apiKeyId, rawIdempotencyKey);
+    const created = await this.maintenance.createForStaff(dto, storedKey);
+    const replayed = Boolean('replayed' in created && created.replayed);
+
+    if (!replayed) {
+      const staffIds = await this.notifications.findStaffWithPermission(ctx.orgId, {
+        permission: 'maintenance:update',
+        propertyId: created.property.id,
+      });
+      await this.notifications.notifyUsers(staffIds, {
+        orgId: ctx.orgId,
+        kind: 'MAINTENANCE_CREATED',
+        title: `New maintenance ticket ${created.number} from ${ctx.apiKeyName ?? 'API key'}`,
+        body: `${created.title} (${created.property.name} · Unit ${created.unit.number})`,
+        actionUrl: `/app/maintenance?q=${encodeURIComponent(created.number)}`,
+      });
+    }
+
+    return {
+      data: await this.getMaintenanceRequest(created.id),
+      replayed,
+    };
   }
 }

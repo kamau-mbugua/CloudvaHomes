@@ -64,15 +64,27 @@ export class AuditController {
       this.db.auditLog.findMany({ where, orderBy: { createdAt: 'desc' }, ...toSkipTake(q) }),
       this.db.auditLog.count({ where }),
     ]);
-    // Resolve actor names in one query (users are global, not org-scoped).
+    // Resolve actor names and API key labels in one query each.
     const actorIds = [...new Set(rows.map((r) => r.actorId).filter((x): x is string => !!x))];
-    const actors = actorIds.length
-      ? await this.db.user.findMany({
-          where: { id: { in: actorIds } },
-          select: { id: true, firstName: true, lastName: true },
-        })
-      : [];
+    const apiKeyIds = [...new Set(rows.map((r) => r.apiKeyId).filter((x): x is string => !!x))];
+    const [actors, apiKeys] = await Promise.all([
+      actorIds.length
+        ? this.db.user.findMany({
+            where: { id: { in: actorIds } },
+            select: { id: true, firstName: true, lastName: true },
+          })
+        : [],
+      apiKeyIds.length
+        ? this.db.apiKey.findMany({
+            where: { id: { in: apiKeyIds } },
+            select: { id: true, name: true, prefix: true },
+          })
+        : [],
+    ]);
     const names = new Map(actors.map((a) => [a.id, `${a.firstName} ${a.lastName}`]));
+    const keysById = new Map(
+      apiKeys.map((k) => [k.id, { id: k.id, name: k.name, prefix: k.prefix }]),
+    );
     return paginated(
       rows.map((r) => ({
         id: r.id,
@@ -80,6 +92,7 @@ export class AuditController {
         entity: r.entity,
         entityId: r.entityId,
         actor: r.actorId ? { id: r.actorId, name: names.get(r.actorId) ?? 'Unknown user' } : null,
+        apiKey: r.apiKeyId ? (keysById.get(r.apiKeyId) ?? null) : null,
         before: r.before,
         after: r.after,
         ip: r.ip,

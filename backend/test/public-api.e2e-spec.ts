@@ -208,6 +208,7 @@ const EXPECTED_PUBLIC_OPENAPI_PATHS = [
   '/api/public/v1/invoices/{id}',
   '/api/public/v1/maintenance-requests',
   '/api/public/v1/maintenance-requests/{id}',
+  '/api/public/v1/payment-channels',
   '/api/public/v1/payments',
   '/api/public/v1/payments/{id}',
   '/api/public/v1/properties',
@@ -324,7 +325,7 @@ describe('Phase 25, slice 1: API keys and read-only public API (e2e)', () => {
       .post('/api/v1/api-keys')
       .set(auth(owner))
       .set('x-step-up', su)
-      .send({ name: 'Bad write scope', scopes: ['payments:create'] })
+      .send({ name: 'Bad write scope', scopes: ['invoices:create'] })
       .expect(422);
 
     await t

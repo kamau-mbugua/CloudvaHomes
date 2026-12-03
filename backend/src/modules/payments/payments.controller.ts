@@ -62,6 +62,11 @@ export class PaymentsController {
     const k = key?.trim();
     if (k && k.length > 100)
       throw AppError.validation([{ field: 'Idempotency-Key', message: 'At most 100 characters' }]);
+    if (k && /^api:/i.test(k)) {
+      throw AppError.validation([
+        { field: 'Idempotency-Key', message: 'Idempotency-Key cannot start with api:' },
+      ]);
+    }
     return ok(await this.payments.create(dto, k || undefined));
   }
 

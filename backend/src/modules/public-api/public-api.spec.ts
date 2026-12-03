@@ -5,10 +5,12 @@ import {
   allowedApiKeyScopesForKind,
   apiKeyScopeCatalogueForKind,
   generateApiKeySecret,
+  readApiKeyScopesForKind,
   resolveApiKeyScopes,
   scopesEqual,
 } from '../api-keys/api-keys.rules.js';
 import { decodeCursor, encodeCursor } from './cursor.js';
+import { buildPublicIdempotencyKey, parsePublicIdempotencyKey } from './idempotency.js';
 
 describe('public API cursor encode/decode', () => {
   it('round-trips a UUID through base64url', () => {
@@ -62,43 +64,63 @@ describe('API key generation and hashing', () => {
   });
 });
 
-describe('API key scope catalogue and validation per OrgKind', () => {
-  it('offers vacancies:view (not bookings:view) for LANDLORD and AGENCY, and bookings:view (not vacancies:view) for HOST', () => {
-    const landlordScopes = allowedApiKeyScopesForKind('LANDLORD');
-    const agencyScopes = allowedApiKeyScopesForKind('AGENCY');
-    const hostScopes = allowedApiKeyScopesForKind('HOST');
+describe('API key scope catalogue and validation per OrgKind (read + write)', () => {
+  it('offers read scopes plus payments:create and maintenance:create marked access=write per OrgKind', () => {
+    const landlordAllowed = allowedApiKeyScopesForKind('LANDLORD');
+    const agencyAllowed = allowedApiKeyScopesForKind('AGENCY');
+    const hostAllowed = allowedApiKeyScopesForKind('HOST');
 
-    expect(landlordScopes).toEqual([
+    expect(landlordAllowed).toEqual([
       'properties:view',
       'units:view',
       'tenants:view',
       'tenancies:view',
       'invoices:view',
       'payments:view',
+      'payments:create',
       'vacancies:view',
       'maintenance:view',
+      'maintenance:create',
     ]);
-    expect(agencyScopes).toEqual(landlordScopes);
-    expect(hostScopes).toEqual([
+    expect(agencyAllowed).toEqual(landlordAllowed);
+    expect(hostAllowed).toEqual([
       'properties:view',
       'units:view',
       'tenants:view',
       'tenancies:view',
       'invoices:view',
       'payments:view',
+      'payments:create',
       'bookings:view',
       'maintenance:view',
+      'maintenance:create',
     ]);
 
     const hostGroups = apiKeyScopeCatalogueForKind('HOST');
-    expect(hostGroups.flatMap((g) => g.permissions.map((p) => p.key))).toEqual(hostScopes);
+    const perms = hostGroups.flatMap((g) => g.permissions);
+    expect(perms.map((p) => p.key)).toEqual(hostAllowed);
+    expect(perms.filter((p) => p.access === 'write').map((p) => p.key)).toEqual([
+      'payments:create',
+      'maintenance:create',
+    ]);
+    expect(perms.filter((p) => p.access === 'read').map((p) => p.key)).toEqual(
+      readApiKeyScopesForKind('HOST'),
+    );
     expect(hostGroups.some((g) => g.group === 'vacancies')).toBe(false);
   });
 
-  it('defaults omitted scopes to all read scopes for the organisation kind and deduplicates valid subsets', () => {
-    expect(resolveApiKeyScopes(undefined, 'LANDLORD')).toEqual(
-      allowedApiKeyScopesForKind('LANDLORD'),
-    );
+  it('defaults omitted scopes to read scopes only, and accepts write scopes with or without matching read scopes', () => {
+    expect(resolveApiKeyScopes(undefined, 'LANDLORD')).toEqual(readApiKeyScopesForKind('LANDLORD'));
+    expect(resolveApiKeyScopes(undefined, 'LANDLORD')).not.toContain('payments:create');
+    expect(resolveApiKeyScopes(undefined, 'LANDLORD')).not.toContain('maintenance:create');
+
+    // Write scopes do not require the matching :view scope
+    expect(resolveApiKeyScopes(['payments:create'], 'LANDLORD')).toEqual(['payments:create']);
+    expect(resolveApiKeyScopes(['maintenance:create', 'payments:create'], 'HOST')).toEqual([
+      'payments:create',
+      'maintenance:create',
+    ]);
+
     expect(
       resolveApiKeyScopes(['payments:view', 'properties:view', 'payments:view'], 'LANDLORD'),
     ).toEqual(['properties:view', 'payments:view']);
@@ -106,14 +128,15 @@ describe('API key scope catalogue and validation per OrgKind', () => {
     expect(scopesEqual(['a', 'b'], ['a'])).toBe(false);
   });
 
-  it('rejects empty scopes, write scopes, unknown scopes, and wrong-kind scopes with 422', () => {
+  it('rejects empty scopes, non-offered write scopes, unknown scopes, and wrong-kind scopes with 422', () => {
     const badCases: Array<[string[], 'LANDLORD' | 'AGENCY' | 'HOST']> = [
       [[], 'LANDLORD'],
       [['bookings:view'], 'LANDLORD'],
       [['bookings:view'], 'AGENCY'],
       [['vacancies:view'], 'HOST'],
-      [['payments:create'], 'LANDLORD'],
       [['properties:update'], 'HOST'],
+      [['invoices:create'], 'LANDLORD'],
+      [['payments:refund'], 'LANDLORD'],
       [['unknown:view'], 'LANDLORD'],
     ];
 
@@ -123,6 +146,46 @@ describe('API key scope catalogue and validation per OrgKind', () => {
         resolveApiKeyScopes(scopes, kind);
       } catch (err) {
         expect((err as AppError).status).toBe(422);
+      }
+    }
+  });
+});
+
+describe('public API Idempotency-Key validation and stored-key builder', () => {
+  it('accepts 1–100 visible ASCII characters (including the 100-char boundary) and builds api:<apiKeyId>:<key>', () => {
+    const keyId = '01950f12-3456-789a-bcde-f0123456789a';
+    expect(parsePublicIdempotencyKey('!~abc-123_XYZ:456')).toBe('!~abc-123_XYZ:456');
+
+    const boundary100 = 'k'.repeat(100);
+    expect(parsePublicIdempotencyKey(boundary100)).toBe(boundary100);
+    expect(buildPublicIdempotencyKey(keyId, 'pay-001')).toBe(`api:${keyId}:pay-001`);
+  });
+
+  it('rejects missing, empty, >100 chars, leading/trailing/inner spaces, control chars, and non-ASCII with 422 naming Idempotency-Key', () => {
+    const badKeys: Array<string | undefined> = [
+      undefined,
+      '',
+      'k'.repeat(101),
+      'abc def',
+      ' leading',
+      'trailing ',
+      'tab\there',
+      'newline\nhere',
+      'kes-¢-100',
+      'emoji-🔑',
+    ];
+
+    for (const bad of badKeys) {
+      try {
+        parsePublicIdempotencyKey(bad);
+        expect.unreachable(`Expected "${String(bad)}" to be rejected`);
+      } catch (err) {
+        expect(err).toBeInstanceOf(AppError);
+        const appErr = err as AppError;
+        expect(appErr.status).toBe(422);
+        expect(appErr.details).toEqual(
+          expect.arrayContaining([expect.objectContaining({ field: 'Idempotency-Key' })]),
+        );
       }
     }
   });

@@ -1,7 +1,21 @@
-import { applyDecorators, Controller, Get, Param, ParseUUIDPipe, Query } from '@nestjs/common';
+import {
+  applyDecorators,
+  Body,
+  Controller,
+  Get,
+  Headers,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+  Res,
+} from '@nestjs/common';
 import {
   ApiBearerAuth,
+  ApiConflictResponse,
+  ApiCreatedResponse,
   ApiForbiddenResponse,
+  ApiHeader,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
@@ -10,11 +24,20 @@ import {
   ApiUnauthorizedResponse,
   ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger';
+import type { Response } from 'express';
 import { ok } from '../../common/http/response.js';
-import { PublicApi, RequirePermission } from '../auth/decorators.js';
+import {
+  AllowWhenSuspended,
+  PublicApi,
+  RequireAnyPermission,
+  RequirePermission,
+} from '../auth/decorators.js';
 import {
   PublicBookingDetailResponseDto,
   PublicBookingListResponseDto,
+  PublicCreateMaintenanceRequestDto,
+  PublicCreatePaymentDto,
+  PublicCursorQueryDto,
   PublicErrorEnvelopeDto,
   PublicInvoiceDetailResponseDto,
   PublicInvoiceListResponseDto,
@@ -22,6 +45,7 @@ import {
   PublicMaintenanceQueryDto,
   PublicMaintenanceRequestDetailResponseDto,
   PublicMaintenanceRequestListResponseDto,
+  PublicPaymentChannelListResponseDto,
   PublicPaymentDetailResponseDto,
   PublicPaymentListResponseDto,
   PublicPaymentsQueryDto,
@@ -42,6 +66,7 @@ import {
 import { PublicApiService } from './public-api.service.js';
 
 export const PUBLIC_API_SECURITY = 'api-key';
+export const IDEMPOTENT_REPLAYED_HEADER = 'Idempotent-Replayed';
 
 const PublicApiErrors = () =>
   applyDecorators(
@@ -50,7 +75,8 @@ const PublicApiErrors = () =>
       type: PublicErrorEnvelopeDto,
     }),
     ApiForbiddenResponse({
-      description: 'The API key does not hold the required scope for this endpoint (`FORBIDDEN`).',
+      description:
+        'The API key lacks the required scope (`FORBIDDEN`), or the organisation is suspended (`ORG_SUSPENDED`).',
       type: PublicErrorEnvelopeDto,
     }),
     ApiNotFoundResponse({
@@ -58,7 +84,8 @@ const PublicApiErrors = () =>
       type: PublicErrorEnvelopeDto,
     }),
     ApiUnprocessableEntityResponse({
-      description: 'Invalid query parameter, UUID, or cursor (`VALIDATION_ERROR`).',
+      description:
+        'Invalid request body, query parameter, UUID, cursor, or `Idempotency-Key` (`VALIDATION_ERROR`).',
       type: PublicErrorEnvelopeDto,
     }),
     ApiTooManyRequestsResponse({
@@ -67,6 +94,21 @@ const PublicApiErrors = () =>
       type: PublicErrorEnvelopeDto,
     }),
   );
+
+const PublicIdempotencyHeader = () =>
+  ApiHeader({
+    name: 'Idempotency-Key',
+    required: true,
+    description:
+      'Required unique key per write attempt (1–100 visible ASCII characters `!`–`~`, no spaces), scoped to this API key. Retrying the same request returns `201` with `Idempotent-Replayed: true`; reusing a key with different parameters returns `409 IDEMPOTENCY_MISMATCH`.',
+  });
+
+const REPLAYED_RESPONSE_HEADERS = {
+  [IDEMPOTENT_REPLAYED_HEADER]: {
+    description: 'Present and set to `"true"` only when returning a previously recorded result.',
+    schema: { type: 'string', enum: ['true'] },
+  },
+};
 
 @PublicApi()
 @ApiBearerAuth(PUBLIC_API_SECURITY)
@@ -184,7 +226,7 @@ export class PublicApiController {
     return ok(await this.publicApi.getInvoice(id));
   }
 
-  // ── Payments ──
+  // ── Payments & Payment Channels ──
 
   @ApiTags('Payments')
   @ApiOperation({ summary: 'List payments (`payments:view`)' })
@@ -197,6 +239,33 @@ export class PublicApiController {
   }
 
   @ApiTags('Payments')
+  @ApiOperation({ summary: 'Record a payment (`payments:create`)' })
+  @PublicIdempotencyHeader()
+  @ApiCreatedResponse({
+    type: PublicPaymentDetailResponseDto,
+    headers: REPLAYED_RESPONSE_HEADERS,
+  })
+  @ApiConflictResponse({
+    description: '`IDEMPOTENCY_MISMATCH`, `DUPLICATE_REFERENCE`, or `CHANNEL_INACTIVE`.',
+    type: PublicErrorEnvelopeDto,
+  })
+  @PublicApiErrors()
+  @AllowWhenSuspended()
+  @RequirePermission('payments:create')
+  @Post('payments')
+  async createPayment(
+    @Body() dto: PublicCreatePaymentDto,
+    @Headers('idempotency-key') idempotencyKey: string | undefined,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const result = await this.publicApi.createPayment(dto, idempotencyKey);
+    if (result.replayed) {
+      res.setHeader(IDEMPOTENT_REPLAYED_HEADER, 'true');
+    }
+    return ok(result.data);
+  }
+
+  @ApiTags('Payments')
   @ApiOperation({ summary: 'Get a payment by ID (`payments:view`)' })
   @ApiOkResponse({ type: PublicPaymentDetailResponseDto })
   @PublicApiErrors()
@@ -204,6 +273,16 @@ export class PublicApiController {
   @Get('payments/:id')
   async getPayment(@Param('id', ParseUUIDPipe) id: string) {
     return ok(await this.publicApi.getPayment(id));
+  }
+
+  @ApiTags('Payment Channels')
+  @ApiOperation({ summary: 'List payment channels (`payments:view` or `payments:create`)' })
+  @ApiOkResponse({ type: PublicPaymentChannelListResponseDto })
+  @PublicApiErrors()
+  @RequireAnyPermission('payments:view', 'payments:create')
+  @Get('payment-channels')
+  async listPaymentChannels(@Query() query: PublicCursorQueryDto) {
+    return this.publicApi.listPaymentChannels(query);
   }
 
   // ── Vacancies ──
@@ -260,6 +339,33 @@ export class PublicApiController {
   @Get('maintenance-requests')
   async listMaintenanceRequests(@Query() query: PublicMaintenanceQueryDto) {
     return this.publicApi.listMaintenanceRequests(query);
+  }
+
+  @ApiTags('Maintenance Requests')
+  @ApiOperation({ summary: 'Open a maintenance request (`maintenance:create`)' })
+  @PublicIdempotencyHeader()
+  @ApiCreatedResponse({
+    type: PublicMaintenanceRequestDetailResponseDto,
+    headers: REPLAYED_RESPONSE_HEADERS,
+  })
+  @ApiConflictResponse({
+    description:
+      '`IDEMPOTENCY_MISMATCH` when the `Idempotency-Key` was already used for different details.',
+    type: PublicErrorEnvelopeDto,
+  })
+  @PublicApiErrors()
+  @RequirePermission('maintenance:create')
+  @Post('maintenance-requests')
+  async createMaintenanceRequest(
+    @Body() dto: PublicCreateMaintenanceRequestDto,
+    @Headers('idempotency-key') idempotencyKey: string | undefined,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const result = await this.publicApi.createMaintenanceRequest(dto, idempotencyKey);
+    if (result.replayed) {
+      res.setHeader(IDEMPOTENT_REPLAYED_HEADER, 'true');
+    }
+    return ok(result.data);
   }
 
   @ApiTags('Maintenance Requests')

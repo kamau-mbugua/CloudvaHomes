@@ -1491,6 +1491,7 @@ model MaintenanceRequest {
   createdById          String?             @db.Uuid
   resolvedById         String?             @db.Uuid
   resolvedAt           DateTime?
+  idempotencyKey       String?
   createdAt            DateTime            @default(now())
   updatedAt            DateTime            @updatedAt
 
@@ -1501,6 +1502,7 @@ model MaintenanceRequest {
   vendor   Vendor?  @relation(fields: [vendorId], references: [id], onDelete: SetNull)
 
   @@unique([orgId, number])
+  @@unique([orgId, idempotencyKey])
   @@index([orgId, status, createdAt])
   @@index([orgId, propertyId, createdAt])
   @@index([tenantId, createdAt])
@@ -1996,6 +1998,7 @@ model AuditLog {
   id        String   @id @default(uuid(7)) @db.Uuid
   orgId     String?  @db.Uuid
   actorId   String?  @db.Uuid
+  apiKeyId  String?  @db.Uuid
   action    String // "user.invite", "role.update", …
   entity    String // "membership", "role", "organization", …
   entityId  String?

@@ -1,4 +1,5 @@
-import type { PermissionGroup, Session } from '../../lib/auth/types';
+import { displayName } from '../../lib/auth/permissions';
+import type { AuditEntry, PermissionGroup, Session } from '../../lib/auth/types';
 import { samePermissions } from './permissionMatrix';
 
 export interface ApiKeyItem {
@@ -25,14 +26,21 @@ export function isActiveOrgOwner(
   return session.organizations.some((m) => m.id === activeOrgId && m.isOwner);
 }
 
-/** Every scope key offered in `groups`, in catalogue order (all ticked by default on Create). */
+/** Every scope key offered in `groups`, in catalogue order (read + write). */
 export function allOfferedScopeKeys(groups: readonly PermissionGroup[]): string[] {
   return groups.flatMap((g) => g.permissions.map((p) => p.key));
 }
 
-/** Default scope selection when creating a new API key: every offered scope is ticked. */
+/** Read-only scope keys offered in `groups`, in catalogue order. */
+export function readScopeKeys(groups: readonly PermissionGroup[]): string[] {
+  return groups.flatMap((g) =>
+    g.permissions.filter((p) => p.access !== 'write').map((p) => p.key),
+  );
+}
+
+/** Default scope selection when creating a new API key: read scopes ticked, write scopes unticked. */
 export function defaultSelectedScopes(groups: readonly PermissionGroup[]): Set<string> {
-  return new Set(allOfferedScopeKeys(groups));
+  return new Set(readScopeKeys(groups));
 }
 
 /** Maps each permission key in `groups` to its human-readable label. */
@@ -46,22 +54,59 @@ export function scopeLabelMap(groups: readonly PermissionGroup[]): Map<string, s
   return out;
 }
 
-/** Concise label for the scopes column in the API keys table. */
+/** Concise label for the scopes column in the API keys table, calling out write scopes explicitly. */
 export function describeApiKeyScopes(
   scopes: readonly string[],
   groups: readonly PermissionGroup[],
 ): string {
-  const all = allOfferedScopeKeys(groups);
-  if (all.length > 0 && samePermissions(scopes, all)) {
-    return `All read scopes (${all.length})`;
-  }
+  const allRead = readScopeKeys(groups);
+  const writeSet = new Set(
+    groups.flatMap((g) => g.permissions.filter((p) => p.access === 'write').map((p) => p.key)),
+  );
   const labels = scopeLabelMap(groups);
-  return scopes.map((s) => labels.get(s) ?? s).join(', ');
+
+  const selectedRead = scopes.filter((s) => !writeSet.has(s));
+  const selectedWrite = scopes.filter((s) => writeSet.has(s));
+
+  const parts: string[] = [];
+  if (selectedRead.length > 0) {
+    if (allRead.length > 0 && samePermissions(selectedRead, allRead)) {
+      parts.push(`All read scopes (${allRead.length})`);
+    } else {
+      parts.push(selectedRead.map((s) => labels.get(s) ?? s).join(', '));
+    }
+  }
+  if (selectedWrite.length > 0) {
+    parts.push(
+      `Can make changes: ${selectedWrite.map((s) => labels.get(s) ?? s).join(', ')}`,
+    );
+  }
+  return parts.join(' · ');
 }
 
 /** Formats the 12-character key prefix with an ellipsis, e.g. `khq_abcd1234…`. */
 export function formatKeyPrefix(prefix: string): string {
   return `${prefix}…`;
+}
+
+function shortAuditId(id: string): string {
+  return id.length > 10 ? `…${id.slice(-8)}` : id;
+}
+
+/**
+ * Formats the "Who" column on the audit log page.
+ * Rows made through an API key read: `<creator name> · via API key <name> (khq_abcd1234…)`.
+ */
+export function formatAuditActorLabel(
+  entry: Pick<AuditEntry, 'actor' | 'actorId' | 'apiKey'>,
+): string {
+  const base = entry.actor
+    ? entry.actor.name || displayName(entry.actor)
+    : entry.actorId
+      ? `User ${shortAuditId(entry.actorId)}`
+      : 'System';
+  if (!entry.apiKey) return base;
+  return `${base} · via API key ${entry.apiKey.name} (${formatKeyPrefix(entry.apiKey.prefix)})`;
 }
 
 /** Validates key form inputs before sending Create or Edit. */

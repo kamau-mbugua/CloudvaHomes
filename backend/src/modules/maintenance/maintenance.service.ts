@@ -8,6 +8,7 @@ import { RateLimitService } from '../../common/rate-limit/rate-limit.service.js'
 import { ENV } from '../../config/config.module.js';
 import type { Env } from '../../config/env.js';
 import type { MaintenanceRequest, Prisma } from '../../generated/prisma/client.js';
+import { violatesUnique } from '../../prisma/errors.js';
 import { DB, type Db } from '../../prisma/prisma.module.js';
 import { AuditService } from '../audit/audit.service.js';
 import { randomToken, sha256 } from '../auth/crypto.js';
@@ -347,8 +348,32 @@ export class MaintenanceService {
     return this.view([await this.find(id)])[0]!;
   }
 
-  async createForStaff(dto: CreateMaintenanceRequestDto) {
+  private async replay(key: string, dto: CreateMaintenanceRequestDto) {
+    const existing = await this.db.maintenanceRequest.findFirst({
+      where: { idempotencyKey: key },
+      include: INCLUDE,
+    });
+    if (!existing) return null;
+    if (
+      existing.unitId !== dto.unitId ||
+      existing.title !== dto.title.trim() ||
+      existing.description !== dto.description.trim()
+    ) {
+      throw AppError.conflict(
+        'This Idempotency-Key was already used for a different maintenance request',
+        'IDEMPOTENCY_MISMATCH',
+      );
+    }
+    return { ...this.view([existing])[0]!, replayed: true as const };
+  }
+
+  async createForStaff(dto: CreateMaintenanceRequestDto, idempotencyKey?: string) {
     const ctx = orgContext();
+    if (idempotencyKey) {
+      const replayed = await this.replay(idempotencyKey, dto);
+      if (replayed) return replayed;
+    }
+
     const unit = await this.db.unit.findFirst({
       where: { id: dto.unitId, property: propertyScope() },
       include: {
@@ -377,40 +402,50 @@ export class MaintenanceService {
     const photoIds = [...new Set(dto.photoUploadIds ?? [])];
     const year = todayInNairobi().slice(0, 4);
 
-    const row = await this.db.$transaction(async (tx) => {
-      for (const uploadId of photoIds) {
-        await this.uploads.attach(tx, uploadId, 'MAINTENANCE_PHOTO', 'photoUploadIds');
-      }
-      const number = await nextCode(tx, ctx.orgId, `maintenance:${year}`, `MNT-${year}-`, 6);
-      const created = await tx.maintenanceRequest.create({
-        data: {
-          orgId: ctx.orgId,
-          propertyId: unit.property.id,
-          unitId: unit.id,
-          tenancyId: activeTenancy?.id ?? null,
-          tenantId,
-          number,
-          category: dto.category ?? 'OTHER',
-          priority: dto.priority ?? 'MEDIUM',
-          status: 'OPEN',
-          title: dto.title.trim(),
-          description: dto.description.trim(),
-          photoUploadIds: photoIds,
-          createdById: ctx.userId,
-        },
-        include: INCLUDE,
+    let row: MaintenanceRow;
+    try {
+      row = await this.db.$transaction(async (tx) => {
+        for (const uploadId of photoIds) {
+          await this.uploads.attach(tx, uploadId, 'MAINTENANCE_PHOTO', 'photoUploadIds');
+        }
+        const number = await nextCode(tx, ctx.orgId, `maintenance:${year}`, `MNT-${year}-`, 6);
+        const created = await tx.maintenanceRequest.create({
+          data: {
+            orgId: ctx.orgId,
+            propertyId: unit.property.id,
+            unitId: unit.id,
+            tenancyId: activeTenancy?.id ?? null,
+            tenantId,
+            number,
+            category: dto.category ?? 'OTHER',
+            priority: dto.priority ?? 'MEDIUM',
+            status: 'OPEN',
+            title: dto.title.trim(),
+            description: dto.description.trim(),
+            photoUploadIds: photoIds,
+            createdById: ctx.userId,
+            idempotencyKey: idempotencyKey ?? null,
+          },
+          include: INCLUDE,
+        });
+        await this.audit.record(
+          {
+            action: 'maintenance_request.create',
+            entity: 'maintenance_request',
+            entityId: created.id,
+            after: snapshot(created),
+          },
+          tx,
+        );
+        return created;
       });
-      await this.audit.record(
-        {
-          action: 'maintenance_request.create',
-          entity: 'maintenance_request',
-          entityId: created.id,
-          after: snapshot(created),
-        },
-        tx,
-      );
-      return created;
-    });
+    } catch (e) {
+      if (idempotencyKey && violatesUnique(e, 'idempotencyKey')) {
+        const replayed = await this.replay(idempotencyKey, dto);
+        if (replayed) return replayed;
+      }
+      throw e;
+    }
 
     if (row.tenant?.userId && row.tenant.userId !== ctx.userId) {
       await this.notifications.notifyUser({
@@ -424,7 +459,8 @@ export class MaintenanceService {
       });
     }
 
-    return this.view([row])[0]!;
+    const view = this.view([row])[0]!;
+    return idempotencyKey !== undefined ? { ...view, replayed: false as const } : view;
   }
 
   async listForTenant(tenantId: string, q: PaginationQueryDto) {
