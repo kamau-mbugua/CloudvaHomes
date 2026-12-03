@@ -330,6 +330,23 @@ export class RemittancesService {
     return this.get(id);
   }
 
+  /**
+   * When the organisation's REMITTANCE approval rule applies, the person who approved a remittance
+   * can't release it: record it paid by hand, or settle an unconfirmed M-Pesa payout.
+   */
+  async assertNotApproverUnderRule(
+    r: Pick<Remittance, 'direction' | 'net' | 'approvedById'>,
+    userId: string,
+    message: string,
+  ) {
+    if (r.direction !== 'TO_LANDLORD' || r.approvedById !== userId) return;
+    const { orgId } = orgContext();
+    const rule = await this.db.approvalRule.findUnique({
+      where: { orgId_kind: { orgId, kind: 'REMITTANCE' } },
+    });
+    if (remittanceRuleApplies(rule, r)) throw AppError.conflict(message, 'SAME_PERSON');
+  }
+
   async pay(id: string, dto: PayRemittanceDto) {
     const ctx = orgContext();
     const r = await this.find(id);
@@ -337,17 +354,11 @@ export class RemittancesService {
     const paidAt = dto.paidAt ?? todayInNairobi();
     if (paidAt > todayInNairobi())
       throw AppError.fieldInvalid('paidAt', 'The date can’t be in the future');
-    if (r.direction === 'TO_LANDLORD') {
-      const rule = await this.db.approvalRule.findUnique({
-        where: { orgId_kind: { orgId: ctx.orgId, kind: 'REMITTANCE' } },
-      });
-      if (remittanceRuleApplies(rule, r) && r.approvedById === ctx.userId) {
-        throw AppError.conflict(
-          'Someone other than the person who approved it must record it paid.',
-          'SAME_PERSON',
-        );
-      }
-    }
+    await this.assertNotApproverUnderRule(
+      r,
+      ctx.userId,
+      'Someone other than the person who approved it must record it paid.',
+    );
     requireStepUp();
     const landlord = await this.db.landlord.findUniqueOrThrow({ where: { id: r.landlordId } });
     const masked = landlord.payoutMethod === dto.method ? landlord.payoutHint : null;

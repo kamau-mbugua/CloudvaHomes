@@ -1198,4 +1198,62 @@ describe('Phase 26 slice 3 — approval rules for money going out (e2e)', () => 
     });
     expect(notices.map((n) => n.userId)).toEqual([releaser.userId]);
   });
+
+  it('11. (review) under a remittance rule, the approver cannot settle an unconfirmed M-Pesa payout', async () => {
+    await put(owner, '/approval-rules/REMITTANCE', { minAmount: KES(10_000) }, 200, {
+      'X-Step-Up': ownerHeader,
+    });
+    await setUpB2c(owner, AGENCY_OWNER.phone);
+    const drafter = await inviteCustomMember(owner, ownerHeader, {
+      email: 'drafter-u@example.invalid',
+      permissions: ['remittances:create'],
+    });
+    const sender = await inviteCustomMember(owner, ownerHeader, {
+      email: 'sender-u@example.invalid',
+      permissions: ['remittances:view', 'remittances:pay'],
+    });
+    const senderUp = await stepUp(t, sender, 'sender-u@example.invalid');
+
+    const { landlord } = await createLandlordPayable(KES(30_000));
+    await put(
+      owner,
+      `/landlords/${landlord.id}/payout`,
+      { method: 'MPESA', phone: '0700000711' },
+      200,
+      {
+        'X-Step-Up': ownerHeader,
+      },
+    );
+    const rem = (
+      await post(drafter, '/remittances', { landlordId: landlord.id, period: PERIOD }, 201)
+    ).data;
+    await post(owner, `/remittances/${rem.id}/approve`, {}, 200, { 'X-Step-Up': ownerHeader });
+
+    // Lost contact while sending -> the payout is UNCERTAIN.
+    fake.b2cError = new TypeError('fetch failed');
+    const lost = (
+      await post(sender, `/remittances/${rem.id}/send`, {}, 200, { 'X-Step-Up': senderUp })
+    ).data;
+    fake.b2cError = null;
+    expect(lost).toMatchObject({ status: 'SENDING', payout: { state: 'UNCERTAIN' } });
+
+    // "Not paid" would make it sendable again, so the approver can't answer.
+    const refused = await post(
+      owner,
+      `/remittances/${rem.id}/payout/resolve`,
+      { outcome: 'NOT_PAID', note: 'Not on the B2C statement' },
+      409,
+      { 'X-Step-Up': ownerHeader },
+    );
+    expect(refused.error.code).toBe('SAME_PERSON');
+
+    await post(
+      sender,
+      `/remittances/${rem.id}/payout/resolve`,
+      { outcome: 'NOT_PAID', note: 'Not on the B2C statement' },
+      200,
+      { 'X-Step-Up': senderUp },
+    );
+    expect((await get(owner, `/remittances/${rem.id}`)).data.status).toBe('APPROVED');
+  });
 });

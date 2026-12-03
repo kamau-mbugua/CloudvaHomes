@@ -659,10 +659,16 @@ export class PayoutsService {
   async resolve(remittanceId: string, dto: ResolvePayoutDto) {
     requireStepUp();
     const ctx = orgContext();
-    await this.remittances.find(remittanceId);
+    const r = await this.remittances.find(remittanceId);
     const p = await this.db.payout.findFirst({ where: { remittanceId, state: 'UNCERTAIN' } });
     if (!p)
       throw AppError.conflict('There is no unconfirmed payout to resolve', 'REMITTANCE_STATE');
+    // Settling an unconfirmed payout is releasing the money: "not paid" makes it sendable again.
+    await this.remittances.assertNotApproverUnderRule(
+      r,
+      ctx.userId,
+      'Someone other than the person who approved it must confirm this payout.',
+    );
     if (dto.outcome === 'PAID') {
       await this.succeed(p.id, dto.receipt!.toUpperCase(), ctx.userId, dto.note.trim());
     } else {
