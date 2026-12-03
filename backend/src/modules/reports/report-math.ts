@@ -54,17 +54,16 @@ export type ActionKind =
   | 'NOTICE_ENDING'
   | 'FINAL_BILLS_PENDING'
   | 'DEPOSIT_REFUNDS_PENDING'
-  | 'DEPOSIT_SETTLEMENTS_TO_APPROVE'
+  | 'APPROVALS_PENDING'
   | 'DEPOSIT_DISPUTES'
   | 'WORK_ORDERS_OVERDUE'
-  | 'REMITTANCES_TO_APPROVE'
   | 'LEASES_EXPIRING'
   | 'FUND_BUDGET_MISSING';
 
 export interface ActionItem {
   kind: ActionKind;
   count: number;
-  /** Money involved, minor units — on OVERDUE_TENANTS and DEPOSIT_REFUNDS_PENDING. */
+  /** Money involved, minor units — on OVERDUE_TENANTS, DEPOSIT_REFUNDS_PENDING and APPROVALS_PENDING. */
   amount?: bigint;
   /** Target fund link when next year's budget is missing on an estate fund. */
   propertyId?: string;
@@ -85,13 +84,12 @@ export interface ActionInput {
   /** Phase 14: ended tenancies still holding a deposit, and how much. */
   depositRefundsPending?: number;
   depositRefundsAmount?: bigint;
-  /** Phase 14: ended tenancies whose agreed deposit statement is ready to approve. */
-  depositSettlementsToApprove?: number;
+  /** Phase 26 slice 3: remittances and deposit settlements waiting on this person to approve or release. */
+  approvalsPending?: { count: number; amount: bigint };
   /** Phase 14: deposit statements the tenant disputed, waiting for staff. */
   depositDisputes?: number;
   /** Phase 18: open maintenance jobs past their priority's response time. */
   lateJobs?: number;
-  draftRemittances: number;
   leasesExpiringIn60Days: number;
   /** Phase 16 slice 2: from 1 Dec, estate funds with a current-year budget and none for next year. */
   fundsMissingNextBudget?: { count: number; propertyId?: string; fundId?: string };
@@ -111,10 +109,13 @@ export function buildActionItems(i: ActionInput): ActionItem[] {
       count: i.depositRefundsPending ?? 0,
       amount: i.depositRefundsAmount ?? 0n,
     },
-    { kind: 'DEPOSIT_SETTLEMENTS_TO_APPROVE', count: i.depositSettlementsToApprove ?? 0 },
+    {
+      kind: 'APPROVALS_PENDING',
+      count: i.approvalsPending?.count ?? 0,
+      amount: i.approvalsPending?.amount ?? 0n,
+    },
     { kind: 'DEPOSIT_DISPUTES', count: i.depositDisputes ?? 0 },
     { kind: 'WORK_ORDERS_OVERDUE', count: i.lateJobs ?? 0 },
-    { kind: 'REMITTANCES_TO_APPROVE', count: i.draftRemittances },
     { kind: 'LEASES_EXPIRING', count: i.leasesExpiringIn60Days },
     {
       kind: 'FUND_BUDGET_MISSING',

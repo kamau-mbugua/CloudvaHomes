@@ -78,6 +78,7 @@ export const ORG_SCOPED_MODELS = new Set<string>([
   'LevyInstalment',
   'LevyCharge',
   'EstateDocument',
+  'ApprovalRule',
 ]);
 
 const WHERE_AND = new Set([

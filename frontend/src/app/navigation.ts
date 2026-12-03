@@ -52,9 +52,12 @@ export interface NavEntry {
   hostLabel?: string;
   /**
    * The permission needed to see this page (`resource:action`). Absent = anyone signed in
-   * to an organisation (the dashboard). Hiding is a courtesy; the API enforces it.
+   * to an organisation (the dashboard), unless `anyPermission` is set. Hiding is a courtesy;
+   * the API enforces it.
    */
   permission?: string;
+  /** Visible when the caller holds at least one of these permissions (e.g. `/app/approvals`). */
+  anyPermission?: readonly string[];
   /** Present when only these kinds of organisation have this entry. Absent = inherits group. */
   orgKinds?: OrgKind[];
   /**
@@ -158,6 +161,7 @@ export const ORG_NAV: NavGroup[] = [
     label: 'Money',
     children: [
       { label: 'Payments', to: '/app/payments', permission: 'payments:view', orgKinds: ['LANDLORD', 'AGENCY'], phase: '4', hint: 'Money received and how it was allocated' },
+      { label: 'Approvals', to: '/app/approvals', anyPermission: ['remittances:approve', 'remittances:pay', 'payments:refund'], orgKinds: ['LANDLORD', 'AGENCY'], phase: '26', hint: 'Remittances and deposit refunds waiting for you to approve or pay' },
       { label: 'Receipts', to: '/app/receipts', permission: 'payments:view', orgKinds: ['LANDLORD', 'AGENCY'], phase: '4', hint: 'Every rent receipt: preview, send to the tenant again, download' },
       { label: 'Receipts', to: '/app/stay-receipts', permission: 'stay-payments:view', orgKinds: ['HOST'], phase: 'stays', hint: 'Every guest receipt: preview, send to the guest again, download' },
       { label: 'Reconciliation', to: '/app/reconciliation', permission: 'reconciliation:view', phase: '5', hint: 'Match M-Pesa and bank transactions to tenants', hostHint: 'M-Pesa and bank payments not yet matched to a booking', badge: 'unmatchedInbound' },
@@ -306,7 +310,9 @@ export function availableTo(item: Pick<NavGroup | NavEntry, 'orgKinds'>, kind: O
 export function filterNav(groups: NavGroup[], permissions: Iterable<string>, orgKind?: OrgKind | null): NavGroup[] {
   const held = new Set(permissions);
   const allowed = (entry: NavEntry) =>
-    availableTo(entry, orgKind) && (!entry.permission || held.has(entry.permission));
+    availableTo(entry, orgKind)
+    && (!entry.permission || held.has(entry.permission))
+    && (!entry.anyPermission || entry.anyPermission.some((p) => held.has(p)));
   const named = (entry: NavEntry): NavEntry =>
     entry.hostLabel ? { ...entry, label: labelFor(entry, orgKind) } : entry;
 

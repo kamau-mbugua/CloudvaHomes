@@ -1250,6 +1250,87 @@ export class NotificationsService {
     }
   }
 
+  /**
+   * Active staff of `orgId` who hold `permission` (owners included) and can see the target
+   * property (`requireAllProperties` for org-wide items like remittances; `propertyId` for
+   * property-scoped items like deposit settlements), excluding `excludeUserId` when given.
+   */
+  async findStaffWithPermission(
+    orgId: string,
+    opts: {
+      permission: string;
+      propertyId?: string | null;
+      requireAllProperties?: boolean;
+      excludeUserId?: string | null;
+    },
+  ): Promise<string[]> {
+    if (!this.prisma) return [];
+    const memberships = await this.prisma.membership.findMany({
+      where: {
+        orgId,
+        status: 'ACTIVE',
+        user: { status: 'ACTIVE', deletedAt: null },
+        ...(opts.excludeUserId ? { userId: { not: opts.excludeUserId } } : {}),
+        role: {
+          OR: [{ systemKey: 'OWNER' }, { permissions: { has: opts.permission } }],
+        },
+      },
+      select: {
+        userId: true,
+        propertyIds: true,
+        role: { select: { systemKey: true } },
+      },
+    });
+    const matched = memberships.filter((m) => {
+      if (m.role.systemKey === 'OWNER' || m.propertyIds.length === 0) return true;
+      if (opts.requireAllProperties) return false;
+      if (opts.propertyId) return m.propertyIds.includes(opts.propertyId);
+      return true;
+    });
+    return [...new Set(matched.map((m) => m.userId))];
+  }
+
+  /**
+   * Bulk in-app notification + push to an explicit list of user IDs (e.g. from
+   * `findStaffWithPermission`). Never throws, so a failed notice cannot fail the caller's action.
+   */
+  async notifyUsers(
+    userIds: readonly string[],
+    entry: {
+      orgId: string;
+      kind: string;
+      title: string;
+      body: string;
+      actionUrl?: string | null;
+    },
+  ): Promise<void> {
+    if (!this.prisma || !userIds.length) return;
+    try {
+      const uniqueIds = [...new Set(userIds)];
+      await this.prisma.userNotification.createMany({
+        data: uniqueIds.map((userId) => ({
+          userId,
+          orgId: entry.orgId,
+          kind: entry.kind,
+          title: entry.title,
+          body: entry.body,
+          actionUrl: entry.actionUrl ?? null,
+        })),
+      });
+      await this.dispatchPushToUsers(uniqueIds, {
+        title: entry.title,
+        body: entry.body,
+        data: {
+          kind: entry.kind,
+          orgId: entry.orgId,
+          ...(entry.actionUrl ? { actionUrl: entry.actionUrl } : {}),
+        },
+      });
+    } catch (err) {
+      this.logger.warn({ err }, 'Could not create targeted staff UserNotifications');
+    }
+  }
+
   private async dispatchPushToUsers(
     userIds: string[],
     payload: { title: string; body: string; data?: Record<string, string> },

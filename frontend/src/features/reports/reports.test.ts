@@ -113,7 +113,10 @@ describe('actionLink', () => {
     expect(actionLink('INVOICE_RUN_PENDING')).toMatchObject({ to: '/app/invoices/run', permission: 'invoices:view' });
     expect(actionLink('OVERDUE_TENANTS')).toMatchObject({ to: '/app/reports?tab=arrears', permission: 'reports:view' });
     expect(actionLink('NOTICE_ENDING')).toMatchObject({ to: '/app/tenancies?status=NOTICE', permission: 'tenancies:view' });
-    expect(actionLink('REMITTANCES_TO_APPROVE')).toMatchObject({ to: '/app/remittances?status=DRAFT', permission: 'remittances:view' });
+    expect(actionLink('APPROVALS_PENDING', { amount: 250_000 })).toMatchObject({
+      to: '/app/approvals',
+      anyPermission: ['remittances:approve', 'remittances:pay', 'payments:refund'],
+    });
     expect(actionLink('LEASES_EXPIRING')).toMatchObject({ to: '/app/tenancies?expiring=60', permission: 'tenancies:view' });
     expect(actionLink('MOVE_OUTS_THIS_WEEK')).toMatchObject({ to: '/app/tenancies?leaving=7', permission: 'tenancies:view' });
     expect(actionLink('FINAL_BILLS_PENDING')).toMatchObject({ to: '/app/tenancies?finalBill=pending', permission: 'tenancies:view' });
@@ -134,7 +137,7 @@ describe('actionLink', () => {
     expect(actionLink('INVOICE_RUN_PENDING').label(4)).toBe('Invoice run: 4 tenancies not billed yet');
     expect(actionLink('OVERDUE_TENANTS').label(2)).toBe('2 tenants overdue');
     expect(actionLink('NOTICE_ENDING').label(1)).toBe('1 tenancy ends within 14 days');
-    expect(actionLink('REMITTANCES_TO_APPROVE').label(2)).toBe('2 remittances to approve');
+    expect(actionLink('APPROVALS_PENDING', { amount: 600_000 }).label(2)).toBe('2 approvals waiting for you (KES 6,000.00)');
     expect(actionLink('LEASES_EXPIRING').label(2)).toBe('2 leases end within 60 days');
   });
 });

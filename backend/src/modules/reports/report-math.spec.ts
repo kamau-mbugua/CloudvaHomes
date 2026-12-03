@@ -44,7 +44,6 @@ describe('buildActionItems', () => {
     overdueTenants: 0,
     overdueAmount: 0n,
     noticeEndingIn14Days: 0,
-    draftRemittances: 0,
     leasesExpiringIn60Days: 0,
   };
 
@@ -59,12 +58,12 @@ describe('buildActionItems', () => {
         leasesExpiringIn60Days: 2,
         unmatchedInbound: 1,
         uninvoicedTenancies: 4,
-        draftRemittances: 3,
+        approvalsPending: { count: 3, amount: 6_000_000n },
       }).map((a) => a.kind),
     ).toEqual([
       'INVOICE_RUN_PENDING',
       'UNMATCHED_PAYMENTS',
-      'REMITTANCES_TO_APPROVE',
+      'APPROVALS_PENDING',
       'LEASES_EXPIRING',
     ]);
   });
@@ -76,14 +75,14 @@ describe('buildActionItems', () => {
       noticeEndingIn14Days: 1,
       depositRefundsPending: 3,
       depositRefundsAmount: 4_500_000n,
-      depositSettlementsToApprove: 1,
+      approvalsPending: { count: 1, amount: 3_800_000n },
       depositDisputes: 2,
     });
     expect(items).toEqual([
       { kind: 'MOVE_OUTS_THIS_WEEK', count: 2 },
       { kind: 'NOTICE_ENDING', count: 1 },
       { kind: 'DEPOSIT_REFUNDS_PENDING', count: 3, amount: 4_500_000n },
-      { kind: 'DEPOSIT_SETTLEMENTS_TO_APPROVE', count: 1 },
+      { kind: 'APPROVALS_PENDING', count: 1, amount: 3_800_000n },
       { kind: 'DEPOSIT_DISPUTES', count: 2 },
     ]);
   });

@@ -518,11 +518,11 @@ describe('Deposit refund by M-Pesa B2C & move-out statement PDF (phase 14, slice
 
   it('3. unclear answer -> UNCERTAIN, blocks second send & hand /refund, enforces second-approver on resolve, resolves NOT_PAID and PAID', async () => {
     await setUpB2c();
+    const x = await setUpTenancy();
     // Turn on second-approver to verify resolve also enforces SAME_APPROVER (owner go-ahead #1).
     await patch(owner, '/organization', { depositRefundSecondApprover: true }, 200, {
       'X-Step-Up': ownerUp,
     });
-    const x = await setUpTenancy();
     const accountant = await addMember(t, owner, {
       email: 'acc-uncertain@example.invalid',
       phone: '+254700000084',

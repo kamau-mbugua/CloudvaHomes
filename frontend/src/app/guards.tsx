@@ -7,7 +7,7 @@ import { PortalChooserPage } from '../features/auth/PortalChooserPage';
 import { loginPath } from '../lib/auth/next';
 import { isPlatformOperator, isSuperAdmin, landingFor } from '../lib/auth/portals';
 import { homeFor } from '../lib/auth/lastPlace';
-import { hasPermission } from '../lib/auth/permissions';
+import { hasAnyPermission, hasPermission } from '../lib/auth/permissions';
 import type { OrgKind } from '../lib/auth/types';
 import { useAuthState } from '../lib/auth/useAuth';
 import { availableTo } from './navigation';
@@ -128,10 +128,12 @@ export function RequireSuperAdmin({ children }: { children?: ReactNode }) {
  */
 export function RequirePermission({
   permission,
+  anyPermission,
   orgKinds,
   children,
 }: {
   permission: string | undefined;
+  anyPermission?: readonly string[];
   orgKinds?: OrgKind[];
   children: ReactNode;
 }) {
@@ -148,7 +150,10 @@ export function RequirePermission({
     );
   }
 
-  if (!hasPermission(session, permission)) {
+  const allowed = anyPermission
+    ? hasAnyPermission(session, anyPermission)
+    : hasPermission(session, permission);
+  if (!allowed) {
     return (
       <div className="ph">
         <EmptyState

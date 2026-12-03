@@ -2,6 +2,7 @@ import { formatDay, isDay } from '../../lib/dates';
 import { isPeriod } from '../../lib/periods';
 import { APPLICANT_SOURCE } from '../applicants/rules';
 import type { ApplicantSource } from '../applicants/types';
+import { APPROVALS_NAV_PERMISSIONS, approvalsPendingLabel } from '../approvals/approvalRules';
 import { CATEGORY_KEYS } from '../expenses/labels';
 import type { ActionKind, PnlFigures } from './types';
 
@@ -123,8 +124,16 @@ export function columnPath(x: number, y: number, width: number, height: number, 
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
+export interface ActionLinkSpec {
+  to: string;
+  permission?: string;
+  anyPermission?: readonly string[];
+  inlineAmount?: boolean;
+  label: (n: number) => string;
+}
+
 /** Where each "Needs attention" item leads, who may follow it, and how it reads. */
-const ACTION_LINKS: Record<ActionKind, { to: string; permission: string; label: (n: number) => string }> = {
+const ACTION_LINKS: Record<ActionKind, ActionLinkSpec> = {
   INVOICE_RUN_PENDING: {
     to: '/app/invoices/run',
     permission: 'invoices:view',
@@ -160,10 +169,11 @@ const ACTION_LINKS: Record<ActionKind, { to: string; permission: string; label: 
     permission: 'tenancies:view',
     label: (n) => (n === 1 ? '1 deposit to settle after move-out' : `${n} deposits to settle after move-out`),
   },
-  DEPOSIT_SETTLEMENTS_TO_APPROVE: {
-    to: '/app/tenancies?depositToApprove=true',
-    permission: 'tenancies:view',
-    label: (n) => (n === 1 ? '1 deposit settlement to approve' : `${n} deposit settlements to approve`),
+  APPROVALS_PENDING: {
+    to: '/app/approvals',
+    anyPermission: APPROVALS_NAV_PERMISSIONS,
+    inlineAmount: true,
+    label: (n) => approvalsPendingLabel(n, 0),
   },
   DEPOSIT_DISPUTES: {
     to: '/app/tenancies?depositDispute=true',
@@ -174,11 +184,6 @@ const ACTION_LINKS: Record<ActionKind, { to: string; permission: string; label: 
     to: '/app/maintenance?late=true',
     permission: 'maintenance:view',
     label: (n) => (n === 1 ? '1 maintenance job is late' : `${n} maintenance jobs are late`),
-  },
-  REMITTANCES_TO_APPROVE: {
-    to: '/app/remittances?status=DRAFT',
-    permission: 'remittances:view',
-    label: (n) => `${plural(n, 'remittance', 'remittances')} to approve`,
   },
   LEASES_EXPIRING: {
     to: '/app/tenancies?expiring=60',
@@ -197,9 +202,13 @@ const ACTION_LINKS: Record<ActionKind, { to: string; permission: string; label: 
 
 export function actionLink(
   kind: ActionKind,
-  target?: { propertyId?: string; fundId?: string },
-) {
+  target?: { propertyId?: string; fundId?: string; amount?: number },
+): ActionLinkSpec {
   const base = ACTION_LINKS[kind];
+  if (kind === 'APPROVALS_PENDING') {
+    const amount = target?.amount ?? 0;
+    return { ...base, label: (n) => approvalsPendingLabel(n, amount) };
+  }
   if (kind === 'FUND_BUDGET_MISSING' && target?.propertyId) {
     const q = target.fundId
       ? `?tab=funds&fundId=${encodeURIComponent(target.fundId)}`

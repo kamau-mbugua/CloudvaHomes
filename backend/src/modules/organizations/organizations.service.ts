@@ -17,7 +17,7 @@ import { InvitationsService } from '../users/invitations.service.js';
 import type { CreateOrganizationDto, UpdateOrganizationDto } from './organizations.dto.js';
 import { SmsAccountsService } from '../notifications/sms/sms-accounts.service.js';
 
-function toOrg(o: Organization) {
+function toOrg(o: Organization, depositRefundSecondApprover: boolean) {
   const docInstructions = readOrgDocumentInstructions(o.settings);
   return {
     id: o.id,
@@ -33,7 +33,7 @@ function toOrg(o: Organization) {
     settings: o.settings,
     invoiceDueDays: o.invoiceDueDays,
     noticeDays: o.noticeDays,
-    depositRefundSecondApprover: o.depositRefundSecondApprover,
+    depositRefundSecondApprover,
     staffTwoFactor: o.staffTwoFactor,
     reminders: readReminders(o.settings),
     lateFees: readLateFees(o.settings),
@@ -65,9 +65,14 @@ export class OrganizationsService {
 
   async current() {
     const { orgId } = orgContext();
-    return this.withLateFeeGaps(
-      toOrg(await this.db.organization.findUniqueOrThrow({ where: { id: orgId } })),
-    );
+    const [org, depositRule] = await Promise.all([
+      this.db.organization.findUniqueOrThrow({ where: { id: orgId } }),
+      this.db.approvalRule.findUnique({
+        where: { orgId_kind: { orgId, kind: 'DEPOSIT_REFUND' } },
+        select: { id: true },
+      }),
+    ]);
+    return this.withLateFeeGaps(toOrg(org, Boolean(depositRule)));
   }
 
   /**
@@ -89,17 +94,24 @@ export class OrganizationsService {
   }
 
   async updateCurrent(dto: UpdateOrganizationDto) {
-    const { orgId } = orgContext();
+    const ctx = orgContext();
+    const { orgId } = ctx;
     if (dto.staffTwoFactor !== undefined || dto.depositRefundSecondApprover !== undefined) {
-      const current = await this.db.organization.findUniqueOrThrow({
-        where: { id: orgId },
-        select: { staffTwoFactor: true, depositRefundSecondApprover: true },
-      });
+      const [current, currentRule] = await Promise.all([
+        this.db.organization.findUniqueOrThrow({
+          where: { id: orgId },
+          select: { staffTwoFactor: true },
+        }),
+        this.db.approvalRule.findUnique({
+          where: { orgId_kind: { orgId, kind: 'DEPOSIT_REFUND' } },
+          select: { id: true },
+        }),
+      ]);
       // Changing who needs a second code or a second approver is security: confirm it's you.
       if (
         (dto.staffTwoFactor !== undefined && current.staffTwoFactor !== dto.staffTwoFactor) ||
         (dto.depositRefundSecondApprover !== undefined &&
-          current.depositRefundSecondApprover !== dto.depositRefundSecondApprover)
+          Boolean(currentRule) !== dto.depositRefundSecondApprover)
       ) {
         requireStepUp();
       }
@@ -111,14 +123,16 @@ export class OrganizationsService {
       ...(dto.kraPin !== undefined ? { kraPin: dto.kraPin ? dto.kraPin.toUpperCase() : null } : {}),
       ...(dto.invoiceDueDays !== undefined ? { invoiceDueDays: dto.invoiceDueDays } : {}),
       ...(dto.noticeDays !== undefined ? { noticeDays: dto.noticeDays } : {}),
-      ...(dto.depositRefundSecondApprover !== undefined
-        ? { depositRefundSecondApprover: dto.depositRefundSecondApprover }
-        : {}),
       ...(dto.staffTwoFactor !== undefined ? { staffTwoFactor: dto.staffTwoFactor } : {}),
     };
     return this.db
       .$transaction(async (tx) => {
-        const before = await tx.organization.findUniqueOrThrow({ where: { id: orgId } });
+        const [before, beforeRule] = await Promise.all([
+          tx.organization.findUniqueOrThrow({ where: { id: orgId } }),
+          tx.approvalRule.findUnique({
+            where: { orgId_kind: { orgId, kind: 'DEPOSIT_REFUND' } },
+          }),
+        ]);
         const prevSettings = (before.settings as Prisma.JsonObject | null) ?? {};
         const prevDocInstructions = readOrgDocumentInstructions(before.settings);
         let nextSettings: Prisma.JsonObject | undefined;
@@ -161,17 +175,47 @@ export class OrganizationsService {
           data.settings = nextSettings;
         }
         const after = await tx.organization.update({ where: { id: orgId }, data });
+        let afterRuleExists = Boolean(beforeRule);
+        if (dto.depositRefundSecondApprover === true && !beforeRule) {
+          const created = await tx.approvalRule.create({
+            data: { orgId, kind: 'DEPOSIT_REFUND', minAmount: 0n, updatedById: ctx.userId },
+          });
+          await this.audit.record(
+            {
+              action: 'approval_rule.set',
+              entity: 'approval_rule',
+              entityId: created.id,
+              before: null,
+              after: { kind: 'DEPOSIT_REFUND', minAmount: 0n },
+            },
+            tx,
+          );
+          afterRuleExists = true;
+        } else if (dto.depositRefundSecondApprover === false && beforeRule) {
+          await tx.approvalRule.delete({ where: { id: beforeRule.id } });
+          await this.audit.record(
+            {
+              action: 'approval_rule.remove',
+              entity: 'approval_rule',
+              entityId: beforeRule.id,
+              before: { kind: 'DEPOSIT_REFUND', minAmount: beforeRule.minAmount },
+              after: null,
+            },
+            tx,
+          );
+          afterRuleExists = false;
+        }
         await this.audit.record(
           {
             action: 'organization.update',
             entity: 'organization',
             entityId: orgId,
-            before: toOrg(before),
-            after: toOrg(after),
+            before: toOrg(before, Boolean(beforeRule)),
+            after: toOrg(after, afterRuleExists),
           },
           tx,
         );
-        return toOrg(after);
+        return toOrg(after, afterRuleExists);
       })
       .then((org) => this.withLateFeeGaps(org));
   }
@@ -258,14 +302,14 @@ export class OrganizationsService {
             entity: 'organization',
             entityId: org.id,
             orgId: org.id,
-            after: toOrg(org),
+            after: toOrg(org, false),
           },
           tx,
         );
         return { org, membershipId: invite.membershipId, token: invite.token };
       });
       const invitationDelivered = await this.invitations.deliver(membershipId, token);
-      return { ...toOrg(org), invitationDelivered };
+      return { ...toOrg(org, false), invitationDelivered };
     });
   }
 

@@ -422,6 +422,12 @@ describe('Deposit settlement approval & refund (phase 14, slice 2, e2e)', () => 
   });
 
   it('5 & 6. organisation second-approver setting requires step-up, blocks same approver with 403 SAME_APPROVER, allows accountant', async () => {
+    const x = await setUp();
+    const agreed = await draftSendAndAgree(x, [
+      { kind: 'CLEANING', reason: 'Cleaning', amount: KES(2000) },
+    ]);
+    await post(owner, `${x.staff}/approve`, { updatedAt: agreed.updatedAt });
+
     // 6. Changing depositRefundSecondApprover without step-up -> 403 STEP_UP_REQUIRED; with it -> saved.
     const denied = await patch(owner, '/organization', { depositRefundSecondApprover: true }, 403);
     expect(denied.error.code).toBe('STEP_UP_REQUIRED');
@@ -434,12 +440,7 @@ describe('Deposit settlement approval & refund (phase 14, slice 2, e2e)', () => 
     ).data;
     expect(saved.depositRefundSecondApprover).toBe(true);
 
-    // 5a. With setting on: owner approves, owner tries to refund -> 403 SAME_APPROVER; accountant succeeds.
-    const x = await setUp();
-    const agreed = await draftSendAndAgree(x, [
-      { kind: 'CLEANING', reason: 'Cleaning', amount: KES(2000) },
-    ]);
-    await post(owner, `${x.staff}/approve`, { updatedAt: agreed.updatedAt });
+    // 5a. With setting on: owner approved, owner tries to refund -> 403 SAME_APPROVER; accountant succeeds.
 
     const same = await post(
       owner,
@@ -773,13 +774,13 @@ describe('Deposit settlement approval & refund (phase 14, slice 2, e2e)', () => 
     });
   });
 
-  it('12. dashboard shows DEPOSIT_SETTLEMENTS_TO_APPROVE 1 for an agreed statement on an ended tenancy, and depositToApprove=true lists it', async () => {
+  it('12. dashboard shows APPROVALS_PENDING 1 for an agreed statement on an ended tenancy, and depositToApprove=true lists it', async () => {
     const x = await setUp();
     await draftSendAndAgree(x, [{ kind: 'CLEANING', reason: 'Cleaning', amount: KES(2000) }]);
 
     const dash = (await get(owner, '/reports/dashboard')).data;
     expect(dash.actions).toEqual(
-      expect.arrayContaining([{ kind: 'DEPOSIT_SETTLEMENTS_TO_APPROVE', count: 1 }]),
+      expect.arrayContaining([{ kind: 'APPROVALS_PENDING', count: 1, amount: KES(38000) }]),
     );
 
     const filtered = await get(owner, '/tenancies?depositToApprove=true');

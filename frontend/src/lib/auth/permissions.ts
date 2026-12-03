@@ -12,6 +12,16 @@ export function hasPermission(session: Pick<Session, 'permissions'> | null, perm
   return session.permissions.includes(permission);
 }
 
+/** Whether the session holds at least one of `permissions`. */
+export function hasAnyPermission(
+  session: Pick<Session, 'permissions'> | null,
+  permissions: readonly string[] | undefined,
+): boolean {
+  if (!session) return false;
+  if (!permissions || permissions.length === 0) return true;
+  return permissions.some((p) => session.permissions.includes(p));
+}
+
 /** "Grace Wanjiku", or the email/phone when a name is missing. */
 export function displayName(person: { firstName?: string | null; lastName?: string | null; email?: string | null; phone?: string | null }): string {
   const name = [person.firstName, person.lastName].filter(Boolean).join(' ').trim();

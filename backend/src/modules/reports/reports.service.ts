@@ -14,6 +14,8 @@ import {
   unitScope,
 } from '../portfolio/property-scope.js';
 import { isOverdue, overdueWhere } from '../maintenance/sla.js';
+import { summarizePendingApprovals } from '../approvals/approval-rules.math.js';
+import { ApprovalsService } from '../approvals/approvals.service.js';
 import { addDaysIso } from '../applicants/application-rules.js';
 import {
   ageBucket,
@@ -68,7 +70,10 @@ const ZERO_BUCKETS = (): Record<Bucket, bigint> => ({
  */
 @Injectable()
 export class ReportsService {
-  constructor(@Inject(DB) private readonly db: Db) {}
+  constructor(
+    @Inject(DB) private readonly db: Db,
+    private readonly approvals: ApprovalsService,
+  ) {}
 
   private org() {
     return orgContext().orgId;
@@ -473,15 +478,7 @@ export class ReportsService {
           _sum: { depositHeld: true },
         })
       : null;
-    // Phase 14: deposit statements the tenant agreed to on ended tenancies, or disputed.
-    const depositSettlementsToApprove = perms?.has('tenancies:view')
-      ? await this.db.depositSettlement.count({
-          where: {
-            status: 'AGREED',
-            tenancy: { AND: [tenancyScope(), inProperty, { kind: 'OCCUPANCY', status: 'ENDED' }] },
-          },
-        })
-      : 0;
+    // Phase 14: deposit statements the tenant disputed, waiting for staff.
     const depositDisputes = perms?.has('tenancies:view')
       ? await this.db.depositSettlement.count({
           where: {
@@ -587,11 +584,9 @@ export class ReportsService {
     const unmatched = perms?.has('reconciliation:view')
       ? await this.db.inboundTransaction.count({ where: { matchStatus: 'UNMATCHED' } })
       : 0;
-    // Remittances belong to landlords, not properties: only for callers who see everything.
-    const drafts =
-      perms?.has('remittances:view') && !allowedPropertyIds() && !propertyId
-        ? await this.db.remittance.count({ where: { status: 'DRAFT' } })
-        : 0;
+    const approvalsPending = summarizePendingApprovals(
+      await this.approvals.collectPendingForCaller({ propertyId }),
+    );
     const leasesExpiring = perms?.has('tenancies:view')
       ? await this.db.tenancy.count({
           where: {
@@ -638,10 +633,9 @@ export class ReportsService {
       finalBillsPending,
       depositRefundsPending: deposits?._count._all ?? 0,
       depositRefundsAmount: deposits?._sum.depositHeld ?? 0n,
-      depositSettlementsToApprove,
+      approvalsPending,
       depositDisputes,
       lateJobs,
-      draftRemittances: drafts,
       leasesExpiringIn60Days: leasesExpiring,
       fundsMissingNextBudget: missingBudgetFunds.length
         ? {

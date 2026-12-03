@@ -1,16 +1,19 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { emptyContext, runWithContext } from '../../common/context/request-context.js';
 import { formatDateOnly, parseDateOnly } from '../../common/dates/date-only.js';
 import { AppError } from '../../common/errors/app-error.js';
 import { toSkipTake } from '../../common/http/pagination.js';
 import { paginated } from '../../common/http/response.js';
+import { smsKes } from '../../common/money/money.js';
 import type { Payout, PayoutMethod, Prisma, Remittance } from '../../generated/prisma/client.js';
 import { violatesUnique } from '../../prisma/errors.js';
 import { DB, type Db, type Tx } from '../../prisma/prisma.module.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
+import { remittanceRuleApplies } from '../approvals/approval-rules.math.js';
 import { AuditService } from '../audit/audit.service.js';
 import { orgContext, requireStepUp } from '../auth/decorators.js';
 import { periodOf, todayInNairobi } from '../billing/billing-math.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
 import { nextCode } from '../portfolio/codes.js';
 import { landlordScope } from '../portfolio/property-scope.js';
 import { monthBounds } from '../reports/report-math.js';
@@ -62,6 +65,7 @@ export class RemittancesService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly ledger: LandlordLedgerService,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
   private async view(rows: Row[]) {
@@ -251,7 +255,26 @@ export class RemittancesService {
       }
       throw e;
     }
-    return this.get(id);
+    const draftedView = await this.get(id);
+    if (userId !== null && this.notifications) {
+      try {
+        const recipients = await this.notifications.findStaffWithPermission(orgId, {
+          permission: 'remittances:approve',
+          requireAllProperties: true,
+          excludeUserId: userId,
+        });
+        await this.notifications.notifyUsers(recipients, {
+          orgId,
+          kind: 'APPROVALS_PENDING',
+          title: `Remittance to approve · ${draftedView.number}`,
+          body: `${draftedView.landlord.name} · ${smsKes(draftedView.net)}`,
+          actionUrl: '/app/approvals',
+        });
+      } catch (err) {
+        this.log.warn({ err, remittanceId: id }, 'Remittance draft notification failed');
+      }
+    }
+    return draftedView;
   }
 
   async approve(id: string) {
@@ -281,6 +304,29 @@ export class RemittancesService {
         tx,
       );
     });
+    if (r.direction === 'TO_LANDLORD' && this.notifications) {
+      try {
+        const rule = await this.db.approvalRule.findUnique({
+          where: { orgId_kind: { orgId: ctx.orgId, kind: 'REMITTANCE' } },
+        });
+        if (remittanceRuleApplies(rule, r)) {
+          const recipients = await this.notifications.findStaffWithPermission(ctx.orgId, {
+            permission: 'remittances:pay',
+            requireAllProperties: true,
+            excludeUserId: ctx.userId,
+          });
+          await this.notifications.notifyUsers(recipients, {
+            orgId: ctx.orgId,
+            kind: 'APPROVALS_PENDING',
+            title: `Approved, waiting for someone else to pay: ${r.number}`,
+            body: `${r.landlord.name} · ${smsKes(r.net)}`,
+            actionUrl: '/app/approvals',
+          });
+        }
+      } catch (err) {
+        this.log.warn({ err, remittanceId: id }, 'Remittance approval notification failed');
+      }
+    }
     return this.get(id);
   }
 
@@ -291,6 +337,17 @@ export class RemittancesService {
     const paidAt = dto.paidAt ?? todayInNairobi();
     if (paidAt > todayInNairobi())
       throw AppError.fieldInvalid('paidAt', 'The date can’t be in the future');
+    if (r.direction === 'TO_LANDLORD') {
+      const rule = await this.db.approvalRule.findUnique({
+        where: { orgId_kind: { orgId: ctx.orgId, kind: 'REMITTANCE' } },
+      });
+      if (remittanceRuleApplies(rule, r) && r.approvedById === ctx.userId) {
+        throw AppError.conflict(
+          'Someone other than the person who approved it must record it paid.',
+          'SAME_PERSON',
+        );
+      }
+    }
     requireStepUp();
     const landlord = await this.db.landlord.findUniqueOrThrow({ where: { id: r.landlordId } });
     const masked = landlord.payoutMethod === dto.method ? landlord.payoutHint : null;
@@ -396,6 +453,7 @@ export class RemittancesService {
     });
     const pairs = [...new Map(agreements.map((a) => [a.landlordId, a])).values()];
     let drafted = 0;
+    const draftedByOrg = new Map<string, number>();
     for (const a of pairs) {
       const exists = await this.prisma.remittance.count({
         where: {
@@ -409,8 +467,31 @@ export class RemittancesService {
           this.draft(a.landlordId, period, null),
         );
         drafted++;
+        draftedByOrg.set(a.orgId, (draftedByOrg.get(a.orgId) ?? 0) + 1);
       } catch (e) {
         this.log.error({ err: e, landlordId: a.landlordId }, 'Remittance draft failed');
+      }
+    }
+    if (this.notifications && draftedByOrg.size > 0) {
+      for (const [orgId, count] of draftedByOrg) {
+        try {
+          const recipients = await this.notifications.findStaffWithPermission(orgId, {
+            permission: 'remittances:approve',
+            requireAllProperties: true,
+          });
+          await this.notifications.notifyUsers(recipients, {
+            orgId,
+            kind: 'APPROVALS_PENDING',
+            title: count === 1 ? '1 remittance to approve' : `${count} remittances to approve`,
+            body:
+              count === 1
+                ? `1 remittance for ${period} is waiting for approval.`
+                : `${count} remittances for ${period} are waiting for approval.`,
+            actionUrl: '/app/approvals',
+          });
+        } catch (err) {
+          this.log.warn({ err, orgId }, 'Nightly remittance summary notification failed');
+        }
       }
     }
     return { period, drafted };

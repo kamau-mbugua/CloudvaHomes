@@ -54,6 +54,7 @@ const RentReceiptsPage = lazy(() => import('./features/receipts/ReceiptsPages').
 const StayReceiptsPage = lazy(() => import('./features/receipts/ReceiptsPages').then((m) => ({ default: m.StayReceiptsPage })));
 const PaymentDetailPage = lazy(() => import('./features/payments/PaymentDetailPage').then((m) => ({ default: m.PaymentDetailPage })));
 const PaymentChannelsPage = lazy(() => import('./features/payments/PaymentChannelsPage').then((m) => ({ default: m.PaymentChannelsPage })));
+const ApprovalsPage = lazy(() => import('./features/approvals/ApprovalsPage').then((m) => ({ default: m.ApprovalsPage })));
 const ReconciliationPage = lazy(() => import('./features/mpesa/ReconciliationPage').then((m) => ({ default: m.ReconciliationPage })));
 const InboundDetailPage = lazy(() => import('./features/mpesa/InboundDetailPage').then((m) => ({ default: m.InboundDetailPage })));
 const ExpensesPage = lazy(() => import('./features/expenses/ExpensesPage').then((m) => ({ default: m.ExpensesPage })));
@@ -188,6 +189,7 @@ const BUILT: Record<string, { element: ReactNode; children?: { path: string; tit
   'meter-readings': { element: <MeterReadingsPage /> },
   charges: { element: <ChargesPage /> },
   payments: { element: <PaymentsPage />, children: [{ path: ':paymentId', title: 'Payment details', element: <PaymentDetailPage /> }] },
+  approvals: { element: <ApprovalsPage /> },
   'payment-channels': { element: <PaymentChannelsPage /> },
   receipts: { element: <RentReceiptsPage /> },
   'stay-receipts': { element: <StayReceiptsPage /> },
@@ -244,7 +246,7 @@ export default function App() {
                   const path = page.to.slice('/app/'.length);
                   const built = BUILT[path];
                   const guard = (element: ReactNode) => (
-                    <RequirePermission permission={page.permission} orgKinds={page.orgKinds}>{element}</RequirePermission>
+                    <RequirePermission permission={page.permission} anyPermission={page.anyPermission} orgKinds={page.orgKinds}>{element}</RequirePermission>
                   );
 
                   if (!built) {

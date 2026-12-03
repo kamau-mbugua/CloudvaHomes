@@ -140,7 +140,10 @@ describe('filterNav', () => {
   });
 
   it('keeps everything allowed for an agency when every permission is held', () => {
-    const every = destinations(ORG_NAV).flatMap((d) => (d.permission ? [d.permission] : []));
+    const every = destinations(ORG_NAV).flatMap((d) => [
+      ...(d.permission ? [d.permission] : []),
+      ...(d.anyPermission ?? []),
+    ]);
     const agencyOnly = destinations(ORG_NAV).filter((d) => !d.orgKinds || d.orgKinds.includes('AGENCY'));
     expect(destinations(filterNav(ORG_NAV, every, 'AGENCY'))).toHaveLength(agencyOnly.length);
   });
@@ -153,13 +156,19 @@ describe('filterNav', () => {
   it('gives every page except the dashboard a resource:action permission', () => {
     for (const d of destinations(ORG_NAV)) {
       if (d.to === '/app') expect(d.permission).toBeUndefined();
-      else expect(d.permission).toMatch(/^[a-z-]+:view$/);
+      else if (d.to === '/app/approvals') {
+        expect(d.permission).toBeUndefined();
+        expect(d.anyPermission).toEqual(['remittances:approve', 'remittances:pay', 'payments:refund']);
+      } else expect(d.permission).toMatch(/^[a-z-]+:view$/);
     }
   });
 });
 
 describe('organisation kinds', () => {
-  const every = destinations(ORG_NAV).flatMap((d) => (d.permission ? [d.permission] : []));
+  const every = destinations(ORG_NAV).flatMap((d) => [
+    ...(d.permission ? [d.permission] : []),
+    ...(d.anyPermission ?? []),
+  ]);
   const ids = (groups: NavGroup[]) => groups.map((g) => g.id);
 
   it('shows the landlords group to agencies', () => {

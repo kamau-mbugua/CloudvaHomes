@@ -290,6 +290,7 @@ export class PayoutsService {
       tenancy: t,
       settlement: s,
       org,
+      depositRule,
     } = await this.settlements.loadForRefundPayout(tenancyId);
 
     if (idempotencyKey) {
@@ -311,7 +312,7 @@ export class PayoutsService {
         'DEPOSIT_SETTLEMENT_NOT_APPROVED',
       );
     }
-    this.settlements.assertNotSameApprover(org, s, ctx.userId);
+    this.settlements.assertNotSameApprover(depositRule, s, ctx.userId);
     if (s.refundAmount % 100n !== 0n) {
       throw new AppError(
         422,
@@ -684,9 +685,9 @@ export class PayoutsService {
   async resolveDepositRefund(tenancyId: string, dto: ResolvePayoutDto) {
     requireStepUp();
     const ctx = orgContext();
-    const { settlement: s, org } = await this.settlements.loadForRefundPayout(tenancyId);
+    const { settlement: s, depositRule } = await this.settlements.loadForRefundPayout(tenancyId);
     if (!s) throw AppError.notFound('Deposit settlement');
-    this.settlements.assertNotSameApprover(org, s, ctx.userId);
+    this.settlements.assertNotSameApprover(depositRule, s, ctx.userId);
     const p = await this.db.payout.findFirst({
       where: { depositSettlementId: s.id, state: 'UNCERTAIN' },
     });

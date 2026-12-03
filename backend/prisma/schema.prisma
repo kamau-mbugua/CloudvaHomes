@@ -66,6 +66,8 @@ model User {
   approvedApplicants     Applicant[]     @relation("ApprovedApplicants")
   createdWaitlistEntries WaitlistEntry[] @relation("CreatedWaitlistEntries")
 
+  updatedApprovalRules   ApprovalRule[]  @relation("UpdatedApprovalRules")
+
   @@map("users")
 }
 
@@ -101,8 +103,6 @@ model Organization {
   staffTwoFactor              StaffTwoFactor @default(OFF)
   /// Minimum notice to vacate, in days (phase 14). A tenancy can set its own.
   noticeDays                  Int            @default(30)
-  /// Phase 14: when on, the person who approves a deposit settlement can't record its refund.
-  depositRefundSecondApprover Boolean        @default(false)
   // ── KodiHub billing (phase 8) ──
   billingRef                  String?        @unique // "H00001": account number when paying KodiHub
   planId                      String?        @db.Uuid
@@ -121,8 +121,9 @@ model Organization {
   landlords   Landlord[]
   properties  Property[]
   tenants     Tenant[]
-  hostSite    HostSite?
-  waitlist    WaitlistEntry[]
+  hostSite      HostSite?
+  waitlist      WaitlistEntry[]
+  approvalRules ApprovalRule[]
 
   @@index([onboardedById])
   @@map("organizations")
@@ -3013,4 +3014,28 @@ model EstateDocument {
 
   @@index([orgId, propertyId, createdAt])
   @@map("estate_documents")
+}
+
+// ───────────────────────────── Approval rules (phase 26, slice 3) ─────────────────────────────
+
+enum ApprovalRuleKind {
+  REMITTANCE
+  DEPOSIT_REFUND
+}
+
+/// Maker-checker rule per organisation for outgoing money (remittances and deposit refunds).
+model ApprovalRule {
+  id          String           @id @default(uuid(7)) @db.Uuid
+  orgId       String           @db.Uuid
+  kind        ApprovalRuleKind
+  minAmount   BigInt
+  updatedById String?          @db.Uuid
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  updatedBy    User?        @relation("UpdatedApprovalRules", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@unique([orgId, kind])
+  @@map("approval_rules")
 }

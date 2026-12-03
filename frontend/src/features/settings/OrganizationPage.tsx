@@ -12,6 +12,7 @@ import { CardSkeleton } from '../../components/Loading';
 import { checkDueDays, checkNoticeDays } from '../billing/rules';
 import { type OrgSettingsTab, orgSettingsTabs } from '../payments/audience';
 import { keys, settingsErrorMessage } from './api';
+import { ApprovalsSection } from './ApprovalsSection';
 import { checkReminders, describeReminders, overdueDaysText, readReminders } from './reminders';
 import { LateFeesPanel } from './LateFeesPanel';
 
@@ -80,7 +81,6 @@ function OrganizationForm({ org }: { org: Organization }) {
   };
 
   const savedReminders = readReminders(org.reminders);
-  const savedSecondApprover = Boolean(org.depositRefundSecondApprover);
   const initial: Record<Field, string> = {
     name: org.name,
     phone: org.phone ?? '',
@@ -95,12 +95,10 @@ function OrganizationForm({ org }: { org: Organization }) {
   };
   const [values, setValues] = useState(initial);
   const [remindersOn, setRemindersOn] = useState(savedReminders.enabled);
-  const [secondApprover, setSecondApprover] = useState(savedSecondApprover);
   const [errors, setErrors] = useState<Partial<Record<Field, string>>>({});
 
   const dirty =
     remindersOn !== savedReminders.enabled ||
-    secondApprover !== savedSecondApprover ||
     (Object.keys(initial) as Field[]).some((k) => values[k] !== initial[k]);
   const checkedReminders = checkReminders({ enabled: remindersOn, daysBefore: values.daysBefore, overdueDays: values.overdueDays });
 
@@ -166,9 +164,6 @@ function OrganizationForm({ org }: { org: Organization }) {
       kraPin: values.kraPin.trim().toUpperCase() || null,
       invoiceDueDays: dueDays.days,
       ...(notice.ok ? { noticeDays: notice.days } : {}),
-      ...(secondApprover !== savedSecondApprover
-        ? { depositRefundSecondApprover: secondApprover }
-        : {}),
       // The whole object, every time (the contract's PATCH takes it whole).
       reminders: checkedReminders.reminders,
     };
@@ -272,20 +267,6 @@ function OrganizationForm({ org }: { org: Organization }) {
                   {field('noticeDays', 'Notice to vacate (days)', { inputMode: 'numeric', autoComplete: 'off', maxLength: 3 })}
                   <span className="hint">Tenants who move out sooner pay rent until the notice period ends, unless you waive it.</span>
                 </div>
-                <label className="tm__toggle fm__wide">
-                  <input
-                    type="checkbox"
-                    checked={secondApprover}
-                    disabled={!canEdit || save.isPending}
-                    onChange={(e) => setSecondApprover(e.target.checked)}
-                  />
-                  <span>
-                    <strong>A second person must record deposit refunds</strong>
-                    <span className="ad__muted">
-                      The person who approves a deposit settlement can’t also record its refund.
-                    </span>
-                  </span>
-                </label>
                 <div className={`fld fm__wide ${errors.invoiceInstructions ? 'is-bad' : ''}`}>
                   <label htmlFor="org-invoiceInstructions">Invoice instructions (optional)</label>
                   <textarea
@@ -361,7 +342,7 @@ function OrganizationForm({ org }: { org: Organization }) {
             canEdit ? (
               <div className="pg-actions">
                 <button type="button" className="nx-btn" disabled={!dirty || save.isPending}
-                  onClick={() => { setValues(initial); setRemindersOn(savedReminders.enabled); setSecondApprover(savedSecondApprover); setErrors({}); save.reset(); }}>
+                  onClick={() => { setValues(initial); setRemindersOn(savedReminders.enabled); setErrors({}); save.reset(); }}>
                   Discard changes
                 </button>
                 <button type="submit" className="nx-btn nx-btn--primary" disabled={!dirty || save.isPending}>
@@ -377,6 +358,7 @@ function OrganizationForm({ org }: { org: Organization }) {
       {tab === 'details' ? (
         <div className="fm fm--single pg-narrow">
           <div className="fm__main">
+            <ApprovalsSection org={org} canEdit={canEdit} />
             <StaffTwoFactorSection org={org} canEdit={canEdit} />
           </div>
         </div>

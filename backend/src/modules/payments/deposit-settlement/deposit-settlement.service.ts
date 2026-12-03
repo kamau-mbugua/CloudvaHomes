@@ -8,6 +8,7 @@ import { AppError } from '../../../common/errors/app-error.js';
 import { smsKes } from '../../../common/money/money.js';
 import type { Prisma } from '../../../generated/prisma/client.js';
 import { DB, type Db, type Tx } from '../../../prisma/prisma.module.js';
+import { approvalRuleApplies } from '../../approvals/approval-rules.math.js';
 import { AuditService } from '../../audit/audit.service.js';
 import { orgContext } from '../../auth/decorators.js';
 import { periodOf, todayInNairobi } from '../../billing/billing-math.js';
@@ -357,11 +358,14 @@ export class DepositSettlementService {
 
   /** Shared second-approver guard for manual `/refund`, M-Pesa `/payout`, and `/payout/resolve`. */
   assertNotSameApprover(
-    org: { depositRefundSecondApprover: boolean },
-    settlement: { approvedById: string | null },
+    rule: { minAmount: bigint } | null | undefined,
+    settlement: { approvedById: string | null; refundAmount: bigint | null },
     callerUserId: string,
   ) {
-    if (org.depositRefundSecondApprover && settlement.approvedById === callerUserId) {
+    if (
+      approvalRuleApplies(rule, settlement.refundAmount) &&
+      settlement.approvedById === callerUserId
+    ) {
       throw new AppError(
         403,
         'SAME_APPROVER',
@@ -384,29 +388,31 @@ export class DepositSettlementService {
     }
   }
 
-  /** Loads the scoped tenancy, its settlement (if any), and the org's second-approver flag for payouts. */
+  /** Loads the scoped tenancy, its settlement (if any), the org, and its DEPOSIT_REFUND approval rule. */
   async loadForRefundPayout(tenancyId: string) {
     const t = await this.tenancy(tenancyId);
-    const [s, org] = await Promise.all([
+    const [s, org, depositRule] = await Promise.all([
       this.load(tenancyId),
       this.db.organization.findUniqueOrThrow({
         where: { id: t.orgId },
-        select: { id: true, name: true, depositRefundSecondApprover: true },
+        select: { id: true, name: true },
+      }),
+      this.db.approvalRule.findUnique({
+        where: { orgId_kind: { orgId: t.orgId, kind: 'DEPOSIT_REFUND' } },
       }),
     ]);
-    return { tenancy: t, settlement: s, org };
+    return { tenancy: t, settlement: s, org, depositRule };
   }
 
   /** Staff: the statement (or null) and what to build it from. */
   async get(tenancyId: string) {
     const t = await this.tenancy(tenancyId);
-    const [s, damage, open, org, b2cAccount, meteredMeters] = await Promise.all([
+    const [s, damage, open, depositRule, b2cAccount, meteredMeters] = await Promise.all([
       this.load(tenancyId),
       this.damageSuggestions(tenancyId),
       this.ledger.openInvoices(this.db, t.tenantId),
-      this.db.organization.findUniqueOrThrow({
-        where: { id: t.orgId },
-        select: { depositRefundSecondApprover: true },
+      this.db.approvalRule.findUnique({
+        where: { orgId_kind: { orgId: t.orgId, kind: 'DEPOSIT_REFUND' } },
       }),
       this.db.payoutAccount.findFirst({
         where: { kind: 'MPESA_B2C' },
@@ -431,11 +437,15 @@ export class DepositSettlementService {
           orderBy: { createdAt: 'desc' },
         })
       : null;
+    const settlement = s ? await this.staffView(s, t.depositHeld) : null;
 
     return {
-      settlement: s ? await this.staffView(s, t.depositHeld) : null,
+      settlement,
       depositHeld: t.depositHeld,
-      depositRefundSecondApprover: org.depositRefundSecondApprover,
+      depositRefundSecondApprover: approvalRuleApplies(
+        depositRule,
+        settlement ? settlement.refundDue : t.depositHeld,
+      ),
       payoutAccount: Boolean(b2cAccount && b2cAccount.secretsEnc.length > 0),
       needsFinalBill: meteredMeters > 0 && !t.finalBillInvoiceId && !t.finalBillSkippedReason,
       refundPayout: latestPayout
@@ -735,6 +745,20 @@ export class DepositSettlementService {
       }
       await this.assertUnpaidLinesStillOpen(tx, t.tenantId, fresh.deductions, 'statement');
 
+      const statementAmounts = settlementAmounts(fresh, liveTenancy.depositHeld, fresh.deductions);
+      const depositRule = await tx.approvalRule.findUnique({
+        where: { orgId_kind: { orgId: ctx.orgId, kind: 'DEPOSIT_REFUND' } },
+      });
+      if (
+        approvalRuleApplies(depositRule, statementAmounts.refundDue) &&
+        fresh.sentById === ctx.userId
+      ) {
+        throw AppError.conflict(
+          'Someone other than the person who sent the statement must approve it.',
+          'SAME_PERSON',
+        );
+      }
+
       const today = todayInNairobi();
       const todayDate = parseDateOnly(today);
       const chargeLines = chargeLinesOf(fresh.deductions);
@@ -888,6 +912,31 @@ export class DepositSettlementService {
           actionUrl: `/app/tenants/${t.tenant.id}`,
         })
         .catch(() => undefined);
+    }
+    if (result.refundAmount > 0n && this.notifications) {
+      try {
+        const depositRule = await this.db.approvalRule.findUnique({
+          where: { orgId_kind: { orgId: t.orgId, kind: 'DEPOSIT_REFUND' } },
+        });
+        if (approvalRuleApplies(depositRule, result.refundAmount)) {
+          const name = `${t.tenant.firstName} ${t.tenant.lastName}`.trim();
+          const where = `${t.unit.number}, ${t.unit.property.name}`;
+          const recipients = await this.notifications.findStaffWithPermission(t.orgId, {
+            permission: 'payments:refund',
+            propertyId: t.unit.propertyId,
+            excludeUserId: ctx.userId,
+          });
+          await this.notifications.notifyUsers(recipients, {
+            orgId: t.orgId,
+            kind: 'APPROVALS_PENDING',
+            title: `Approved, waiting for someone else to pay: ${where}`,
+            body: `${name} · ${smsKes(result.refundAmount)}`,
+            actionUrl: '/app/approvals',
+          });
+        }
+      } catch (err) {
+        this.log.warn({ err, tenancyId }, 'Deposit approval notification failed');
+      }
     }
     return this.get(tenancyId);
   }
@@ -1058,11 +1107,10 @@ export class DepositSettlementService {
       );
     }
 
-    const org = await this.db.organization.findUniqueOrThrow({
-      where: { id: ctx.orgId },
-      select: { name: true, depositRefundSecondApprover: true },
+    const depositRule = await this.db.approvalRule.findUnique({
+      where: { orgId_kind: { orgId: ctx.orgId, kind: 'DEPOSIT_REFUND' } },
     });
-    this.assertNotSameApprover(org, s, ctx.userId);
+    this.assertNotSameApprover(depositRule, s, ctx.userId);
     await this.assertNoOpenRefundPayout(this.db, s.id);
 
     const reference = dto.reference.trim();
