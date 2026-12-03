@@ -699,8 +699,13 @@ want events.
 `ApiKey`, `WebhookEndpoint`, `OutboxEvent`, and `WebhookDelivery`.
 
 ### Progress (2026-11-25)
-- [ ] API keys with scopes.
-- [ ] Public API `/api/public/v1` and its docs.
+- [x] API keys with scopes. (Slice 1: owners create, edit, rotate and revoke keys in Settings →
+  Organisation, each with a step-up code and audited; `khq_` keys shown once and stored as a
+  SHA-256 hash; read scopes per organisation kind; 120 requests a minute per key; last-used
+  time; a key stops working when its creator is no longer an owner.)
+- [ ] Public API `/api/public/v1` and its docs. (Slice 1: list and detail `GET` routes for the
+  nine resources with cursor pagination, the public OpenAPI document and docs page. Still to
+  come: `POST` routes with `Idempotency-Key`, in slice 2.)
 - [ ] Webhooks with signing, retries, delivery log and the outbox.
 - [ ] Bank adapters.
 
