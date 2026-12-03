@@ -703,9 +703,17 @@ want events.
   Organisation, each with a step-up code and audited; `khq_` keys shown once and stored as a
   SHA-256 hash; read scopes per organisation kind; 120 requests a minute per key; last-used
   time; a key stops working when its creator is no longer an owner.)
-- [ ] Public API `/api/public/v1` and its docs. (Slice 1: list and detail `GET` routes for the
-  nine resources with cursor pagination, the public OpenAPI document and docs page. Still to
-  come: `POST` routes with `Idempotency-Key`, in slice 2.)
+- [x] Public API `/api/public/v1` and its docs.
+  - Slice 1: list and detail `GET` routes for the nine resources, with cursor pagination, and the
+    public OpenAPI document and docs page.
+  - Slice 2:
+    - `POST /payments` and `POST /maintenance-requests`, each behind a write scope an owner must
+      tick;
+    - a required `Idempotency-Key`, stored on the created row per API key, so a retry returns the
+      first result;
+    - `GET /payment-channels`;
+    - audit entries that name the key.
+  - Other resources stay read-only for now.
 - [ ] Webhooks with signing, retries, delivery log and the outbox.
 - [ ] Bank adapters.
 
