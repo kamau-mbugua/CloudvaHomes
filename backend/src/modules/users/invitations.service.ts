@@ -7,7 +7,7 @@ import { PrismaService } from '../../prisma/prisma.service.js';
 import type { Tx } from '../../prisma/prisma.module.js';
 import { AuditService } from '../audit/audit.service.js';
 import { hashPassword, randomToken, sha256 } from '../auth/crypto.js';
-import { authContext } from '../auth/decorators.js';
+import { sessionContext } from '../auth/decorators.js';
 import { passwordProblem } from '../auth/identifiers.js';
 import {
   type IssuedSession,
@@ -243,7 +243,7 @@ export class InvitationsService {
   }
 
   async acceptMine(userId: string, membershipId: string): Promise<SessionPayload> {
-    const ctx = authContext();
+    const ctx = sessionContext();
     const membership = await this.prisma.membership.findFirst({
       where: { id: membershipId, userId },
       include: { user: true, organization: true },

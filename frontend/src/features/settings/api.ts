@@ -14,6 +14,8 @@ export const keys = {
   role: (id: string) => ['roles', id] as const,
   permissions: ['permissions'] as const,
   audit: ['audit-logs'] as const,
+  apiKeys: ['api-keys'] as const,
+  apiKeyScopes: ['api-keys', 'scopes'] as const,
 };
 
 export function useRoles(enabled = true) {
@@ -47,6 +49,12 @@ export function settingsErrorMessage(error: unknown): string {
         return 'People still have this role. Move them to another role first, then delete it.';
       case 'PERMISSION_DENIED':
         return 'Your role does not allow this change.';
+      case 'OWNER_ONLY':
+        return 'Only an organisation owner can manage API keys.';
+      case 'API_KEY_LIMIT':
+        return 'You already have 10 active API keys. Revoke an unused key before creating another.';
+      case 'API_KEY_REVOKED':
+        return 'This API key has already been revoked and can no longer be changed.';
       case 'STEP_UP_REQUIRED':
         return 'The change was not made: it needs the confirmation code.';
       default:

@@ -18,7 +18,7 @@ import { feedNotice, lastMonths, mergeActivity, monthlySeries } from './tenant-i
 import { AppError } from '../../common/errors/app-error.js';
 import { DB, type Db } from '../../prisma/prisma.module.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
-import { authContext } from '../auth/decorators.js';
+import { authContext, sessionContext } from '../auth/decorators.js';
 import { InvoicesService } from '../billing/invoices/invoices.service.js';
 import { UploadsService } from '../files/uploads.service.js';
 import { FundLedgerService } from '../funds/fund-ledger.service.js';
@@ -108,7 +108,7 @@ export class TenantPortalService {
 
   /** Runs `fn` as the tenant's organisation; 404 unless the tenant is linked to me. */
   async as<T>(tenantId: string, fn: () => Promise<T>): Promise<T> {
-    const { userId, sessionId } = authContext();
+    const { userId, sessionId } = sessionContext();
     const t = await this.prisma.tenant.findFirst({
       where: { id: tenantId, userId, organization: { status: { not: 'CLOSED' } } },
       select: { orgId: true },

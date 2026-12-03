@@ -16,6 +16,8 @@ export interface RequestContext {
   orgStatus: string | null;
   /** Refresh-token family of the caller's session. */
   sessionId: string | null;
+  /** API key authenticating a `/api/public/v1` request, or null for session/public calls. */
+  apiKeyId: string | null;
   isPlatformAdmin: boolean;
   platformRole: 'SUPERADMIN' | 'SALESPERSON' | null;
   isOwner: boolean;
@@ -42,6 +44,7 @@ export function emptyContext(partial: Partial<RequestContext> = {}): RequestCont
     orgId: null,
     orgStatus: null,
     sessionId: null,
+    apiKeyId: null,
     isPlatformAdmin: false,
     platformRole: null,
     isOwner: false,

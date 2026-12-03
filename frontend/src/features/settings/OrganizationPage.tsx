@@ -6,12 +6,14 @@ import { ApiError, api } from '../../lib/api/client';
 import type { DataEnvelope } from '../../lib/api/types';
 import { updateSessionDetails } from '../../lib/auth/session';
 import type { Organization, SessionPayload } from '../../lib/auth/types';
-import { useCan } from '../../lib/auth/useAuth';
+import { useCan, useSession } from '../../lib/auth/useAuth';
 import { useToast } from '../../lib/useToast';
 import { CardSkeleton } from '../../components/Loading';
 import { checkDueDays, checkNoticeDays } from '../billing/rules';
 import { type OrgSettingsTab, orgSettingsTabs } from '../payments/audience';
 import { keys, settingsErrorMessage } from './api';
+import { ApiKeysSection } from './ApiKeysSection';
+import { isActiveOrgOwner } from './apiKeysRules';
 import { ApprovalsSection } from './ApprovalsSection';
 import { checkReminders, describeReminders, overdueDaysText, readReminders } from './reminders';
 import { LateFeesPanel } from './LateFeesPanel';
@@ -59,6 +61,8 @@ export function OrganizationPage() {
 }
 
 function OrganizationForm({ org }: { org: Organization }) {
+  const session = useSession();
+  const isOwner = isActiveOrgOwner(session);
   const queryClient = useQueryClient();
   const toast = useToast();
   const canEdit = useCan('settings:update');
@@ -360,6 +364,7 @@ function OrganizationForm({ org }: { org: Organization }) {
           <div className="fm__main">
             <ApprovalsSection org={org} canEdit={canEdit} />
             <StaffTwoFactorSection org={org} canEdit={canEdit} />
+            <ApiKeysSection isOwner={isOwner} />
           </div>
         </div>
       ) : null}

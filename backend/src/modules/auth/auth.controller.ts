@@ -50,6 +50,7 @@ import {
   AllowWhenSuspended,
   authContext,
   Public,
+  sessionContext,
 } from './decorators.js';
 import { type IssuedSession, REFRESH_TTL_DAYS, SessionsService } from './sessions.service.js';
 import { TRUSTED_DEVICE_TTL_DAYS, TwoFactorService } from './two-factor.service.js';
@@ -199,7 +200,7 @@ export class AuthController {
   @Post('switch-org')
   @HttpCode(200)
   async switchOrg(@Body() dto: SwitchOrgDto) {
-    const ctx = authContext();
+    const ctx = sessionContext();
     return ok(
       await this.sessions.switchOrg(
         ctx.userId,
@@ -216,7 +217,7 @@ export class AuthController {
   @Post('switch-context')
   @HttpCode(200)
   async switchContext(@Body() dto: SwitchContextDto) {
-    const ctx = authContext();
+    const ctx = sessionContext();
     return ok(
       await this.sessions.switchContext(ctx.userId, ctx.sessionId, ctx.orgId, {
         organizationId: dto.organizationId,
@@ -330,7 +331,7 @@ export class MeController {
   @AllowWhenMustChangePassword()
   @Get()
   async me() {
-    const ctx = authContext();
+    const ctx = sessionContext();
     const {
       accessToken: _a,
       accessTokenExpiresAt: _e,
@@ -370,7 +371,7 @@ export class MeController {
   /** "My devices" (phase 26): where this account is signed in. */
   @Get('sessions')
   async sessionsList() {
-    const ctx = authContext();
+    const ctx = sessionContext();
     return ok(await this.sessions.listForUser(ctx.userId, ctx.sessionId));
   }
 

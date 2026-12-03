@@ -14,7 +14,7 @@ import { RolesService } from '../roles/roles.service.js';
 import { DEFAULT_RULES } from '../stays/rules/terms.js';
 import type { ClientKind, RegisterOrganizationDto } from './auth.dto.js';
 import { hashPassword, verifyPassword } from './crypto.js';
-import { authContext, requireStepUp } from './decorators.js';
+import { authContext, requireStepUp, sessionContext } from './decorators.js';
 import {
   type Identifier,
   normalizeEmail,
@@ -728,7 +728,7 @@ export class AuthService {
    * (step-up) instead.
    */
   async changePassword(currentPassword: string | undefined, newPassword: string): Promise<void> {
-    const ctx = authContext();
+    const ctx = sessionContext();
     const user = await this.prisma.user.findUniqueOrThrow({ where: { id: ctx.userId } });
     await this.rateLimit.hit({
       key: `password-change:user:${user.id}`,
@@ -800,7 +800,7 @@ export class AuthService {
         'That code is wrong or has expired. Request a new one.',
       );
 
-    const ctx = authContext();
+    const ctx = sessionContext();
     const user = await this.prisma.user.findUniqueOrThrow({ where: { id: ctx.userId } });
     await this.rateLimit.hit({
       key: `step-up-verify:user:${user.id}`,

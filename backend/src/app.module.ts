@@ -6,6 +6,7 @@ import { buildLoggerOptions } from './common/logging/logger.options.js';
 import { HealthController } from './health/health.controller.js';
 import { IdentityModule } from './modules/identity.module.js';
 import { AgencyModule } from './modules/agency/agency.module.js';
+import { ApiKeysModule } from './modules/api-keys/api-keys.module.js';
 import { ApplicantsModule } from './modules/applicants/applicants.module.js';
 import { ApprovalsModule } from './modules/approvals/approvals.module.js';
 import { BillingModule } from './modules/billing/billing.module.js';
@@ -20,6 +21,7 @@ import { TenantPortalModule } from './modules/tenant-portal/tenant-portal.module
 import { PaymentsModule } from './modules/payments/payments.module.js';
 import { ReceiptsModule } from './modules/receipts/receipts.module.js';
 import { PortfolioModule } from './modules/portfolio/portfolio.module.js';
+import { PublicApiModule } from './modules/public-api/public-api.module.js';
 import { StaysModule } from './modules/stays/stays.module.js';
 import { VacanciesModule } from './modules/vacancies/vacancies.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
@@ -47,6 +49,8 @@ import { PrismaModule } from './prisma/prisma.module.js';
     TenantPortalModule,
     PlatformModule,
     BanksModule,
+    ApiKeysModule,
+    PublicApiModule,
   ],
   controllers: [HealthController],
 })

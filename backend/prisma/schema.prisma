@@ -67,6 +67,8 @@ model User {
   createdWaitlistEntries WaitlistEntry[] @relation("CreatedWaitlistEntries")
 
   updatedApprovalRules   ApprovalRule[]  @relation("UpdatedApprovalRules")
+  createdApiKeys         ApiKey[]        @relation("CreatedApiKeys")
+  revokedApiKeys         ApiKey[]        @relation("RevokedApiKeys")
 
   @@map("users")
 }
@@ -124,6 +126,7 @@ model Organization {
   hostSite      HostSite?
   waitlist      WaitlistEntry[]
   approvalRules ApprovalRule[]
+  apiKeys       ApiKey[]
 
   @@index([onboardedById])
   @@map("organizations")
@@ -3038,4 +3041,29 @@ model ApprovalRule {
 
   @@unique([orgId, kind])
   @@map("approval_rules")
+}
+
+// ───────────────────────────── API keys (phase 25, slice 1) ─────────────────────────────
+
+/// Organisation API key for the server-to-server public API (/api/public/v1).
+model ApiKey {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  orgId       String    @db.Uuid
+  name        String
+  prefix      String
+  secretHash  String    @unique
+  scopes      String[]
+  createdById String    @db.Uuid
+  lastUsedAt  DateTime?
+  revokedAt   DateTime?
+  revokedById String?   @db.Uuid
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  createdBy    User         @relation("CreatedApiKeys", fields: [createdById], references: [id], onDelete: Cascade)
+  revokedBy    User?        @relation("RevokedApiKeys", fields: [revokedById], references: [id], onDelete: SetNull)
+
+  @@index([orgId])
+  @@map("api_keys")
 }

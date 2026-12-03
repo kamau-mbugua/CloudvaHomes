@@ -6,7 +6,7 @@ import {
 } from '../../common/context/request-context.js';
 import { AppError } from '../../common/errors/app-error.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
-import { authContext } from '../auth/decorators.js';
+import { authContext, sessionContext } from '../auth/decorators.js';
 
 /**
  * The owner portal (read-only). A signed-in user linked to a landlord (`Landlord.userId`) sees
@@ -44,7 +44,7 @@ export class OwnerService {
 
   /** Runs `fn` as the landlord's agency, limited to their properties; 404 if not mine. */
   async as<T>(landlordId: string, fn: () => Promise<T>): Promise<T> {
-    const { userId, sessionId } = authContext();
+    const { userId, sessionId } = sessionContext();
     const l = await this.prisma.landlord.findFirst({
       where: {
         id: landlordId,
