@@ -767,7 +767,12 @@ and `ApprovalRequest` (entity, amount, requestedBy, decidedBy, status).
   works without an SMS; one confirmation lasts 10 minutes; adding or changing paybills, tills and
   bank accounts, and approving or paying a remittance, now ask. Payouts and payout accounts
   already asked. API keys wait for phase 25.)
-- [ ] Maker–checker approvals and `APPROVALS_PENDING`.
+- [x] Maker–checker approvals and `APPROVALS_PENDING`. (Slice 3: per-organisation rules for
+  remittances and deposit refunds, from an amount or for every one. When a rule applies, whoever
+  approved a remittance can't record it paid, whoever sent a deposit statement can't approve it,
+  and whoever approved a refund can't pay it. Approvals page, one "approvals waiting for you"
+  dashboard item, and push notices to the people who can act. No separate `ApprovalRequest`
+  table: remittances and settlements already record who asked and who decided.)
 - [x] People see their own devices and sign each out (web account page, tenant profile, app).
 - [x] Alerts for sign-ins from a new device (email, or SMS; plus an in-app notice).
 
