@@ -16,6 +16,10 @@ export const keys = {
   audit: ['audit-logs'] as const,
   apiKeys: ['api-keys'] as const,
   apiKeyScopes: ['api-keys', 'scopes'] as const,
+  webhooks: ['webhook-endpoints'] as const,
+  webhookEvents: ['webhook-endpoints', 'events'] as const,
+  webhookDeliveries: (endpointId: string, status?: string, page?: number) =>
+    ['webhook-endpoints', endpointId, 'deliveries', status ?? 'ALL', page ?? 1] as const,
 };
 
 export function useRoles(enabled = true) {
@@ -55,6 +59,10 @@ export function settingsErrorMessage(error: unknown): string {
         return 'You already have 10 active API keys. Revoke an unused key before creating another.';
       case 'API_KEY_REVOKED':
         return 'This API key has already been revoked and can no longer be changed.';
+      case 'WEBHOOK_LIMIT':
+        return 'You already have 10 webhook endpoints. Delete an unused endpoint before adding another.';
+      case 'WEBHOOK_DISABLED':
+        return 'Enable this webhook endpoint before resending a delivery.';
       case 'STEP_UP_REQUIRED':
         return 'The change was not made: it needs the confirmation code.';
       default:

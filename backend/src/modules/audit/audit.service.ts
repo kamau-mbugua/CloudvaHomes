@@ -13,6 +13,7 @@ const REDACTED_KEYS = new Set([
   'idNumber',
   'secret',
   'secretHash',
+  'secretEnc',
   'secrets',
   'secretsEnc',
   'payoutEnc',

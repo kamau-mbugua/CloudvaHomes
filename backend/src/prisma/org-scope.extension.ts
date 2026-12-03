@@ -80,6 +80,9 @@ export const ORG_SCOPED_MODELS = new Set<string>([
   'EstateDocument',
   'ApprovalRule',
   'ApiKey',
+  'WebhookEndpoint',
+  'OutboxEvent',
+  'WebhookDelivery',
 ]);
 
 const WHERE_AND = new Set([

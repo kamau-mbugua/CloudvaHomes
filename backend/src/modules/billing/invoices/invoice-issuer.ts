@@ -13,6 +13,7 @@ import { nextCode } from '../../portfolio/codes.js';
 import { addDays, balanceOf } from '../billing-math.js';
 import type { DraftLine } from './invoice-builder.js';
 import { renderInvoicePdf } from './invoice-pdf.js';
+import { WebhookOutbox } from '../../webhooks/webhook-outbox.service.js';
 
 export interface IssueRequest {
   orgId: string;
@@ -45,6 +46,7 @@ export class InvoiceIssuer {
   constructor(
     private readonly audit: AuditService,
     @Optional() private readonly notifications?: NotificationsService,
+    @Optional() private readonly outbox?: WebhookOutbox,
   ) {}
 
   /** Lets later modules act in the issuing transaction (payments applies tenant credit). */
@@ -136,6 +138,11 @@ export class InvoiceIssuer {
       tx,
     );
     for (const hook of this.issuedHooks) await hook(tx, invoice);
+    await this.outbox?.emit(tx, {
+      orgId: r.orgId,
+      type: 'invoice.issued',
+      entityId: invoice.id,
+    });
     await this.notifyTenantInvoice(tx, invoice.id, r);
     return invoice.id;
   }

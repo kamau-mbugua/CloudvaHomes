@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   emptyContext,
   runWithContext,
@@ -23,6 +23,7 @@ import { parseWholeShillings } from '../listings/listings.service.js';
 import { shouldSendCheckInInfoNow } from '../rules/messages.js';
 import { quoteStay, type Quote, type QuoteLine } from '../rules/pricing.js';
 import { owedOn } from '../rules/balance.js';
+import { WebhookOutbox } from '../../webhooks/webhook-outbox.service.js';
 import { BLOCKING, canMove } from '../rules/status.js';
 import {
   balanceDueOn,
@@ -86,6 +87,7 @@ export class BookingsService {
     private readonly audit: AuditService,
     private readonly notifications: NotificationsService,
     private readonly notices: GuestNoticesService,
+    @Optional() private readonly outbox?: WebhookOutbox,
   ) {}
 
   /** Tells the guest the booking is confirmed, and sends check-in details now if it is soon. */
@@ -406,6 +408,11 @@ export class BookingsService {
         },
         tx,
       );
+      await this.outbox?.emit(tx, {
+        orgId: ctx.orgId,
+        type: 'booking.confirmed',
+        entityId: row.id,
+      });
 
       return row;
     });
@@ -544,6 +551,13 @@ export class BookingsService {
         },
         tx,
       );
+      if (to === 'CONFIRMED') {
+        await this.outbox?.emit(tx, {
+          orgId: existing.orgId,
+          type: 'booking.confirmed',
+          entityId: updated.id,
+        });
+      }
 
       return updated;
     };

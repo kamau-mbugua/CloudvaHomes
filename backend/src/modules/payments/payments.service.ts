@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { currentContext } from '../../common/context/request-context.js';
 import { formatDateOnly, parseDateOnly } from '../../common/dates/date-only.js';
 import { AppError, type ErrorDetail } from '../../common/errors/app-error.js';
@@ -23,6 +23,7 @@ import { tenantScope } from '../portfolio/property-scope.js';
 import { TenantsService } from '../portfolio/tenants/tenants.service.js';
 import { ChannelsService } from './channels/channels.service.js';
 import { LedgerService } from './ledger.service.js';
+import { WebhookOutbox } from '../webhooks/webhook-outbox.service.js';
 import type { CreatePaymentDto, ListPaymentsQueryDto, ReversePaymentDto } from './payments.dto.js';
 import { renderReceiptPdf } from './pdfs.js';
 
@@ -95,6 +96,7 @@ export class PaymentsService {
     private readonly tenants: TenantsService,
     private readonly notifications: NotificationsService,
     private readonly receiptLinks: ReceiptLinksService,
+    @Optional() private readonly outbox?: WebhookOutbox,
   ) {}
 
   private async names(ids: (string | null)[]) {
@@ -351,6 +353,11 @@ export class PaymentsService {
           },
           tx,
         );
+        await this.outbox?.emit(tx, {
+          orgId: ctx.orgId,
+          type: 'payment.received',
+          entityId: payment.id,
+        });
         return payment.id;
       });
     } catch (e) {
@@ -446,6 +453,11 @@ export class PaymentsService {
       },
       tx,
     );
+    await this.outbox?.emit(tx, {
+      orgId: p.orgId,
+      type: 'payment.received',
+      entityId: payment.id,
+    });
     return payment.id;
   }
 

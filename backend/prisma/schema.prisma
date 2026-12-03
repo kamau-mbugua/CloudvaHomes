@@ -66,9 +66,10 @@ model User {
   approvedApplicants     Applicant[]     @relation("ApprovedApplicants")
   createdWaitlistEntries WaitlistEntry[] @relation("CreatedWaitlistEntries")
 
-  updatedApprovalRules   ApprovalRule[]  @relation("UpdatedApprovalRules")
-  createdApiKeys         ApiKey[]        @relation("CreatedApiKeys")
-  revokedApiKeys         ApiKey[]        @relation("RevokedApiKeys")
+  updatedApprovalRules    ApprovalRule[]    @relation("UpdatedApprovalRules")
+  createdApiKeys          ApiKey[]          @relation("CreatedApiKeys")
+  revokedApiKeys          ApiKey[]          @relation("RevokedApiKeys")
+  createdWebhookEndpoints WebhookEndpoint[] @relation("CreatedWebhookEndpoints")
 
   @@map("users")
 }
@@ -125,8 +126,11 @@ model Organization {
   tenants     Tenant[]
   hostSite      HostSite?
   waitlist      WaitlistEntry[]
-  approvalRules ApprovalRule[]
-  apiKeys       ApiKey[]
+  approvalRules     ApprovalRule[]
+  apiKeys           ApiKey[]
+  webhookEndpoints  WebhookEndpoint[]
+  outboxEvents      OutboxEvent[]
+  webhookDeliveries WebhookDelivery[]
 
   @@index([onboardedById])
   @@map("organizations")
@@ -3069,4 +3073,92 @@ model ApiKey {
 
   @@index([orgId])
   @@map("api_keys")
+}
+
+// ───────────────────────────── Webhooks (phase 25, slice 3) ─────────────────────────────
+
+enum WebhookEndpointStatus {
+  ACTIVE
+  DISABLED
+}
+
+enum WebhookDisabledReason {
+  FAILING
+  OWNER
+}
+
+enum WebhookDeliveryStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+}
+
+model WebhookEndpoint {
+  id                  String                 @id @default(uuid(7)) @db.Uuid
+  orgId               String                 @db.Uuid
+  url                 String
+  description         String?
+  events              String[]
+  secretEnc           Bytes
+  secretPrefix        String
+  status              WebhookEndpointStatus  @default(ACTIVE)
+  disabledReason      WebhookDisabledReason?
+  disabledAt          DateTime?
+  consecutiveFailures Int                    @default(0)
+  failingSince        DateTime?
+  lastSuccessAt       DateTime?
+  createdById         String                 @db.Uuid
+  createdAt           DateTime               @default(now())
+  updatedAt           DateTime               @updatedAt
+
+  organization Organization      @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  createdBy    User              @relation("CreatedWebhookEndpoints", fields: [createdById], references: [id], onDelete: Cascade)
+  deliveries   WebhookDelivery[]
+
+  @@index([orgId])
+  @@index([orgId, status])
+  @@map("webhook_endpoints")
+}
+
+model OutboxEvent {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  orgId     String   @db.Uuid
+  type      String
+  entityId  String?  @db.Uuid
+  payload   Json
+  createdAt DateTime @default(now())
+
+  organization Organization      @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  deliveries   WebhookDelivery[]
+
+  @@index([orgId, createdAt])
+  @@index([createdAt])
+  @@map("outbox_events")
+}
+
+model WebhookDelivery {
+  id                  String                @id @default(uuid(7)) @db.Uuid
+  orgId               String                @db.Uuid
+  endpointId          String                @db.Uuid
+  eventId             String                @db.Uuid
+  status              WebhookDeliveryStatus @default(PENDING)
+  attempts            Int                   @default(0)
+  nextAttemptAt       DateTime?
+  lockedUntil         DateTime?
+  lastAttemptAt       DateTime?
+  lastStatusCode      Int?
+  lastError           String?
+  lastResponseExcerpt String?
+  deliveredAt         DateTime?
+  createdAt           DateTime              @default(now())
+
+  organization Organization    @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  endpoint     WebhookEndpoint @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+  event        OutboxEvent     @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([status, nextAttemptAt])
+  @@index([endpointId, eventId])
+  @@index([endpointId, createdAt(sort: Desc)])
+  @@index([createdAt])
+  @@map("webhook_deliveries")
 }

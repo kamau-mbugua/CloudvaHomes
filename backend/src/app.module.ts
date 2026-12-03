@@ -24,6 +24,8 @@ import { PortfolioModule } from './modules/portfolio/portfolio.module.js';
 import { PublicApiModule } from './modules/public-api/public-api.module.js';
 import { StaysModule } from './modules/stays/stays.module.js';
 import { VacanciesModule } from './modules/vacancies/vacancies.module.js';
+import { WebhookOutboxModule } from './modules/webhooks/webhook-outbox.service.js';
+import { WebhooksModule } from './modules/webhooks/webhooks.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 
 @Module({
@@ -31,6 +33,7 @@ import { PrismaModule } from './prisma/prisma.module.js';
     ConfigModule,
     LoggerModule.forRootAsync({ inject: [ENV], useFactory: (env: Env) => buildLoggerOptions(env) }),
     PrismaModule,
+    WebhookOutboxModule,
     IdentityModule,
     PortfolioModule,
     StaysModule,
@@ -51,6 +54,7 @@ import { PrismaModule } from './prisma/prisma.module.js';
     BanksModule,
     ApiKeysModule,
     PublicApiModule,
+    WebhooksModule,
   ],
   controllers: [HealthController],
 })

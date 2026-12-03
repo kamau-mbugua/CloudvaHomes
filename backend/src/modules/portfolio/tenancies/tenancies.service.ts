@@ -20,6 +20,7 @@ import { addDays, noticeTerms, todayInNairobi } from '../../billing/billing-math
 import { normalizePhone } from '../../auth/identifiers.js';
 import { tenancyScope } from '../property-scope.js';
 import { mapTenantConflict, TenantsService } from '../tenants/tenants.service.js';
+import { WebhookOutbox } from '../../webhooks/webhook-outbox.service.js';
 import {
   lockUnit,
   OCCUPYING,
@@ -167,6 +168,7 @@ export class TenanciesService {
     private readonly tenants: TenantsService,
     @Optional() private readonly notifications?: NotificationsService,
     @Optional() private readonly uploads?: UploadsService,
+    @Optional() private readonly outbox?: WebhookOutbox,
   ) {}
 
   /** Lets later modules join the move-in transaction without portfolio depending on them. */
@@ -448,6 +450,11 @@ export class TenanciesService {
           const post = await hook(tx, moved, wantedMoveInInvoice);
           if (post) afterCommit.push(post);
         }
+        await this.outbox?.emit(tx, {
+          orgId: ctx.orgId,
+          type: 'tenancy.started',
+          entityId: created.id,
+        });
         return created.id;
       });
       for (const post of afterCommit) {
@@ -680,6 +687,11 @@ export class TenanciesService {
           },
           tx,
         );
+        await this.outbox?.emit(tx, {
+          orgId: ctx.orgId,
+          type: 'tenancy.started',
+          entityId: created.id,
+        });
         return created.id;
       });
       return this.get(id);
@@ -1045,6 +1057,13 @@ export class TenanciesService {
         },
         tx,
       );
+      if (before.status !== 'NOTICE' && after.status === 'NOTICE') {
+        await this.outbox?.emit(tx, {
+          orgId: after.orgId,
+          type: 'tenancy.notice',
+          entityId: after.id,
+        });
+      }
       return after;
     });
     return toTenancy(updated);

@@ -15,6 +15,7 @@ import { bigintJsonReplacer } from './common/http/json-replacer.js';
 import { PUBLIC_API_SECURITY } from './modules/public-api/public-api.controller.js';
 import { PublicErrorEnvelopeDto } from './modules/public-api/public-api.dto.js';
 import { PublicApiModule } from './modules/public-api/public-api.module.js';
+import { WEBHOOK_EVENT_DEFINITIONS } from './modules/webhooks/webhooks.events.js';
 
 export const API_PREFIX = 'api/v1';
 const BODY_LIMIT = '1mb';
@@ -73,6 +74,10 @@ export function configureApp(app: NestExpressApplication): void {
 }
 
 export function buildPublicOpenApiDocument(app: INestApplication): OpenAPIObject {
+  const webhookEventLines = WEBHOOK_EVENT_DEFINITIONS.map(
+    (e) => `  - \`${e.type}\` — ${e.description}`,
+  ).join('\n');
+
   const config = new DocumentBuilder()
     .setTitle('KodiHQ Public API')
     .setDescription(
@@ -86,7 +91,27 @@ export function buildPublicOpenApiDocument(app: INestApplication): OpenAPIObject
         'reusing an `Idempotency-Key` with different parameters returns `409 IDEMPOTENCY_MISMATCH`.\n' +
         '- **Cursor pagination:** List endpoints order records by `id` ascending and accept `limit` (1–100, default 50) ' +
         'and `cursor` (opaque base64url-encoded UUID returned in `nextCursor`). `nextCursor` is `null` on the final page.\n' +
-        '- **Error format:** Errors return `{ error: { code, message, details }, requestId }`.',
+        '- **Error format:** Errors return `{ error: { code, message, details }, requestId }`.\n\n' +
+        '### Webhooks\n\n' +
+        'Organisation owners can register public HTTPS endpoints (port 443) in **Settings → Organisation → Webhooks**.\n\n' +
+        '- **Envelope:** Every `POST` body is UTF-8 JSON of the form ' +
+        '`{ "id": "<event-uuid>", "type": "<event-type>", "apiVersion": "v1", "createdAt": "<ISO-8601>", "organizationId": "<org-uuid>", "data": { "object": { ... } } }`, ' +
+        'where `data.object` uses the exact resource shape returned by `/api/public/v1`.\n' +
+        '- **Event types:**\n' +
+        webhookEventLines +
+        '\n  - `ping` — sent synchronously when testing an endpoint from Settings.\n' +
+        '- **Headers:** `Content-Type: application/json`, `User-Agent: KodiHQ-Webhooks/1`, ' +
+        '`X-KodiHQ-Event: <type>`, `X-KodiHQ-Delivery: <delivery-uuid>`, and ' +
+        '`X-KodiHQ-Signature: t=<unix-seconds>,v1=<hex-hmac-sha256>`.\n' +
+        '- **Verifying signatures:** Parse `t` and `v1` from `X-KodiHQ-Signature`, reject timestamps older than ' +
+        '5 minutes (`300` seconds), compute `HMAC-SHA256(secret, "${t}.${rawBody}")` over the exact raw request bytes ' +
+        "using the endpoint's `whsec_...` signing secret, and compare the hex digest to `v1` in constant time " +
+        '(for example `crypto.timingSafeEqual`).\n' +
+        '- **Retries & automatic disable:** Any `2xx` status within 10 seconds acknowledges delivery; redirects (`3xx`) ' +
+        'are not followed and count as failures. Failed deliveries retry at `+1m`, `+5m`, `+15m`, `+1h`, `+3h`, `+6h`, ' +
+        '`+12h`, and `+24h` from creation before becoming `FAILED`. If an endpoint fails continuously for 3 days, ' +
+        "KodiHQ disables it and notifies the organisation's owners; re-enable it in Settings.\n" +
+        '- **At-least-once delivery:** Events may arrive more than once or out of order — deduplicate on the top-level `id`.',
     )
     .setVersion('1.0.0')
     .addBearerAuth(

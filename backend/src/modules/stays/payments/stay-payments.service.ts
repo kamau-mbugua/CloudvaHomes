@@ -1,4 +1,4 @@
-import { forwardRef, Inject, Injectable } from '@nestjs/common';
+import { forwardRef, Inject, Injectable, Optional } from '@nestjs/common';
 import { currentContext } from '../../../common/context/request-context.js';
 import { parseDateOnly } from '../../../common/dates/date-only.js';
 import { AppError } from '../../../common/errors/app-error.js';
@@ -23,6 +23,7 @@ import { assertHostOrg } from '../host-org.js';
 import { parseWholeShillings } from '../listings/listings.service.js';
 import { owedOn } from '../rules/balance.js';
 import { formatStayKes } from '../rules/messages.js';
+import { WebhookOutbox } from '../../webhooks/webhook-outbox.service.js';
 import type {
   BookingMpesaPromptDto,
   CreateStayPaymentDto,
@@ -91,6 +92,7 @@ export class StayPaymentsService {
     private readonly stk: WrapperType<StkService>,
     private readonly bookings: BookingsService,
     private readonly notices: GuestNoticesService,
+    @Optional() private readonly outbox?: WebhookOutbox,
   ) {}
 
   /**
@@ -190,6 +192,11 @@ export class StayPaymentsService {
         },
         tx,
       );
+      await this.outbox?.emit(tx, {
+        orgId: booking.orgId,
+        type: 'booking.confirmed',
+        entityId: booking.id,
+      });
       return;
     }
 
@@ -212,6 +219,7 @@ export class StayPaymentsService {
       booking.amountPaid >= booking.dueNow;
 
     if (expiredHoldPaid) {
+      let reconfirmed = false;
       await tx.$executeRawUnsafe('SAVEPOINT sp_booking_reconfirm');
       try {
         await tx.booking.update({
@@ -219,6 +227,7 @@ export class StayPaymentsService {
           data: { status: 'CONFIRMED', holdExpiresAt: null },
         });
         await tx.$executeRawUnsafe('RELEASE SAVEPOINT sp_booking_reconfirm');
+        reconfirmed = true;
       } catch (e) {
         await tx
           .$executeRawUnsafe('ROLLBACK TO SAVEPOINT sp_booking_reconfirm')
@@ -228,6 +237,13 @@ export class StayPaymentsService {
           'Paid after the hold ended and the dates were taken — refund the guest',
           `Late payment on ${booking.code} — refund needed`,
         );
+      }
+      if (reconfirmed) {
+        await this.outbox?.emit(tx, {
+          orgId: booking.orgId,
+          type: 'booking.confirmed',
+          entityId: booking.id,
+        });
       }
       return;
     }

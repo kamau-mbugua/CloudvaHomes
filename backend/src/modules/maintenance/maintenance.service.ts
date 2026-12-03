@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { currentContext, withoutOrgScope } from '../../common/context/request-context.js';
 import { formatDateOnly } from '../../common/dates/date-only.js';
 import { AppError } from '../../common/errors/app-error.js';
@@ -22,6 +22,7 @@ import { optionalText } from '../portfolio/fields.js';
 import { isOverdue, overdueWhere } from './sla.js';
 import { VendorsService } from './vendors.service.js';
 import { propertyScope } from '../portfolio/property-scope.js';
+import { WebhookOutbox } from '../webhooks/webhook-outbox.service.js';
 import type {
   ConvertMaintenanceToExpenseDto,
   CreateMaintenanceRequestDto,
@@ -112,6 +113,7 @@ export class MaintenanceService {
     private readonly cipher: FieldCipher,
     private readonly rateLimit: RateLimitService,
     @Inject(ENV) private readonly env: Env,
+    @Optional() private readonly outbox?: WebhookOutbox,
   ) {}
 
   private vendorUrl(token: string): string {
@@ -437,6 +439,11 @@ export class MaintenanceService {
           },
           tx,
         );
+        await this.outbox?.emit(tx, {
+          orgId: ctx.orgId,
+          type: 'maintenance.created',
+          entityId: created.id,
+        });
         return created;
       });
     } catch (e) {
@@ -545,6 +552,11 @@ export class MaintenanceService {
         },
         tx,
       );
+      await this.outbox?.emit(tx, {
+        orgId: ctx.orgId,
+        type: 'maintenance.created',
+        entityId: created.id,
+      });
       return created;
     });
 

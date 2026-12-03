@@ -334,6 +334,21 @@ gcloud scheduler jobs create http hodi-maintenance-late --location "$REGION" \
   --attempt-deadline 5m
 ```
 
+## 14c. Outgoing webhooks (phase 25)
+
+Every minute (`* * * * * /usr/local/bin/job.sh webhook-sweep` on the VM), claim due `PENDING`
+webhook deliveries (`FOR UPDATE SKIP LOCKED`), sign and send them, schedule retries up to 24 hours,
+switch off endpoints failing for 3 days, and prune deliveries/events older than 30 days:
+
+```bash
+gcloud scheduler jobs create http hodi-webhook-sweep --location "$REGION" \
+  --schedule "* * * * *" --time-zone "Africa/Nairobi" \
+  --uri "$API_URL/api/v1/internal/jobs/webhook-sweep" --http-method POST \
+  --headers "Content-Type=application/json" --message-body '{}' \
+  --oidc-service-account-email "$SCHED_SA" --oidc-token-audience "$API_URL" \
+  --attempt-deadline 2m
+```
+
 ## 15. VMs (created 2026-10-28)
 
 Hodi's first server is a Compute Engine VM. It is not the Cloud Run setup in §1–§9; that remains

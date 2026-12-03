@@ -1,4 +1,4 @@
-import { forwardRef, Inject, Injectable } from '@nestjs/common';
+import { forwardRef, Inject, Injectable, Optional } from '@nestjs/common';
 import {
   emptyContext,
   runWithContext,
@@ -23,6 +23,7 @@ import { OTP_TTL_MINUTES, OtpService } from '../../auth/otp.service.js';
 import { DarajaConfigService } from '../../mpesa/daraja-config.service.js';
 import { StkService } from '../../mpesa/stk.service.js';
 import { NotificationsService } from '../../notifications/notifications.service.js';
+import { WebhookOutbox } from '../../webhooks/webhook-outbox.service.js';
 import { nextCode } from '../../portfolio/codes.js';
 import { BOOKING_INCLUDE, BookingsService } from '../bookings/bookings.service.js';
 import { bookingLinkToken, bookingLinkUrl, hashAccessToken } from '../bookings/booking-link.js';
@@ -96,6 +97,7 @@ export class PublicSiteService {
     private readonly darajaConfig: WrapperType<DarajaConfigService>,
     private readonly cipher: FieldCipher,
     private readonly notices: GuestNoticesService,
+    @Optional() private readonly outbox?: WebhookOutbox,
   ) {}
 
   private siteRulesFromRow(raw: unknown): StayRules {
@@ -779,6 +781,13 @@ export class PublicSiteService {
           },
           tx,
         );
+        if (row.status === 'CONFIRMED') {
+          await this.outbox?.emit(tx, {
+            orgId: site.orgId,
+            type: 'booking.confirmed',
+            entityId: row.id,
+          });
+        }
 
         return row;
       });
