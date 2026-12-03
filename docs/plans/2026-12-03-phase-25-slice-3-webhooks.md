@@ -405,3 +405,23 @@ Mobile is unchanged, so its checks are not needed. Report any check you could no
   - the fourth (a 48-hour threshold) is caught by `webhooks.spec.ts`; it only survived the
     e2e-only run.
 - **Existing tests:** none were edited or removed. The check run's 505 e2e tests are now 507.
+
+### Security follow-up (Claude)
+
+An automated security review of the pushed commit raised three points. All three applied:
+
+- **Audit entries keep only the URL's origin** (`urlOrigin`, e.g. `https://hooks.example.com`),
+  not the full URL. Receivers often put a token in the path or query. The endpoint list is
+  owner-only, but the audit log is readable by any role with `audit:view`, which Managers have by
+  default. This replaces the brief's "audit with `url`". Test 1 now changes the URL to one with a
+  token and checks the token appears nowhere in the audit log.
+- **Refused-address errors no longer name the resolved IP.** Both cases now read
+  "`<host>` did not resolve to a public address", both when every address is blocked and when
+  the lookup returns nothing. The message reaches the delivery log, and the IP would let a
+  customer map KodiHQ's internal DNS. The unit spec checks the exact message and that
+  `169.254.169.254` is absent. Putting the old message back fails it.
+- **The "webhook disabled" email failure is logged with the owner's `userId`**, not their email
+  address, matching the rest of the codebase.
+
+Checks after the follow-up: backend 432 unit and 507 e2e, frontend 830; typecheck, lint and
+Prettier clean.

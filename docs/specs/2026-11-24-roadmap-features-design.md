@@ -724,7 +724,9 @@ want events.
   - an endpoint failing for 3 days is switched off and its owners are told;
   - a delivery log with resend, and a test event;
   - outgoing requests reach public addresses only.
-  - `applicant.created` and `remittance.paid` come in slice 4.)
+  - slice 4 added `applicant.created` and `remittance.paid`, with read routes for applicants
+    and remittances (agencies only). Applicants have a short field list, and both scopes are
+    opt-in, so no key gets them unless an owner ticks them.)
 - [ ] Bank adapters.
 
 ---
