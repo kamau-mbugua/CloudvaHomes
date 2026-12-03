@@ -254,3 +254,78 @@ describe('settingsErrorMessage with the API key codes', () => {
     );
   });
 });
+
+describe('defaultSelectedScopes with opt-in read scopes (defaultOn: false)', () => {
+  it('leaves out defaultOn: false scopes and keeps read scopes that omit defaultOn or set defaultOn: true', () => {
+    const agencyGroups: PermissionGroup[] = [
+      {
+        group: 'landlords',
+        label: 'Landlords (agencies)',
+        permissions: [
+          { key: 'remittances:view', label: 'View remittances', access: 'read', defaultOn: false },
+        ],
+      },
+      ...SAMPLE_GROUPS,
+      {
+        group: 'applicants',
+        label: 'Applicants & viewings',
+        permissions: [
+          {
+            key: 'applicants:view',
+            label: 'View enquiries, applicants and viewings',
+            access: 'read',
+            defaultOn: false,
+          },
+        ],
+      },
+    ];
+
+    const defaults = defaultSelectedScopes(agencyGroups);
+    expect([...defaults]).toEqual(readScopeKeys(SAMPLE_GROUPS));
+    expect(defaults.has('applicants:view')).toBe(false);
+    expect(defaults.has('remittances:view')).toBe(false);
+    expect(defaults.has('payments:create')).toBe(false);
+
+    const html = renderToStaticMarkup(
+      createElement(ApiKeysScopeFieldsets, {
+        groups: agencyGroups,
+        selected: defaults,
+        onChange: () => {},
+      }),
+    );
+    expect(html).toContain('View enquiries, applicants and viewings');
+    expect(html).toContain('View remittances');
+  });
+
+  it('keeps "All read scopes" for keys made before opt-in scopes existed and names opt-in scopes', () => {
+    const withOptIn: PermissionGroup[] = [
+      ...SAMPLE_GROUPS,
+      {
+        group: 'applicants',
+        label: 'Applicants & viewings',
+        permissions: [
+          {
+            key: 'applicants:view',
+            label: 'View enquiries, applicants and viewings',
+            access: 'read',
+            defaultOn: false,
+          },
+        ],
+      },
+    ];
+    const standard = readScopeKeys(SAMPLE_GROUPS);
+
+    // A key made with the default scopes, before applicants:view existed.
+    expect(describeApiKeyScopes(standard, withOptIn)).toBe('All read scopes (8)');
+    expect(describeApiKeyScopes([...standard, 'payments:create'], withOptIn)).toBe(
+      'All read scopes (8) · Can make changes: Add payments',
+    );
+    // The opt-in scope is always named, because it carries personal data.
+    expect(describeApiKeyScopes([...standard, 'applicants:view'], withOptIn)).toBe(
+      'All read scopes (8), View enquiries, applicants and viewings',
+    );
+    expect(describeApiKeyScopes(['properties:view', 'applicants:view'], withOptIn)).toBe(
+      'View properties, View enquiries, applicants and viewings',
+    );
+  });
+});

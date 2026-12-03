@@ -4,15 +4,19 @@ import { bigintJsonReplacer } from '../../common/http/json-replacer.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 import type { Tx } from '../../prisma/prisma.module.js';
 import {
+  APPLICANT_PUBLIC_SELECT,
   BOOKING_PUBLIC_SELECT,
   INVOICE_PUBLIC_SELECT,
   MAINTENANCE_PUBLIC_SELECT,
   PAYMENT_PUBLIC_SELECT,
+  REMITTANCE_PUBLIC_SELECT,
   TENANCY_PUBLIC_SELECT,
+  toPublicApplicant,
   toPublicBooking,
   toPublicInvoice,
   toPublicMaintenanceRequest,
   toPublicPayment,
+  toPublicRemittance,
   toPublicTenancy,
 } from '../public-api/public-api.mappers.js';
 import type { WebhookEventType } from './webhooks.events.js';
@@ -143,6 +147,20 @@ export class WebhookOutbox {
           select: MAINTENANCE_PUBLIC_SELECT,
         });
         return row ? toJsonSafeObject(toPublicMaintenanceRequest(row)) : null;
+      }
+      case 'applicant.created': {
+        const row = await tx.applicant.findFirst({
+          where: { id: entityId, orgId },
+          select: APPLICANT_PUBLIC_SELECT,
+        });
+        return row ? toJsonSafeObject(toPublicApplicant(row)) : null;
+      }
+      case 'remittance.paid': {
+        const row = await tx.remittance.findFirst({
+          where: { id: entityId, orgId },
+          select: REMITTANCE_PUBLIC_SELECT,
+        });
+        return row ? toJsonSafeObject(toPublicRemittance(row)) : null;
       }
     }
   }

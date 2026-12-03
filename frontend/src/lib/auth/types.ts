@@ -207,7 +207,7 @@ export interface Role {
 export interface PermissionGroup {
   group: string;
   label: string;
-  permissions: { key: string; label: string; access?: 'read' | 'write' }[];
+  permissions: { key: string; label: string; access?: 'read' | 'write'; defaultOn?: boolean }[];
 }
 
 export interface Organization {

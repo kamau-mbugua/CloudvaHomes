@@ -17,6 +17,14 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { IsDateOnly } from '../../common/dates/date-only.js';
+import type {
+  ApplicantSource,
+  ApplicantStatus,
+  PayoutMethod,
+  RemittanceDirection,
+  RemittanceStatus,
+} from '../../generated/prisma/client.js';
+import { IsPeriod } from '../billing/billing.dto.js';
 import {
   MAINTENANCE_CATEGORIES,
   MAINTENANCE_PRIORITIES,
@@ -24,6 +32,36 @@ import {
   type MaintenancePriorityValue,
 } from '../maintenance/maintenance.dto.js';
 import { IsMinorAmount } from '../portfolio/money.dto.js';
+
+export const PUBLIC_APPLICANT_SOURCES: readonly ApplicantSource[] = [
+  'WEBSITE',
+  'WHATSAPP',
+  'FACEBOOK',
+  'WAITLIST',
+  'EMBED',
+  'WALK_IN',
+  'PHONE',
+  'REFERRAL',
+  'OTHER',
+] as const;
+
+export const PUBLIC_APPLICANT_STATUSES: readonly ApplicantStatus[] = [
+  'ENQUIRY',
+  'VIEWING',
+  'APPLIED',
+  'APPROVED',
+  'CONVERTED',
+  'REJECTED',
+  'WITHDRAWN',
+] as const;
+
+export const PUBLIC_REMITTANCE_STATUSES: readonly RemittanceStatus[] = [
+  'DRAFT',
+  'APPROVED',
+  'SENDING',
+  'PAID',
+  'CANCELLED',
+] as const;
 
 export const PUBLIC_DEFAULT_LIMIT = 50;
 export const PUBLIC_MAX_LIMIT = 100;
@@ -113,6 +151,45 @@ export class PublicMaintenanceQueryDto extends PublicUpdatedListQueryDto {
   @IsOptional()
   @IsUUID()
   propertyId?: string;
+}
+
+export class PublicApplicantsQueryDto extends PublicUpdatedListQueryDto {
+  @ApiPropertyOptional({
+    enum: PUBLIC_APPLICANT_STATUSES,
+    description: 'Filter applicants by lifecycle status.',
+  })
+  @IsOptional()
+  @IsIn(PUBLIC_APPLICANT_STATUSES)
+  status?: ApplicantStatus;
+
+  @ApiPropertyOptional({ format: 'uuid', description: 'Filter applicants for this property.' })
+  @IsOptional()
+  @IsUUID()
+  propertyId?: string;
+
+  @ApiPropertyOptional({ format: 'uuid', description: 'Filter applicants for this vacancy.' })
+  @IsOptional()
+  @IsUUID()
+  vacancyId?: string;
+}
+
+export class PublicRemittancesQueryDto extends PublicUpdatedListQueryDto {
+  @ApiPropertyOptional({
+    enum: PUBLIC_REMITTANCE_STATUSES,
+    description: 'Filter remittances by status.',
+  })
+  @IsOptional()
+  @IsIn(PUBLIC_REMITTANCE_STATUSES)
+  status?: RemittanceStatus;
+
+  @ApiPropertyOptional({ format: 'uuid', description: 'Filter remittances for this landlord.' })
+  @IsOptional()
+  @IsUUID()
+  landlordId?: string;
+
+  @IsPeriod({ optional: true })
+  @IsOptional()
+  period?: string;
 }
 
 // ───────────────────────────── Error Envelope ─────────────────────────────
@@ -973,4 +1050,141 @@ export class PublicCreateMaintenanceRequestDto {
   @MinLength(3)
   @MaxLength(2000)
   description!: string;
+}
+
+// ───────────────────────────── Applicants & Remittances (slice 4) ─────────────────────────────
+
+export class PublicApplicantDto {
+  @ApiProperty({ format: 'uuid' })
+  id!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  propertyId!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  unitId!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  vacancyId!: string;
+
+  @ApiProperty({ example: 'Amina Hassan' })
+  name!: string;
+
+  @ApiProperty({ example: '+254722000111' })
+  phone!: string;
+
+  @ApiProperty({ type: String, nullable: true, example: 'amina@example.com' })
+  email!: string | null;
+
+  @ApiProperty({ type: String, nullable: true, example: '2026-12-15' })
+  moveInDate!: string | null;
+
+  @ApiProperty({ enum: PUBLIC_APPLICANT_SOURCES })
+  source!: ApplicantSource;
+
+  @ApiProperty({ enum: PUBLIC_APPLICANT_STATUSES })
+  status!: ApplicantStatus;
+
+  @ApiProperty({ type: String, format: 'date-time', nullable: true })
+  appliedAt!: string | null;
+
+  @ApiProperty({ type: String, format: 'date-time', nullable: true })
+  approvedAt!: string | null;
+
+  @ApiProperty({ type: String, format: 'date-time', nullable: true })
+  convertedAt!: string | null;
+
+  @ApiProperty({ type: String, format: 'date-time', nullable: true })
+  closedAt!: string | null;
+
+  @ApiProperty({ type: String, format: 'uuid', nullable: true })
+  tenancyId!: string | null;
+
+  @ApiProperty({ format: 'date-time' })
+  createdAt!: string;
+
+  @ApiProperty({ format: 'date-time' })
+  updatedAt!: string;
+}
+
+export class PublicApplicantListResponseDto {
+  @ApiProperty({ type: [PublicApplicantDto] })
+  data!: PublicApplicantDto[];
+
+  @ApiProperty({ type: String, nullable: true })
+  nextCursor!: string | null;
+}
+
+export class PublicApplicantDetailResponseDto {
+  @ApiProperty({ type: PublicApplicantDto })
+  data!: PublicApplicantDto;
+}
+
+export class PublicRemittanceDto {
+  @ApiProperty({ format: 'uuid' })
+  id!: string;
+
+  @ApiProperty({ example: 'REM-2026-000031' })
+  number!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  landlordId!: string;
+
+  @ApiProperty({ example: '2026-12' })
+  period!: string;
+
+  @ApiProperty({ enum: ['TO_LANDLORD', 'FROM_LANDLORD'] })
+  direction!: RemittanceDirection;
+
+  @ApiProperty({ type: Number, description: 'Integer minor units (cents).' })
+  collections!: bigint;
+
+  @ApiProperty({ type: Number, description: 'Integer minor units (cents).' })
+  commission!: bigint;
+
+  @ApiProperty({ type: Number, description: 'Integer minor units (cents).' })
+  expenses!: bigint;
+
+  @ApiProperty({ type: Number, description: 'Integer minor units (cents).' })
+  adjustments!: bigint;
+
+  @ApiProperty({ type: Number, description: 'Integer minor units (cents).' })
+  net!: bigint;
+
+  @ApiProperty({ format: 'date-time' })
+  cutoff!: string;
+
+  @ApiProperty({ enum: PUBLIC_REMITTANCE_STATUSES })
+  status!: RemittanceStatus;
+
+  @ApiProperty({ type: String, format: 'date-time', nullable: true })
+  approvedAt!: string | null;
+
+  @ApiProperty({ type: String, nullable: true, example: '2026-12-03' })
+  paidAt!: string | null;
+
+  @ApiProperty({ enum: ['BANK', 'MPESA', 'CHEQUE'], nullable: true })
+  method!: PayoutMethod | null;
+
+  @ApiProperty({ type: String, nullable: true, example: 'RCP1XYZ01' })
+  reference!: string | null;
+
+  @ApiProperty({ format: 'date-time' })
+  createdAt!: string;
+
+  @ApiProperty({ format: 'date-time' })
+  updatedAt!: string;
+}
+
+export class PublicRemittanceListResponseDto {
+  @ApiProperty({ type: [PublicRemittanceDto] })
+  data!: PublicRemittanceDto[];
+
+  @ApiProperty({ type: String, nullable: true })
+  nextCursor!: string | null;
+}
+
+export class PublicRemittanceDetailResponseDto {
+  @ApiProperty({ type: PublicRemittanceDto })
+  data!: PublicRemittanceDto;
 }

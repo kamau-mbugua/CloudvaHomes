@@ -60,6 +60,8 @@ const EXPECTED_MAINTENANCE_KEYS = [
 const EXPECTED_CHANNEL_KEYS = ['id', 'kind', 'name', 'propertyIds', 'status'];
 
 const EXPECTED_PUBLIC_OPENAPI_PATHS = [
+  '/api/public/v1/applicants',
+  '/api/public/v1/applicants/{id}',
   '/api/public/v1/bookings',
   '/api/public/v1/bookings/{id}',
   '/api/public/v1/invoices',
@@ -71,6 +73,8 @@ const EXPECTED_PUBLIC_OPENAPI_PATHS = [
   '/api/public/v1/payments/{id}',
   '/api/public/v1/properties',
   '/api/public/v1/properties/{id}',
+  '/api/public/v1/remittances',
+  '/api/public/v1/remittances/{id}',
   '/api/public/v1/tenancies',
   '/api/public/v1/tenancies/{id}',
   '/api/public/v1/tenants',
@@ -182,7 +186,7 @@ describe('Phase 25, slice 2: public API writes with Idempotency-Key (e2e)', () =
       'payments:create',
       'maintenance:create',
     ]);
-    expect(allPerms.filter((p) => p.access === 'read').length).toBe(8);
+    expect(allPerms.filter((p) => p.access === 'read').length).toBe(9);
 
     // Key created without `scopes` gets read scopes only
     const defaultKey = await createOwnerKey(owner, ownerPhone, { name: 'Default key' });

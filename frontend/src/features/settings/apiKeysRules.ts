@@ -38,9 +38,15 @@ export function readScopeKeys(groups: readonly PermissionGroup[]): string[] {
   );
 }
 
-/** Default scope selection when creating a new API key: read scopes ticked, write scopes unticked. */
+/** Default scope selection when creating a new API key: default-on read scopes ticked, opt-in & write scopes unticked. */
 export function defaultSelectedScopes(groups: readonly PermissionGroup[]): Set<string> {
-  return new Set(readScopeKeys(groups));
+  return new Set(
+    groups.flatMap((g) =>
+      g.permissions
+        .filter((p) => p.access !== 'write' && p.defaultOn !== false)
+        .map((p) => p.key),
+    ),
+  );
 }
 
 /** Maps each permission key in `groups` to its human-readable label. */
@@ -59,22 +65,29 @@ export function describeApiKeyScopes(
   scopes: readonly string[],
   groups: readonly PermissionGroup[],
 ): string {
-  const allRead = readScopeKeys(groups);
+  // Opt-in read scopes (`defaultOn: false`) are left out of "All read scopes" and always named,
+  // so keys made before one existed read the same and personal-data scopes stay visible.
+  const allRead = [...defaultSelectedScopes(groups)];
   const writeSet = new Set(
     groups.flatMap((g) => g.permissions.filter((p) => p.access === 'write').map((p) => p.key)),
   );
+  const optInSet = new Set(
+    groups.flatMap((g) => g.permissions.filter((p) => p.defaultOn === false).map((p) => p.key)),
+  );
   const labels = scopeLabelMap(groups);
+  const named = (keys: readonly string[]) => keys.map((s) => labels.get(s) ?? s);
 
-  const selectedRead = scopes.filter((s) => !writeSet.has(s));
+  const selectedRead = scopes.filter((s) => !writeSet.has(s) && !optInSet.has(s));
+  const selectedOptIn = scopes.filter((s) => optInSet.has(s));
   const selectedWrite = scopes.filter((s) => writeSet.has(s));
 
   const parts: string[] = [];
-  if (selectedRead.length > 0) {
-    if (allRead.length > 0 && samePermissions(selectedRead, allRead)) {
-      parts.push(`All read scopes (${allRead.length})`);
-    } else {
-      parts.push(selectedRead.map((s) => labels.get(s) ?? s).join(', '));
-    }
+  if (selectedRead.length > 0 || selectedOptIn.length > 0) {
+    const read =
+      allRead.length > 0 && samePermissions(selectedRead, allRead)
+        ? [`All read scopes (${allRead.length})`]
+        : named(selectedRead);
+    parts.push([...read, ...named(selectedOptIn)].join(', '));
   }
   if (selectedWrite.length > 0) {
     parts.push(

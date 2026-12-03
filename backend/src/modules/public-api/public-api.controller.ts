@@ -33,6 +33,9 @@ import {
   RequirePermission,
 } from '../auth/decorators.js';
 import {
+  PublicApplicantDetailResponseDto,
+  PublicApplicantListResponseDto,
+  PublicApplicantsQueryDto,
   PublicBookingDetailResponseDto,
   PublicBookingListResponseDto,
   PublicCreateMaintenanceRequestDto,
@@ -51,6 +54,9 @@ import {
   PublicPaymentsQueryDto,
   PublicPropertyDetailResponseDto,
   PublicPropertyListResponseDto,
+  PublicRemittanceDetailResponseDto,
+  PublicRemittanceListResponseDto,
+  PublicRemittancesQueryDto,
   PublicTenanciesQueryDto,
   PublicTenancyDetailResponseDto,
   PublicTenancyListResponseDto,
@@ -376,5 +382,49 @@ export class PublicApiController {
   @Get('maintenance-requests/:id')
   async getMaintenanceRequest(@Param('id', ParseUUIDPipe) id: string) {
     return ok(await this.publicApi.getMaintenanceRequest(id));
+  }
+
+  // ── Applicants (LANDLORD & AGENCY) ──
+
+  @ApiTags('Applicants')
+  @ApiOperation({ summary: 'List applicants (`applicants:view`, landlord & agency only)' })
+  @ApiOkResponse({ type: PublicApplicantListResponseDto })
+  @PublicApiErrors()
+  @RequirePermission('applicants:view')
+  @Get('applicants')
+  async listApplicants(@Query() query: PublicApplicantsQueryDto) {
+    return this.publicApi.listApplicants(query);
+  }
+
+  @ApiTags('Applicants')
+  @ApiOperation({ summary: 'Get an applicant by ID (`applicants:view`, landlord & agency only)' })
+  @ApiOkResponse({ type: PublicApplicantDetailResponseDto })
+  @PublicApiErrors()
+  @RequirePermission('applicants:view')
+  @Get('applicants/:id')
+  async getApplicant(@Param('id', ParseUUIDPipe) id: string) {
+    return ok(await this.publicApi.getApplicant(id));
+  }
+
+  // ── Remittances (AGENCY only) ──
+
+  @ApiTags('Remittances')
+  @ApiOperation({ summary: 'List remittances (`remittances:view`, agency only)' })
+  @ApiOkResponse({ type: PublicRemittanceListResponseDto })
+  @PublicApiErrors()
+  @RequirePermission('remittances:view')
+  @Get('remittances')
+  async listRemittances(@Query() query: PublicRemittancesQueryDto) {
+    return this.publicApi.listRemittances(query);
+  }
+
+  @ApiTags('Remittances')
+  @ApiOperation({ summary: 'Get a remittance by ID (`remittances:view`, agency only)' })
+  @ApiOkResponse({ type: PublicRemittanceDetailResponseDto })
+  @PublicApiErrors()
+  @RequirePermission('remittances:view')
+  @Get('remittances/:id')
+  async getRemittance(@Param('id', ParseUUIDPipe) id: string) {
+    return ok(await this.publicApi.getRemittance(id));
   }
 }

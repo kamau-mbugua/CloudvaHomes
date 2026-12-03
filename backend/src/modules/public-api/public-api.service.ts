@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { AppError } from '../../common/errors/app-error.js';
+import type { OrgKind } from '../../generated/prisma/client.js';
 import { DB, type Db } from '../../prisma/prisma.module.js';
 import { orgContext } from '../auth/decorators.js';
 import { MaintenanceService } from '../maintenance/maintenance.service.js';
@@ -9,31 +10,37 @@ import { decodeCursor, encodeCursor } from './cursor.js';
 import { buildPublicIdempotencyKey } from './idempotency.js';
 import {
   PUBLIC_DEFAULT_LIMIT,
+  type PublicApplicantsQueryDto,
   type PublicCreateMaintenanceRequestDto,
   type PublicCreatePaymentDto,
   type PublicCursorQueryDto,
   type PublicInvoicesQueryDto,
   type PublicMaintenanceQueryDto,
   type PublicPaymentsQueryDto,
+  type PublicRemittancesQueryDto,
   type PublicTenanciesQueryDto,
   type PublicUnitsQueryDto,
   type PublicUpdatedListQueryDto,
 } from './public-api.dto.js';
 import {
+  APPLICANT_PUBLIC_SELECT,
   BOOKING_PUBLIC_SELECT,
   INVOICE_PUBLIC_SELECT,
   MAINTENANCE_PUBLIC_SELECT,
   PAYMENT_CHANNEL_PUBLIC_SELECT,
   PAYMENT_PUBLIC_SELECT,
   PROPERTY_PUBLIC_SELECT,
+  REMITTANCE_PUBLIC_SELECT,
   TENANCY_PUBLIC_SELECT,
   TENANT_PUBLIC_SELECT,
+  toPublicApplicant,
   toPublicBooking,
   toPublicInvoice,
   toPublicMaintenanceRequest,
   toPublicPayment,
   toPublicPaymentChannel,
   toPublicProperty,
+  toPublicRemittance,
   toPublicTenancy,
   toPublicTenant,
   toPublicUnit,
@@ -406,5 +413,87 @@ export class PublicApiService {
       data: await this.getMaintenanceRequest(created.id),
       replayed,
     };
+  }
+
+  private async assertOrgKinds(orgId: string, allowed: readonly OrgKind[]): Promise<void> {
+    const org = await this.db.organization.findUnique({
+      where: { id: orgId },
+      select: { kind: true },
+    });
+    if (!org || !allowed.includes(org.kind)) {
+      throw AppError.forbidden();
+    }
+  }
+
+  async listApplicants(q: PublicApplicantsQueryDto) {
+    const { orgId } = orgContext();
+    await this.assertOrgKinds(orgId, ['LANDLORD', 'AGENCY']);
+
+    const limit = q.limit ?? PUBLIC_DEFAULT_LIMIT;
+    const afterId = q.cursor !== undefined ? decodeCursor(q.cursor) : undefined;
+    const updatedSince =
+      q.updatedSince !== undefined ? parseIsoTimestamp(q.updatedSince, 'updatedSince') : undefined;
+
+    const rows = await this.db.applicant.findMany({
+      where: {
+        ...(afterId ? { id: { gt: afterId } } : {}),
+        ...(updatedSince ? { updatedAt: { gte: updatedSince } } : {}),
+        ...(q.status ? { status: q.status } : {}),
+        ...(q.propertyId ? { propertyId: q.propertyId } : {}),
+        ...(q.vacancyId ? { vacancyId: q.vacancyId } : {}),
+      },
+      select: APPLICANT_PUBLIC_SELECT,
+      orderBy: { id: 'asc' },
+      take: limit + 1,
+    });
+    return paginateRows(rows, limit, toPublicApplicant);
+  }
+
+  async getApplicant(id: string) {
+    const { orgId } = orgContext();
+    await this.assertOrgKinds(orgId, ['LANDLORD', 'AGENCY']);
+
+    const row = await this.db.applicant.findFirst({
+      where: { id },
+      select: APPLICANT_PUBLIC_SELECT,
+    });
+    if (!row) throw AppError.notFound('Applicant');
+    return toPublicApplicant(row);
+  }
+
+  async listRemittances(q: PublicRemittancesQueryDto) {
+    const { orgId } = orgContext();
+    await this.assertOrgKinds(orgId, ['AGENCY']);
+
+    const limit = q.limit ?? PUBLIC_DEFAULT_LIMIT;
+    const afterId = q.cursor !== undefined ? decodeCursor(q.cursor) : undefined;
+    const updatedSince =
+      q.updatedSince !== undefined ? parseIsoTimestamp(q.updatedSince, 'updatedSince') : undefined;
+
+    const rows = await this.db.remittance.findMany({
+      where: {
+        ...(afterId ? { id: { gt: afterId } } : {}),
+        ...(updatedSince ? { updatedAt: { gte: updatedSince } } : {}),
+        ...(q.status ? { status: q.status } : {}),
+        ...(q.landlordId ? { landlordId: q.landlordId } : {}),
+        ...(q.period ? { period: q.period } : {}),
+      },
+      select: REMITTANCE_PUBLIC_SELECT,
+      orderBy: { id: 'asc' },
+      take: limit + 1,
+    });
+    return paginateRows(rows, limit, toPublicRemittance);
+  }
+
+  async getRemittance(id: string) {
+    const { orgId } = orgContext();
+    await this.assertOrgKinds(orgId, ['AGENCY']);
+
+    const row = await this.db.remittance.findFirst({
+      where: { id },
+      select: REMITTANCE_PUBLIC_SELECT,
+    });
+    if (!row) throw AppError.notFound('Remittance');
+    return toPublicRemittance(row);
   }
 }

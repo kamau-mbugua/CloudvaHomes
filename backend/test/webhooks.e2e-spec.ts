@@ -328,6 +328,7 @@ describe('Phase 25, slice 3: webhooks (e2e)', () => {
       'tenancy.started',
       'tenancy.notice',
       'maintenance.created',
+      'applicant.created',
     ]);
 
     const suReject = await stepUp(t, owner, '+254710100001');

@@ -91,6 +91,7 @@ describe('webhooks signing & retry rules', () => {
       'tenancy.started',
       'tenancy.notice',
       'maintenance.created',
+      'applicant.created',
     ]);
     expect(webhookEventsForOrgKind('HOST').map((e) => e.type)).toEqual([
       'booking.confirmed',
@@ -106,5 +107,18 @@ describe('webhooks signing & retry rules', () => {
 
     const id = generateUuidV7(1_700_000_000_000);
     expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  });
+
+  it('appends applicant.created and remittance.paid in order for AGENCY and rejects remittance.paid for LANDLORD', () => {
+    expect(webhookEventsForOrgKind('AGENCY').map((e) => e.type)).toEqual([
+      'payment.received',
+      'invoice.issued',
+      'tenancy.started',
+      'tenancy.notice',
+      'maintenance.created',
+      'applicant.created',
+      'remittance.paid',
+    ]);
+    expect(() => resolveWebhookEvents(['remittance.paid'], 'LANDLORD')).toThrow();
   });
 });

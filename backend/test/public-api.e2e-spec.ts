@@ -202,6 +202,8 @@ const EXPECTED_RESOURCE_KEYS = {
 } as const;
 
 const EXPECTED_PUBLIC_OPENAPI_PATHS = [
+  '/api/public/v1/applicants',
+  '/api/public/v1/applicants/{id}',
   '/api/public/v1/bookings',
   '/api/public/v1/bookings/{id}',
   '/api/public/v1/invoices',
@@ -213,6 +215,8 @@ const EXPECTED_PUBLIC_OPENAPI_PATHS = [
   '/api/public/v1/payments/{id}',
   '/api/public/v1/properties',
   '/api/public/v1/properties/{id}',
+  '/api/public/v1/remittances',
+  '/api/public/v1/remittances/{id}',
   '/api/public/v1/tenancies',
   '/api/public/v1/tenancies/{id}',
   '/api/public/v1/tenants',
@@ -1329,7 +1333,7 @@ describe('Phase 25, slice 1: API keys and read-only public API (e2e)', () => {
 
   // ── 13. OpenAPI ──
 
-  it('13. serves /api/public/v1/openapi.json without a key with the exact 18 paths, and omits /api/public from internal OpenAPI', async () => {
+  it('13. serves /api/public/v1/openapi.json without a key with the exact 23 paths, and omits /api/public from internal OpenAPI', async () => {
     const res = await t.http().get('/api/public/v1/openapi.json').expect(200);
     expect(res.body.info.title).toBe('KodiHQ Public API');
     expect(res.body.info.version).toBe('1.0.0');

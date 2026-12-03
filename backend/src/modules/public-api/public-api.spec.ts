@@ -79,10 +79,24 @@ describe('API key scope catalogue and validation per OrgKind (read + write)', ()
       'payments:view',
       'payments:create',
       'vacancies:view',
+      'applicants:view',
       'maintenance:view',
       'maintenance:create',
     ]);
-    expect(agencyAllowed).toEqual(landlordAllowed);
+    expect(agencyAllowed).toEqual([
+      'remittances:view',
+      'properties:view',
+      'units:view',
+      'tenants:view',
+      'tenancies:view',
+      'invoices:view',
+      'payments:view',
+      'payments:create',
+      'vacancies:view',
+      'applicants:view',
+      'maintenance:view',
+      'maintenance:create',
+    ]);
     expect(hostAllowed).toEqual([
       'properties:view',
       'units:view',
@@ -148,6 +162,34 @@ describe('API key scope catalogue and validation per OrgKind (read + write)', ()
         expect((err as AppError).status).toBe(422);
       }
     }
+  });
+
+  it('marks opt-in read scopes (applicants:view, remittances:view) and write scopes defaultOn=false and omits them when scopes are unset', () => {
+    const landlordPerms = apiKeyScopeCatalogueForKind('LANDLORD').flatMap((g) => g.permissions);
+    const agencyPerms = apiKeyScopeCatalogueForKind('AGENCY').flatMap((g) => g.permissions);
+    const hostPerms = apiKeyScopeCatalogueForKind('HOST').flatMap((g) => g.permissions);
+
+    expect(landlordPerms.filter((p) => !p.defaultOn).map((p) => p.key)).toEqual([
+      'payments:create',
+      'applicants:view',
+      'maintenance:create',
+    ]);
+    expect(agencyPerms.filter((p) => !p.defaultOn).map((p) => p.key)).toEqual([
+      'remittances:view',
+      'payments:create',
+      'applicants:view',
+      'maintenance:create',
+    ]);
+    expect(hostPerms.filter((p) => !p.defaultOn).map((p) => p.key)).toEqual([
+      'payments:create',
+      'maintenance:create',
+    ]);
+
+    expect(resolveApiKeyScopes(undefined, 'LANDLORD')).not.toContain('applicants:view');
+    expect(resolveApiKeyScopes(undefined, 'AGENCY')).not.toContain('applicants:view');
+    expect(resolveApiKeyScopes(undefined, 'AGENCY')).not.toContain('remittances:view');
+    expect(() => resolveApiKeyScopes(['remittances:view'], 'LANDLORD')).toThrowError(AppError);
+    expect(() => resolveApiKeyScopes(['applicants:view'], 'HOST')).toThrowError(AppError);
   });
 });
 

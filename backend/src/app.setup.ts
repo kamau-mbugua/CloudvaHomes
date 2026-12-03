@@ -96,7 +96,7 @@ export function buildPublicOpenApiDocument(app: INestApplication): OpenAPIObject
         'Organisation owners can register public HTTPS endpoints (port 443) in **Settings → Organisation → Webhooks**.\n\n' +
         '- **Envelope:** Every `POST` body is UTF-8 JSON of the form ' +
         '`{ "id": "<event-uuid>", "type": "<event-type>", "apiVersion": "v1", "createdAt": "<ISO-8601>", "organizationId": "<org-uuid>", "data": { "object": { ... } } }`, ' +
-        'where `data.object` uses the exact resource shape returned by `/api/public/v1`.\n' +
+        'where `data.object` uses the exact resource shape returned by `/api/public/v1` (including `applicants` and `remittances` when subscribed).\n' +
         '- **Event types:**\n' +
         webhookEventLines +
         '\n  - `ping` — sent synchronously when testing an endpoint from Settings.\n' +

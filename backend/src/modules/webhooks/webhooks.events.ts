@@ -44,6 +44,18 @@ export const WEBHOOK_EVENT_DEFINITIONS = [
     description: 'A maintenance request is opened by staff, a tenant or the API.',
     orgKinds: ['LANDLORD', 'AGENCY', 'HOST'],
   },
+  {
+    type: 'applicant.created',
+    label: 'Applicant received',
+    description: 'A new rental applicant or enquiry is recorded.',
+    orgKinds: ['LANDLORD', 'AGENCY'],
+  },
+  {
+    type: 'remittance.paid',
+    label: 'Remittance paid',
+    description: 'An agency remittance to or from a landlord is marked paid.',
+    orgKinds: ['AGENCY'],
+  },
 ] as const;
 
 export type WebhookEventType =
@@ -52,7 +64,9 @@ export type WebhookEventType =
   | 'tenancy.started'
   | 'tenancy.notice'
   | 'booking.confirmed'
-  | 'maintenance.created';
+  | 'maintenance.created'
+  | 'applicant.created'
+  | 'remittance.paid';
 
 export const WEBHOOK_EVENT_TYPES: readonly WebhookEventType[] = WEBHOOK_EVENT_DEFINITIONS.map(
   (d) => d.type,

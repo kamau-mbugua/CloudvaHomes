@@ -20,12 +20,16 @@ const COMMON_PUBLIC_READ_SCOPES = [
 const COMMON_PUBLIC_WRITE_SCOPES = ['payments:create', 'maintenance:create'] as const;
 const PUBLIC_WRITE_SCOPE_SET = new Set<string>(COMMON_PUBLIC_WRITE_SCOPES);
 
+/** Opt-in read scopes: offered in the catalogue with `defaultOn: false` and omitted when `scopes` is unset. */
+const OPT_IN_PUBLIC_READ_SCOPES = ['applicants:view', 'remittances:view'] as const;
+const OPT_IN_PUBLIC_READ_SCOPE_SET = new Set<string>(OPT_IN_PUBLIC_READ_SCOPES);
+
 export type ApiKeyScopeAccess = 'read' | 'write';
 
 export interface ApiKeyScopeGroup {
   group: string;
   label: string;
-  permissions: { key: string; label: string; access: ApiKeyScopeAccess }[];
+  permissions: { key: string; label: string; access: ApiKeyScopeAccess; defaultOn: boolean }[];
 }
 
 export interface GeneratedApiKeySecret {
@@ -66,13 +70,17 @@ export function allowedApiKeyScopesForKind(kind: OrgKind): string[] {
     allowed.add('bookings:view');
   } else {
     allowed.add('vacancies:view');
+    allowed.add('applicants:view');
+    if (kind === 'AGENCY') {
+      allowed.add('remittances:view');
+    }
   }
   return PERMISSION_CATALOGUE.flatMap((g) =>
     g.permissions.filter((p) => allowed.has(p.key)).map((p) => p.key),
   );
 }
 
-/** Grouped and labelled public API scopes offered to an organisation of `kind`, tagged read/write. */
+/** Grouped and labelled public API scopes offered to an organisation of `kind`, tagged read/write and `defaultOn`. */
 export function apiKeyScopeCatalogueForKind(kind: OrgKind): ApiKeyScopeGroup[] {
   const allowed = new Set(allowedApiKeyScopesForKind(kind));
   return PERMISSION_CATALOGUE.map((g) => ({
@@ -80,11 +88,15 @@ export function apiKeyScopeCatalogueForKind(kind: OrgKind): ApiKeyScopeGroup[] {
     label: g.label,
     permissions: g.permissions
       .filter((p) => allowed.has(p.key))
-      .map((p) => ({
-        key: p.key,
-        label: p.label,
-        access: (PUBLIC_WRITE_SCOPE_SET.has(p.key) ? 'write' : 'read') as ApiKeyScopeAccess,
-      })),
+      .map((p) => {
+        const isWrite = PUBLIC_WRITE_SCOPE_SET.has(p.key);
+        return {
+          key: p.key,
+          label: p.label,
+          access: (isWrite ? 'write' : 'read') as ApiKeyScopeAccess,
+          defaultOn: !isWrite && !OPT_IN_PUBLIC_READ_SCOPE_SET.has(p.key),
+        };
+      }),
   })).filter((g) => g.permissions.length > 0);
 }
 

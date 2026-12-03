@@ -25,6 +25,7 @@ import type {
 } from './agency.dto.js';
 import { LandlordLedgerService } from './landlord-ledger.service.js';
 import { activeOrgId } from './org.js';
+import { WebhookOutbox } from '../webhooks/webhook-outbox.service.js';
 
 const LANDLORD = {
   landlord: {
@@ -66,6 +67,7 @@ export class RemittancesService {
     private readonly audit: AuditService,
     private readonly ledger: LandlordLedgerService,
     @Optional() private readonly notifications?: NotificationsService,
+    @Optional() private readonly outbox?: WebhookOutbox,
   ) {}
 
   private async view(rows: Row[]) {
@@ -417,6 +419,11 @@ export class RemittancesService {
       },
       tx,
     );
+    await this.outbox?.emit(tx, {
+      orgId: r.orgId,
+      type: 'remittance.paid',
+      entityId: r.id,
+    });
   }
 
   async cancel(id: string, dto: CancelRemittanceDto) {

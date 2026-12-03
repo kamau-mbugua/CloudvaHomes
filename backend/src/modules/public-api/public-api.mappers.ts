@@ -2,12 +2,14 @@ import { formatDateOnly, formatDateOnlyOrNull } from '../../common/dates/date-on
 import type { Prisma } from '../../generated/prisma/client.js';
 import { balanceOf } from '../billing/billing-math.js';
 import type {
+  PublicApplicantDto,
   PublicBookingDto,
   PublicInvoiceDto,
   PublicMaintenanceRequestDto,
   PublicPaymentChannelDto,
   PublicPaymentDto,
   PublicPropertyDto,
+  PublicRemittanceDto,
   PublicTenancyDto,
   PublicTenantDto,
   PublicUnitDto,
@@ -205,6 +207,47 @@ export const MAINTENANCE_PUBLIC_SELECT = {
   updatedAt: true,
 } satisfies Prisma.MaintenanceRequestSelect;
 
+export const APPLICANT_PUBLIC_SELECT = {
+  id: true,
+  propertyId: true,
+  unitId: true,
+  vacancyId: true,
+  name: true,
+  phone: true,
+  email: true,
+  moveInDate: true,
+  source: true,
+  status: true,
+  appliedAt: true,
+  approvedAt: true,
+  convertedAt: true,
+  closedAt: true,
+  tenancyId: true,
+  createdAt: true,
+  updatedAt: true,
+} satisfies Prisma.ApplicantSelect;
+
+export const REMITTANCE_PUBLIC_SELECT = {
+  id: true,
+  number: true,
+  landlordId: true,
+  period: true,
+  direction: true,
+  collections: true,
+  commission: true,
+  expenses: true,
+  adjustments: true,
+  net: true,
+  cutoff: true,
+  status: true,
+  approvedAt: true,
+  paidAt: true,
+  method: true,
+  reference: true,
+  createdAt: true,
+  updatedAt: true,
+} satisfies Prisma.RemittanceSelect;
+
 type PropertyPublicRow = Prisma.PropertyGetPayload<{ select: typeof PROPERTY_PUBLIC_SELECT }>;
 type UnitPublicRow = Prisma.UnitGetPayload<{ select: typeof UNIT_PUBLIC_SELECT }>;
 type TenantPublicRow = Prisma.TenantGetPayload<{ select: typeof TENANT_PUBLIC_SELECT }>;
@@ -219,6 +262,8 @@ type BookingPublicRow = Prisma.BookingGetPayload<{ select: typeof BOOKING_PUBLIC
 type MaintenancePublicRow = Prisma.MaintenanceRequestGetPayload<{
   select: typeof MAINTENANCE_PUBLIC_SELECT;
 }>;
+type ApplicantPublicRow = Prisma.ApplicantGetPayload<{ select: typeof APPLICANT_PUBLIC_SELECT }>;
+type RemittancePublicRow = Prisma.RemittanceGetPayload<{ select: typeof REMITTANCE_PUBLIC_SELECT }>;
 
 const isoOrNull = (d: Date | null): string | null => (d ? d.toISOString() : null);
 
@@ -436,6 +481,51 @@ export function toPublicMaintenanceRequest(r: MaintenancePublicRow): PublicMaint
     assignedAt: isoOrNull(r.assignedAt),
     vendorCompletedAt: isoOrNull(r.vendorCompletedAt),
     resolvedAt: isoOrNull(r.resolvedAt),
+    createdAt: r.createdAt.toISOString(),
+    updatedAt: r.updatedAt.toISOString(),
+  };
+}
+
+export function toPublicApplicant(r: ApplicantPublicRow): PublicApplicantDto {
+  return {
+    id: r.id,
+    propertyId: r.propertyId,
+    unitId: r.unitId,
+    vacancyId: r.vacancyId,
+    name: r.name,
+    phone: r.phone,
+    email: r.email,
+    moveInDate: formatDateOnlyOrNull(r.moveInDate),
+    source: r.source,
+    status: r.status,
+    appliedAt: isoOrNull(r.appliedAt),
+    approvedAt: isoOrNull(r.approvedAt),
+    convertedAt: isoOrNull(r.convertedAt),
+    closedAt: isoOrNull(r.closedAt),
+    tenancyId: r.tenancyId,
+    createdAt: r.createdAt.toISOString(),
+    updatedAt: r.updatedAt.toISOString(),
+  };
+}
+
+export function toPublicRemittance(r: RemittancePublicRow): PublicRemittanceDto {
+  return {
+    id: r.id,
+    number: r.number,
+    landlordId: r.landlordId,
+    period: r.period,
+    direction: r.direction,
+    collections: r.collections,
+    commission: r.commission,
+    expenses: r.expenses,
+    adjustments: r.adjustments,
+    net: r.net,
+    cutoff: r.cutoff.toISOString(),
+    status: r.status,
+    approvedAt: isoOrNull(r.approvedAt),
+    paidAt: formatDateOnlyOrNull(r.paidAt),
+    method: r.method,
+    reference: r.reference,
     createdAt: r.createdAt.toISOString(),
     updatedAt: r.updatedAt.toISOString(),
   };

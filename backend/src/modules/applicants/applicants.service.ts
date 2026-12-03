@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import {
   emptyContext,
   runWithContext,
@@ -28,6 +28,7 @@ import { orgContext } from '../auth/decorators.js';
 import { normalizeEmail, normalizePhone } from '../auth/identifiers.js';
 import { OTP_TTL_MINUTES, OtpService } from '../auth/otp.service.js';
 import { UploadsService } from '../files/uploads.service.js';
+import { WebhookOutbox } from '../webhooks/webhook-outbox.service.js';
 import { recipientsFor } from '../maintenance/task-pushes.rules.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { rateKeyFor, ShortLinksService } from '../notifications/short-links.service.js';
@@ -176,6 +177,7 @@ export class ApplicantsService {
     private readonly otp: OtpService,
     private readonly rateLimit: RateLimitService,
     private readonly notifications: NotificationsService,
+    @Optional() private readonly outbox?: WebhookOutbox,
   ) {}
 
   private async assertNotHostOrg(): Promise<void> {
@@ -643,6 +645,13 @@ export class ApplicantsService {
           },
           tx,
         );
+        if (!reusedExisting) {
+          await this.outbox?.emit(tx, {
+            orgId: site.orgId,
+            type: 'applicant.created',
+            entityId: applicant.id,
+          });
+        }
 
         return { applicantId: applicant.id, bookedViewing };
       }),
@@ -1996,6 +2005,11 @@ export class ApplicantsService {
           },
           tx,
         );
+        await this.outbox?.emit(tx, {
+          orgId: ctx.orgId,
+          type: 'applicant.created',
+          entityId: created.id,
+        });
         return created.id;
       });
       return this.getApplicant(createdId);
