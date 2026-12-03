@@ -762,8 +762,11 @@ and `ApprovalRequest` (entity, amount, requestedBy, decidedBy, status).
 - [x] Remember the device for 30 days (slice 1: web only, not for KodiHQ staff; forgotten on
   request, when the authenticator is turned off, or after a password change).
 - [x] Two-factor on by default for platform staff (slice 1: switched on by the migration).
-- [ ] Step-up: authenticator as a method, a 10-minute window (5 minutes today), and the added
-  actions (payouts, remittances, payout accounts, API keys).
+- [x] Step-up: authenticator as a method, a 10-minute window (5 minutes today), and the added
+  actions (payouts, remittances, payout accounts, API keys). (Slice 2: the authenticator code
+  works without an SMS; one confirmation lasts 10 minutes; adding or changing paybills, tills and
+  bank accounts, and approving or paying a remittance, now ask. Payouts and payout accounts
+  already asked. API keys wait for phase 25.)
 - [ ] Maker–checker approvals and `APPROVALS_PENDING`.
 - [x] People see their own devices and sign each out (web account page, tenant profile, app).
 - [x] Alerts for sign-ins from a new device (email, or SMS; plus an in-app notice).
