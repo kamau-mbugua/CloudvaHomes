@@ -4,7 +4,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { api, errorMessage } from '../../lib/api/client';
 import type { DataEnvelope, PageEnvelope, PageMeta } from '../../lib/api/types';
 import { useCan } from '../../lib/auth/useAuth';
-import { formatDay, todayInNairobi } from '../../lib/dates';
+import { formatDateTime, formatDay, todayInNairobi } from '../../lib/dates';
 import { formatKES, parseAmount } from '../../lib/money';
 import { useToast } from '../../lib/useToast';
 import { EmptyState } from '../../components/EmptyState';
@@ -22,7 +22,13 @@ import {
   MAINTENANCE_PRIORITIES,
   MAINTENANCE_STATUSES,
   type MaintenanceRequestItem,
+  type WorkOrderItem,
 } from './types';
+import {
+  isNewWorkOrderFormValid,
+  workOrderDisplayAmount,
+  workOrderStatusMeta,
+} from './workOrderRules';
 
 type MaintenancePageEnvelope = PageEnvelope<MaintenanceRequestItem> & {
   meta: PageMeta & {
@@ -528,9 +534,26 @@ function MaintenanceDetailSheet({
     });
   };
 
+  const workOrdersQuery = useQuery({
+    queryKey: ['work-orders', request.id],
+    queryFn: () =>
+      api
+        .get<DataEnvelope<WorkOrderItem[]>>(
+          `/maintenance-requests/${encodeURIComponent(request.id)}/work-orders`,
+        )
+        .then((r) => r.data),
+  });
+
+  const workOrders = workOrdersQuery.data ?? [];
+  const hasOpenWorkOrder = workOrdersQuery.data
+    ? workOrders.some(
+        (wo) => wo.status !== 'VERIFIED' && wo.status !== 'PAID' && wo.status !== 'CANCELLED',
+      )
+    : (request.workOrders?.open ?? 0) > 0;
+
   return (
     <Sheet title={`${request.number} — ${request.title}`} onClose={onClose}>
-      <form className="fm" onSubmit={submit}>
+      <div>
         <dl className="tp__facts" style={{ marginBottom: '1rem' }}>
           <div>
             <dt>Property & unit</dt>
@@ -548,7 +571,14 @@ function MaintenanceDetailSheet({
           </div>
         </dl>
 
-        <VendorCard request={request} onDone={onClose} />
+        <VendorCard request={request} hasOpenWorkOrder={hasOpenWorkOrder} onDone={onClose} />
+
+        <WorkOrdersSection
+          request={request}
+          workOrders={workOrders}
+          isPending={workOrdersQuery.isPending}
+          error={workOrdersQuery.isError ? workOrdersQuery.error : null}
+        />
 
         <div className="ag__card" style={{ marginBottom: '1rem', padding: '0.85rem' }}>
           <strong>Description</strong>
@@ -604,6 +634,9 @@ function MaintenanceDetailSheet({
             </p>
           </div>
         ) : null}
+      </div>
+
+      <form className="fm" onSubmit={submit}>
 
         <div className="fm__grid">
           <Field id="upd-status" label="Status">
@@ -828,12 +861,20 @@ async function copiedText(url: string, copied: string): Promise<string> {
   }
 }
 
-function VendorCard({ request, onDone }: { request: MaintenanceRequestItem; onDone: () => void }) {
+function VendorCard({
+  request,
+  hasOpenWorkOrder,
+  onDone,
+}: {
+  request: MaintenanceRequestItem;
+  hasOpenWorkOrder: boolean;
+  onDone: () => void;
+}) {
   const qc = useQueryClient();
   const toast = useToast();
   const canUpdate = useCan('maintenance:update');
   const closed = request.status === 'RESOLVED' || request.status === 'CANCELLED';
-  const vendors = useActiveVendors(canUpdate && !closed);
+  const vendors = useActiveVendors(canUpdate && !closed && !hasOpenWorkOrder);
   const [vendorId, setVendorId] = useState(request.vendor?.id ?? '');
   const assign = useMutation({
     mutationFn: (id: string | null) =>
@@ -872,6 +913,15 @@ function VendorCard({ request, onDone }: { request: MaintenanceRequestItem; onDo
       toast.saved(await copiedText(url, 'New vendor link copied. The old one no longer works.')),
     onError: (error) => toast.failed(errorMessage(error)),
   });
+
+  if (hasOpenWorkOrder) {
+    return (
+      <div className="ag__card" style={{ marginBottom: '1rem', padding: '0.85rem', display: 'grid', gap: 6 }}>
+        <strong>Quick assign</strong>
+        <span className="ad__muted">This job has work orders</span>
+      </div>
+    );
+  }
 
   // Vendors with this trade first.
   const options = [...(vendors.data ?? [])].sort(
@@ -927,6 +977,605 @@ function VendorCard({ request, onDone }: { request: MaintenanceRequestItem; onDo
       ) : null}
       {canUpdate && !closed && vendors.data && vendors.data.length === 0 ? (
         <span className="ad__muted">No vendors yet — add them under Properties → Vendors.</span>
+      ) : null}
+    </div>
+  );
+}
+
+function WorkOrdersSection({
+  request,
+  workOrders,
+  isPending,
+  error,
+}: {
+  request: MaintenanceRequestItem;
+  workOrders: WorkOrderItem[];
+  isPending: boolean;
+  error: unknown;
+}) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const canUpdate = useCan('maintenance:update');
+  const closed = request.status === 'RESOLVED' || request.status === 'CANCELLED';
+  const [creating, setCreating] = useState(false);
+  const [openId, setOpenId] = useState<string | null>(null);
+
+  const vendors = useActiveVendors(canUpdate && !closed && creating);
+  const vendorOptions = [...(vendors.data ?? [])].sort(
+    (a, b) => Number(b.trades.includes(request.category)) - Number(a.trades.includes(request.category)),
+  );
+
+  const [vendorId, setVendorId] = useState('');
+  const [instructions, setInstructions] = useState('');
+  const [quoteRequired, setQuoteRequired] = useState(true);
+  const [agreedAmountShillings, setAgreedAmountShillings] = useState('');
+  const [sendNow, setSendNow] = useState(true);
+
+  const refreshAll = async () => {
+    await Promise.all([
+      qc.invalidateQueries({ queryKey: ['work-orders', request.id] }),
+      qc.invalidateQueries({ queryKey: KEY }),
+    ]);
+  };
+
+  const createWo = useMutation({
+    mutationFn: (body: {
+      vendorId: string;
+      instructions?: string;
+      quoteRequired: boolean;
+      agreedAmount?: number;
+      send: boolean;
+    }) =>
+      api
+        .post<DataEnvelope<WorkOrderItem>>(
+          `/maintenance-requests/${encodeURIComponent(request.id)}/work-orders`,
+          body,
+        )
+        .then((r) => r.data),
+    onSuccess: async (wo) => {
+      await refreshAll();
+      setCreating(false);
+      setVendorId('');
+      setInstructions('');
+      setQuoteRequired(true);
+      setAgreedAmountShillings('');
+      setSendNow(true);
+      setOpenId(wo.id);
+      if (wo.status === 'SENT') {
+        toast.saved(
+          wo.vendorNotified
+            ? `Work order ${wo.number} sent to ${wo.vendor.name}.`
+            : `Work order ${wo.number} created. SMS couldn’t be sent — share the link directly.`,
+        );
+      } else {
+        toast.saved(`Draft work order ${wo.number} saved.`);
+      }
+    },
+    onError: (err) => toast.failed(errorMessage(err)),
+  });
+
+  const formCheck = isNewWorkOrderFormValid({
+    vendorId,
+    quoteRequired,
+    agreedAmountShillings,
+    instructions,
+  });
+
+  const submitCreate = (e: FormEvent) => {
+    e.preventDefault();
+    if (!formCheck.valid) return;
+    createWo.mutate({
+      vendorId,
+      instructions: instructions.trim() || undefined,
+      quoteRequired,
+      ...(quoteRequired ? {} : { agreedAmount: formCheck.agreedAmountMinor }),
+      send: sendNow,
+    });
+  };
+
+  const activeWo = workOrders.find((w) => w.id === openId) ?? null;
+
+  return (
+    <div className="ag__card" style={{ marginBottom: '1rem', padding: '0.85rem', display: 'grid', gap: '0.75rem' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <strong>Work orders</strong>
+        {canUpdate && !closed ? (
+          <button
+            type="button"
+            className="nx-btn nx-btn--sm"
+            disabled={Boolean(request.vendor)}
+            onClick={() => setCreating((v) => !v)}
+          >
+            {creating ? 'Cancel' : 'New work order'}
+          </button>
+        ) : null}
+      </div>
+
+      {canUpdate && !closed && request.vendor ? (
+        <span className="ad__muted">Take the job off {request.vendor.name} first</span>
+      ) : null}
+
+      {isPending ? <span className="ad__muted">Loading work orders…</span> : null}
+      {error ? (
+        <p className="ad__error" role="alert" style={{ margin: 0 }}>
+          {errorMessage(error)}
+        </p>
+      ) : null}
+
+      {!isPending && workOrders.length === 0 && !creating ? (
+        <span className="ad__muted">No work orders yet.</span>
+      ) : null}
+
+      {workOrders.length > 0 ? (
+        <div style={{ display: 'grid', gap: 6 }}>
+          {workOrders.map((wo) => {
+            const meta = workOrderStatusMeta(wo.status);
+            const shownAmount = workOrderDisplayAmount(wo);
+            const selected = wo.id === openId;
+            return (
+              <div
+                key={wo.id}
+                style={{
+                  border: '1px solid var(--nx-border, #e2e8f0)',
+                  borderRadius: 8,
+                  padding: '0.6rem 0.75rem',
+                  display: 'grid',
+                  gap: '0.6rem',
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 8,
+                    flexWrap: 'wrap',
+                    cursor: 'pointer',
+                  }}
+                  onClick={() => setOpenId(selected ? null : wo.id)}
+                >
+                  <div>
+                    <strong className="code">{wo.number}</strong>
+                    <span className="ad__sub">{wo.vendor.name}</span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    {shownAmount !== null ? (
+                      <span className="num">{formatKES(shownAmount)}</span>
+                    ) : (
+                      <span className="ad__muted">—</span>
+                    )}
+                    <span className={meta.badgeClass}>{meta.label}</span>
+                  </div>
+                </div>
+
+                {selected && activeWo ? (
+                  <WorkOrderDetailPanel workOrder={activeWo} onChanged={refreshAll} />
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+
+      {creating && !request.vendor ? (
+        <form
+          className="fm"
+          onSubmit={submitCreate}
+          style={{
+            borderTop: '1px solid var(--nx-border, #e2e8f0)',
+            paddingTop: '0.75rem',
+            display: 'grid',
+            gap: '0.65rem',
+          }}
+        >
+          <Field id="wo-vendor" label="Vendor">
+            <select
+              id="wo-vendor"
+              className="nx-select"
+              value={vendorId}
+              onChange={(e) => setVendorId(e.target.value)}
+              required
+            >
+              <option value="">Choose a vendor…</option>
+              {vendorOptions.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name}
+                  {v.trades.includes(request.category) ? '' : ' (other trade)'}
+                </option>
+              ))}
+            </select>
+          </Field>
+
+          <Field id="wo-instructions" label="Instructions (optional)">
+            <textarea
+              id="wo-instructions"
+              className="nx-textarea"
+              rows={2}
+              maxLength={2000}
+              placeholder="Scope of work, access hours or materials…"
+              value={instructions}
+              onChange={(e) => setInstructions(e.target.value)}
+            />
+          </Field>
+
+          <label className="py__daterange">
+            <input
+              type="checkbox"
+              checked={quoteRequired}
+              onChange={(e) => {
+                setQuoteRequired(e.target.checked);
+                if (e.target.checked) setAgreedAmountShillings('');
+              }}
+            />
+            <span>Ask for a quote</span>
+          </label>
+
+          {!quoteRequired ? (
+            <Field id="wo-agreed" label="Fixed price (KES)">
+              <input
+                id="wo-agreed"
+                className="nx-input num"
+                type="text"
+                inputMode="decimal"
+                placeholder="e.g. 2500"
+                value={agreedAmountShillings}
+                onChange={(e) => setAgreedAmountShillings(e.target.value)}
+                required
+              />
+            </Field>
+          ) : null}
+
+          <label className="py__daterange">
+            <input
+              type="checkbox"
+              checked={sendNow}
+              onChange={(e) => setSendNow(e.target.checked)}
+            />
+            <span>Send now</span>
+          </label>
+
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button
+              type="submit"
+              className="nx-btn nx-btn--sm nx-btn--primary"
+              disabled={createWo.isPending || !formCheck.valid}
+            >
+              {createWo.isPending
+                ? 'Saving…'
+                : sendNow
+                  ? 'Send work order'
+                  : 'Save draft'}
+            </button>
+          </div>
+        </form>
+      ) : null}
+    </div>
+  );
+}
+
+function WorkOrderDetailPanel({
+  workOrder: wo,
+  onChanged,
+}: {
+  workOrder: WorkOrderItem;
+  onChanged: () => Promise<void>;
+}) {
+  const toast = useToast();
+  const [promptMode, setPromptMode] = useState<'reject' | 'send-back' | 'cancel' | null>(null);
+  const [promptNote, setPromptNote] = useState('');
+
+  const copyLink = useMutation({
+    mutationFn: () =>
+      api
+        .get<DataEnvelope<{ url: string }>>(
+          `/work-orders/${encodeURIComponent(wo.id)}/link`,
+        )
+        .then((r) => r.data.url),
+    onSuccess: async (url) => toast.saved(await copiedText(url, 'Work order link copied.')),
+    onError: (err) => toast.failed(errorMessage(err)),
+  });
+
+  const rotateLink = useMutation({
+    mutationFn: () =>
+      api
+        .post<DataEnvelope<{ url: string }>>(
+          `/work-orders/${encodeURIComponent(wo.id)}/link/rotate`,
+        )
+        .then((r) => r.data.url),
+    onSuccess: async (url) =>
+      toast.saved(await copiedText(url, 'New work order link copied. The old one no longer works.')),
+    onError: (err) => toast.failed(errorMessage(err)),
+  });
+
+  const sendMut = useMutation({
+    mutationFn: () =>
+      api.post<DataEnvelope<WorkOrderItem>>(
+        `/work-orders/${encodeURIComponent(wo.id)}/send`,
+        {},
+      ),
+    onSuccess: async () => {
+      await onChanged();
+      toast.saved(`Sent ${wo.number} to ${wo.vendor.name}.`);
+    },
+    onError: (err) => toast.failed(errorMessage(err)),
+  });
+
+  const approveMut = useMutation({
+    mutationFn: () =>
+      api.post<DataEnvelope<WorkOrderItem>>(
+        `/work-orders/${encodeURIComponent(wo.id)}/approve-quote`,
+        { quoteTotal: wo.quoteTotal },
+      ),
+    onSuccess: async () => {
+      await onChanged();
+      toast.saved(`Approved quote on ${wo.number}.`);
+    },
+    onError: (err) => toast.failed(errorMessage(err)),
+  });
+
+  const verifyMut = useMutation({
+    mutationFn: () =>
+      api.post<DataEnvelope<WorkOrderItem>>(
+        `/work-orders/${encodeURIComponent(wo.id)}/verify`,
+        {},
+      ),
+    onSuccess: async () => {
+      await onChanged();
+      toast.saved(`Verified ${wo.number}.`);
+    },
+    onError: (err) => toast.failed(errorMessage(err)),
+  });
+
+  const promptMut = useMutation({
+    mutationFn: async () => {
+      const trimmed = promptNote.trim();
+      if (promptMode === 'reject') {
+        return api.post(`/work-orders/${encodeURIComponent(wo.id)}/reject-quote`, {
+          note: trimmed,
+        });
+      }
+      if (promptMode === 'send-back') {
+        return api.post(`/work-orders/${encodeURIComponent(wo.id)}/send-back`, {
+          note: trimmed,
+        });
+      }
+      return api.post(`/work-orders/${encodeURIComponent(wo.id)}/cancel`, {
+        reason: trimmed,
+      });
+    },
+    onSuccess: async () => {
+      await onChanged();
+      const label =
+        promptMode === 'reject'
+          ? 'Quote rejected.'
+          : promptMode === 'send-back'
+            ? 'Sent back to vendor.'
+            : 'Work order cancelled.';
+      setPromptMode(null);
+      setPromptNote('');
+      toast.saved(label);
+    },
+    onError: (err) => toast.failed(errorMessage(err)),
+  });
+
+  return (
+    <div
+      style={{
+        borderTop: '1px solid var(--nx-border, #e2e8f0)',
+        paddingTop: '0.6rem',
+        display: 'grid',
+        gap: '0.65rem',
+      }}
+    >
+      <span className="ad__sub">
+        {wo.vendor.name} · {wo.vendor.phone}
+      </span>
+
+      {wo.instructions ? (
+        <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{wo.instructions}</p>
+      ) : null}
+
+      {wo.quoteLines.length > 0 ? (
+        <div className="ad__tablewrap">
+          <table className="ad__table">
+            <thead>
+              <tr>
+                <th>Item</th>
+                <th className="ad__right">Qty</th>
+                <th className="ad__right">Unit</th>
+                <th className="ad__right">Amount</th>
+              </tr>
+            </thead>
+            <tbody>
+              {wo.quoteLines.map((line) => (
+                <tr key={line.id ?? line.position}>
+                  <td>{line.description}</td>
+                  <td className="ad__right num">{line.quantity}</td>
+                  <td className="ad__right num">{formatKES(line.unitAmount)}</td>
+                  <td className="ad__right num">{formatKES(line.amount)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {wo.quoteTotal !== null ? (
+            <div style={{ textAlign: 'right', marginTop: 4 }}>
+              <strong className="num">Quote total: {formatKES(wo.quoteTotal)}</strong>
+            </div>
+          ) : null}
+          {wo.quoteNote ? (
+            <p className="ad__muted" style={{ margin: '0.35rem 0 0', whiteSpace: 'pre-wrap' }}>
+              {wo.quoteNote}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+
+      {wo.photoUploadIds.length > 0 ? (
+        <div style={{ display: 'grid', gap: '0.35rem' }}>
+          <span className="ad__sub">Vendor photos</span>
+          {wo.photoUploadIds.map((pid) => (
+            <PrivateFilePreview
+              key={pid}
+              path={`/work-orders/${encodeURIComponent(wo.id)}/photos/${encodeURIComponent(pid)}`}
+              alt="Work order photo"
+            />
+          ))}
+        </div>
+      ) : null}
+
+      {wo.canManageLink ? (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="nx-btn nx-btn--sm"
+            disabled={copyLink.isPending}
+            onClick={() => copyLink.mutate()}
+          >
+            Copy link
+          </button>
+          <button
+            type="button"
+            className="nx-btn nx-btn--sm"
+            disabled={rotateLink.isPending}
+            onClick={() => rotateLink.mutate()}
+          >
+            New link
+          </button>
+        </div>
+      ) : null}
+
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        {wo.canSend ? (
+          <button
+            type="button"
+            className="nx-btn nx-btn--sm nx-btn--primary"
+            disabled={sendMut.isPending}
+            onClick={() => sendMut.mutate()}
+          >
+            {sendMut.isPending ? 'Sending…' : 'Send'}
+          </button>
+        ) : null}
+        {wo.canApproveQuote && wo.quoteTotal !== null ? (
+          <button
+            type="button"
+            className="nx-btn nx-btn--sm nx-btn--primary"
+            disabled={approveMut.isPending}
+            onClick={() => approveMut.mutate()}
+          >
+            {approveMut.isPending ? 'Approving…' : 'Approve quote'}
+          </button>
+        ) : null}
+        {wo.canRejectQuote ? (
+          <button
+            type="button"
+            className="nx-btn nx-btn--sm"
+            onClick={() => {
+              setPromptMode('reject');
+              setPromptNote('');
+            }}
+          >
+            Reject quote
+          </button>
+        ) : null}
+        {wo.canVerify ? (
+          <button
+            type="button"
+            className="nx-btn nx-btn--sm nx-btn--primary"
+            disabled={verifyMut.isPending}
+            onClick={() => verifyMut.mutate()}
+          >
+            {verifyMut.isPending ? 'Verifying…' : 'Verify work'}
+          </button>
+        ) : null}
+        {wo.canSendBack ? (
+          <button
+            type="button"
+            className="nx-btn nx-btn--sm"
+            onClick={() => {
+              setPromptMode('send-back');
+              setPromptNote('');
+            }}
+          >
+            Send back
+          </button>
+        ) : null}
+        {wo.canCancel ? (
+          <button
+            type="button"
+            className="nx-btn nx-btn--sm"
+            onClick={() => {
+              setPromptMode('cancel');
+              setPromptNote('');
+            }}
+          >
+            Cancel work order
+          </button>
+        ) : null}
+      </div>
+
+      {promptMode ? (
+        <div style={{ display: 'grid', gap: 6 }}>
+          <textarea
+            className="nx-textarea"
+            rows={2}
+            placeholder={
+              promptMode === 'cancel'
+                ? 'Reason for cancelling…'
+                : promptMode === 'reject'
+                  ? 'Explain what should change on the quote…'
+                  : 'Explain what still needs finishing…'
+            }
+            value={promptNote}
+            onChange={(e) => setPromptNote(e.target.value)}
+          />
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button
+              type="button"
+              className="nx-btn nx-btn--sm nx-btn--primary"
+              disabled={promptMut.isPending || !promptNote.trim()}
+              onClick={() => promptMut.mutate()}
+            >
+              {promptMut.isPending ? 'Saving…' : 'Confirm'}
+            </button>
+            <button
+              type="button"
+              className="nx-btn nx-btn--sm"
+              onClick={() => {
+                setPromptMode(null);
+                setPromptNote('');
+              }}
+            >
+              Back
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {wo.updates.length > 0 ? (
+        <div style={{ display: 'grid', gap: 6 }}>
+          <span className="ad__sub">Updates</span>
+          {wo.updates.map((u) => (
+            <div
+              key={u.id}
+              style={{
+                borderTop: '1px solid var(--nx-border, #e2e8f0)',
+                paddingTop: 6,
+                fontSize: '0.88rem',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                <span>
+                  <strong>{u.actor === 'VENDOR' ? wo.vendor.name : (u.user?.name ?? 'Staff')}</strong>
+                  {u.toStatus ? ` · ${workOrderStatusMeta(u.toStatus).label}` : ''}
+                </span>
+                <span className="ad__muted">{formatDateTime(u.createdAt)}</span>
+              </div>
+              {u.note ? (
+                <p style={{ margin: '0.2rem 0 0', whiteSpace: 'pre-wrap' }}>{u.note}</p>
+              ) : null}
+            </div>
+          ))}
+        </div>
       ) : null}
     </div>
   );

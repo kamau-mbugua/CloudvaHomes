@@ -34,10 +34,128 @@ export interface MaintenanceRequestItem {
   vendorNote?: string | null;
   vendorPhotoUploadIds?: string[];
   vendorCompletedAt?: string | null;
+  workOrders?: { total: number; open: number };
   overdue?: boolean;
   canResolve: boolean;
   canCancel: boolean;
   canConvertToExpense: boolean;
+}
+
+export type WorkOrderStatus =
+  | 'DRAFT'
+  | 'SENT'
+  | 'QUOTED'
+  | 'APPROVED'
+  | 'IN_PROGRESS'
+  | 'DONE'
+  | 'VERIFIED'
+  | 'PAID'
+  | 'CANCELLED';
+
+export interface WorkOrderQuoteLineItem {
+  id?: string;
+  position: number;
+  description: string;
+  quantity: string;
+  unitAmount: number;
+  amount: number;
+}
+
+export interface WorkOrderUpdateItem {
+  id: string;
+  actor: 'STAFF' | 'VENDOR';
+  user?: { id: string; name: string } | null;
+  fromStatus: WorkOrderStatus | null;
+  toStatus: WorkOrderStatus | null;
+  note: string | null;
+  photoUploadIds: string[];
+  createdAt: string;
+}
+
+export interface WorkOrderItem {
+  id: string;
+  number: string;
+  maintenanceRequestId: string;
+  status: WorkOrderStatus;
+  instructions: string | null;
+  quoteRequired: boolean;
+  agreedAmount: number | null;
+  quoteTotal: number | null;
+  quoteNote: string | null;
+  quotedAt: string | null;
+  quotePhotoUploadIds: string[];
+  approvedAmount: number | null;
+  approvedAt: string | null;
+  approvedById: string | null;
+  photoUploadIds: string[];
+  sentAt: string | null;
+  acceptedAt: string | null;
+  startedAt: string | null;
+  doneAt: string | null;
+  doneNote: string | null;
+  verifiedAt: string | null;
+  verifiedById: string | null;
+  cancelledAt: string | null;
+  cancelledById: string | null;
+  cancelReason: string | null;
+  declinedByVendor: boolean;
+  createdAt: string;
+  updatedAt: string;
+  vendor: { id: string; name: string; phone: string };
+  quoteLines: WorkOrderQuoteLineItem[];
+  updates: WorkOrderUpdateItem[];
+  hasLink: boolean;
+  canEdit: boolean;
+  canSend: boolean;
+  canApproveQuote: boolean;
+  canRejectQuote: boolean;
+  canVerify: boolean;
+  canSendBack: boolean;
+  canCancel: boolean;
+  canManageLink: boolean;
+  vendorNotified?: boolean;
+}
+
+export interface PublicWorkOrder {
+  number: string;
+  status: WorkOrderStatus;
+  quoteRequired: boolean;
+  agreedAmount: number | null;
+  approvedAmount: number | null;
+  instructions: string | null;
+  doneAt: string | null;
+  doneNote: string | null;
+  cancelledAt: string | null;
+  cancelReason: string | null;
+  declinedByVendor: boolean;
+  request: {
+    number: string;
+    title: string;
+    description: string;
+    category: string;
+    priority: 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT';
+    photoUploadIds: string[];
+  };
+  property: { name: string; location: string | null };
+  unit: { number: string; floor: number };
+  organization: { name: string; phone: string };
+  vendor: { name: string };
+  quote: {
+    lines: WorkOrderQuoteLineItem[];
+    total: number;
+    note: string | null;
+    photoUploadIds: string[];
+    quotedAt: string | null;
+  } | null;
+  updates: Omit<WorkOrderUpdateItem, 'user'>[];
+  photoUploadIds: string[];
+  canAccept: boolean;
+  canDecline: boolean;
+  canQuote: boolean;
+  canStart: boolean;
+  canUpdate: boolean;
+  canDone: boolean;
+  canUploadPhoto: boolean;
 }
 
 export interface PublicVendorJob {

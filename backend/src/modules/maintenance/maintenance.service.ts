@@ -7,7 +7,7 @@ import { FieldCipher } from '../../common/crypto/field-cipher.js';
 import { RateLimitService } from '../../common/rate-limit/rate-limit.service.js';
 import { ENV } from '../../config/config.module.js';
 import type { Env } from '../../config/env.js';
-import type { MaintenanceRequest, Prisma } from '../../generated/prisma/client.js';
+import type { MaintenanceRequest, Prisma, WorkOrderStatus } from '../../generated/prisma/client.js';
 import { violatesUnique } from '../../prisma/errors.js';
 import { DB, type Db } from '../../prisma/prisma.module.js';
 import { AuditService } from '../audit/audit.service.js';
@@ -23,6 +23,12 @@ import { isOverdue, overdueWhere } from './sla.js';
 import { VendorsService } from './vendors.service.js';
 import { propertyScope } from '../portfolio/property-scope.js';
 import { WebhookOutbox } from '../webhooks/webhook-outbox.service.js';
+import {
+  lockMaintenanceRequestRow,
+  WORK_ORDER_FINAL_STATUSES,
+  WORK_ORDER_NON_FINAL_STATUSES,
+  WORK_ORDER_OPEN_SENT_STATUSES,
+} from './work-orders.service.js';
 import type {
   ConvertMaintenanceToExpenseDto,
   CreateMaintenanceRequestDto,
@@ -59,7 +65,10 @@ const INCLUDE = {
     },
   },
   vendor: { select: { id: true, name: true, phone: true } },
+  workOrders: { select: { status: true } },
 } as const;
+
+const FINAL_WORK_ORDER_SET = new Set<WorkOrderStatus>(WORK_ORDER_FINAL_STATUSES);
 
 type MaintenanceRow = MaintenanceRequest & {
   property: { id: string; code: string; name: string };
@@ -81,6 +90,7 @@ type MaintenanceRow = MaintenanceRequest & {
     voidedAt: Date | null;
   } | null;
   vendor: { id: string; name: string; phone: string } | null;
+  workOrders: { status: WorkOrderStatus }[];
 };
 
 function snapshot(m: MaintenanceRequest) {
@@ -183,13 +193,30 @@ export class MaintenanceService {
     const fresh = vendor && !kept ? this.newVendorToken(before.orgId) : null;
     const token = kept ?? fresh?.token ?? null;
     await this.db.$transaction(async (tx) => {
+      let currentStatus: string = before.status;
+      if (vendor) {
+        const locked = await lockMaintenanceRequestRow(tx, id);
+        if (locked.status === 'RESOLVED' || locked.status === 'CANCELLED') {
+          throw AppError.conflict('This job is closed', 'MAINTENANCE_CLOSED');
+        }
+        const openWorkOrders = await tx.workOrder.count({
+          where: {
+            maintenanceRequestId: id,
+            status: { in: [...WORK_ORDER_NON_FINAL_STATUSES] },
+          },
+        });
+        if (openWorkOrders > 0) {
+          throw AppError.conflict('This job has an open work order', 'WORK_ORDER_OPEN');
+        }
+        currentStatus = locked.status;
+      }
       await tx.maintenanceRequest.update({
         where: { id },
         data: {
           vendorId: vendor?.id ?? null,
           assignedAt: vendor ? new Date() : null,
           ...(fresh ? fresh.data : vendor ? {} : { vendorTokenHash: null, vendorTokenEnc: null }),
-          ...(vendor && before.status === 'OPEN' ? { status: 'IN_PROGRESS' } : {}),
+          ...(vendor && currentStatus === 'OPEN' ? { status: 'IN_PROGRESS' } : {}),
         },
       });
       await this.audit.record(
@@ -275,6 +302,10 @@ export class MaintenanceService {
           : null,
         vendor: r.vendor,
         assignedAt: r.assignedAt,
+        workOrders: {
+          total: r.workOrders.length,
+          open: r.workOrders.filter((w) => !FINAL_WORK_ORDER_SET.has(w.status)).length,
+        },
         overdue: isOverdue(r, now),
         canResolve: canUpdate && !isTerminal,
         canCancel: canUpdate && !isTerminal,
@@ -581,8 +612,121 @@ export class MaintenanceService {
       : [];
 
     const statusChangedToResolved = dto.status === 'RESOLVED' && before.status !== 'RESOLVED';
+    const statusChangedToCancelled = dto.status === 'CANCELLED' && before.status !== 'CANCELLED';
 
     const row = await this.db.$transaction(async (tx) => {
+      const now = new Date();
+      if (statusChangedToResolved || statusChangedToCancelled) {
+        await lockMaintenanceRequestRow(tx, id);
+      }
+
+      if (statusChangedToResolved) {
+        const sentOpenCount = await tx.workOrder.count({
+          where: {
+            maintenanceRequestId: id,
+            status: { in: [...WORK_ORDER_OPEN_SENT_STATUSES] },
+          },
+        });
+        if (sentOpenCount > 0) {
+          throw AppError.conflict('Verify or cancel its work orders first', 'WORK_ORDERS_OPEN');
+        }
+
+        const drafts = await tx.workOrder.findMany({
+          where: { maintenanceRequestId: id, status: 'DRAFT' },
+          select: { id: true, number: true, vendorId: true, status: true },
+        });
+        const draftReason = 'The maintenance request was resolved';
+        for (const draft of drafts) {
+          const { count } = await tx.workOrder.updateMany({
+            where: { id: draft.id, status: 'DRAFT' },
+            data: {
+              status: 'CANCELLED',
+              cancelledAt: now,
+              cancelledById: ctx.userId,
+              cancelReason: draftReason,
+            },
+          });
+          if (count > 0) {
+            await tx.workOrderUpdate.create({
+              data: {
+                orgId: ctx.orgId,
+                workOrderId: draft.id,
+                actor: 'STAFF',
+                userId: ctx.userId,
+                fromStatus: 'DRAFT',
+                toStatus: 'CANCELLED',
+                note: draftReason,
+              },
+            });
+            await this.audit.record(
+              {
+                action: 'work_order.cancel',
+                entity: 'work_order',
+                entityId: draft.id,
+                before: { number: draft.number, vendorId: draft.vendorId, status: 'DRAFT' },
+                after: {
+                  number: draft.number,
+                  vendorId: draft.vendorId,
+                  status: 'CANCELLED',
+                  cancelReason: draftReason,
+                },
+              },
+              tx,
+            );
+          }
+        }
+      }
+
+      if (statusChangedToCancelled) {
+        const openOrders = await tx.workOrder.findMany({
+          where: {
+            maintenanceRequestId: id,
+            status: { in: [...WORK_ORDER_NON_FINAL_STATUSES] },
+          },
+          select: { id: true, number: true, vendorId: true, status: true },
+        });
+        const cancelReason = 'The maintenance request was cancelled';
+        for (const wo of openOrders) {
+          const { count } = await tx.workOrder.updateMany({
+            where: { id: wo.id, status: wo.status },
+            data: {
+              status: 'CANCELLED',
+              cancelledAt: now,
+              cancelledById: ctx.userId,
+              cancelReason,
+            },
+          });
+          if (count > 0) {
+            await tx.workOrderUpdate.create({
+              data: {
+                orgId: ctx.orgId,
+                workOrderId: wo.id,
+                actor: 'STAFF',
+                userId: ctx.userId,
+                fromStatus: wo.status,
+                toStatus: 'CANCELLED',
+                note: cancelReason,
+              },
+            });
+            await this.audit.record(
+              {
+                action: 'work_order.cancel',
+                entity: 'work_order',
+                entityId: wo.id,
+                before: { number: wo.number, vendorId: wo.vendorId, status: wo.status },
+                after: {
+                  number: wo.number,
+                  vendorId: wo.vendorId,
+                  status: 'CANCELLED',
+                  cancelReason,
+                },
+              },
+              tx,
+            );
+          }
+        }
+      }
+
       for (const uploadId of addedPhotos) {
         await this.uploads.attach(tx, uploadId, 'MAINTENANCE_PHOTO', 'photoUploadIds');
       }
@@ -596,7 +740,7 @@ export class MaintenanceService {
             ? { resolutionNote: optionalText(dto.resolutionNote) ?? null }
             : {}),
           ...(nextPhotoIds !== undefined ? { photoUploadIds: nextPhotoIds } : {}),
-          ...(statusChangedToResolved ? { resolvedById: ctx.userId, resolvedAt: new Date() } : {}),
+          ...(statusChangedToResolved ? { resolvedById: ctx.userId, resolvedAt: now } : {}),
         },
         include: INCLUDE,
       });

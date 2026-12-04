@@ -311,7 +311,11 @@ export class UploadsService {
       return !!(await this.db.maintenanceRequest.count({
         where: {
           unit: unitScope(),
-          OR: [{ photoUploadIds: { has: u.id } }, { vendorPhotoUploadIds: { has: u.id } }],
+          OR: [
+            { photoUploadIds: { has: u.id } },
+            { vendorPhotoUploadIds: { has: u.id } },
+            { workOrders: { some: { photoUploadIds: { has: u.id } } } },
+          ],
         },
       }));
     }

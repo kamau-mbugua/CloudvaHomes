@@ -1,0 +1,203 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
+  IsBoolean,
+  IsDefined,
+  IsInt,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Max,
+  MaxLength,
+  Min,
+  MinLength,
+  ValidateIf,
+  ValidateNested,
+} from 'class-validator';
+import { IsMinorAmount, MAX_MINOR } from '../portfolio/money.dto.js';
+import { MAX_WORK_ORDER_QUOTE_LINES } from './work-order-math.js';
+
+export class CreateWorkOrderDto {
+  @ApiProperty()
+  @IsUUID()
+  vendorId!: string;
+
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  @MaxLength(2000)
+  instructions?: string | null;
+
+  @ApiPropertyOptional({ default: true })
+  @IsOptional()
+  @IsBoolean()
+  quoteRequired?: boolean;
+
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsInt({ message: 'agreedAmount must be a whole number of cents' })
+  @Min(0)
+  @Max(MAX_MINOR)
+  agreedAmount?: number | null;
+
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  send?: boolean;
+
+  @ApiPropertyOptional({ default: true })
+  @IsOptional()
+  @IsBoolean()
+  notify?: boolean;
+}
+
+export class UpdateWorkOrderDto {
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  @MaxLength(2000)
+  instructions?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  quoteRequired?: boolean;
+
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsInt({ message: 'agreedAmount must be a whole number of cents' })
+  @Min(0)
+  @Max(MAX_MINOR)
+  agreedAmount?: number | null;
+}
+
+export class SendWorkOrderDto {
+  @ApiPropertyOptional({ default: true })
+  @IsOptional()
+  @IsBoolean()
+  notify?: boolean;
+}
+
+export class ApproveWorkOrderQuoteDto {
+  @IsMinorAmount({ description: 'The quoteTotal minor units the approver saw' })
+  quoteTotal!: number;
+}
+
+export class WorkOrderNoteRequiredDto {
+  @ApiProperty()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(2000)
+  note!: string;
+}
+
+export class WorkOrderOptionalNoteDto {
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  @MaxLength(2000)
+  note?: string | null;
+}
+
+export class CancelWorkOrderDto {
+  @ApiProperty()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(500)
+  reason!: string;
+
+  @ApiPropertyOptional({ default: true })
+  @IsOptional()
+  @IsBoolean()
+  notify?: boolean;
+}
+
+export class VendorDeclineWorkOrderDto {
+  @ApiProperty()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(500)
+  reason!: string;
+}
+
+export class VendorQuoteLineDto {
+  @ApiProperty()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  description!: string;
+
+  @ApiProperty({ oneOf: [{ type: 'number' }, { type: 'string' }], example: 1.5 })
+  @IsDefined()
+  quantity!: number | string;
+
+  @ApiProperty({ example: 100000 })
+  @IsInt({ message: 'unitAmount must be a whole number of cents' })
+  @Min(0)
+  @Max(MAX_MINOR)
+  unitAmount!: number;
+}
+
+export class VendorQuoteWorkOrderDto {
+  @ApiProperty({ type: [VendorQuoteLineDto] })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(MAX_WORK_ORDER_QUOTE_LINES)
+  @ValidateNested({ each: true })
+  @Type(() => VendorQuoteLineDto)
+  lines!: VendorQuoteLineDto[];
+
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  @MaxLength(2000)
+  note?: string | null;
+
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(10)
+  @IsUUID('all', { each: true })
+  photoUploadIds?: string[];
+}
+
+export class VendorUpdateWorkOrderDto {
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  @MaxLength(2000)
+  note?: string | null;
+
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(10)
+  @IsUUID('all', { each: true })
+  photoUploadIds?: string[];
+}
+
+export class VendorDoneWorkOrderDto {
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  @MaxLength(2000)
+  note?: string | null;
+
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(10)
+  @IsUUID('all', { each: true })
+  photoUploadIds?: string[];
+}

@@ -1,0 +1,1587 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { currentContext, withoutOrgScope } from '../../common/context/request-context.js';
+import { FieldCipher } from '../../common/crypto/field-cipher.js';
+import { AppError } from '../../common/errors/app-error.js';
+import { smsKes } from '../../common/money/money.js';
+import { RateLimitService } from '../../common/rate-limit/rate-limit.service.js';
+import { ENV } from '../../config/config.module.js';
+import type { Env } from '../../config/env.js';
+import type { Prisma, WorkOrderStatus } from '../../generated/prisma/client.js';
+import { DB, type Db, type Tx } from '../../prisma/prisma.module.js';
+import { AuditService } from '../audit/audit.service.js';
+import { randomToken, sha256 } from '../auth/crypto.js';
+import { orgContext } from '../auth/decorators.js';
+import { todayInNairobi } from '../billing/billing-math.js';
+import { UploadsService } from '../files/uploads.service.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
+import { nextCode } from '../portfolio/codes.js';
+import { optionalText } from '../portfolio/fields.js';
+import { propertyScope } from '../portfolio/property-scope.js';
+import { VendorsService } from './vendors.service.js';
+import { computeWorkOrderQuote, formatQuoteQuantity } from './work-order-math.js';
+import type {
+  ApproveWorkOrderQuoteDto,
+  CancelWorkOrderDto,
+  CreateWorkOrderDto,
+  SendWorkOrderDto,
+  UpdateWorkOrderDto,
+  VendorDeclineWorkOrderDto,
+  VendorDoneWorkOrderDto,
+  VendorQuoteWorkOrderDto,
+  VendorUpdateWorkOrderDto,
+  WorkOrderNoteRequiredDto,
+  WorkOrderOptionalNoteDto,
+} from './work-orders.dto.js';
+
+export const MAX_WORK_ORDER_PHOTOS = 10;
+
+export const WORK_ORDER_FINAL_STATUSES: readonly WorkOrderStatus[] = [
+  'VERIFIED',
+  'PAID',
+  'CANCELLED',
+];
+
+export const WORK_ORDER_NON_FINAL_STATUSES: readonly WorkOrderStatus[] = [
+  'DRAFT',
+  'SENT',
+  'QUOTED',
+  'APPROVED',
+  'IN_PROGRESS',
+  'DONE',
+];
+
+export const WORK_ORDER_OPEN_SENT_STATUSES: readonly WorkOrderStatus[] = [
+  'SENT',
+  'QUOTED',
+  'APPROVED',
+  'IN_PROGRESS',
+  'DONE',
+];
+
+const FINAL_SET = new Set<WorkOrderStatus>(WORK_ORDER_FINAL_STATUSES);
+
+const STAFF_INCLUDE = {
+  vendor: { select: { id: true, name: true, phone: true } },
+  maintenanceRequest: {
+    select: {
+      id: true,
+      number: true,
+      title: true,
+      priority: true,
+      status: true,
+      property: { select: { id: true, code: true, name: true } },
+      unit: { select: { id: true, number: true, floor: true } },
+    },
+  },
+  quoteLines: { orderBy: { position: 'asc' } },
+  updates: {
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    include: {
+      user: { select: { id: true, firstName: true, lastName: true } },
+    },
+  },
+} satisfies Prisma.WorkOrderInclude;
+
+type StaffWorkOrderRow = Prisma.WorkOrderGetPayload<{ include: typeof STAFF_INCLUDE }>;
+
+const PUBLIC_INCLUDE = {
+  vendor: { select: { name: true } },
+  maintenanceRequest: {
+    select: {
+      number: true,
+      title: true,
+      description: true,
+      category: true,
+      priority: true,
+      photoUploadIds: true,
+      property: { select: { name: true, location: true } },
+      unit: { select: { number: true, floor: true } },
+    },
+  },
+  quoteLines: { orderBy: { position: 'asc' } },
+  updates: {
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    select: {
+      id: true,
+      actor: true,
+      fromStatus: true,
+      toStatus: true,
+      note: true,
+      photoUploadIds: true,
+      createdAt: true,
+    },
+  },
+} satisfies Prisma.WorkOrderInclude;
+
+type PublicWorkOrderRow = Prisma.WorkOrderGetPayload<{ include: typeof PUBLIC_INCLUDE }>;
+
+/**
+ * Locks the parent maintenance_requests row (`SELECT … FOR UPDATE`) inside a transaction so
+ * work-order create/send, quick assign, resolve, and cancel cannot race each other.
+ */
+export async function lockMaintenanceRequestRow(
+  tx: Tx,
+  requestId: string,
+): Promise<{ id: string; status: string; vendorId: string | null }> {
+  const rows = await tx.$queryRaw<
+    { id: string; status: string; vendorId: string | null }[]
+  >`SELECT "id", "status"::text AS "status", "vendorId" FROM "maintenance_requests" WHERE "id" = ${requestId}::uuid FOR UPDATE`;
+  const row = rows[0];
+  if (!row) throw AppError.notFound('Maintenance request');
+  return row;
+}
+
+function workOrderStateError(): AppError {
+  return AppError.conflict(
+    'This work order has moved on. Refresh to see where it is.',
+    'WORK_ORDER_STATE',
+  );
+}
+
+function invalidUploadError(): AppError {
+  return new AppError(
+    422,
+    'UPLOAD_INVALID',
+    'That photo can’t be attached here. Upload it again.',
+    [
+      {
+        field: 'photoUploadIds',
+        message: 'That photo can’t be attached here. Upload it again.',
+      },
+    ],
+  );
+}
+
+function requireTrimmedText(raw: string | undefined | null, field: string, label: string): string {
+  const trimmed = raw?.trim() ?? '';
+  if (!trimmed) throw AppError.fieldInvalid(field, `Enter ${label}`);
+  return trimmed;
+}
+
+function clipForSms(text: string, max = 80): string {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  return clean.length <= max ? clean : `${clean.slice(0, max - 1)}…`;
+}
+
+function auditSnapshot(w: {
+  number: string;
+  maintenanceRequestId: string;
+  vendorId: string;
+  status: WorkOrderStatus;
+  quoteRequired: boolean;
+  agreedAmount: bigint | null;
+  quoteTotal: bigint | null;
+  approvedAmount: bigint | null;
+}) {
+  return {
+    number: w.number,
+    maintenanceRequestId: w.maintenanceRequestId,
+    vendorId: w.vendorId,
+    status: w.status,
+    quoteRequired: w.quoteRequired,
+    agreedAmount: w.agreedAmount,
+    quoteTotal: w.quoteTotal,
+    approvedAmount: w.approvedAmount,
+  };
+}
+
+@Injectable()
+export class WorkOrdersService {
+  constructor(
+    @Inject(DB) private readonly db: Db,
+    private readonly audit: AuditService,
+    private readonly uploads: UploadsService,
+    private readonly notifications: NotificationsService,
+    private readonly vendors: VendorsService,
+    private readonly cipher: FieldCipher,
+    private readonly rateLimit: RateLimitService,
+    @Inject(ENV) private readonly env: Env,
+  ) {}
+
+  private workOrderUrl(token: string): string {
+    return `${this.env.APP_URL.replace(/\/$/, '')}/w/${token}`;
+  }
+
+  private newToken(orgId: string) {
+    const token = randomToken();
+    return {
+      token,
+      data: {
+        tokenHash: sha256(token),
+        tokenEnc: this.cipher.encrypt(token, `${orgId}:work_order.token`),
+      },
+    };
+  }
+
+  private openToken(row: { orgId: string; tokenEnc: Uint8Array | null }): string | null {
+    return row.tokenEnc ? this.cipher.decrypt(row.tokenEnc, `${row.orgId}:work_order.token`) : null;
+  }
+
+  private toStaffView(row: StaffWorkOrderRow) {
+    const perms = currentContext()?.permissions ?? new Set<string>();
+    const canUpdate = perms.has('maintenance:update');
+    const isFinal = FINAL_SET.has(row.status);
+
+    return {
+      id: row.id,
+      number: row.number,
+      maintenanceRequestId: row.maintenanceRequestId,
+      status: row.status,
+      instructions: row.instructions,
+      quoteRequired: row.quoteRequired,
+      agreedAmount: row.agreedAmount,
+      quoteTotal: row.quoteTotal,
+      quoteNote: row.quoteNote,
+      quotedAt: row.quotedAt,
+      quotePhotoUploadIds: row.quotePhotoUploadIds,
+      approvedAmount: row.approvedAmount,
+      approvedAt: row.approvedAt,
+      approvedById: row.approvedById,
+      photoUploadIds: row.photoUploadIds,
+      sentAt: row.sentAt,
+      acceptedAt: row.acceptedAt,
+      startedAt: row.startedAt,
+      doneAt: row.doneAt,
+      doneNote: row.doneNote,
+      verifiedAt: row.verifiedAt,
+      verifiedById: row.verifiedById,
+      cancelledAt: row.cancelledAt,
+      cancelledById: row.cancelledById,
+      cancelReason: row.cancelReason,
+      declinedByVendor: row.declinedByVendor,
+      createdById: row.createdById,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+      vendor: row.vendor,
+      quoteLines: row.quoteLines.map((l) => ({
+        id: l.id,
+        position: l.position,
+        description: l.description,
+        quantity: formatQuoteQuantity(l.quantity),
+        unitAmount: l.unitAmount,
+        amount: l.amount,
+      })),
+      updates: row.updates.map((u) => ({
+        id: u.id,
+        actor: u.actor,
+        user: u.user
+          ? {
+              id: u.user.id,
+              name: `${u.user.firstName} ${u.user.lastName}`,
+            }
+          : null,
+        fromStatus: u.fromStatus,
+        toStatus: u.toStatus,
+        note: u.note,
+        photoUploadIds: u.photoUploadIds,
+        createdAt: u.createdAt,
+      })),
+      hasLink: Boolean(row.tokenHash),
+      canEdit: canUpdate && row.status === 'DRAFT',
+      canSend: canUpdate && row.status === 'DRAFT',
+      canApproveQuote: canUpdate && row.status === 'QUOTED',
+      canRejectQuote: canUpdate && row.status === 'QUOTED',
+      canVerify: canUpdate && row.status === 'DONE',
+      canSendBack: canUpdate && row.status === 'DONE',
+      canCancel: canUpdate && !isFinal,
+      canManageLink: canUpdate && row.sentAt !== null,
+    };
+  }
+
+  private toPublicView(row: PublicWorkOrderRow, org: { name: string; phone: string }) {
+    const isFinal = FINAL_SET.has(row.status);
+    const req = row.maintenanceRequest;
+
+    return {
+      number: row.number,
+      status: row.status,
+      quoteRequired: row.quoteRequired,
+      agreedAmount: row.agreedAmount,
+      approvedAmount: row.approvedAmount,
+      instructions: row.instructions,
+      doneAt: row.doneAt,
+      doneNote: row.doneNote,
+      cancelledAt: row.cancelledAt,
+      cancelReason: row.cancelReason,
+      declinedByVendor: row.declinedByVendor,
+      request: {
+        number: req.number,
+        title: req.title,
+        description: req.description,
+        category: req.category,
+        priority: req.priority,
+        photoUploadIds: req.photoUploadIds,
+      },
+      property: { name: req.property.name, location: req.property.location },
+      unit: { number: req.unit.number, floor: req.unit.floor },
+      organization: { name: org.name, phone: org.phone },
+      vendor: { name: row.vendor.name },
+      quote:
+        row.quoteTotal !== null
+          ? {
+              lines: row.quoteLines.map((l) => ({
+                position: l.position,
+                description: l.description,
+                quantity: formatQuoteQuantity(l.quantity),
+                unitAmount: l.unitAmount,
+                amount: l.amount,
+              })),
+              total: row.quoteTotal,
+              note: row.quoteNote,
+              photoUploadIds: row.quotePhotoUploadIds,
+              quotedAt: row.quotedAt,
+            }
+          : null,
+      updates: row.updates.map((u) => ({
+        id: u.id,
+        actor: u.actor,
+        fromStatus: u.fromStatus,
+        toStatus: u.toStatus,
+        note: u.note,
+        photoUploadIds: u.photoUploadIds,
+        createdAt: u.createdAt,
+      })),
+      photoUploadIds: row.photoUploadIds,
+      canAccept: row.status === 'SENT' && !row.quoteRequired,
+      canDecline: row.status === 'SENT' || row.status === 'QUOTED',
+      canQuote: (row.status === 'SENT' || row.status === 'QUOTED') && row.quoteRequired,
+      canStart: row.status === 'APPROVED',
+      canUpdate: row.status === 'APPROVED' || row.status === 'IN_PROGRESS',
+      canDone:
+        row.status === 'IN_PROGRESS' ||
+        row.status === 'APPROVED' ||
+        (row.status === 'SENT' && !row.quoteRequired),
+      canUploadPhoto: !isFinal && row.photoUploadIds.length < MAX_WORK_ORDER_PHOTOS,
+    };
+  }
+
+  private async findScopedRequest(requestId: string) {
+    const req = await this.db.maintenanceRequest.findFirst({
+      where: { id: requestId, property: propertyScope() },
+      include: {
+        property: { select: { id: true, code: true, name: true } },
+        unit: { select: { id: true, number: true, floor: true } },
+        vendor: { select: { id: true, name: true } },
+      },
+    });
+    if (!req) throw AppError.notFound('Maintenance request');
+    return req;
+  }
+
+  private async findForStaff(id: string): Promise<StaffWorkOrderRow> {
+    const row = await this.db.workOrder.findFirst({
+      where: {
+        id,
+        maintenanceRequest: { property: propertyScope() },
+      },
+      include: STAFF_INCLUDE,
+    });
+    if (!row) throw AppError.notFound('Work order');
+    return row;
+  }
+
+  private async sendVendorSmsSafely(orgId: string, phone: string, text: string): Promise<boolean> {
+    try {
+      await this.notifications.sendVendorJob(orgId, phone, text);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async orgContact(orgId: string): Promise<{ name: string; phone: string }> {
+    return withoutOrgScope(() =>
+      this.db.organization.findUniqueOrThrow({
+        where: { id: orgId },
+        select: { name: true, phone: true },
+      }),
+    );
+  }
+
+  // ── Staff operations ──
+
+  async listForRequest(requestId: string) {
+    await this.findScopedRequest(requestId);
+    const rows = await this.db.workOrder.findMany({
+      where: { maintenanceRequestId: requestId },
+      include: STAFF_INCLUDE,
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+    return rows.map((r) => this.toStaffView(r));
+  }
+
+  async get(id: string) {
+    return this.toStaffView(await this.findForStaff(id));
+  }
+
+  async create(requestId: string, dto: CreateWorkOrderDto) {
+    const ctx = orgContext();
+    const req = await this.findScopedRequest(requestId);
+
+    const vendor = await this.vendors.find(dto.vendorId);
+    if (!vendor.active) {
+      throw AppError.fieldInvalid('vendorId', 'This vendor is archived');
+    }
+
+    const quoteRequired = dto.quoteRequired ?? true;
+    if (quoteRequired && dto.agreedAmount !== undefined && dto.agreedAmount !== null) {
+      throw AppError.fieldInvalid('agreedAmount', 'Leave out agreedAmount when asking for a quote');
+    }
+    if (!quoteRequired && (dto.agreedAmount === undefined || dto.agreedAmount === null)) {
+      throw AppError.fieldInvalid('agreedAmount', 'Enter the agreed amount, or ask for a quote');
+    }
+
+    const agreedAmount = quoteRequired ? null : BigInt(dto.agreedAmount!);
+    const instructions = optionalText(dto.instructions ?? undefined) ?? null;
+    const sendNow = Boolean(dto.send);
+    const notify = dto.notify ?? true;
+    const year = todayInNairobi().slice(0, 4);
+    const now = new Date();
+    const freshToken = sendNow ? this.newToken(ctx.orgId) : null;
+
+    const created = await this.db.$transaction(async (tx) => {
+      const locked = await lockMaintenanceRequestRow(tx, req.id);
+      if (locked.status === 'RESOLVED' || locked.status === 'CANCELLED') {
+        throw AppError.conflict('This job is closed', 'MAINTENANCE_CLOSED');
+      }
+      if (locked.vendorId) {
+        const assignedVendor = await tx.vendor.findUnique({
+          where: { id: locked.vendorId },
+          select: { name: true },
+        });
+        throw AppError.conflict(
+          `Take the job off ${assignedVendor?.name ?? 'the vendor'} first`,
+          'VENDOR_ASSIGNED',
+        );
+      }
+
+      const existingOpen = await tx.workOrder.count({
+        where: {
+          maintenanceRequestId: req.id,
+          vendorId: vendor.id,
+          status: { in: [...WORK_ORDER_NON_FINAL_STATUSES] },
+        },
+      });
+      if (existingOpen > 0) {
+        throw AppError.conflict(
+          'This vendor already has an open work order on this job',
+          'WORK_ORDER_OPEN',
+        );
+      }
+
+      const number = await nextCode(tx, ctx.orgId, `work_order:${year}`, `WO-${year}-`, 6);
+      const initialStatus: WorkOrderStatus = sendNow ? 'SENT' : 'DRAFT';
+
+      const wo = await tx.workOrder.create({
+        data: {
+          orgId: ctx.orgId,
+          maintenanceRequestId: req.id,
+          vendorId: vendor.id,
+          number,
+          status: initialStatus,
+          instructions,
+          quoteRequired,
+          agreedAmount,
+          ...(freshToken ? { ...freshToken.data, sentAt: now } : {}),
+          createdById: ctx.userId,
+        },
+      });
+
+      if (sendNow) {
+        await tx.maintenanceRequest.updateMany({
+          where: { id: req.id, status: 'OPEN' },
+          data: { status: 'IN_PROGRESS' },
+        });
+      }
+
+      await tx.workOrderUpdate.create({
+        data: {
+          orgId: ctx.orgId,
+          workOrderId: wo.id,
+          actor: 'STAFF',
+          userId: ctx.userId,
+          fromStatus: null,
+          toStatus: initialStatus,
+        },
+      });
+
+      await this.audit.record(
+        {
+          action: 'work_order.create',
+          entity: 'work_order',
+          entityId: wo.id,
+          after: auditSnapshot(wo),
+        },
+        tx,
+      );
+
+      return tx.workOrder.findUniqueOrThrow({
+        where: { id: wo.id },
+        include: STAFF_INCLUDE,
+      });
+    });
+
+    let vendorNotified = false;
+    if (sendNow && freshToken && notify) {
+      const org = await this.orgContact(ctx.orgId);
+      const text =
+        `${org.name}: work order ${created.number} — ${req.title} (${req.priority.toLowerCase()}) at ` +
+        `${req.unit.number}, ${req.property.name}. Details: ${this.workOrderUrl(freshToken.token)} ` +
+        `Access: call ${org.phone}.`;
+      vendorNotified = await this.sendVendorSmsSafely(ctx.orgId, vendor.phone, text);
+    }
+
+    return { ...this.toStaffView(created), vendorNotified };
+  }
+
+  async edit(id: string, dto: UpdateWorkOrderDto) {
+    const ctx = orgContext();
+    const before = await this.findForStaff(id);
+
+    const nextQuoteRequired = dto.quoteRequired ?? before.quoteRequired;
+    if (nextQuoteRequired && dto.agreedAmount !== undefined && dto.agreedAmount !== null) {
+      throw AppError.fieldInvalid('agreedAmount', 'Leave out agreedAmount when asking for a quote');
+    }
+
+    let nextAgreedAmount: bigint | null;
+    if (nextQuoteRequired) {
+      nextAgreedAmount = null;
+    } else {
+      nextAgreedAmount =
+        dto.agreedAmount !== undefined
+          ? dto.agreedAmount === null
+            ? null
+            : BigInt(dto.agreedAmount)
+          : before.agreedAmount;
+      if (nextAgreedAmount === null) {
+        throw AppError.fieldInvalid('agreedAmount', 'Enter the agreed amount, or ask for a quote');
+      }
+    }
+
+    const nextInstructions =
+      dto.instructions !== undefined
+        ? (optionalText(dto.instructions ?? undefined) ?? null)
+        : before.instructions;
+
+    const updated = await this.db.$transaction(async (tx) => {
+      const { count } = await tx.workOrder.updateMany({
+        where: { id: before.id, status: 'DRAFT' },
+        data: {
+          instructions: nextInstructions,
+          quoteRequired: nextQuoteRequired,
+          agreedAmount: nextAgreedAmount,
+        },
+      });
+      if (!count) throw workOrderStateError();
+
+      await tx.workOrderUpdate.create({
+        data: {
+          orgId: ctx.orgId,
+          workOrderId: before.id,
+          actor: 'STAFF',
+          userId: ctx.userId,
+          fromStatus: 'DRAFT',
+          toStatus: 'DRAFT',
+        },
+      });
+
+      const after = await tx.workOrder.findUniqueOrThrow({
+        where: { id: before.id },
+        include: STAFF_INCLUDE,
+      });
+
+      await this.audit.record(
+        {
+          action: 'work_order.edit',
+          entity: 'work_order',
+          entityId: before.id,
+          before: auditSnapshot(before),
+          after: auditSnapshot(after),
+        },
+        tx,
+      );
+
+      return after;
+    });
+
+    return this.toStaffView(updated);
+  }
+
+  async send(id: string, dto: SendWorkOrderDto) {
+    const ctx = orgContext();
+    const before = await this.findForStaff(id);
+    const freshToken = this.newToken(ctx.orgId);
+    const now = new Date();
+    const notify = dto.notify ?? true;
+
+    const updated = await this.db.$transaction(async (tx) => {
+      const locked = await lockMaintenanceRequestRow(tx, before.maintenanceRequestId);
+      if (locked.status === 'RESOLVED' || locked.status === 'CANCELLED') {
+        throw AppError.conflict('This job is closed', 'MAINTENANCE_CLOSED');
+      }
+
+      const { count } = await tx.workOrder.updateMany({
+        where: { id: before.id, status: 'DRAFT' },
+        data: {
+          status: 'SENT',
+          sentAt: now,
+          ...freshToken.data,
+        },
+      });
+      if (!count) throw workOrderStateError();
+
+      await tx.maintenanceRequest.updateMany({
+        where: { id: before.maintenanceRequestId, status: 'OPEN' },
+        data: { status: 'IN_PROGRESS' },
+      });
+
+      await tx.workOrderUpdate.create({
+        data: {
+          orgId: ctx.orgId,
+          workOrderId: before.id,
+          actor: 'STAFF',
+          userId: ctx.userId,
+          fromStatus: 'DRAFT',
+          toStatus: 'SENT',
+        },
+      });
+
+      const after = await tx.workOrder.findUniqueOrThrow({
+        where: { id: before.id },
+        include: STAFF_INCLUDE,
+      });
+
+      await this.audit.record(
+        {
+          action: 'work_order.send',
+          entity: 'work_order',
+          entityId: before.id,
+          before: auditSnapshot(before),
+          after: auditSnapshot(after),
+        },
+        tx,
+      );
+
+      return after;
+    });
+
+    let vendorNotified = false;
+    if (notify) {
+      const org = await this.orgContact(ctx.orgId);
+      const req = updated.maintenanceRequest;
+      const text =
+        `${org.name}: work order ${updated.number} — ${req.title} (${req.priority.toLowerCase()}) at ` +
+        `${req.unit.number}, ${req.property.name}. Details: ${this.workOrderUrl(freshToken.token)} ` +
+        `Access: call ${org.phone}.`;
+      vendorNotified = await this.sendVendorSmsSafely(ctx.orgId, updated.vendor.phone, text);
+    }
+
+    return { ...this.toStaffView(updated), vendorNotified };
+  }
+
+  async approveQuote(id: string, dto: ApproveWorkOrderQuoteDto) {
+    const ctx = orgContext();
+    const before = await this.findForStaff(id);
+    const expectedQuoteTotal = BigInt(dto.quoteTotal);
+    const now = new Date();
+
+    const updated = await this.db.$transaction(async (tx) => {
+      const { count } = await tx.workOrder.updateMany({
+        where: {
+          id: before.id,
+          status: 'QUOTED',
+          quoteTotal: expectedQuoteTotal,
+        },
+        data: {
+          status: 'APPROVED',
+          approvedAmount: expectedQuoteTotal,
+          approvedAt: now,
+          approvedById: ctx.userId,
+        },
+      });
+      if (!count) throw workOrderStateError();
+
+      await tx.workOrderUpdate.create({
+        data: {
+          orgId: ctx.orgId,
+          workOrderId: before.id,
+          actor: 'STAFF',
+          userId: ctx.userId,
+          fromStatus: 'QUOTED',
+          toStatus: 'APPROVED',
+        },
+      });
+
+      const after = await tx.workOrder.findUniqueOrThrow({
+        where: { id: before.id },
+        include: STAFF_INCLUDE,
+      });
+
+      await this.audit.record(
+        {
+          action: 'work_order.approve_quote',
+          entity: 'work_order',
+          entityId: before.id,
+          before: auditSnapshot(before),
+          after: auditSnapshot(after),
+        },
+        tx,
+      );
+
+      return after;
+    });
+
+    const token = this.openToken(updated);
+    let vendorNotified = false;
+    if (token) {
+      const org = await this.orgContact(ctx.orgId);
+      const req = updated.maintenanceRequest;
+      const text =
+        `${org.name}: quote ${smsKes(expectedQuoteTotal)} approved for ${updated.number} ` +
+        `(${req.title} at ${req.unit.number}, ${req.property.name}). Details: ${this.workOrderUrl(token)}`;
+      vendorNotified = await this.sendVendorSmsSafely(ctx.orgId, updated.vendor.phone, text);
+    }
+
+    return { ...this.toStaffView(updated), vendorNotified };
+  }
+
+  async rejectQuote(id: string, dto: WorkOrderNoteRequiredDto) {
+    const ctx = orgContext();
+    const note = requireTrimmedText(dto.note, 'note', 'a note');
+    const before = await this.findForStaff(id);
+
+    const { updated, rejectedTotal } = await this.db.$transaction(async (tx) => {
+      const current = await tx.workOrder.findUnique({
+        where: { id: before.id },
+        select: { quoteTotal: true },
+      });
+      const prevTotal = current?.quoteTotal ?? before.quoteTotal ?? 0n;
+
+      const { count } = await tx.workOrder.updateMany({
+        where: {
+          id: before.id,
+          status: 'QUOTED',
+          ...(current?.quoteTotal !== undefined ? { quoteTotal: current.quoteTotal } : {}),
+        },
+        data: {
+          status: 'SENT',
+          quoteTotal: null,
+          quoteNote: null,
+          quotedAt: null,
+          quotePhotoUploadIds: [],
+        },
+      });
+      if (!count) throw workOrderStateError();
+
+      await tx.workOrderQuoteLine.deleteMany({
+        where: { workOrderId: before.id },
+      });
+
+      const updateNote = `Rejected quote (${smsKes(prevTotal)}): ${note}`;
+      await tx.workOrderUpdate.create({
+        data: {
+          orgId: ctx.orgId,
+          workOrderId: before.id,
+          actor: 'STAFF',
+          userId: ctx.userId,
+          fromStatus: 'QUOTED',
+          toStatus: 'SENT',
+          note: updateNote,
+        },
+      });
+
+      const after = await tx.workOrder.findUniqueOrThrow({
+        where: { id: before.id },
+        include: STAFF_INCLUDE,
+      });
+
+      await this.audit.record(
+        {
+          action: 'work_order.reject_quote',
+          entity: 'work_order',
+          entityId: before.id,
+          before: { ...auditSnapshot(before), quoteTotal: prevTotal },
+          after: { ...auditSnapshot(after), rejectedQuoteTotal: prevTotal, note },
+        },
+        tx,
+      );
+
+      return { updated: after, rejectedTotal: prevTotal };
+    });
+
+    const token = this.openToken(updated);
+    let vendorNotified = false;
+    if (token) {
+      const org = await this.orgContact(ctx.orgId);
+      const req = updated.maintenanceRequest;
+      const text =
+        `${org.name}: quote ${smsKes(rejectedTotal)} for ${updated.number} (${req.title}) not approved — ` +
+        `${clipForSms(note, 60)}. Quote again: ${this.workOrderUrl(token)}`;
+      vendorNotified = await this.sendVendorSmsSafely(ctx.orgId, updated.vendor.phone, text);
+    }
+
+    return { ...this.toStaffView(updated), vendorNotified };
+  }
+
+  async verify(id: string, dto: WorkOrderOptionalNoteDto) {
+    const ctx = orgContext();
+    const before = await this.findForStaff(id);
+    const note = optionalText(dto.note ?? undefined) ?? null;
+    const now = new Date();
+
+    const updated = await this.db.$transaction(async (tx) => {
+      const { count } = await tx.workOrder.updateMany({
+        where: { id: before.id, status: 'DONE' },
+        data: {
+          status: 'VERIFIED',
+          verifiedAt: now,
+          verifiedById: ctx.userId,
+        },
+      });
+      if (!count) throw workOrderStateError();
+
+      await tx.workOrderUpdate.create({
+        data: {
+          orgId: ctx.orgId,
+          workOrderId: before.id,
+          actor: 'STAFF',
+          userId: ctx.userId,
+          fromStatus: 'DONE',
+          toStatus: 'VERIFIED',
+          note,
+        },
+      });
+
+      const after = await tx.workOrder.findUniqueOrThrow({
+        where: { id: before.id },
+        include: STAFF_INCLUDE,
+      });
+
+      await this.audit.record(
+        {
+          action: 'work_order.verify',
+          entity: 'work_order',
+          entityId: before.id,
+          before: auditSnapshot(before),
+          after: auditSnapshot(after),
+        },
+        tx,
+      );
+
+      return after;
+    });
+
+    return this.toStaffView(updated);
+  }
+
+  async sendBack(id: string, dto: WorkOrderNoteRequiredDto) {
+    const ctx = orgContext();
+    const note = requireTrimmedText(dto.note, 'note', 'a note');
+    const before = await this.findForStaff(id);
+
+    const updated = await this.db.$transaction(async (tx) => {
+      const { count } = await tx.workOrder.updateMany({
+        where: { id: before.id, status: 'DONE' },
+        data: {
+          status: 'IN_PROGRESS',
+          doneAt: null,
+          doneNote: null,
+        },
+      });
+      if (!count) throw workOrderStateError();
+
+      await tx.workOrderUpdate.create({
+        data: {
+          orgId: ctx.orgId,
+          workOrderId: before.id,
+          actor: 'STAFF',
+          userId: ctx.userId,
+          fromStatus: 'DONE',
+          toStatus: 'IN_PROGRESS',
+          note,
+        },
+      });
+
+      const after = await tx.workOrder.findUniqueOrThrow({
+        where: { id: before.id },
+        include: STAFF_INCLUDE,
+      });
+
+      await this.audit.record(
+        {
+          action: 'work_order.send_back',
+          entity: 'work_order',
+          entityId: before.id,
+          before: auditSnapshot(before),
+          after: { ...auditSnapshot(after), note },
+        },
+        tx,
+      );
+
+      return after;
+    });
+
+    const token = this.openToken(updated);
+    let vendorNotified = false;
+    if (token) {
+      const org = await this.orgContact(ctx.orgId);
+      const req = updated.maintenanceRequest;
+      const text =
+        `${org.name}: ${updated.number} (${req.title} at ${req.unit.number}, ${req.property.name}) sent back — ` +
+        `${clipForSms(note, 60)}. Details: ${this.workOrderUrl(token)}`;
+      vendorNotified = await this.sendVendorSmsSafely(ctx.orgId, updated.vendor.phone, text);
+    }
+
+    return { ...this.toStaffView(updated), vendorNotified };
+  }
+
+  async cancel(id: string, dto: CancelWorkOrderDto) {
+    const ctx = orgContext();
+    const reason = requireTrimmedText(dto.reason, 'reason', 'a reason');
+    const before = await this.findForStaff(id);
+    const notify = dto.notify ?? true;
+    const now = new Date();
+
+    const { updated, fromStatus, hadBeenSent } = await this.db.$transaction(async (tx) => {
+      const live = await tx.workOrder.findUnique({
+        where: { id: before.id },
+        select: { status: true, sentAt: true },
+      });
+      if (!live || FINAL_SET.has(live.status)) throw workOrderStateError();
+
+      const { count } = await tx.workOrder.updateMany({
+        where: {
+          id: before.id,
+          status: live.status,
+        },
+        data: {
+          status: 'CANCELLED',
+          cancelledAt: now,
+          cancelledById: ctx.userId,
+          cancelReason: reason,
+        },
+      });
+      if (!count) throw workOrderStateError();
+
+      await tx.workOrderUpdate.create({
+        data: {
+          orgId: ctx.orgId,
+          workOrderId: before.id,
+          actor: 'STAFF',
+          userId: ctx.userId,
+          fromStatus: live.status,
+          toStatus: 'CANCELLED',
+          note: reason,
+        },
+      });
+
+      const after = await tx.workOrder.findUniqueOrThrow({
+        where: { id: before.id },
+        include: STAFF_INCLUDE,
+      });
+
+      await this.audit.record(
+        {
+          action: 'work_order.cancel',
+          entity: 'work_order',
+          entityId: before.id,
+          before: { ...auditSnapshot(before), status: live.status },
+          after: { ...auditSnapshot(after), cancelReason: reason },
+        },
+        tx,
+      );
+
+      return { updated: after, fromStatus: live.status, hadBeenSent: Boolean(live.sentAt) };
+    });
+
+    let vendorNotified = false;
+    if (hadBeenSent && fromStatus !== 'DRAFT' && notify) {
+      const org = await this.orgContact(ctx.orgId);
+      const req = updated.maintenanceRequest;
+      const text =
+        `${org.name}: work order ${updated.number} (${req.title} at ${req.unit.number}, ${req.property.name}) ` +
+        `cancelled — ${clipForSms(reason, 60)}.`;
+      vendorNotified = await this.sendVendorSmsSafely(ctx.orgId, updated.vendor.phone, text);
+    }
+
+    return { ...this.toStaffView(updated), vendorNotified };
+  }
+
+  async getLink(id: string) {
+    const row = await this.findForStaff(id);
+    if (!row.sentAt) {
+      throw AppError.conflict('Send the work order first', 'NOT_SENT');
+    }
+    const token = this.openToken(row) ?? (await this.setToken(row, 'work_order.link_create'));
+    return { url: this.workOrderUrl(token) };
+  }
+
+  async rotateLink(id: string) {
+    const row = await this.findForStaff(id);
+    if (!row.sentAt) {
+      throw AppError.conflict('Send the work order first', 'NOT_SENT');
+    }
+    const token = await this.setToken(row, 'work_order.link_rotate');
+    return { url: this.workOrderUrl(token) };
+  }
+
+  private async setToken(row: { id: string; orgId: string }, action: string): Promise<string> {
+    const { token, data } = this.newToken(row.orgId);
+    await this.db.$transaction(async (tx) => {
+      await tx.workOrder.update({ where: { id: row.id }, data });
+      await this.audit.record({ action, entity: 'work_order', entityId: row.id }, tx);
+    });
+    return token;
+  }
+
+  async staffPhotoContent(id: string, uploadId: string) {
+    const row = await this.findForStaff(id);
+    if (!row.photoUploadIds.includes(uploadId)) {
+      throw AppError.notFound('Photo');
+    }
+    return this.uploads.content(uploadId);
+  }
+
+  // ── Public vendor link operations (/api/v1/public/work-orders/:token) ──
+
+  private async findByWorkOrderToken(token: string, use: 'view' | 'photo' | 'write' = 'view') {
+    const clean = token?.trim() ?? '';
+    const hash = sha256(clean);
+    const ip = currentContext()?.ip ?? 'unknown';
+
+    await this.rateLimit.hit(
+      { key: `work-order:ip:${ip}`, limit: 300, windowSeconds: 3600 },
+      ...(use === 'photo'
+        ? [{ key: `work-order:photo:${hash}`, limit: 30, windowSeconds: 3600 }]
+        : use === 'write'
+          ? [{ key: `work-order:write:${hash}`, limit: 20, windowSeconds: 3600 }]
+          : []),
+    );
+
+    if (clean.length < 16 || clean.length > 128) throw AppError.notFound('Work order');
+
+    return withoutOrgScope(async () => {
+      const row = await this.db.workOrder.findUnique({
+        where: { tokenHash: hash },
+        include: PUBLIC_INCLUDE,
+      });
+      if (!row || row.status === 'DRAFT') throw AppError.notFound('Work order');
+
+      if (FINAL_SET.has(row.status)) {
+        const finalAt =
+          row.status === 'CANCELLED'
+            ? (row.cancelledAt ?? row.updatedAt)
+            : row.status === 'VERIFIED'
+              ? (row.verifiedAt ?? row.updatedAt)
+              : row.updatedAt;
+        if (finalAt.getTime() < Date.now() - 7 * 24 * 3_600_000) {
+          throw AppError.notFound('Work order');
+        }
+      }
+
+      const org = await this.db.organization.findUniqueOrThrow({
+        where: { id: row.orgId },
+        select: { name: true, phone: true },
+      });
+
+      return { row, org };
+    });
+  }
+
+  private assertOwnPhotos(row: { photoUploadIds: string[] }, incoming?: string[]): string[] {
+    const ids = [...new Set(incoming ?? [])];
+    if (ids.some((id) => !row.photoUploadIds.includes(id))) {
+      throw invalidUploadError();
+    }
+    return ids;
+  }
+
+  async getPublicWorkOrder(token: string) {
+    const { row, org } = await this.findByWorkOrderToken(token, 'view');
+    return this.toPublicView(row, org);
+  }
+
+  async publicWorkOrderPhotoContent(token: string, uploadId: string) {
+    const { row } = await this.findByWorkOrderToken(token, 'view');
+    const allowed = [...row.maintenanceRequest.photoUploadIds, ...row.photoUploadIds];
+    return this.uploads.vendorJobPhotoContent(row.orgId, uploadId, allowed);
+  }
+
+  async uploadPublicWorkOrderPhoto(
+    token: string,
+    file: { buffer: Buffer; size: number } | undefined,
+  ) {
+    const { row } = await this.findByWorkOrderToken(token, 'photo');
+    if (FINAL_SET.has(row.status)) {
+      throw workOrderStateError();
+    }
+    if (row.photoUploadIds.length >= MAX_WORK_ORDER_PHOTOS) {
+      throw AppError.fieldInvalid('file', `At most ${MAX_WORK_ORDER_PHOTOS} photos`);
+    }
+
+    const upload = await this.uploads.createForVendor(row.orgId, row.vendorId, file);
+
+    const outcome = await withoutOrgScope(() =>
+      this.db.$transaction(async (tx) => {
+        const count = await tx.$executeRaw`
+          UPDATE "work_orders"
+          SET "photoUploadIds" = array_append("photoUploadIds", ${upload.id}::uuid),
+              "updatedAt" = now()
+          WHERE "id" = ${row.id}::uuid
+            AND "status" NOT IN ('VERIFIED', 'PAID', 'CANCELLED')
+            AND cardinality("photoUploadIds") < ${MAX_WORK_ORDER_PHOTOS}`;
+        if (count === 0) {
+          const fresh = await tx.workOrder.findUnique({
+            where: { id: row.id },
+            select: { status: true },
+          });
+          if (!fresh || FINAL_SET.has(fresh.status)) return 'closed' as const;
+          return 'capped' as const;
+        }
+        await tx.upload.update({ where: { id: upload.id }, data: { attachedAt: new Date() } });
+        return 'added' as const;
+      }),
+    );
+
+    if (outcome === 'closed') throw workOrderStateError();
+    if (outcome === 'capped') {
+      throw AppError.fieldInvalid('file', `At most ${MAX_WORK_ORDER_PHOTOS} photos`);
+    }
+    return upload;
+  }
+
+  async acceptPublic(token: string) {
+    const { row, org } = await this.findByWorkOrderToken(token, 'write');
+    const now = new Date();
+
+    const updated = await withoutOrgScope(() =>
+      this.db.$transaction(async (tx) => {
+        const { count } = await tx.workOrder.updateMany({
+          where: { id: row.id, status: 'SENT', quoteRequired: false },
+          data: {
+            status: 'IN_PROGRESS',
+            acceptedAt: now,
+            startedAt: now,
+            approvedAmount: row.agreedAmount,
+          },
+        });
+        if (!count) throw workOrderStateError();
+
+        await tx.workOrderUpdate.create({
+          data: {
+            orgId: row.orgId,
+            workOrderId: row.id,
+            actor: 'VENDOR',
+            userId: null,
+            fromStatus: 'SENT',
+            toStatus: 'IN_PROGRESS',
+          },
+        });
+
+        const after = await tx.workOrder.findUniqueOrThrow({
+          where: { id: row.id },
+          include: PUBLIC_INCLUDE,
+        });
+
+        await this.audit.record(
+          {
+            orgId: row.orgId,
+            actorId: null,
+            action: 'work_order.accept',
+            entity: 'work_order',
+            entityId: row.id,
+            before: auditSnapshot(row),
+            after: auditSnapshot(after),
+          },
+          tx,
+        );
+
+        return after;
+      }),
+    );
+
+    const req = updated.maintenanceRequest;
+    await this.notifications.notifyOrgStaff(row.orgId, {
+      kind: 'MAINTENANCE_UPDATE',
+      title: `Vendor accepted ${updated.number}`,
+      body: `${updated.vendor.name} accepted ${req.title} (${req.property.name} · Unit ${req.unit.number}).`,
+      actionUrl: '/maintenance',
+    });
+
+    return this.toPublicView(updated, org);
+  }
+
+  async declinePublic(token: string, dto: VendorDeclineWorkOrderDto) {
+    const { row, org } = await this.findByWorkOrderToken(token, 'write');
+    const reason = requireTrimmedText(dto.reason, 'reason', 'a reason');
+    const now = new Date();
+
+    const updated = await withoutOrgScope(() =>
+      this.db.$transaction(async (tx) => {
+        const live = await tx.workOrder.findUnique({
+          where: { id: row.id },
+          select: { status: true },
+        });
+        if (!live || (live.status !== 'SENT' && live.status !== 'QUOTED')) {
+          throw workOrderStateError();
+        }
+
+        const { count } = await tx.workOrder.updateMany({
+          where: { id: row.id, status: live.status },
+          data: {
+            status: 'CANCELLED',
+            cancelledAt: now,
+            declinedByVendor: true,
+            cancelReason: reason,
+          },
+        });
+        if (!count) throw workOrderStateError();
+
+        await tx.workOrderUpdate.create({
+          data: {
+            orgId: row.orgId,
+            workOrderId: row.id,
+            actor: 'VENDOR',
+            userId: null,
+            fromStatus: live.status,
+            toStatus: 'CANCELLED',
+            note: reason,
+          },
+        });
+
+        const after = await tx.workOrder.findUniqueOrThrow({
+          where: { id: row.id },
+          include: PUBLIC_INCLUDE,
+        });
+
+        await this.audit.record(
+          {
+            orgId: row.orgId,
+            actorId: null,
+            action: 'work_order.decline',
+            entity: 'work_order',
+            entityId: row.id,
+            before: { ...auditSnapshot(row), status: live.status },
+            after: { ...auditSnapshot(after), cancelReason: reason, declinedByVendor: true },
+          },
+          tx,
+        );
+
+        return after;
+      }),
+    );
+
+    const req = updated.maintenanceRequest;
+    await this.notifications.notifyOrgStaff(row.orgId, {
+      kind: 'MAINTENANCE_UPDATE',
+      title: `Vendor declined ${updated.number}`,
+      body: `${updated.vendor.name} declined ${req.title} (${req.property.name} · Unit ${req.unit.number}): ${reason}`,
+      actionUrl: '/maintenance',
+    });
+
+    return this.toPublicView(updated, org);
+  }
+
+  async quotePublic(token: string, dto: VendorQuoteWorkOrderDto) {
+    const { row, org } = await this.findByWorkOrderToken(token, 'write');
+    const photoIds = this.assertOwnPhotos(row, dto.photoUploadIds);
+    const { lines, total } = computeWorkOrderQuote(dto.lines);
+    const quoteNote = optionalText(dto.note ?? undefined) ?? null;
+    const now = new Date();
+
+    const updated = await withoutOrgScope(() =>
+      this.db.$transaction(async (tx) => {
+        const live = await tx.workOrder.findUnique({
+          where: { id: row.id },
+          select: { status: true, quoteRequired: true, acceptedAt: true },
+        });
+        if (!live || !live.quoteRequired || (live.status !== 'SENT' && live.status !== 'QUOTED')) {
+          throw workOrderStateError();
+        }
+
+        const { count } = await tx.workOrder.updateMany({
+          where: {
+            id: row.id,
+            status: live.status,
+            quoteRequired: true,
+          },
+          data: {
+            status: 'QUOTED',
+            quoteTotal: total,
+            quoteNote,
+            quotePhotoUploadIds: photoIds,
+            quotedAt: now,
+            ...(live.acceptedAt ? {} : { acceptedAt: now }),
+          },
+        });
+        if (!count) throw workOrderStateError();
+
+        await tx.workOrderQuoteLine.deleteMany({ where: { workOrderId: row.id } });
+        await tx.workOrderQuoteLine.createMany({
+          data: lines.map((l) => ({
+            orgId: row.orgId,
+            workOrderId: row.id,
+            position: l.position,
+            description: l.description,
+            quantity: l.quantity,
+            unitAmount: l.unitAmount,
+            amount: l.amount,
+          })),
+        });
+
+        await tx.workOrderUpdate.create({
+          data: {
+            orgId: row.orgId,
+            workOrderId: row.id,
+            actor: 'VENDOR',
+            userId: null,
+            fromStatus: live.status,
+            toStatus: 'QUOTED',
+            note: quoteNote,
+            photoUploadIds: photoIds,
+          },
+        });
+
+        const after = await tx.workOrder.findUniqueOrThrow({
+          where: { id: row.id },
+          include: PUBLIC_INCLUDE,
+        });
+
+        await this.audit.record(
+          {
+            orgId: row.orgId,
+            actorId: null,
+            action: 'work_order.quote',
+            entity: 'work_order',
+            entityId: row.id,
+            before: { ...auditSnapshot(row), status: live.status },
+            after: { ...auditSnapshot(after), lineCount: lines.length },
+          },
+          tx,
+        );
+
+        return after;
+      }),
+    );
+
+    const req = updated.maintenanceRequest;
+    await this.notifications.notifyOrgStaff(row.orgId, {
+      kind: 'MAINTENANCE_UPDATE',
+      title: `Quote received on ${updated.number} (${smsKes(total)})`,
+      body: `${updated.vendor.name} sent a quote of ${smsKes(total)} for ${req.title} (${req.property.name} · Unit ${req.unit.number}).`,
+      actionUrl: '/maintenance',
+    });
+
+    return this.toPublicView(updated, org);
+  }
+
+  async startPublic(token: string) {
+    const { row, org } = await this.findByWorkOrderToken(token, 'write');
+    const now = new Date();
+
+    const updated = await withoutOrgScope(() =>
+      this.db.$transaction(async (tx) => {
+        const { count } = await tx.workOrder.updateMany({
+          where: { id: row.id, status: 'APPROVED' },
+          data: {
+            status: 'IN_PROGRESS',
+            startedAt: now,
+          },
+        });
+        if (!count) throw workOrderStateError();
+
+        await tx.workOrderUpdate.create({
+          data: {
+            orgId: row.orgId,
+            workOrderId: row.id,
+            actor: 'VENDOR',
+            userId: null,
+            fromStatus: 'APPROVED',
+            toStatus: 'IN_PROGRESS',
+          },
+        });
+
+        const after = await tx.workOrder.findUniqueOrThrow({
+          where: { id: row.id },
+          include: PUBLIC_INCLUDE,
+        });
+
+        await this.audit.record(
+          {
+            orgId: row.orgId,
+            actorId: null,
+            action: 'work_order.start',
+            entity: 'work_order',
+            entityId: row.id,
+            before: auditSnapshot(row),
+            after: auditSnapshot(after),
+          },
+          tx,
+        );
+
+        return after;
+      }),
+    );
+
+    return this.toPublicView(updated, org);
+  }
+
+  async addPublicUpdate(token: string, dto: VendorUpdateWorkOrderDto) {
+    const { row, org } = await this.findByWorkOrderToken(token, 'write');
+    const photoIds = this.assertOwnPhotos(row, dto.photoUploadIds);
+    const note = optionalText(dto.note ?? undefined) ?? null;
+
+    if (!note && photoIds.length === 0) {
+      throw AppError.fieldInvalid('note', 'Add a note or at least one photo');
+    }
+
+    const now = new Date();
+
+    const updated = await withoutOrgScope(() =>
+      this.db.$transaction(async (tx) => {
+        const live = await tx.workOrder.findUnique({
+          where: { id: row.id },
+          select: { status: true, startedAt: true },
+        });
+        if (!live || (live.status !== 'APPROVED' && live.status !== 'IN_PROGRESS')) {
+          throw workOrderStateError();
+        }
+
+        const { count } = await tx.workOrder.updateMany({
+          where: { id: row.id, status: live.status },
+          data: {
+            status: 'IN_PROGRESS',
+            ...(live.startedAt ? {} : { startedAt: now }),
+          },
+        });
+        if (!count) throw workOrderStateError();
+
+        await tx.workOrderUpdate.create({
+          data: {
+            orgId: row.orgId,
+            workOrderId: row.id,
+            actor: 'VENDOR',
+            userId: null,
+            fromStatus: live.status,
+            toStatus: 'IN_PROGRESS',
+            note,
+            photoUploadIds: photoIds,
+          },
+        });
+
+        const after = await tx.workOrder.findUniqueOrThrow({
+          where: { id: row.id },
+          include: PUBLIC_INCLUDE,
+        });
+
+        await this.audit.record(
+          {
+            orgId: row.orgId,
+            actorId: null,
+            action: 'work_order.update',
+            entity: 'work_order',
+            entityId: row.id,
+            before: { ...auditSnapshot(row), status: live.status },
+            after: { ...auditSnapshot(after), note, photos: photoIds.length },
+          },
+          tx,
+        );
+
+        return after;
+      }),
+    );
+
+    return this.toPublicView(updated, org);
+  }
+
+  async markDonePublic(token: string, dto: VendorDoneWorkOrderDto) {
+    const { row, org } = await this.findByWorkOrderToken(token, 'write');
+    const photoIds = this.assertOwnPhotos(row, dto.photoUploadIds);
+    const doneNote = optionalText(dto.note ?? undefined) ?? null;
+    const now = new Date();
+
+    const updated = await withoutOrgScope(() =>
+      this.db.$transaction(async (tx) => {
+        const live = await tx.workOrder.findUnique({
+          where: { id: row.id },
+          select: {
+            status: true,
+            quoteRequired: true,
+            agreedAmount: true,
+            approvedAmount: true,
+            acceptedAt: true,
+            startedAt: true,
+          },
+        });
+        const allowed =
+          live &&
+          (live.status === 'IN_PROGRESS' ||
+            live.status === 'APPROVED' ||
+            (live.status === 'SENT' && !live.quoteRequired));
+        if (!allowed) throw workOrderStateError();
+
+        const { count } = await tx.workOrder.updateMany({
+          where: {
+            id: row.id,
+            status: live.status,
+            ...(live.status === 'SENT' ? { quoteRequired: false } : {}),
+          },
+          data: {
+            status: 'DONE',
+            doneAt: now,
+            doneNote,
+            ...(live.acceptedAt ? {} : { acceptedAt: now }),
+            ...(live.startedAt ? {} : { startedAt: now }),
+            ...(!live.quoteRequired && live.approvedAmount === null
+              ? { approvedAmount: live.agreedAmount }
+              : {}),
+          },
+        });
+        if (!count) throw workOrderStateError();
+
+        await tx.workOrderUpdate.create({
+          data: {
+            orgId: row.orgId,
+            workOrderId: row.id,
+            actor: 'VENDOR',
+            userId: null,
+            fromStatus: live.status,
+            toStatus: 'DONE',
+            note: doneNote,
+            photoUploadIds: photoIds,
+          },
+        });
+
+        const after = await tx.workOrder.findUniqueOrThrow({
+          where: { id: row.id },
+          include: PUBLIC_INCLUDE,
+        });
+
+        await this.audit.record(
+          {
+            orgId: row.orgId,
+            actorId: null,
+            action: 'work_order.done',
+            entity: 'work_order',
+            entityId: row.id,
+            before: { ...auditSnapshot(row), status: live.status },
+            after: { ...auditSnapshot(after), doneNote, photos: photoIds.length },
+          },
+          tx,
+        );
+
+        return after;
+      }),
+    );
+
+    const req = updated.maintenanceRequest;
+    await this.notifications.notifyOrgStaff(row.orgId, {
+      kind: 'MAINTENANCE_UPDATE',
+      title: `Vendor marked ${updated.number} done`,
+      body: `${updated.vendor.name} marked ${req.title} done (${req.property.name} · Unit ${req.unit.number}).`,
+      actionUrl: '/maintenance',
+    });
+
+    return this.toPublicView(updated, org);
+  }
+}

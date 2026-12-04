@@ -70,6 +70,11 @@ model User {
   createdApiKeys          ApiKey[]          @relation("CreatedApiKeys")
   revokedApiKeys          ApiKey[]          @relation("RevokedApiKeys")
   createdWebhookEndpoints WebhookEndpoint[] @relation("CreatedWebhookEndpoints")
+  approvedWorkOrders      WorkOrder[]       @relation("ApprovedWorkOrders")
+  verifiedWorkOrders      WorkOrder[]       @relation("VerifiedWorkOrders")
+  cancelledWorkOrders     WorkOrder[]       @relation("CancelledWorkOrders")
+  createdWorkOrders       WorkOrder[]       @relation("CreatedWorkOrders")
+  workOrderUpdates        WorkOrderUpdate[] @relation("AuthoredWorkOrderUpdates")
 
   @@map("users")
 }
@@ -1458,7 +1463,8 @@ model Vendor {
   createdAt DateTime              @default(now())
   updatedAt DateTime              @updatedAt
 
-  jobs MaintenanceRequest[]
+  jobs       MaintenanceRequest[]
+  workOrders WorkOrder[]
 
   @@unique([orgId, phone])
   @@index([orgId, active])
@@ -1504,6 +1510,7 @@ model MaintenanceRequest {
   tenant   Tenant?  @relation(fields: [tenantId], references: [id], onDelete: SetNull)
   expense  Expense? @relation(fields: [expenseId], references: [id], onDelete: SetNull)
   vendor   Vendor?  @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  workOrders WorkOrder[]
 
   @@unique([orgId, number])
   @@unique([orgId, idempotencyKey])
@@ -1511,6 +1518,112 @@ model MaintenanceRequest {
   @@index([orgId, propertyId, createdAt])
   @@index([tenantId, createdAt])
   @@map("maintenance_requests")
+}
+
+// ───────────────────────────── Work orders (phase 18, slice 1) ─────────────────────────────
+
+enum WorkOrderStatus {
+  DRAFT
+  SENT
+  QUOTED
+  APPROVED
+  IN_PROGRESS
+  DONE
+  VERIFIED
+  PAID
+  CANCELLED
+}
+
+enum WorkOrderActor {
+  STAFF
+  VENDOR
+}
+
+/// A job sent to a vendor on a maintenance request, with its own vendor link (/w/<token>).
+model WorkOrder {
+  id                   String          @id @default(uuid(7)) @db.Uuid
+  orgId                String          @db.Uuid
+  maintenanceRequestId String          @db.Uuid
+  vendorId             String          @db.Uuid
+  number               String // "WO-2026-000001", per org per year
+  status               WorkOrderStatus @default(DRAFT)
+  instructions         String?
+  quoteRequired        Boolean         @default(true)
+  agreedAmount         BigInt?
+  quoteTotal           BigInt?
+  quoteNote            String?
+  quotedAt             DateTime?
+  quotePhotoUploadIds  String[]        @default([]) @db.Uuid
+  approvedAmount       BigInt?
+  approvedAt           DateTime?
+  approvedById         String?         @db.Uuid
+  tokenHash            String?         @unique
+  tokenEnc             Bytes?
+  photoUploadIds       String[]        @default([]) @db.Uuid
+  sentAt               DateTime?
+  acceptedAt           DateTime?
+  startedAt            DateTime?
+  doneAt               DateTime?
+  verifiedAt           DateTime?
+  doneNote             String?
+  verifiedById         String?         @db.Uuid
+  cancelledAt          DateTime?
+  cancelledById        String?         @db.Uuid
+  cancelReason         String?
+  declinedByVendor     Boolean         @default(false)
+  createdById          String?         @db.Uuid
+  createdAt            DateTime        @default(now())
+  updatedAt            DateTime        @updatedAt
+
+  maintenanceRequest MaintenanceRequest   @relation(fields: [maintenanceRequestId], references: [id], onDelete: Restrict)
+  vendor             Vendor               @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  approvedBy         User?                @relation("ApprovedWorkOrders", fields: [approvedById], references: [id], onDelete: SetNull)
+  verifiedBy         User?                @relation("VerifiedWorkOrders", fields: [verifiedById], references: [id], onDelete: SetNull)
+  cancelledBy        User?                @relation("CancelledWorkOrders", fields: [cancelledById], references: [id], onDelete: SetNull)
+  createdBy          User?                @relation("CreatedWorkOrders", fields: [createdById], references: [id], onDelete: SetNull)
+  quoteLines         WorkOrderQuoteLine[]
+  updates            WorkOrderUpdate[]
+
+  @@unique([orgId, number])
+  @@index([orgId, maintenanceRequestId])
+  @@index([orgId, vendorId, status])
+  @@map("work_orders")
+}
+
+model WorkOrderQuoteLine {
+  id          String  @id @default(uuid(7)) @db.Uuid
+  orgId       String  @db.Uuid
+  workOrderId String  @db.Uuid
+  position    Int
+  description String
+  quantity    Decimal @db.Decimal(14, 3)
+  unitAmount  BigInt
+  amount      BigInt
+
+  workOrder WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+
+  @@index([workOrderId])
+  @@map("work_order_quote_lines")
+}
+
+/// Append-only history on a work order, shown to staff and to the vendor.
+model WorkOrderUpdate {
+  id             String           @id @default(uuid(7)) @db.Uuid
+  orgId          String           @db.Uuid
+  workOrderId    String           @db.Uuid
+  actor          WorkOrderActor
+  userId         String?          @db.Uuid
+  fromStatus     WorkOrderStatus?
+  toStatus       WorkOrderStatus?
+  note           String?
+  photoUploadIds String[]         @default([]) @db.Uuid
+  createdAt      DateTime         @default(now())
+
+  workOrder WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+  user      User?     @relation("AuthoredWorkOrderUpdates", fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([workOrderId, createdAt])
+  @@map("work_order_updates")
 }
 
 // ───────────────────────────── Agency accounting ─────────────────────────────
