@@ -389,7 +389,15 @@ one to assign the job to, no quotes, no costs and no SLA.
   (slice 1):* `WorkOrder` beside quick assign (a request uses one or the other), its own `/w/<token>`
   link to accept or decline, quote with lines and photos, post updates and mark done; staff
   approve or reject the quote, verify or send back, and cancel. No money moves yet.
-- [ ] Approval limits, who pays, and the expense and vendor bill when verified.
+- [x] Who pays, and the expense and vendor bill when verified. *Done 2026-12-04 (slice 2):*
+  - When verifying, staff choose who pays: the landlord or organisation, the tenant (an
+    `ADHOC` invoice) or an estate fund.
+  - Verifying creates the expense, the invoice when the tenant pays, and the `VendorBill`
+    together, or none of them.
+  - Staff record a bill paid by hand. Voiding an unpaid bill reverses the expense and returns
+    the work order to Done.
+  - Vendors get a KRA PIN and encrypted payout details.
+- [ ] Approval limits (slice 3), with withholding tax as a setting for each organisation.
 - [x] Response targets per priority (urgent 1 day, high 3, medium 7, low 14), a Late badge and
   filter, and `WORK_ORDERS_OVERDUE` on the dashboard.
 - [ ] The organisation sets its own targets.
