@@ -385,7 +385,10 @@ one to assign the job to, no quotes, no costs and no SLA.
 - [x] Assign a maintenance request to a vendor; the vendor gets an SMS with the job and the
   organisation's number (one vendor per request, no link yet).
 - [x] The vendor's job link (`/r/<token>`, no sign-in): job details, photos, "done" report.
-- [ ] Work orders: statuses, accepting, quotes and updates through the link.
+- [x] Work orders: statuses, accepting, quotes and updates through the link. *Done 2026-12-04
+  (slice 1):* `WorkOrder` beside quick assign (a request uses one or the other), its own `/w/<token>`
+  link to accept or decline, quote with lines and photos, post updates and mark done; staff
+  approve or reject the quote, verify or send back, and cancel. No money moves yet.
 - [ ] Approval limits, who pays, and the expense and vendor bill when verified.
 - [x] Response targets per priority (urgent 1 day, high 3, medium 7, low 14), a Late badge and
   filter, and `WORK_ORDERS_OVERDUE` on the dashboard.
