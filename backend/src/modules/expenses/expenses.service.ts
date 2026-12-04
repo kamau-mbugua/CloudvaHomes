@@ -5,7 +5,14 @@ import { AppError } from '../../common/errors/app-error.js';
 import { toCsv } from '../../common/http/csv.js';
 import { toSkipTake } from '../../common/http/pagination.js';
 import { pageMeta } from '../../common/http/pagination.js';
-import type { Expense, FundKind, Prisma, RecurringExpense } from '../../generated/prisma/client.js';
+import type {
+  Expense,
+  ExpenseCategory,
+  FundKind,
+  Prisma,
+  RecurringExpense,
+  VendorBillStatus,
+} from '../../generated/prisma/client.js';
 import { DB, type Db, type Tx } from '../../prisma/prisma.module.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
@@ -34,12 +41,29 @@ const EXPENSE_INCLUDE = {
   property: { select: { id: true, code: true, name: true } },
   unit: { select: { id: true, number: true } },
   fund: { select: { id: true, name: true, kind: true } },
+  vendorBill: { select: { id: true, number: true, status: true } },
 } as const;
 type ExpenseRow = Expense & {
   property: { id: true extends boolean ? string : string; code: string; name: string };
   unit?: { id: string; number: string } | null;
   fund?: { id: string; name: string; kind: FundKind } | null;
+  vendorBill?: { id: string; number: string; status: VendorBillStatus } | null;
 };
+
+export interface CreateExpenseInTxInput {
+  orgId: string;
+  propertyId: string;
+  unitId?: string | null;
+  fundId?: string | null;
+  category: ExpenseCategory;
+  name: string;
+  payee?: string | null;
+  reference?: string | null;
+  amount: bigint;
+  incurredOn: string;
+  receiptUploadId?: string | null;
+  createdById: string | null;
+}
 
 function snapshot(e: Expense) {
   return {
@@ -126,6 +150,9 @@ export class ExpensesService {
         incurredOn: formatDateOnly(e.incurredOn),
         receipt: r ? { id: r.id, contentType: r.contentType, size: r.size } : null,
         recurringExpenseId: e.recurringExpenseId,
+        vendorBill: e.vendorBill
+          ? { id: e.vendorBill.id, number: e.vendorBill.number, status: e.vendorBill.status }
+          : null,
         voidedAt: e.voidedAt,
         voidReason: e.voidReason,
         createdBy: e.createdById
@@ -231,7 +258,7 @@ export class ExpensesService {
     }
   }
 
-  private async checkFundProperty(
+  async checkFundProperty(
     propertyId: string,
     fundId: string | null | undefined,
     existingFundId?: string | null,
@@ -260,46 +287,93 @@ export class ExpensesService {
     return fund.id;
   }
 
-  async create(dto: CreateExpenseDto) {
-    const ctx = orgContext();
+  async validateCreate(dto: {
+    propertyId: string;
+    unitId?: string | null;
+    fundId?: string | null;
+    incurredOn: string;
+  }): Promise<{ fundId: string | null | undefined }> {
     await this.properties.find(dto.propertyId);
     if (dto.unitId) {
       await this.checkUnitProperty(dto.propertyId, dto.unitId);
     }
     const fundId = await this.checkFundProperty(dto.propertyId, dto.fundId);
     notInFuture(dto.incurredOn, 'incurredOn');
-    const row = await this.db.$transaction(async (tx) => {
-      if (dto.receiptUploadId)
-        await this.uploads.attach(tx, dto.receiptUploadId, 'EXPENSE_RECEIPT', 'receiptUploadId');
-      const created = await tx.expense.create({
-        data: {
-          orgId: ctx.orgId,
-          propertyId: dto.propertyId,
-          unitId: dto.unitId ?? null,
-          fundId: fundId ?? null,
-          category: dto.category,
-          name: dto.name.trim(),
-          payee: optionalText(dto.payee) ?? null,
-          reference: optionalText(dto.reference) ?? null,
-          amount: BigInt(dto.amount),
-          incurredOn: parseDateOnly(dto.incurredOn),
-          receiptUploadId: dto.receiptUploadId ?? null,
-          createdById: ctx.userId,
-        },
-        include: EXPENSE_INCLUDE,
-      });
-      await this.audit.record(
-        {
-          action: 'expense.create',
-          entity: 'expense',
-          entityId: created.id,
-          after: snapshot(created),
-        },
-        tx,
-      );
-      await this.changed(tx, null, created, ctx.userId);
-      return created;
+    return { fundId };
+  }
+
+  async createInTx(tx: Tx, input: CreateExpenseInTxInput): Promise<ExpenseRow> {
+    if (input.receiptUploadId) {
+      await this.uploads.attach(tx, input.receiptUploadId, 'EXPENSE_RECEIPT', 'receiptUploadId');
+    }
+    const created = await tx.expense.create({
+      data: {
+        orgId: input.orgId,
+        propertyId: input.propertyId,
+        unitId: input.unitId ?? null,
+        fundId: input.fundId ?? null,
+        category: input.category,
+        name: input.name.trim(),
+        payee: optionalText(input.payee ?? undefined) ?? null,
+        reference: optionalText(input.reference ?? undefined) ?? null,
+        amount: input.amount,
+        incurredOn: parseDateOnly(input.incurredOn),
+        receiptUploadId: input.receiptUploadId ?? null,
+        createdById: input.createdById,
+      },
+      include: EXPENSE_INCLUDE,
     });
+    await this.audit.record(
+      {
+        action: 'expense.create',
+        entity: 'expense',
+        entityId: created.id,
+        after: snapshot(created),
+      },
+      tx,
+    );
+    await this.changed(tx, null, created, input.createdById);
+    return created;
+  }
+
+  async voidInTx(tx: Tx, before: Expense, reason: string, userId: string | null): Promise<void> {
+    const trimmed = reason.trim();
+    await tx.expense.update({
+      where: { id: before.id },
+      data: { voidedAt: new Date(), voidReason: trimmed },
+    });
+    await this.changed(tx, before, null, userId);
+    await this.audit.record(
+      {
+        action: 'expense.void',
+        entity: 'expense',
+        entityId: before.id,
+        before: snapshot(before),
+        after: { reason: trimmed },
+      },
+      tx,
+    );
+  }
+
+  async create(dto: CreateExpenseDto) {
+    const ctx = orgContext();
+    const { fundId } = await this.validateCreate(dto);
+    const row = await this.db.$transaction((tx) =>
+      this.createInTx(tx, {
+        orgId: ctx.orgId,
+        propertyId: dto.propertyId,
+        unitId: dto.unitId ?? null,
+        fundId: fundId ?? null,
+        category: dto.category,
+        name: dto.name,
+        payee: dto.payee,
+        reference: dto.reference,
+        amount: BigInt(dto.amount),
+        incurredOn: dto.incurredOn,
+        receiptUploadId: dto.receiptUploadId ?? null,
+        createdById: ctx.userId,
+      }),
+    );
     return (await this.view([row]))[0]!;
   }
 
@@ -307,6 +381,17 @@ export class ExpensesService {
     const before = await this.find(id);
     if (before.voidedAt)
       throw AppError.conflict('This expense was voided and can’t change', 'EXPENSE_VOID');
+    if (before.vendorBill && before.vendorBill.status !== 'VOID') {
+      const amountChanged = dto.amount !== undefined && BigInt(dto.amount) !== before.amount;
+      const unitChanged = dto.unitId !== undefined && dto.unitId !== before.unitId;
+      const fundChanged = dto.fundId !== undefined && dto.fundId !== before.fundId;
+      if (amountChanged || unitChanged || fundChanged) {
+        throw AppError.conflict(
+          `Change this through vendor bill ${before.vendorBill.number}`,
+          'VENDOR_BILL_LINKED',
+        );
+      }
+    }
     if (dto.incurredOn) notInFuture(dto.incurredOn, 'incurredOn');
     if (dto.unitId) {
       await this.checkUnitProperty(before.propertyId, dto.unitId);
@@ -359,23 +444,15 @@ export class ExpensesService {
   async void(id: string, dto: VoidExpenseDto) {
     const before = await this.find(id);
     if (before.voidedAt) throw AppError.conflict('This expense was already voided', 'EXPENSE_VOID');
-    await this.db.$transaction(async (tx) => {
-      await tx.expense.update({
-        where: { id },
-        data: { voidedAt: new Date(), voidReason: dto.reason.trim() },
-      });
-      await this.changed(tx, before, null, orgContext().userId);
-      await this.audit.record(
-        {
-          action: 'expense.void',
-          entity: 'expense',
-          entityId: id,
-          before: snapshot(before),
-          after: { reason: dto.reason.trim() },
-        },
-        tx,
+    if (before.vendorBill && before.vendorBill.status !== 'VOID') {
+      throw AppError.conflict(
+        `Void this through vendor bill ${before.vendorBill.number}`,
+        'VENDOR_BILL_LINKED',
       );
-    });
+    }
+    await this.db.$transaction((tx) =>
+      this.voidInTx(tx, before, dto.reason.trim(), orgContext().userId),
+    );
     return this.get(id);
   }
 

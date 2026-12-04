@@ -75,6 +75,9 @@ model User {
   cancelledWorkOrders     WorkOrder[]       @relation("CancelledWorkOrders")
   createdWorkOrders       WorkOrder[]       @relation("CreatedWorkOrders")
   workOrderUpdates        WorkOrderUpdate[] @relation("AuthoredWorkOrderUpdates")
+  createdVendorBills      VendorBill[]      @relation("CreatedVendorBills")
+  paidVendorBills         VendorBill[]      @relation("PaidVendorBills")
+  voidedVendorBills       VendorBill[]      @relation("VoidedVendorBills")
 
   @@map("users")
 }
@@ -403,6 +406,7 @@ model Property {
   expenses            Expense[]
   recurringExpenses   RecurringExpense[]
   maintenanceRequests MaintenanceRequest[]
+  vendorBills         VendorBill[]
   vacancies           Vacancy[]
   viewingSlots        ViewingSlot[]
   applicants          Applicant[]
@@ -920,6 +924,7 @@ model Invoice {
   allocations       PaymentAllocation[]
   fundLedgerEntries FundLedgerEntry[]
   levyCharges       LevyCharge[]
+  vendorBill        VendorBill?
 
   // + partial unique index (raw migration): one live MONTHLY / MOVE_IN invoice per tenancy per period
   @@unique([orgId, number])
@@ -1416,6 +1421,7 @@ model Expense {
   recurring          RecurringExpense?   @relation(fields: [recurringExpenseId], references: [id], onDelete: Restrict)
   maintenanceRequest MaintenanceRequest?
   fundLedgerEntries  FundLedgerEntry[]
+  vendorBill         VendorBill?
 
   @@unique([recurringExpenseId, incurredOn])
   @@index([orgId, propertyId, incurredOn])
@@ -1457,14 +1463,20 @@ model Vendor {
   name      String
   phone     String
   email     String?
-  trades    MaintenanceCategory[]
-  notes     String?
-  active    Boolean               @default(true)
-  createdAt DateTime              @default(now())
-  updatedAt DateTime              @updatedAt
+  trades          MaintenanceCategory[]
+  notes           String?
+  kraPin          String?
+  payoutMethod    PayoutMethod?
+  payoutEnc       Bytes?
+  payoutHint      String?
+  payoutUpdatedAt DateTime?
+  active          Boolean               @default(true)
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
 
-  jobs       MaintenanceRequest[]
-  workOrders WorkOrder[]
+  jobs        MaintenanceRequest[]
+  workOrders  WorkOrder[]
+  vendorBills VendorBill[]
 
   @@unique([orgId, phone])
   @@index([orgId, active])
@@ -1583,6 +1595,7 @@ model WorkOrder {
   createdBy          User?                @relation("CreatedWorkOrders", fields: [createdById], references: [id], onDelete: SetNull)
   quoteLines         WorkOrderQuoteLine[]
   updates            WorkOrderUpdate[]
+  bills              VendorBill[]
 
   @@unique([orgId, number])
   @@index([orgId, maintenanceRequestId])
@@ -1624,6 +1637,71 @@ model WorkOrderUpdate {
 
   @@index([workOrderId, createdAt])
   @@map("work_order_updates")
+}
+
+// ───────────────────────────── Vendor bills (phase 18, slice 2) ─────────────────────────────
+
+enum WorkOrderPayer {
+  OWNER
+  TENANT
+  FUND
+}
+
+enum VendorBillStatus {
+  UNPAID
+  PAID
+  VOID
+}
+
+enum VendorBillPaidMethod {
+  MPESA
+  BANK
+  CASH
+  CHEQUE
+}
+
+/// Amount owed to a vendor after a work order is verified, linked to its expense and optional tenant invoice.
+model VendorBill {
+  id              String                @id @default(uuid(7)) @db.Uuid
+  orgId           String                @db.Uuid
+  number          String // "VB-2026-000001", per org per year
+  workOrderId     String                @db.Uuid
+  vendorId        String                @db.Uuid
+  propertyId      String                @db.Uuid
+  amount          BigInt
+  payer           WorkOrderPayer
+  expenseId       String                @unique @db.Uuid
+  fundId          String?               @db.Uuid
+  tenantInvoiceId String?               @unique @db.Uuid
+  tenantAmount    BigInt?
+  status          VendorBillStatus      @default(UNPAID)
+  paidOn          DateTime?             @db.Date
+  paidMethod      VendorBillPaidMethod?
+  paidReference   String?
+  paidAt          DateTime?
+  paidById        String?               @db.Uuid
+  voidedAt        DateTime?
+  voidedById      String?               @db.Uuid
+  voidReason      String?
+  createdById     String?               @db.Uuid
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+
+  workOrder     WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Restrict)
+  vendor        Vendor    @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  property      Property  @relation(fields: [propertyId], references: [id], onDelete: Restrict)
+  expense       Expense   @relation(fields: [expenseId], references: [id], onDelete: Restrict)
+  fund          Fund?     @relation(fields: [fundId], references: [id], onDelete: Restrict)
+  tenantInvoice Invoice?  @relation(fields: [tenantInvoiceId], references: [id], onDelete: Restrict)
+  createdBy     User?     @relation("CreatedVendorBills", fields: [createdById], references: [id], onDelete: SetNull)
+  paidBy        User?     @relation("PaidVendorBills", fields: [paidById], references: [id], onDelete: SetNull)
+  voidedBy      User?     @relation("VoidedVendorBills", fields: [voidedById], references: [id], onDelete: SetNull)
+
+  // + partial unique index (raw migration): at most one non-VOID bill per work order
+  @@unique([orgId, number])
+  @@index([orgId, status, createdAt])
+  @@index([orgId, vendorId, status])
+  @@map("vendor_bills")
 }
 
 // ───────────────────────────── Agency accounting ─────────────────────────────
@@ -2951,6 +3029,7 @@ model Fund {
   recurringExpenses RecurringExpense[]
   ledgerEntries     FundLedgerEntry[]
   levies            Levy[]
+  vendorBills       VendorBill[]
 
   @@unique([propertyId, name])
   @@index([orgId, propertyId])

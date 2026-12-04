@@ -6,6 +6,7 @@ import {
   IsArray,
   IsBoolean,
   IsDefined,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -105,6 +106,40 @@ export class WorkOrderOptionalNoteDto {
   @IsString()
   @MaxLength(2000)
   note?: string | null;
+}
+
+export const WORK_ORDER_PAYERS = ['OWNER', 'TENANT', 'FUND'] as const;
+export type WorkOrderPayerValue = (typeof WORK_ORDER_PAYERS)[number];
+
+export class VerifyWorkOrderDto extends WorkOrderOptionalNoteDto {
+  @ApiPropertyOptional({ enum: WORK_ORDER_PAYERS, default: 'OWNER' })
+  @IsOptional()
+  @IsIn(WORK_ORDER_PAYERS)
+  payer?: WorkOrderPayerValue;
+
+  @ApiPropertyOptional({ description: 'Defaults to approvedAmount; may be lower, never higher' })
+  @IsOptional()
+  @IsInt({ message: 'billAmount must be a whole number of cents' })
+  @Min(0)
+  @Max(MAX_MINOR)
+  billAmount?: number;
+
+  @ApiPropertyOptional({ nullable: true, description: 'Required when payer is FUND' })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsUUID()
+  fundId?: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description: 'TENANT: 1 … billAmount (defaults to billAmount)',
+  })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsInt({ message: 'tenantAmount must be a whole number of cents' })
+  @Min(0)
+  @Max(MAX_MINOR)
+  tenantAmount?: number | null;
 }
 
 export class CancelWorkOrderDto {

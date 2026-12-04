@@ -65,7 +65,12 @@ const INCLUDE = {
     },
   },
   vendor: { select: { id: true, name: true, phone: true } },
-  workOrders: { select: { status: true } },
+  workOrders: {
+    select: {
+      status: true,
+      bills: { where: { status: { not: 'VOID' } }, select: { id: true } },
+    },
+  },
 } as const;
 
 const FINAL_WORK_ORDER_SET = new Set<WorkOrderStatus>(WORK_ORDER_FINAL_STATUSES);
@@ -90,7 +95,7 @@ type MaintenanceRow = MaintenanceRequest & {
     voidedAt: Date | null;
   } | null;
   vendor: { id: string; name: string; phone: string } | null;
-  workOrders: { status: WorkOrderStatus }[];
+  workOrders: { status: WorkOrderStatus; bills: { id: string }[] }[];
 };
 
 function snapshot(m: MaintenanceRequest) {
@@ -309,7 +314,11 @@ export class MaintenanceService {
         overdue: isOverdue(r, now),
         canResolve: canUpdate && !isTerminal,
         canCancel: canUpdate && !isTerminal,
-        canConvertToExpense: canCreateExpense && !activeExpense && r.status !== 'CANCELLED',
+        canConvertToExpense:
+          canCreateExpense &&
+          !activeExpense &&
+          !r.workOrders.some((w) => w.bills.length > 0) &&
+          r.status !== 'CANCELLED',
       };
     });
   }
@@ -778,6 +787,7 @@ export class MaintenanceService {
   }
 
   async convertToExpense(id: string, dto: ConvertMaintenanceToExpenseDto) {
+    const ctx = orgContext();
     const before = await this.find(id);
     if (before.status === 'CANCELLED') {
       throw AppError.conflict(
@@ -792,25 +802,71 @@ export class MaintenanceService {
       );
     }
 
-    const expense = await this.expenses.create({
+    const expenseInput = {
       propertyId: before.propertyId,
-      category: 'REPAIRS',
+      category: 'REPAIRS' as const,
       name:
         dto.name?.trim() ||
         `${before.number}: ${before.title} (Unit ${before.unit.number})`.slice(0, 160),
       payee: dto.payee,
       reference: dto.reference ?? before.number,
-      amount: dto.amount,
+      amount: BigInt(dto.amount),
       incurredOn: dto.incurredOn ?? todayInNairobi(),
       receiptUploadId: dto.receiptUploadId,
-    });
+    };
+    await this.expenses.validateCreate(expenseInput);
 
     const row = await this.db.$transaction(async (tx) => {
+      const locked = await lockMaintenanceRequestRow(tx, id);
+      if (locked.status === 'CANCELLED') {
+        throw AppError.conflict(
+          'Cancelled maintenance requests cannot be converted into expenses',
+          'MAINTENANCE_CANCELLED',
+        );
+      }
+
+      const liveReq = await tx.maintenanceRequest.findUniqueOrThrow({
+        where: { id },
+        select: { expenseId: true, expense: { select: { voidedAt: true } } },
+      });
+      if (liveReq.expense && !liveReq.expense.voidedAt) {
+        throw AppError.conflict(
+          'An expense has already been recorded for this maintenance request',
+          'ALREADY_CONVERTED',
+        );
+      }
+
+      const liveBillCount = await tx.vendorBill.count({
+        where: {
+          status: { not: 'VOID' },
+          workOrder: { maintenanceRequestId: id },
+        },
+      });
+      if (liveBillCount > 0) {
+        throw AppError.conflict(
+          'This job is already billed through a work order',
+          'WORK_ORDER_BILLED',
+        );
+      }
+
+      const expense = await this.expenses.createInTx(tx, {
+        orgId: ctx.orgId,
+        propertyId: expenseInput.propertyId,
+        category: expenseInput.category,
+        name: expenseInput.name,
+        payee: expenseInput.payee,
+        reference: expenseInput.reference,
+        amount: expenseInput.amount,
+        incurredOn: expenseInput.incurredOn,
+        receiptUploadId: expenseInput.receiptUploadId ?? null,
+        createdById: ctx.userId,
+      });
+
       const updated = await tx.maintenanceRequest.update({
         where: { id },
         data: {
           expenseId: expense.id,
-          ...(before.status === 'OPEN' ? { status: 'IN_PROGRESS' } : {}),
+          ...(locked.status === 'OPEN' ? { status: 'IN_PROGRESS' } : {}),
         },
         include: INCLUDE,
       });

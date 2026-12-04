@@ -33,6 +33,7 @@ export interface Expense {
   incurredOn: string;
   receipt: { id: string; contentType: string; size: number } | null;
   recurringExpenseId: string | null;
+  vendorBill?: { id: string; number: string; status: 'UNPAID' | 'PAID' | 'VOID' } | null;
   voidedAt: string | null;
   voidReason: string | null;
   createdBy: { id: string; name: string } | null;

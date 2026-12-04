@@ -72,6 +72,77 @@ export interface WorkOrderUpdateItem {
   createdAt: string;
 }
 
+export type WorkOrderPayer = 'OWNER' | 'TENANT' | 'FUND';
+export type VendorBillStatus = 'UNPAID' | 'PAID' | 'VOID';
+export type VendorBillPaidMethod = 'MPESA' | 'BANK' | 'CASH' | 'CHEQUE';
+export type VendorPayoutMethod = 'BANK' | 'MPESA' | 'CHEQUE';
+
+export interface VendorPayoutSummary {
+  method: VendorPayoutMethod;
+  masked: string | null;
+  updatedAt: string | null;
+}
+
+export interface VendorPayoutDetails {
+  method: VendorPayoutMethod;
+  bankName?: string;
+  branch?: string;
+  accountName?: string;
+  accountNumber?: string;
+  phone?: string;
+  payeeName?: string;
+  masked: string | null;
+  updatedAt: string | null;
+}
+
+export interface WorkOrderBillSummary {
+  id: string;
+  number: string;
+  amount: number;
+  payer: WorkOrderPayer;
+  status: VendorBillStatus;
+  expenseId: string;
+  fundId: string | null;
+  fund: { id: string; name: string } | null;
+  tenantInvoiceId: string | null;
+  tenantInvoice: {
+    id: string;
+    number: string;
+    status: string;
+    total: number;
+    creditedAmount: number;
+  } | null;
+  tenantAmount: number | null;
+  paidOn: string | null;
+  paidMethod: VendorBillPaidMethod | null;
+  paidReference: string | null;
+  paidAt: string | null;
+}
+
+export interface VendorBillItem extends WorkOrderBillSummary {
+  workOrderId: string;
+  workOrder: {
+    id: string;
+    number: string;
+    status: WorkOrderStatus;
+    maintenanceRequestId: string;
+    verifiedAt: string | null;
+  };
+  vendor: {
+    id: string;
+    name: string;
+    phone: string;
+    payout: VendorPayoutSummary | null;
+  };
+  property: { id: string; code: string; name: string };
+  voidedAt: string | null;
+  voidReason: string | null;
+  createdAt: string;
+  updatedAt: string;
+  canPay: boolean;
+  canVoid: boolean;
+}
+
 export interface WorkOrderItem {
   id: string;
   number: string;
@@ -101,7 +172,10 @@ export interface WorkOrderItem {
   declinedByVendor: boolean;
   createdAt: string;
   updatedAt: string;
-  vendor: { id: string; name: string; phone: string };
+  tenancyId?: string | null;
+  property?: { id: string; code: string; name: string; mode: 'RENTAL' | 'ESTATE' | 'SECTIONAL' };
+  vendor: { id: string; name: string; phone: string; payout?: VendorPayoutSummary | null };
+  bill?: WorkOrderBillSummary | null;
   quoteLines: WorkOrderQuoteLineItem[];
   updates: WorkOrderUpdateItem[];
   hasLink: boolean;
@@ -208,6 +282,8 @@ export interface Vendor {
   email: string | null;
   trades: string[];
   notes: string | null;
+  kraPin?: string | null;
+  payout?: VendorPayoutSummary | null;
   active: boolean;
   openJobs?: number;
   createdAt: string;

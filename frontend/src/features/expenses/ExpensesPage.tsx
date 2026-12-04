@@ -176,6 +176,7 @@ function ExpensesTab() {
               <tbody>
                 {rows.map((x) => {
                   const isVoid = Boolean(x.voidedAt);
+                  const liveBill = x.vendorBill && x.vendorBill.status !== 'VOID' ? x.vendorBill : null;
                   return (
                     <tr key={x.id} className={isVoid ? 'bl__void' : undefined}>
                       <td className="ex__date">{formatDay(x.incurredOn)}</td>
@@ -183,12 +184,14 @@ function ExpensesTab() {
                         <strong>{x.name}</strong>{' '}
                         {x.recurringExpenseId ? <span className={`ad__badge ${RECURRING.tone}`}>{RECURRING.label}</span> : null}{' '}
                         {x.fund ? <span className="ad__badge ad__badge--info">{x.fund.name}</span> : null}{' '}
+                        {liveBill ? <span className="ad__badge ad__badge--info">Vendor bill {liveBill.number}</span> : null}{' '}
                         {isVoid ? <span className={`ad__badge ${VOIDED.tone}`}>{VOIDED.label}</span> : null}
                         {x.payee || x.reference ? (
                           <span className="ad__sub">{[x.payee, x.reference ? <span key="r" className="num">{x.reference}</span> : null].filter(Boolean).map((part, i) => (
                             <span key={i}>{i > 0 ? ' · ' : ''}{part}</span>
                           ))}</span>
                         ) : null}
+                        {liveBill ? <span className="ad__sub">Amount and void are managed on vendor bill {liveBill.number}.</span> : null}
                         {isVoid ? <span className="ad__sub">Voided {formatDateTime(x.voidedAt)}{x.voidReason ? ` — ${x.voidReason}` : ''}</span> : null}
                       </td>
                       <td>{x.property.name}<span className="ad__sub code">{x.property.code}</span></td>
@@ -205,7 +208,7 @@ function ExpensesTab() {
                       <td className="ad__rowactions">
                         <div>
                           {canUpdate && !isVoid ? <button type="button" className="nx-btn nx-btn--sm" onClick={() => setEditing(x)}>Edit</button> : null}
-                          {canVoid && !isVoid ? <button type="button" className="nx-btn nx-btn--sm nx-btn--danger" onClick={() => setVoiding(x)}>Void</button> : null}
+                          {canVoid && !isVoid && !liveBill ? <button type="button" className="nx-btn nx-btn--sm nx-btn--danger" onClick={() => setVoiding(x)}>Void</button> : null}
                         </div>
                       </td>
                     </tr>

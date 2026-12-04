@@ -34,6 +34,7 @@ export function ExpenseSheet({ expense, onClose }: { expense?: Expense; onClose:
   const isHost = session?.activeOrganization?.kind === 'HOST';
   const canSeeProperties = useCan('properties:view');
   const today = todayInNairobi();
+  const liveBill = expense?.vendorBill && expense.vendorBill.status !== 'VOID' ? expense.vendorBill : null;
   const form = useForm<Exclude<ExpenseField, 'receiptUploadId'>>({
     propertyId: expense?.property.id ?? '',
     unitId: expense?.unitId ?? expense?.unit?.id ?? '',
@@ -105,6 +106,11 @@ export function ExpenseSheet({ expense, onClose }: { expense?: Expense; onClose:
       return;
     }
     form.setErrors({});
+    if (liveBill) {
+      const { amount: _a, unitId: _u, fundId: _f, propertyId: _p, ...safeBody } = checked.body as Record<string, unknown>;
+      save.mutate({ ...safeBody, ...receiptChange(receipt) });
+      return;
+    }
     const patchFund =
       expense && !values.fundId?.trim() && expense.fundId ? { fundId: null } : {};
     save.mutate({ ...checked.body, ...patchFund, ...receiptChange(receipt) });
@@ -128,9 +134,14 @@ export function ExpenseSheet({ expense, onClose }: { expense?: Expense; onClose:
       )}
     >
       <form id="expense-form" className="fm__grid ex__form" onSubmit={submit} noValidate>
+        {liveBill ? (
+          <p className="ad__muted fm__wide" style={{ margin: 0 }}>
+            Linked to vendor bill <strong>{liveBill.number}</strong>. Change the amount, property, unit or fund — or void it — from that vendor bill.
+          </p>
+        ) : null}
         <Field id="ex-property" label="Property" error={errors.propertyId}
           hint={!canSeeProperties ? 'Your role can’t list properties.' : undefined}>
-          {canSeeProperties ? (
+          {canSeeProperties && !liveBill ? (
             <PropertySelect id="ex-property" className="" value={values.propertyId} onChange={(id) => { set('propertyId', id); set('unitId', ''); set('fundId', ''); }} />
           ) : (
             <input id="ex-property" value={expense ? `${expense.property.name} (${expense.property.code})` : ''} disabled />
@@ -138,7 +149,7 @@ export function ExpenseSheet({ expense, onClose }: { expense?: Expense; onClose:
         </Field>
         {showFundSelect ? (
           <Field id="ex-fund" label="Paid from fund" optional error={errors.fundId} hint="Deducts this expense from the chosen estate fund.">
-            <select id="ex-fund" value={values.fundId} onChange={(e) => set('fundId', e.target.value)} disabled={!values.propertyId} aria-invalid={Boolean(errors.fundId)}>
+            <select id="ex-fund" value={values.fundId} onChange={(e) => set('fundId', e.target.value)} disabled={!values.propertyId || Boolean(liveBill)} aria-invalid={Boolean(errors.fundId)}>
               <option value="">None (general property expense)</option>
               {(funds.data ?? []).map((f) => (
                 <option key={f.id} value={f.id}>
@@ -170,10 +181,12 @@ export function ExpenseSheet({ expense, onClose }: { expense?: Expense; onClose:
           <input id="ex-name" value={values.name} maxLength={200} autoComplete="off" placeholder="e.g. Gate motor repair"
             onChange={(e) => set('name', e.target.value)} aria-invalid={Boolean(errors.name)} />
         </Field>
-        <Field id="ex-amount" label="Amount (KES)" error={errors.amount}>
-          <input id="ex-amount" className="num" value={values.amount} inputMode="decimal" autoComplete="off" placeholder="0.00"
-            onChange={(e) => set('amount', e.target.value)} aria-invalid={Boolean(errors.amount)} />
-        </Field>
+        {!liveBill ? (
+          <Field id="ex-amount" label="Amount (KES)" error={errors.amount}>
+            <input id="ex-amount" className="num" value={values.amount} inputMode="decimal" autoComplete="off" placeholder="0.00"
+              onChange={(e) => set('amount', e.target.value)} aria-invalid={Boolean(errors.amount)} />
+          </Field>
+        ) : null}
         <Field id="ex-date" label="Date" error={errors.incurredOn} hint="When it was paid or incurred.">
           <input id="ex-date" type="date" max={today} value={values.incurredOn}
             onChange={(e) => set('incurredOn', e.target.value)} aria-invalid={Boolean(errors.incurredOn)} />

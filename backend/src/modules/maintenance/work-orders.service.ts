@@ -1,17 +1,20 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { currentContext, withoutOrgScope } from '../../common/context/request-context.js';
 import { FieldCipher } from '../../common/crypto/field-cipher.js';
+import { formatDateOnly, parseDateOnly } from '../../common/dates/date-only.js';
 import { AppError } from '../../common/errors/app-error.js';
 import { smsKes } from '../../common/money/money.js';
 import { RateLimitService } from '../../common/rate-limit/rate-limit.service.js';
 import { ENV } from '../../config/config.module.js';
 import type { Env } from '../../config/env.js';
-import type { Prisma, WorkOrderStatus } from '../../generated/prisma/client.js';
+import type { Prisma, WorkOrderPayer, WorkOrderStatus } from '../../generated/prisma/client.js';
 import { DB, type Db, type Tx } from '../../prisma/prisma.module.js';
 import { AuditService } from '../audit/audit.service.js';
 import { randomToken, sha256 } from '../auth/crypto.js';
 import { orgContext } from '../auth/decorators.js';
-import { todayInNairobi } from '../billing/billing-math.js';
+import { periodOf, todayInNairobi } from '../billing/billing-math.js';
+import { InvoiceIssuer } from '../billing/invoices/invoice-issuer.js';
+import { ExpensesService } from '../expenses/expenses.service.js';
 import { UploadsService } from '../files/uploads.service.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { nextCode } from '../portfolio/codes.js';
@@ -29,8 +32,8 @@ import type {
   VendorDoneWorkOrderDto,
   VendorQuoteWorkOrderDto,
   VendorUpdateWorkOrderDto,
+  VerifyWorkOrderDto,
   WorkOrderNoteRequiredDto,
-  WorkOrderOptionalNoteDto,
 } from './work-orders.dto.js';
 
 export const MAX_WORK_ORDER_PHOTOS = 10;
@@ -61,7 +64,16 @@ export const WORK_ORDER_OPEN_SENT_STATUSES: readonly WorkOrderStatus[] = [
 const FINAL_SET = new Set<WorkOrderStatus>(WORK_ORDER_FINAL_STATUSES);
 
 const STAFF_INCLUDE = {
-  vendor: { select: { id: true, name: true, phone: true } },
+  vendor: {
+    select: {
+      id: true,
+      name: true,
+      phone: true,
+      payoutMethod: true,
+      payoutHint: true,
+      payoutUpdatedAt: true,
+    },
+  },
   maintenanceRequest: {
     select: {
       id: true,
@@ -69,7 +81,8 @@ const STAFF_INCLUDE = {
       title: true,
       priority: true,
       status: true,
-      property: { select: { id: true, code: true, name: true } },
+      tenancyId: true,
+      property: { select: { id: true, code: true, name: true, mode: true } },
       unit: { select: { id: true, number: true, floor: true } },
     },
   },
@@ -78,6 +91,16 @@ const STAFF_INCLUDE = {
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     include: {
       user: { select: { id: true, firstName: true, lastName: true } },
+    },
+  },
+  bills: {
+    where: { status: { not: 'VOID' } },
+    take: 1,
+    include: {
+      fund: { select: { id: true, name: true } },
+      tenantInvoice: {
+        select: { id: true, number: true, status: true, total: true, creditedAmount: true },
+      },
     },
   },
 } satisfies Prisma.WorkOrderInclude;
@@ -193,6 +216,8 @@ export class WorkOrdersService {
     private readonly uploads: UploadsService,
     private readonly notifications: NotificationsService,
     private readonly vendors: VendorsService,
+    private readonly expenses: ExpensesService,
+    private readonly issuer: InvoiceIssuer,
     private readonly cipher: FieldCipher,
     private readonly rateLimit: RateLimitService,
     @Inject(ENV) private readonly env: Env,
@@ -252,7 +277,47 @@ export class WorkOrdersService {
       createdById: row.createdById,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
-      vendor: row.vendor,
+      tenancyId: row.maintenanceRequest.tenancyId,
+      property: row.maintenanceRequest.property,
+      vendor: {
+        id: row.vendor.id,
+        name: row.vendor.name,
+        phone: row.vendor.phone,
+        payout: row.vendor.payoutMethod
+          ? {
+              method: row.vendor.payoutMethod,
+              masked: row.vendor.payoutHint,
+              updatedAt: row.vendor.payoutUpdatedAt,
+            }
+          : null,
+      },
+      bill: row.bills[0]
+        ? {
+            id: row.bills[0].id,
+            number: row.bills[0].number,
+            amount: row.bills[0].amount,
+            payer: row.bills[0].payer,
+            status: row.bills[0].status,
+            expenseId: row.bills[0].expenseId,
+            fundId: row.bills[0].fundId,
+            fund: row.bills[0].fund,
+            tenantInvoiceId: row.bills[0].tenantInvoiceId,
+            tenantInvoice: row.bills[0].tenantInvoice
+              ? {
+                  id: row.bills[0].tenantInvoice.id,
+                  number: row.bills[0].tenantInvoice.number,
+                  status: row.bills[0].tenantInvoice.status,
+                  total: row.bills[0].tenantInvoice.total,
+                  creditedAmount: row.bills[0].tenantInvoice.creditedAmount,
+                }
+              : null,
+            tenantAmount: row.bills[0].tenantAmount,
+            paidOn: row.bills[0].paidOn ? formatDateOnly(row.bills[0].paidOn) : null,
+            paidMethod: row.bills[0].paidMethod,
+            paidReference: row.bills[0].paidReference,
+            paidAt: row.bills[0].paidAt,
+          }
+        : null,
       quoteLines: row.quoteLines.map((l) => ({
         id: l.id,
         position: l.position,
@@ -823,13 +888,71 @@ export class WorkOrdersService {
     return { ...this.toStaffView(updated), vendorNotified };
   }
 
-  async verify(id: string, dto: WorkOrderOptionalNoteDto) {
+  async verify(id: string, dto: VerifyWorkOrderDto) {
     const ctx = orgContext();
     const before = await this.findForStaff(id);
     const note = optionalText(dto.note ?? undefined) ?? null;
     const now = new Date();
+    const req = before.maintenanceRequest;
+
+    const maxApproved = before.approvedAmount ?? before.agreedAmount ?? 0n;
+    const billAmount = dto.billAmount !== undefined ? BigInt(dto.billAmount) : maxApproved;
+    if (billAmount > maxApproved) {
+      throw AppError.fieldInvalid('billAmount', 'More than the approved amount');
+    }
+
+    const payer: WorkOrderPayer = dto.payer ?? 'OWNER';
+    let resolvedFundId: string | null = null;
+    let tenantAmount: bigint | null = null;
+    const incurredOn = todayInNairobi(before.doneAt ?? now);
+
+    if (billAmount > 0n) {
+      if (!ctx.permissions.has('expenses:create')) throw AppError.forbidden();
+      if (payer === 'TENANT' && !ctx.permissions.has('invoices:create')) throw AppError.forbidden();
+
+      if (payer === 'FUND') {
+        if (!dto.fundId) throw AppError.fieldInvalid('fundId', 'Choose a fund');
+        resolvedFundId =
+          (await this.expenses.checkFundProperty(req.property.id, dto.fundId)) ?? null;
+      } else if (payer === 'TENANT') {
+        if (!req.tenancyId) {
+          throw AppError.fieldInvalid('payer', 'This job has no tenancy to charge');
+        }
+        tenantAmount =
+          dto.tenantAmount !== undefined && dto.tenantAmount !== null
+            ? BigInt(dto.tenantAmount)
+            : billAmount;
+        if (tenantAmount < 1n || tenantAmount > billAmount) {
+          throw AppError.fieldInvalid(
+            'tenantAmount',
+            'Tenant amount must be between KES 0.01 and the bill amount',
+          );
+        }
+      }
+
+      await this.expenses.validateCreate({
+        propertyId: req.property.id,
+        unitId: req.unit.id,
+        fundId: payer === 'FUND' ? resolvedFundId : null,
+        incurredOn,
+      });
+    }
 
     const updated = await this.db.$transaction(async (tx) => {
+      if (billAmount > 0n) {
+        await lockMaintenanceRequestRow(tx, before.maintenanceRequestId);
+        const liveReq = await tx.maintenanceRequest.findUniqueOrThrow({
+          where: { id: before.maintenanceRequestId },
+          select: { expenseId: true, expense: { select: { voidedAt: true } } },
+        });
+        if (liveReq.expense && !liveReq.expense.voidedAt) {
+          throw AppError.conflict(
+            'An expense has already been recorded for this maintenance request',
+            'ALREADY_CONVERTED',
+          );
+        }
+      }
+
       const { count } = await tx.workOrder.updateMany({
         where: { id: before.id, status: 'DONE' },
         data: {
@@ -839,6 +962,100 @@ export class WorkOrdersService {
         },
       });
       if (!count) throw workOrderStateError();
+
+      if (billAmount > 0n) {
+        const expense = await this.expenses.createInTx(tx, {
+          orgId: ctx.orgId,
+          propertyId: req.property.id,
+          unitId: req.unit.id,
+          fundId: payer === 'FUND' ? resolvedFundId : null,
+          category: 'REPAIRS',
+          name: `${before.number} — ${req.title}`.slice(0, 200),
+          payee: before.vendor.name,
+          reference: before.number,
+          amount: billAmount,
+          incurredOn,
+          createdById: ctx.userId,
+        });
+
+        let tenantInvoiceId: string | null = null;
+        if (payer === 'TENANT') {
+          const tenancy = await tx.tenancy.findUnique({
+            where: { id: req.tenancyId! },
+            select: {
+              id: true,
+              tenantId: true,
+              unitId: true,
+              unit: { select: { propertyId: true } },
+            },
+          });
+          if (!tenancy || tenancy.unit.propertyId !== req.property.id) {
+            throw AppError.conflict(
+              'Tenancy does not belong to this maintenance request’s property',
+              'TENANCY_MISMATCH',
+            );
+          }
+          const today = todayInNairobi(now);
+          tenantInvoiceId = await this.issuer.issue(tx, {
+            orgId: ctx.orgId,
+            tenancy,
+            kind: 'ADHOC',
+            period: periodOf(today),
+            issueDate: parseDateOnly(today),
+            lines: [
+              {
+                kind: 'CHARGE',
+                description: `Repair: ${req.title} (${before.number})`.slice(0, 200),
+                quantity: '1.000',
+                unitAmount: tenantAmount!,
+                amount: tenantAmount!,
+              },
+            ],
+            createdById: ctx.userId,
+          });
+        }
+
+        const year = todayInNairobi(now).slice(0, 4);
+        const billNumber = await nextCode(tx, ctx.orgId, `vendor_bill:${year}`, `VB-${year}-`, 6);
+        const bill = await tx.vendorBill.create({
+          data: {
+            orgId: ctx.orgId,
+            number: billNumber,
+            workOrderId: before.id,
+            vendorId: before.vendorId,
+            propertyId: req.property.id,
+            amount: billAmount,
+            payer,
+            expenseId: expense.id,
+            fundId: payer === 'FUND' ? resolvedFundId : null,
+            tenantInvoiceId,
+            tenantAmount: payer === 'TENANT' ? tenantAmount : null,
+            status: 'UNPAID',
+            createdById: ctx.userId,
+          },
+        });
+
+        await this.audit.record(
+          {
+            action: 'vendor_bill.create',
+            entity: 'vendor_bill',
+            entityId: bill.id,
+            after: {
+              number: bill.number,
+              workOrderId: bill.workOrderId,
+              vendorId: bill.vendorId,
+              propertyId: bill.propertyId,
+              amount: bill.amount,
+              payer: bill.payer,
+              expenseId: bill.expenseId,
+              fundId: bill.fundId,
+              tenantInvoiceId: bill.tenantInvoiceId,
+              tenantAmount: bill.tenantAmount,
+            },
+          },
+          tx,
+        );
+      }
 
       await tx.workOrderUpdate.create({
         data: {

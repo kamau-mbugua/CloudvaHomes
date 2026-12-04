@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { BillingModule } from '../billing/billing.module.js';
 import { ExpensesModule } from '../expenses/expenses.module.js';
 import { FilesModule } from '../files/files.module.js';
 import { JobsGuard, JobTokenVerifier } from '../jobs/job-auth.js';
@@ -7,25 +8,29 @@ import { MaintenanceController, PublicVendorJobsController } from './maintenance
 import { MaintenanceService } from './maintenance.service.js';
 import { TaskPushesController } from './task-pushes.controller.js';
 import { TaskPushesService } from './task-pushes.service.js';
+import { VendorBillsController } from './vendor-bills.controller.js';
+import { VendorBillsService } from './vendor-bills.service.js';
 import { VendorsController } from './vendors.controller.js';
 import { VendorsService } from './vendors.service.js';
 import { PublicWorkOrdersController, WorkOrdersController } from './work-orders.controller.js';
 import { WorkOrdersService } from './work-orders.service.js';
 
 @Module({
-  imports: [PortfolioModule, FilesModule, ExpensesModule],
+  imports: [PortfolioModule, FilesModule, ExpensesModule, BillingModule],
   controllers: [
     MaintenanceController,
     PublicVendorJobsController,
     VendorsController,
     WorkOrdersController,
     PublicWorkOrdersController,
+    VendorBillsController,
     TaskPushesController,
   ],
   providers: [
     MaintenanceService,
     VendorsService,
     WorkOrdersService,
+    VendorBillsService,
     TaskPushesService,
     JobTokenVerifier,
     JobsGuard,

@@ -8,12 +8,14 @@ import {
   IsUUID,
   IsBoolean,
   IsEmail,
+  Matches,
   MaxLength,
   MinLength,
   ValidateIf,
 } from 'class-validator';
 import { IsDateOnly } from '../../common/dates/date-only.js';
 import { PaginationQueryDto } from '../../common/http/pagination.js';
+import { KRA_PIN } from '../organizations/organizations.dto.js';
 import { IsMinorAmount } from '../portfolio/money.dto.js';
 
 export const MAINTENANCE_CATEGORIES = [
@@ -260,6 +262,13 @@ export class CreateVendorDto {
   @IsString()
   @MaxLength(1000)
   notes?: string | null;
+
+  @ApiPropertyOptional({ nullable: true, example: 'A001234567Z' })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null && v !== '')
+  @IsString()
+  @Matches(KRA_PIN, { message: 'Enter a valid KRA PIN, e.g. A123456789Z' })
+  kraPin?: string | null;
 }
 
 export class UpdateVendorDto extends CreateVendorDto {

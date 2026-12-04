@@ -1,17 +1,20 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, errorMessage } from '../../lib/api/client';
 import type { DataEnvelope, PageEnvelope, PageMeta } from '../../lib/api/types';
-import { useCan } from '../../lib/auth/useAuth';
+import { useCan, useSession } from '../../lib/auth/useAuth';
 import { formatDateTime, formatDay, todayInNairobi } from '../../lib/dates';
-import { formatKES, parseAmount } from '../../lib/money';
+import { formatKES, minorToInput, parseAmount } from '../../lib/money';
 import { useToast } from '../../lib/useToast';
 import { EmptyState } from '../../components/EmptyState';
 import { TableSkeleton } from '../../components/Loading';
 import { Pager } from '../../components/Pager';
 import { Sheet } from '../../components/Sheet';
 import { PropertySelect } from '../billing/ui';
+import { usePropertyFunds } from '../portfolio/api';
+import { isEstatePropertyMode } from '../portfolio/estate';
 import { useListFilters } from '../portfolio/hooks';
 import { Field } from '../portfolio/ui';
 import { useActiveVendors } from './vendorsApi';
@@ -22,13 +25,22 @@ import {
   MAINTENANCE_PRIORITIES,
   MAINTENANCE_STATUSES,
   type MaintenanceRequestItem,
+  type VendorBillPaidMethod,
+  type VendorPayoutDetails,
   type WorkOrderItem,
+  type WorkOrderPayer,
 } from './types';
 import {
   isNewWorkOrderFormValid,
   workOrderDisplayAmount,
   workOrderStatusMeta,
 } from './workOrderRules';
+import {
+  validateVerifyAmounts,
+  vendorBillActions,
+  verifyPayerOptions,
+  verifySummaryLine,
+} from './vendorBillRules';
 
 type MaintenancePageEnvelope = PageEnvelope<MaintenanceRequestItem> & {
   meta: PageMeta & {
@@ -1260,9 +1272,21 @@ function WorkOrderDetailPanel({
   workOrder: WorkOrderItem;
   onChanged: () => Promise<void>;
 }) {
+  const qc = useQueryClient();
   const toast = useToast();
+  const session = useSession();
+  const canUpdateExpenses = useCan('expenses:update');
   const [promptMode, setPromptMode] = useState<'reject' | 'send-back' | 'cancel' | null>(null);
   const [promptNote, setPromptNote] = useState('');
+  const [verifying, setVerifying] = useState(false);
+
+  const [payingBill, setPayingBill] = useState(false);
+  const [paidOn, setPaidOn] = useState(todayInNairobi());
+  const [paidMethod, setPaidMethod] = useState<VendorBillPaidMethod>('MPESA');
+  const [paidRef, setPaidRef] = useState('');
+  const [fullPayout, setFullPayout] = useState<VendorPayoutDetails | null>(null);
+  const [voidingBill, setVoidingBill] = useState(false);
+  const [voidReason, setVoidReason] = useState('');
 
   const copyLink = useMutation({
     mutationFn: () =>
@@ -1313,15 +1337,50 @@ function WorkOrderDetailPanel({
     onError: (err) => toast.failed(errorMessage(err)),
   });
 
-  const verifyMut = useMutation({
+  const revealPayout = useMutation({
     mutationFn: () =>
-      api.post<DataEnvelope<WorkOrderItem>>(
-        `/work-orders/${encodeURIComponent(wo.id)}/verify`,
-        {},
-      ),
+      api
+        .get<DataEnvelope<VendorPayoutDetails | null>>(
+          `/vendors/${encodeURIComponent(wo.vendor.id)}/payout`,
+        )
+        .then((r) => r.data),
+    onSuccess: (data) => setFullPayout(data),
+    onError: (err) => toast.failed(errorMessage(err)),
+  });
+
+  const payBillMut = useMutation({
+    mutationFn: () =>
+      api.post(`/vendor-bills/${encodeURIComponent(wo.bill!.id)}/pay`, {
+        paidOn,
+        method: paidMethod,
+        reference: paidRef.trim() || undefined,
+      }),
     onSuccess: async () => {
-      await onChanged();
-      toast.saved(`Verified ${wo.number}.`);
+      await Promise.all([
+        onChanged(),
+        qc.invalidateQueries({ queryKey: ['vendor-bills'] }),
+      ]);
+      setPayingBill(false);
+      setPaidRef('');
+      toast.saved(`Bill ${wo.bill?.number} recorded as paid.`);
+    },
+    onError: (err) => toast.failed(errorMessage(err)),
+  });
+
+  const voidBillMut = useMutation({
+    mutationFn: () =>
+      api.post(`/vendor-bills/${encodeURIComponent(wo.bill!.id)}/void`, {
+        reason: voidReason.trim(),
+      }),
+    onSuccess: async () => {
+      await Promise.all([
+        onChanged(),
+        qc.invalidateQueries({ queryKey: ['vendor-bills'] }),
+        qc.invalidateQueries({ queryKey: ['expenses'] }),
+      ]);
+      setVoidingBill(false);
+      setVoidReason('');
+      toast.saved(`Bill ${wo.bill?.number} voided.`);
     },
     onError: (err) => toast.failed(errorMessage(err)),
   });
@@ -1481,10 +1540,9 @@ function WorkOrderDetailPanel({
           <button
             type="button"
             className="nx-btn nx-btn--sm nx-btn--primary"
-            disabled={verifyMut.isPending}
-            onClick={() => verifyMut.mutate()}
+            onClick={() => setVerifying((v) => !v)}
           >
-            {verifyMut.isPending ? 'Verifying…' : 'Verify work'}
+            {verifying ? 'Close verify' : 'Verify work'}
           </button>
         ) : null}
         {wo.canSendBack ? (
@@ -1551,6 +1609,209 @@ function WorkOrderDetailPanel({
         </div>
       ) : null}
 
+      {wo.canVerify && verifying ? (
+        <VerifyWorkOrderForm
+          workOrder={wo}
+          orgKind={session?.activeOrganization?.kind}
+          onDone={async () => {
+            setVerifying(false);
+            await Promise.all([
+              onChanged(),
+              qc.invalidateQueries({ queryKey: ['vendor-bills'] }),
+              qc.invalidateQueries({ queryKey: ['expenses'] }),
+            ]);
+          }}
+          onCancel={() => setVerifying(false)}
+        />
+      ) : null}
+
+      {wo.bill ? (() => {
+        const bill = wo.bill;
+        const actions = vendorBillActions({
+          status: bill.status,
+          canUpdateExpenses,
+          tenantInvoice: bill.tenantInvoice,
+        });
+        const refRequired = paidMethod === 'MPESA' || paidMethod === 'BANK';
+        return (
+          <div className="ag__card" style={{ padding: '0.75rem', display: 'grid', gap: 8 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <div>
+                <strong className="code">{bill.number}</strong>{' '}
+                <span className="num">{formatKES(bill.amount)}</span>
+                <span className="ad__sub">
+                  Payer: {bill.payer}
+                  {bill.fund ? ` (${bill.fund.name})` : ''}
+                  {bill.tenantAmount ? ` · Tenant charged ${formatKES(bill.tenantAmount)}` : ''}
+                </span>
+              </div>
+              <span className={`ad__badge ${bill.status === 'PAID' ? 'ad__badge--ok' : bill.status === 'UNPAID' ? 'ad__badge--warn' : 'ad__badge--neutral'}`}>
+                {bill.status === 'PAID'
+                  ? `Paid ${bill.paidOn ? formatDay(bill.paidOn) : ''}`
+                  : bill.status === 'UNPAID'
+                    ? 'Unpaid'
+                    : 'Void'}
+              </span>
+            </div>
+
+            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', fontSize: '0.88rem' }}>
+              <Link to={`/app/expenses?q=${encodeURIComponent(wo.number)}`}>View expense</Link>
+              {bill.tenantInvoice ? (
+                <Link to={`/app/invoices/${encodeURIComponent(bill.tenantInvoice.id)}`}>
+                  Invoice {bill.tenantInvoice.number} ({bill.tenantInvoice.status})
+                </Link>
+              ) : null}
+            </div>
+
+            {actions.voidBlockedByInvoice && bill.tenantInvoice ? (
+              <p className="ad__muted" style={{ margin: 0, fontSize: '0.86rem' }}>
+                Void or credit invoice {bill.tenantInvoice.number} first before voiding this bill.
+              </p>
+            ) : null}
+
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {actions.showPay ? (
+                <button
+                  type="button"
+                  className="nx-btn nx-btn--sm nx-btn--primary"
+                  onClick={() => {
+                    setPayingBill((v) => !v);
+                    setVoidingBill(false);
+                  }}
+                >
+                  Record paid
+                </button>
+              ) : null}
+              {actions.showVoid ? (
+                <button
+                  type="button"
+                  className="nx-btn nx-btn--sm"
+                  onClick={() => {
+                    setVoidingBill((v) => !v);
+                    setPayingBill(false);
+                  }}
+                >
+                  Void bill
+                </button>
+              ) : null}
+            </div>
+
+            {payingBill && actions.showPay ? (
+              <div style={{ display: 'grid', gap: 8, borderTop: '1px solid var(--nx-border, #e2e8f0)', paddingTop: 8 }}>
+                {wo.vendor.payout?.masked ? (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span className="ad__sub">Payout: {wo.vendor.payout.masked}</span>
+                    {!fullPayout ? (
+                      <button
+                        type="button"
+                        className="nx-btn nx-btn--sm"
+                        disabled={revealPayout.isPending}
+                        onClick={() => revealPayout.mutate()}
+                      >
+                        {revealPayout.isPending ? 'Loading…' : 'Show full details'}
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+                {fullPayout ? (
+                  <div style={{ fontSize: '0.88rem' }}>
+                    {fullPayout.method === 'MPESA' ? `M-Pesa: ${fullPayout.phone}` : null}
+                    {fullPayout.method === 'BANK'
+                      ? `${fullPayout.bankName}${fullPayout.branch ? ` (${fullPayout.branch})` : ''} · ${fullPayout.accountName} · ${fullPayout.accountNumber}`
+                      : null}
+                    {fullPayout.method === 'CHEQUE' ? `Cheque to ${fullPayout.payeeName}` : null}
+                  </div>
+                ) : null}
+                <div className="fm__grid">
+                  <Field id={`wo-paid-on-${wo.id}`} label="Paid on">
+                    <input
+                      id={`wo-paid-on-${wo.id}`}
+                      className="nx-input"
+                      type="date"
+                      max={todayInNairobi()}
+                      value={paidOn}
+                      onChange={(e) => setPaidOn(e.target.value)}
+                    />
+                  </Field>
+                  <Field id={`wo-paid-method-${wo.id}`} label="Method">
+                    <select
+                      id={`wo-paid-method-${wo.id}`}
+                      className="nx-select"
+                      value={paidMethod}
+                      onChange={(e) => setPaidMethod(e.target.value as VendorBillPaidMethod)}
+                    >
+                      <option value="MPESA">M-Pesa</option>
+                      <option value="BANK">Bank transfer</option>
+                      <option value="CASH">Cash</option>
+                      <option value="CHEQUE">Cheque</option>
+                    </select>
+                  </Field>
+                  <Field
+                    id={`wo-paid-ref-${wo.id}`}
+                    label={refRequired ? 'Reference' : 'Reference (optional)'}
+                    wide
+                  >
+                    <input
+                      id={`wo-paid-ref-${wo.id}`}
+                      className="nx-input"
+                      type="text"
+                      value={paidRef}
+                      onChange={(e) => setPaidRef(e.target.value)}
+                    />
+                  </Field>
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="nx-btn nx-btn--sm nx-btn--primary"
+                    disabled={payBillMut.isPending || (refRequired && !paidRef.trim())}
+                    onClick={() => payBillMut.mutate()}
+                  >
+                    {payBillMut.isPending ? 'Saving…' : 'Confirm paid'}
+                  </button>
+                  <button
+                    type="button"
+                    className="nx-btn nx-btn--sm"
+                    onClick={() => setPayingBill(false)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
+            {voidingBill && actions.showVoid ? (
+              <div style={{ display: 'grid', gap: 6, borderTop: '1px solid var(--nx-border, #e2e8f0)', paddingTop: 8 }}>
+                <textarea
+                  className="nx-textarea"
+                  rows={2}
+                  placeholder="Reason for voiding this bill…"
+                  value={voidReason}
+                  onChange={(e) => setVoidReason(e.target.value)}
+                />
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="nx-btn nx-btn--sm nx-btn--danger"
+                    disabled={voidBillMut.isPending || !voidReason.trim()}
+                    onClick={() => voidBillMut.mutate()}
+                  >
+                    {voidBillMut.isPending ? 'Voiding…' : 'Confirm void'}
+                  </button>
+                  <button
+                    type="button"
+                    className="nx-btn nx-btn--sm"
+                    onClick={() => setVoidingBill(false)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        );
+      })() : null}
+
       {wo.updates.length > 0 ? (
         <div style={{ display: 'grid', gap: 6 }}>
           <span className="ad__sub">Updates</span>
@@ -1577,6 +1838,191 @@ function WorkOrderDetailPanel({
           ))}
         </div>
       ) : null}
+    </div>
+  );
+}
+
+function VerifyWorkOrderForm({
+  workOrder: wo,
+  orgKind,
+  onDone,
+  onCancel,
+}: {
+  workOrder: WorkOrderItem;
+  orgKind: string | undefined;
+  onDone: () => Promise<void>;
+  onCancel: () => void;
+}) {
+  const toast = useToast();
+  const approvedCap = wo.approvedAmount ?? wo.agreedAmount ?? 0;
+  const defaultShillings = minorToInput(approvedCap).replace(/,/g, '');
+  const [payer, setPayer] = useState<WorkOrderPayer>('OWNER');
+  const [billAmountShillings, setBillAmountShillings] = useState(defaultShillings);
+  const [tenantAmountShillings, setTenantAmountShillings] = useState(defaultShillings);
+  const [fundId, setFundId] = useState('');
+  const [note, setNote] = useState('');
+
+  const showFundPicker = isEstatePropertyMode(wo.property?.mode);
+  const funds = usePropertyFunds(wo.property?.id ?? '', {
+    enabled: showFundPicker && Boolean(wo.property?.id),
+    status: 'ACTIVE',
+  });
+
+  const payerOptions = verifyPayerOptions({
+    orgKind,
+    hasTenancy: Boolean(wo.tenancyId),
+    propertyMode: wo.property?.mode,
+  });
+
+  const check = validateVerifyAmounts({
+    billAmountShillings,
+    approvedCapMinor: approvedCap,
+    payer,
+    fundId,
+    tenantAmountShillings,
+  });
+
+  const selectedFund = (funds.data ?? []).find((f) => f.id === fundId);
+  const summary = check.valid
+    ? verifySummaryLine({
+        billAmountMinor: check.billAmountMinor ?? 0,
+        payer,
+        vendorName: wo.vendor.name,
+        tenantAmountMinor: check.tenantAmountMinor,
+        fundName: selectedFund?.name,
+        orgKind,
+      })
+    : null;
+
+  const verifyMut = useMutation({
+    mutationFn: () =>
+      api.post<DataEnvelope<WorkOrderItem>>(
+        `/work-orders/${encodeURIComponent(wo.id)}/verify`,
+        {
+          payer,
+          billAmount: check.billAmountMinor,
+          ...(payer === 'FUND' && (check.billAmountMinor ?? 0) > 0 ? { fundId } : {}),
+          ...(payer === 'TENANT' && (check.billAmountMinor ?? 0) > 0
+            ? { tenantAmount: check.tenantAmountMinor }
+            : {}),
+          ...(note.trim() ? { note: note.trim() } : {}),
+        },
+      ),
+    onSuccess: async () => {
+      toast.saved(`Verified ${wo.number}.`);
+      await onDone();
+    },
+    onError: (err) => toast.failed(errorMessage(err)),
+  });
+
+  return (
+    <div className="ag__card" style={{ padding: '0.85rem', display: 'grid', gap: '0.65rem' }}>
+      <strong>Verify work order</strong>
+
+      <Field id={`ver-payer-${wo.id}`} label="Who pays">
+        <select
+          id={`ver-payer-${wo.id}`}
+          className="nx-select"
+          value={payer}
+          onChange={(e) => setPayer(e.target.value as WorkOrderPayer)}
+        >
+          {payerOptions.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
+      </Field>
+
+      <Field
+        id={`ver-amount-${wo.id}`}
+        label="Bill amount (KES)"
+        hint={`Approved maximum: ${formatKES(approvedCap)}`}
+      >
+        <input
+          id={`ver-amount-${wo.id}`}
+          className="nx-input num"
+          type="text"
+          inputMode="decimal"
+          value={billAmountShillings}
+          onChange={(e) => {
+            setBillAmountShillings(e.target.value);
+            if (tenantAmountShillings === billAmountShillings) {
+              setTenantAmountShillings(e.target.value);
+            }
+          }}
+        />
+      </Field>
+
+      {payer === 'FUND' ? (
+        <Field id={`ver-fund-${wo.id}`} label="Estate fund">
+          <select
+            id={`ver-fund-${wo.id}`}
+            className="nx-select"
+            value={fundId}
+            onChange={(e) => setFundId(e.target.value)}
+          >
+            <option value="">Choose a fund…</option>
+            {(funds.data ?? []).map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+      ) : null}
+
+      {payer === 'TENANT' ? (
+        <>
+          <Field id={`ver-tenant-amt-${wo.id}`} label="Amount to charge the tenant (KES)">
+            <input
+              id={`ver-tenant-amt-${wo.id}`}
+              className="nx-input num"
+              type="text"
+              inputMode="decimal"
+              value={tenantAmountShillings}
+              onChange={(e) => setTenantAmountShillings(e.target.value)}
+            />
+          </Field>
+          <p className="ad__muted" style={{ margin: 0, fontSize: '0.85rem' }}>
+            Only charge a tenant for damage they’re responsible for under their lease.
+          </p>
+        </>
+      ) : null}
+
+      <Field id={`ver-note-${wo.id}`} label="Verification note (optional)">
+        <textarea
+          id={`ver-note-${wo.id}`}
+          className="nx-textarea"
+          rows={2}
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+        />
+      </Field>
+
+      {summary ? (
+        <p className="ad__sub" style={{ margin: 0 }}>
+          {summary}
+        </p>
+      ) : check.error ? (
+        <p className="ad__error" role="alert" style={{ margin: 0 }}>
+          {check.error}
+        </p>
+      ) : null}
+
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button
+          type="button"
+          className="nx-btn nx-btn--sm nx-btn--primary"
+          disabled={verifyMut.isPending || !check.valid}
+          onClick={() => verifyMut.mutate()}
+        >
+          {verifyMut.isPending ? 'Verifying…' : 'Confirm verify'}
+        </button>
+        <button type="button" className="nx-btn nx-btn--sm" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
     </div>
   );
 }

@@ -28,8 +28,8 @@ import {
   VendorDoneWorkOrderDto,
   VendorQuoteWorkOrderDto,
   VendorUpdateWorkOrderDto,
+  VerifyWorkOrderDto,
   WorkOrderNoteRequiredDto,
-  WorkOrderOptionalNoteDto,
 } from './work-orders.dto.js';
 import { WorkOrdersService } from './work-orders.service.js';
 
@@ -90,7 +90,7 @@ export class WorkOrdersController {
   @Post('work-orders/:id/verify')
   @HttpCode(200)
   @RequirePermission('maintenance:update')
-  async verify(@Param('id', ParseUUIDPipe) id: string, @Body() dto: WorkOrderOptionalNoteDto) {
+  async verify(@Param('id', ParseUUIDPipe) id: string, @Body() dto: VerifyWorkOrderDto) {
     return ok(await this.workOrders.verify(id, dto));
   }
 
