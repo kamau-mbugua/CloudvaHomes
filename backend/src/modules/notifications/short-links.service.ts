@@ -26,6 +26,7 @@ const LENGTHS: Record<ShortLinkKind, number[]> = {
   receipt: [12, 13, 14, 15, 16],
   application: [12, 13, 14, 15, 16],
   waitlist: [12, 13, 14, 15, 16],
+  visitor_pass: [12, 13, 14, 15, 16],
   map: [8, 9, 10, 11, 12],
   vacancy: [8, 9, 10, 11, 12],
 };
@@ -56,7 +57,14 @@ export function rateKeyFor(ip: string): string {
 }
 
 export type ShortLinkKind =
-  'booking' | 'map' | 'invitation' | 'receipt' | 'vacancy' | 'application' | 'waitlist';
+  | 'booking'
+  | 'map'
+  | 'invitation'
+  | 'receipt'
+  | 'vacancy'
+  | 'application'
+  | 'waitlist'
+  | 'visitor_pass';
 
 const sha256 = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex');
 

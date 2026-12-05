@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -69,6 +70,9 @@ export function PropertySheet({
     landlordId: property?.landlord?.id ?? landlordId ?? '',
     status: property?.status ?? 'ACTIVE',
   });
+  const [visitorPassesEnabled, setVisitorPassesEnabled] = useState(
+    Boolean(property?.visitorPassesEnabled),
+  );
   const { values, errors, set } = form;
 
   const save = useMutation({
@@ -137,6 +141,7 @@ export function PropertySheet({
           use: values.use,
           ...(showMode ? { mode: values.mode } : {}),
           ...(isEstate ? { restrictAmenitiesAfterDays: arrearsDays } : {}),
+          ...(showMode ? { visitorPassesEnabled } : {}),
           status: values.status,
         }
       : {
@@ -148,6 +153,7 @@ export function PropertySheet({
           use: values.use,
           ...(showMode ? { mode: values.mode } : {}),
           ...(isEstate && arrearsDays !== null ? { restrictAmenitiesAfterDays: arrearsDays } : {}),
+          ...(showMode ? { visitorPassesEnabled } : {}),
         };
     if (isAgency) body.landlordId = values.landlordId;
     save.mutate(body);
@@ -245,6 +251,17 @@ export function PropertySheet({
                 aria-invalid={Boolean(errors.restrictAmenitiesAfterDays)}
               />
             </Field>
+          ) : null}
+
+          {showMode ? (
+            <label className="py__daterange" style={{ gridColumn: '1 / -1' }}>
+              <input
+                type="checkbox"
+                checked={visitorPassesEnabled}
+                onChange={(e) => setVisitorPassesEnabled(e.target.checked)}
+              />
+              <span>Visitor passes at the gate</span>
+            </label>
           ) : null}
 
           {property ? (

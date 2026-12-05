@@ -11,15 +11,17 @@ import { tenantMenuFor } from './tenantMenu';
 export function TenantSidebar({
   collapsed,
   tenancies,
+  visitorPassesEnabled,
   onToggleCollapsed,
   onNavigate,
 }: {
   collapsed: boolean;
   tenancies?: readonly { kind?: TenancyKind | string | null; status?: string | null }[] | null;
+  visitorPassesEnabled?: boolean;
   onToggleCollapsed: () => void;
   onNavigate: () => void;
 }) {
-  const menu = tenantMenuFor(tenancies);
+  const menu = tenantMenuFor(tenancies, { visitorPassesEnabled });
   return (
     <nav className={`sb ${collapsed ? 'is-collapsed' : ''}`} aria-label="Tenant menu">
       <div className="sb__brand">

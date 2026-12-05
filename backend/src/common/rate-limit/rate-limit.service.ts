@@ -46,6 +46,29 @@ export class RateLimitService {
     }
   }
 
+  /** Read-only check: true when the bucket has already reached `rule.limit` in the current window. */
+  async isLimited(rule: RateLimitRule, now = new Date()): Promise<boolean> {
+    const windowStart = windowStartFor(now, rule.windowSeconds);
+    const row = await this.prisma.rateLimitBucket.findUnique({
+      where: { key_windowStart: { key: rule.key, windowStart } },
+      select: { count: true },
+    });
+    return (row?.count ?? 0) >= rule.limit;
+  }
+
+  /** Read-only check across rules; throws 429 RATE_LIMITED without incrementing if any is spent. */
+  async assertNotLimited(...rules: RateLimitRule[]): Promise<void> {
+    const now = new Date();
+    for (const rule of rules) {
+      if (await this.isLimited(rule, now)) {
+        const windowStart = windowStartFor(now, rule.windowSeconds);
+        const expiresAt = new Date(windowStart.getTime() + rule.windowSeconds * 1000);
+        const retryAfter = Math.max(1, Math.ceil((expiresAt.getTime() - now.getTime()) / 1000));
+        throw AppError.rateLimited(retryAfter);
+      }
+    }
+  }
+
   /** Clears a subject's counters, e.g. after a successful sign-in. */
   async reset(keyPrefix: string): Promise<void> {
     await this.prisma.rateLimitBucket.deleteMany({ where: { key: { startsWith: keyPrefix } } });

@@ -38,6 +38,7 @@ import { renderInvoicePdf } from '../billing/invoices/invoice-pdf.js';
 import { sendFile } from '../files/uploads.controller.js';
 import { MAX_UPLOAD_BYTES } from '../files/uploads.service.js';
 import { renderOwnerFundStatementPdf } from '../funds/owner-fund-statement-pdf.js';
+import { CreateVisitorPassDto } from '../gate/gate.dto.js';
 import { JobsGuard } from '../jobs/job-auth.js';
 import {
   CreateTenantMaintenanceRequestDto,
@@ -512,6 +513,37 @@ export class TenantPortalController {
   ) {
     const { upload, data } = await this.portal.estateDocumentFile(id, documentId);
     return sendFile(res, upload, data);
+  }
+
+  @Get(':id/visitor-passes')
+  visitorPasses(@Param('id', ParseUUIDPipe) id: string, @Query() q: PaginationQueryDto) {
+    return this.portal.visitorPassesList(id, q);
+  }
+
+  @Post(':id/visitor-passes')
+  async createVisitorPass(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CreateVisitorPassDto,
+  ) {
+    return ok(await this.portal.createVisitorPass(id, dto));
+  }
+
+  @Post(':id/visitor-passes/:passId/cancel')
+  @HttpCode(200)
+  async cancelVisitorPass(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('passId', ParseUUIDPipe) passId: string,
+  ) {
+    return ok(await this.portal.cancelVisitorPass(id, passId));
+  }
+
+  @Post(':id/visitor-passes/:passId/resend')
+  @HttpCode(200)
+  async resendVisitorPass(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('passId', ParseUUIDPipe) passId: string,
+  ) {
+    return ok(await this.portal.resendVisitorPass(id, passId));
   }
 }
 

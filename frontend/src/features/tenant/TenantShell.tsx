@@ -32,7 +32,10 @@ export function TenantShell() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const overview = useConsolidatedOverview();
   const [scope, setScope] = useHomeScope(overview.data);
-  const menu = tenantMenuFor(overview.data?.tenancies);
+  const visitorPassesEnabled = session.tenantOf.some((a) =>
+    a.units?.some((u) => u.visitorPassesEnabled),
+  );
+  const menu = tenantMenuFor(overview.data?.tenancies, { visitorPassesEnabled });
   const page =
     pathname.startsWith('/tenant/funds')
       ? 'Fund statements'
@@ -59,6 +62,7 @@ export function TenantShell() {
       <TenantSidebar
         collapsed={collapsed}
         tenancies={overview.data?.tenancies}
+        visitorPassesEnabled={visitorPassesEnabled}
         onToggleCollapsed={() => setCollapsed((was) => { writeStored(COLLAPSED_KEY, was ? '0' : '1'); return !was; })}
         onNavigate={() => setDrawerOpen(false)}
       />

@@ -23,6 +23,8 @@ import { InvoicesService } from '../billing/invoices/invoices.service.js';
 import { UploadsService } from '../files/uploads.service.js';
 import { FundLedgerService } from '../funds/fund-ledger.service.js';
 import { FundsService } from '../funds/funds.service.js';
+import type { CreateVisitorPassDto } from '../gate/gate.dto.js';
+import { GateService } from '../gate/gate.service.js';
 import { assertFundStatementWindow, toOwnerFundStatement } from '../funds/owner-fund-statement.js';
 import type {
   CreateTenantMaintenanceRequestDto,
@@ -67,6 +69,7 @@ export class TenantPortalService {
     private readonly stk: StkService,
     private readonly tenantAccounts: TenantAccountsService,
     private readonly maintenance: MaintenanceService,
+    private readonly gate: GateService,
     private readonly uploads: UploadsService,
     private readonly inspectionRecords: InspectionsService,
     private readonly certificates: PaymentCertificatesService,
@@ -628,6 +631,22 @@ export class TenantPortalService {
 
   rateRequest(tenantId: string, requestId: string, dto: RateMaintenanceRequestDto) {
     return this.as(tenantId, () => this.maintenance.rateForTenant(tenantId, requestId, dto));
+  }
+
+  visitorPassesList(tenantId: string, q: PaginationQueryDto) {
+    return this.as(tenantId, () => this.gate.listForResident(tenantId, q));
+  }
+
+  createVisitorPass(tenantId: string, dto: CreateVisitorPassDto) {
+    return this.as(tenantId, () => this.gate.createForResident(tenantId, dto));
+  }
+
+  cancelVisitorPass(tenantId: string, passId: string) {
+    return this.as(tenantId, () => this.gate.cancelForResident(tenantId, passId));
+  }
+
+  resendVisitorPass(tenantId: string, passId: string) {
+    return this.as(tenantId, () => this.gate.resendForResident(tenantId, passId));
   }
 
   uploadMaintenancePhoto(tenantId: string, file?: { buffer: Buffer; size: number }) {

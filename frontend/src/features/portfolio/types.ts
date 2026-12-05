@@ -54,6 +54,7 @@ export interface Property {
   mode?: PropertyMode;
   /** Phase 16 slice 4: days past due before a unit is flagged in arrears (null = off). */
   restrictAmenitiesAfterDays?: number | null;
+  visitorPassesEnabled?: boolean;
   status: RecordStatus;
   /** Always set in an agency, always null in a landlord organisation. */
   landlord: CodedRef | null;

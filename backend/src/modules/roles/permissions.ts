@@ -48,10 +48,16 @@ const APPLICANT_PERMISSIONS = [
   { key: 'applicants:update', label: 'Manage viewing slots, viewings, notes and applicants' },
 ];
 
+const GATE_PERMISSIONS = [
+  { key: 'gate:view', label: 'See visitor passes and the gate log' },
+  { key: 'gate:record', label: 'Check visitors in and out at the gate' },
+];
+
 const STAYS_KEY_SET = new Set(STAYS_PERMISSIONS.map((p) => p.key));
 const RENT_ONLY_KEY_SET = new Set([
   ...VACANCY_PERMISSIONS.map((p) => p.key),
   ...APPLICANT_PERMISSIONS.map((p) => p.key),
+  ...GATE_PERMISSIONS.map((p) => p.key),
   'work-orders:approve',
   'vendor-bills:pay',
 ]);
@@ -142,6 +148,11 @@ export const PERMISSION_CATALOGUE: PermissionGroup[] = [
     ],
   },
   {
+    group: 'gate',
+    label: 'Gate',
+    permissions: GATE_PERMISSIONS,
+  },
+  {
     group: 'reports',
     label: 'Reports',
     permissions: [{ key: 'reports:view', label: 'View reports and dashboard figures' }],
@@ -181,7 +192,9 @@ const HOST_VIEW_ALL = HOST_PERMISSIONS.filter((p) => p.endsWith(':view'));
 const RENT_PERMISSIONS = ALL_PERMISSIONS.filter((p) => !STAYS_KEY_SET.has(p));
 const RENT_VIEW_ALL = RENT_PERMISSIONS.filter((p) => p.endsWith(':view'));
 
-export type SystemRole = 'OWNER' | 'MANAGER' | 'ACCOUNTANT' | 'CARETAKER';
+export type SystemRole = 'OWNER' | 'MANAGER' | 'ACCOUNTANT' | 'CARETAKER' | 'GUARD';
+
+export type CoreSystemRole = 'OWNER' | 'MANAGER' | 'ACCOUNTANT' | 'CARETAKER';
 
 export interface RoleDefault {
   name: string;
@@ -189,7 +202,11 @@ export interface RoleDefault {
   permissions: readonly string[];
 }
 
-export function systemRoleDefaults(kind: OrgKind): Record<SystemRole, RoleDefault> {
+export type SystemRoleDefaultsMap = Record<CoreSystemRole, RoleDefault> & {
+  GUARD?: RoleDefault;
+};
+
+export function systemRoleDefaults(kind: OrgKind): SystemRoleDefaultsMap {
   if (kind === 'HOST') {
     return {
       OWNER: {
@@ -273,7 +290,14 @@ export function systemRoleDefaults(kind: OrgKind): Record<SystemRole, RoleDefaul
       permissions: [
         ...RENT_VIEW_ALL.filter(
           (p) =>
-            !['users:view', 'roles:view', 'audit:view', 'site:view', 'applicants:view'].includes(p),
+            ![
+              'users:view',
+              'roles:view',
+              'audit:view',
+              'site:view',
+              'applicants:view',
+              'gate:view',
+            ].includes(p),
         ),
         'invoices:create',
         'invoices:update',
@@ -309,7 +333,14 @@ export function systemRoleDefaults(kind: OrgKind): Record<SystemRole, RoleDefaul
         'maintenance:view',
         'maintenance:create',
         'maintenance:update',
+        'gate:view',
+        'gate:record',
       ],
+    },
+    GUARD: {
+      name: 'Guard',
+      description: 'Checks visitors in and out at the gate. Nothing else.',
+      permissions: ['properties:view', 'gate:view', 'gate:record'],
     },
   };
 }

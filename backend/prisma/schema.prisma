@@ -83,6 +83,9 @@ model User {
   paidVendorBills         VendorBill[]      @relation("PaidVendorBills")
   voidedVendorBills       VendorBill[]      @relation("VoidedVendorBills")
   createdPlannedJobs      PlannedJob[]      @relation("CreatedPlannedJobs")
+  createdVisitorPasses    VisitorPass[]     @relation("CreatedVisitorPasses")
+  cancelledVisitorPasses  VisitorPass[]     @relation("CancelledVisitorPasses")
+  recordedGateEvents      GateEvent[]       @relation("RecordedGateEvents")
 
   @@map("users")
 }
@@ -216,6 +219,7 @@ enum SystemRoleKey {
   MANAGER
   ACCOUNTANT
   CARETAKER
+  GUARD
 }
 
 model Invitation {
@@ -397,6 +401,8 @@ model Property {
   mode                       PropertyMode @default(RENTAL)
   /// Phase 16 slice 4: days past due before a unit is flagged in arrears (null = off, 1–365).
   restrictAmenitiesAfterDays Int?
+  /// Phase 27 slice 1: whether residents can issue visitor passes for the gate.
+  visitorPassesEnabled       Boolean      @default(false)
   status                     RecordStatus @default(ACTIVE)
   createdAt                  DateTime     @default(now())
   updatedAt                  DateTime     @updatedAt
@@ -421,6 +427,8 @@ model Property {
   funds               Fund[]
   levies              Levy[]
   estateDocuments     EstateDocument[]
+  visitorPasses       VisitorPass[]
+  gateEvents          GateEvent[]
 
   @@unique([orgId, code])
   @@index([orgId, name])
@@ -521,6 +529,7 @@ model Unit {
   applicants          Applicant[]
   chargeUnitAmounts   ChargeUnitAmount[]
   levyCharges         LevyCharge[]
+  visitorPasses       VisitorPass[]
 
   @@unique([propertyId, number])
   @@index([orgId, propertyId])
@@ -579,6 +588,7 @@ model Tenant {
   payments            Payment[]
   maintenanceRequests MaintenanceRequest[]
   signatures          Signature[]
+  visitorPasses       VisitorPass[]
 
   @@unique([orgId, code])
   @@unique([orgId, phone])
@@ -3438,4 +3448,78 @@ model WebhookDelivery {
   @@index([endpointId, createdAt(sort: Desc)])
   @@index([createdAt])
   @@map("webhook_deliveries")
+}
+
+// ───────────────────────────── Visitor passes & gate (phase 27, slice 1) ─────────────────────────────
+
+enum VisitorPassStatus {
+  ACTIVE
+  CANCELLED
+}
+
+enum GateEventKind {
+  ENTRY
+  EXIT
+}
+
+/// A pre-registered visitor pass created by a resident for a gated property.
+model VisitorPass {
+  id            String            @id @default(uuid(7)) @db.Uuid
+  orgId         String            @db.Uuid
+  propertyId    String            @db.Uuid
+  unitId        String            @db.Uuid
+  tenantId      String            @db.Uuid
+  createdById   String?           @db.Uuid
+  visitorName   String
+  visitorPhone  String
+  validFrom     DateTime          @db.Date
+  validTo       DateTime          @db.Date
+  maxEntries    Int               @default(1)
+  entriesUsed   Int               @default(0)
+  resendCount   Int               @default(0)
+  codeHash      String
+  codeEnc       Bytes
+  tokenHash     String            @unique
+  tokenEnc      Bytes
+  status        VisitorPassStatus @default(ACTIVE)
+  cancelledAt   DateTime?
+  cancelledById String?           @db.Uuid
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  property    Property    @relation(fields: [propertyId], references: [id], onDelete: Restrict)
+  unit        Unit        @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  createdBy   User?       @relation("CreatedVisitorPasses", fields: [createdById], references: [id], onDelete: SetNull)
+  cancelledBy User?       @relation("CancelledVisitorPasses", fields: [cancelledById], references: [id], onDelete: SetNull)
+  gateEvents  GateEvent[]
+
+  @@unique([propertyId, codeHash])
+  @@index([orgId, propertyId, createdAt])
+  @@index([orgId, tenantId, createdAt])
+  @@index([orgId, unitId, status])
+  @@map("visitor_passes")
+}
+
+/// An entry or exit recorded by a guard at the gate.
+model GateEvent {
+  id            String        @id @default(uuid(7)) @db.Uuid
+  orgId         String        @db.Uuid
+  propertyId    String        @db.Uuid
+  visitorPassId String        @db.Uuid
+  kind          GateEventKind
+  entryEventId  String?       @unique @db.Uuid
+  plate         String?
+  recordedById  String        @db.Uuid
+  at            DateTime      @default(now())
+
+  property    Property    @relation(fields: [propertyId], references: [id], onDelete: Restrict)
+  visitorPass VisitorPass @relation(fields: [visitorPassId], references: [id], onDelete: Restrict)
+  entryEvent  GateEvent?  @relation("GateEntryExit", fields: [entryEventId], references: [id], onDelete: Restrict)
+  exitEvent   GateEvent?  @relation("GateEntryExit")
+  recordedBy  User        @relation("RecordedGateEvents", fields: [recordedById], references: [id], onDelete: Restrict)
+
+  @@index([orgId, propertyId, at])
+  @@index([orgId, visitorPassId, at])
+  @@map("gate_events")
 }

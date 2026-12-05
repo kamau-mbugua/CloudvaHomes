@@ -12,6 +12,7 @@ import { ApprovalsModule } from './modules/approvals/approvals.module.js';
 import { BillingModule } from './modules/billing/billing.module.js';
 import { ExpensesModule } from './modules/expenses/expenses.module.js';
 import { FundsModule } from './modules/funds/funds.module.js';
+import { GateModule } from './modules/gate/gate.module.js';
 import { MaintenanceModule } from './modules/maintenance/maintenance.module.js';
 import { BanksModule } from './modules/banks/banks.module.js';
 import { MpesaModule } from './modules/mpesa/mpesa.module.js';
@@ -46,6 +47,7 @@ import { PrismaModule } from './prisma/prisma.module.js';
     MpesaModule,
     ExpensesModule,
     FundsModule,
+    GateModule,
     MaintenanceModule,
     ReportsModule,
     AgencyModule,

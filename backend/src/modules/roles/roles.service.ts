@@ -8,6 +8,7 @@ import {
   ALL_PERMISSIONS,
   isKnownPermission,
   systemRoleDefaults,
+  type CoreSystemRole,
   type RoleDefault,
   type SystemRole,
 } from './permissions.js';
@@ -42,15 +43,16 @@ export class RolesService {
     private readonly audit: AuditService,
   ) {}
 
-  /** Creates the four system roles for a new organisation (inside its creation transaction). */
+  /** Creates the built-in system roles for a new organisation (inside its creation transaction). */
   static async seedSystemRoles(
     tx: Tx,
     orgId: string,
     kind: OrgKind,
-  ): Promise<Record<SystemRole, string>> {
-    const ids = {} as Record<SystemRole, string>;
+  ): Promise<Record<CoreSystemRole, string> & { GUARD?: string }> {
+    const ids = {} as Record<CoreSystemRole, string> & { GUARD?: string };
     const defaults = systemRoleDefaults(kind);
-    for (const [key, def] of Object.entries(defaults) as [SystemRole, RoleDefault][]) {
+    for (const [key, def] of Object.entries(defaults) as [SystemRole, RoleDefault | undefined][]) {
+      if (!def) continue;
       const role = await tx.role.create({
         data: {
           orgId,

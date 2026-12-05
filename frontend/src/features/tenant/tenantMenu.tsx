@@ -17,6 +17,12 @@ const FUND_STATEMENTS_ITEM: TenantMenuItem = {
   icon: <ChartIcon />,
 };
 
+const VISITORS_ITEM: TenantMenuItem = {
+  to: '/tenant/visitors',
+  label: 'Visitors',
+  icon: <PersonIcon />,
+};
+
 /** The tenant menu, in the order the design fixes. */
 export const TENANT_MENU: TenantMenuItem[] = [
   { to: '/tenant', label: 'Dashboard', end: true, icon: <HomeIcon /> },
@@ -35,13 +41,22 @@ export const TENANT_MENU: TenantMenuItem[] = [
  */
 export function tenantMenuFor(
   tenancies?: readonly { kind?: TenancyKind | string | null; status?: string | null }[] | null,
+  options?: { visitorPassesEnabled?: boolean },
 ): TenantMenuItem[] {
-  if (!hasCurrentOwnership(tenancies)) return TENANT_MENU;
-  const idx = TENANT_MENU.findIndex((m) => m.to === '/tenant/statement');
-  if (idx === -1) return [...TENANT_MENU, FUND_STATEMENTS_ITEM];
-  return [
-    ...TENANT_MENU.slice(0, idx + 1),
-    FUND_STATEMENTS_ITEM,
-    ...TENANT_MENU.slice(idx + 1),
-  ];
+  let items = TENANT_MENU;
+  if (hasCurrentOwnership(tenancies)) {
+    const idx = items.findIndex((m) => m.to === '/tenant/statement');
+    items =
+      idx === -1
+        ? [...items, FUND_STATEMENTS_ITEM]
+        : [...items.slice(0, idx + 1), FUND_STATEMENTS_ITEM, ...items.slice(idx + 1)];
+  }
+  if (options?.visitorPassesEnabled) {
+    const idx = items.findIndex((m) => m.to === '/tenant/requests');
+    items =
+      idx === -1
+        ? [...items, VISITORS_ITEM]
+        : [...items.slice(0, idx + 1), VISITORS_ITEM, ...items.slice(idx + 1)];
+  }
+  return items;
 }

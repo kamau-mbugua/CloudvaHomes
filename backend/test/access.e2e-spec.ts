@@ -304,7 +304,7 @@ describe('Access control (e2e)', () => {
       expect(users.body.data.map((u: { email: string }) => u.email)).toEqual([A_OWNER.email]);
 
       const roles = await t.http().get('/api/v1/roles').set(auth(ownerA)).expect(200);
-      expect(roles.body.data).toHaveLength(4);
+      expect(roles.body.data).toHaveLength(5);
 
       const audit = await t
         .http()

@@ -508,6 +508,11 @@ export class NotificationsService {
     await this.dispatchSms({ kind: 'org', orgId, type: 'vendor_job' }, phone, text);
   }
 
+  /** Phase 27: a pre-registered visitor pass sent to a visitor, from the organisation's SMS units. */
+  async sendVisitorPass(orgId: string, phone: string, text: string): Promise<void> {
+    await this.dispatchSms({ kind: 'org', orgId, type: 'visitor_pass' }, phone, text);
+  }
+
   /**
    * Phase 18, slice 3: tells a landlord (e-mail + SMS from the agency's units) when a repair
    * needs their approval in the owner portal, or when the agency recorded their answer.

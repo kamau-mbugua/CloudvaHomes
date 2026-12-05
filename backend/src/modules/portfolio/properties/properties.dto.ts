@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  IsBoolean,
   IsIn,
   IsInt,
   IsOptional,
@@ -99,6 +100,11 @@ export class CreatePropertyDto {
   @Max(365)
   restrictAmenitiesAfterDays?: number | null;
 
+  @ApiPropertyOptional({ description: 'Enable pre-registered visitor passes at the gate' })
+  @IsOptional()
+  @IsBoolean()
+  visitorPassesEnabled?: boolean;
+
   @ApiPropertyOptional({ description: 'Required for agencies; not allowed for landlords' })
   @IsOptional()
   @IsUUID()
@@ -168,6 +174,13 @@ export class UpdatePropertyDto {
   @Min(1)
   @Max(365)
   restrictAmenitiesAfterDays?: number | null;
+
+  @ApiPropertyOptional({
+    description: 'Enable or disable pre-registered visitor passes at the gate',
+  })
+  @IsOptional()
+  @IsBoolean()
+  visitorPassesEnabled?: boolean;
 
   @ApiPropertyOptional({ description: 'Agencies only: move the property to another landlord' })
   @IsOptional()

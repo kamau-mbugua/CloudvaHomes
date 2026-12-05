@@ -1,0 +1,377 @@
+import { useState } from 'react';
+import type { FormEvent } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { api, errorMessage } from '../../lib/api/client';
+import type { DataEnvelope, PageEnvelope } from '../../lib/api/types';
+import type { TenantOf } from '../../lib/auth/types';
+import { formatDay, todayInNairobi } from '../../lib/dates';
+import { useToast } from '../../lib/useToast';
+import { EmptyState } from '../../components/EmptyState';
+import { CardSkeleton } from '../../components/Loading';
+import { Sheet } from '../../components/Sheet';
+import { Field } from '../portfolio/ui';
+import { passStateMeta, validateResidentPassForm } from '../gate/rules';
+import type { ResidentVisitorPass } from '../gate/types';
+import { useScopedAccounts } from './tenantContext';
+
+export function TenantVisitorsPage() {
+  const sections = useScopedAccounts().filter((sec) =>
+    sec.account.units?.some((u) => u.visitorPassesEnabled),
+  );
+
+  return (
+    <div className="ow__stack">
+      <h1 className="ow__h1">Visitors</h1>
+      {sections.length === 0 ? (
+        <div className="ph">
+          <EmptyState
+            title="Visitor passes are not enabled"
+            detail="Your property does not currently use gate visitor passes."
+          />
+        </div>
+      ) : (
+        sections.map((sec) => (
+          <ResidentPassesSection
+            key={sec.account.tenantId}
+            account={sec.account}
+            heading={sec.heading}
+          />
+        ))
+      )}
+    </div>
+  );
+}
+
+function ResidentPassesSection({ account, heading }: { account: TenantOf; heading: boolean }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [creating, setCreating] = useState(false);
+
+  const key = ['tenant-visitor-passes', account.tenantId] as const;
+  const list = useQuery({
+    queryKey: key,
+    queryFn: () =>
+      api.get<PageEnvelope<ResidentVisitorPass>>(
+        `/tenant/accounts/${encodeURIComponent(account.tenantId)}/visitor-passes`,
+        { pageSize: 50 },
+      ),
+  });
+
+  const cancel = useMutation({
+    mutationFn: (passId: string) =>
+      api.post(
+        `/tenant/accounts/${encodeURIComponent(account.tenantId)}/visitor-passes/${encodeURIComponent(passId)}/cancel`,
+        {},
+      ),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: key });
+      toast.saved('Visitor pass cancelled.');
+    },
+    onError: (err) => toast.failed(errorMessage(err)),
+  });
+
+  const resend = useMutation({
+    mutationFn: (passId: string) =>
+      api
+        .post<DataEnvelope<ResidentVisitorPass>>(
+          `/tenant/accounts/${encodeURIComponent(account.tenantId)}/visitor-passes/${encodeURIComponent(passId)}/resend`,
+          {},
+        )
+        .then((r) => r.data),
+    onSuccess: (res) => {
+      void qc.invalidateQueries({ queryKey: key });
+      toast.saved(res.smsSent ? 'SMS resent to your visitor.' : 'Could not send SMS; copy the code instead.');
+    },
+    onError: (err) => toast.failed(errorMessage(err)),
+  });
+
+  const copyText = async (label: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      toast.saved(`${label} copied.`);
+    } catch {
+      toast.failed(`Copy failed: ${value}`);
+    }
+  };
+
+  const rows = list.data?.data ?? [];
+
+  return (
+    <section className="tps__section" aria-label={heading ? account.organization.name : undefined}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: '0.6rem' }}>
+        {heading ? <h2 className="ad__h2" style={{ margin: 0 }}>{account.organization.name}</h2> : <span />}
+        <button type="button" className="nx-btn nx-btn--primary" onClick={() => setCreating(true)}>
+          Invite visitor
+        </button>
+      </div>
+
+      {list.isPending ? <CardSkeleton count={2} /> : null}
+      {list.isError ? (
+        <p className="ad__error" role="alert">
+          {errorMessage(list.error)}
+        </p>
+      ) : null}
+
+      {!list.isPending && !list.isError && rows.length === 0 ? (
+        <div className="ph">
+          <EmptyState
+            title="No visitor passes yet"
+            detail="Create a pass to send your visitor a 6-digit gate code and QR pass by SMS."
+          />
+        </div>
+      ) : null}
+
+      {rows.length > 0 ? (
+        <div style={{ display: 'grid', gap: '0.75rem' }}>
+          {rows.map((p) => {
+            const meta = passStateMeta(p.state);
+            return (
+              <div key={p.id} className="ag__card" style={{ padding: '0.9rem', display: 'grid', gap: '0.5rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <div>
+                    <strong>{p.visitorName}</strong>
+                    <div className="ad__sub">
+                      {p.property.name} · Unit {p.unit.number} · {p.visitorPhone}
+                    </div>
+                  </div>
+                  <span className={meta.badgeClass}>{meta.label}</span>
+                </div>
+
+                <div className="ad__sub">
+                  {p.validFrom === p.validTo
+                    ? formatDay(p.validFrom)
+                    : `${formatDay(p.validFrom)} – ${formatDay(p.validTo)}`}{' '}
+                  · Entries {p.entriesUsed} / {p.maxEntries} · Code <strong className="code">{p.code}</strong>
+                </div>
+
+                <div className="ad__rowbtns" style={{ flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="nx-btn nx-btn--sm"
+                    onClick={() => void copyText('Gate code', p.code)}
+                  >
+                    Copy code
+                  </button>
+                  <button
+                    type="button"
+                    className="nx-btn nx-btn--sm"
+                    onClick={() => void copyText('Pass link', p.passUrl)}
+                  >
+                    Copy link
+                  </button>
+                  {p.canResend ? (
+                    <button
+                      type="button"
+                      className="nx-btn nx-btn--sm"
+                      disabled={resend.isPending}
+                      onClick={() => resend.mutate(p.id)}
+                    >
+                      Resend SMS
+                    </button>
+                  ) : null}
+                  {p.canCancel ? (
+                    <button
+                      type="button"
+                      className="nx-btn nx-btn--sm"
+                      disabled={cancel.isPending}
+                      onClick={() => cancel.mutate(p.id)}
+                    >
+                      Cancel
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+
+      {creating ? (
+        <CreateVisitorPassSheet
+          account={account}
+          onClose={() => setCreating(false)}
+          onCreated={() => void qc.invalidateQueries({ queryKey: key })}
+        />
+      ) : null}
+    </section>
+  );
+}
+
+function CreateVisitorPassSheet({
+  account,
+  onClose,
+  onCreated,
+}: {
+  account: TenantOf;
+  onClose: () => void;
+  onCreated: () => void;
+}) {
+  const toast = useToast();
+  const today = todayInNairobi();
+  const eligibleUnits = (account.units ?? []).filter((u) => u.visitorPassesEnabled && u.unitId);
+
+  const [unitId, setUnitId] = useState(eligibleUnits.length === 1 ? (eligibleUnits[0]!.unitId ?? '') : '');
+  const [visitorName, setVisitorName] = useState('');
+  const [visitorPhone, setVisitorPhone] = useState('');
+  const [validFrom, setValidFrom] = useState(today);
+  const [validTo, setValidTo] = useState(today);
+  const [maxEntries, setMaxEntries] = useState('1');
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const create = useMutation({
+    mutationFn: () =>
+      api
+        .post<DataEnvelope<ResidentVisitorPass>>(
+          `/tenant/accounts/${encodeURIComponent(account.tenantId)}/visitor-passes`,
+          {
+            ...(unitId ? { unitId } : {}),
+            visitorName: visitorName.trim(),
+            visitorPhone: visitorPhone.trim(),
+            validFrom,
+            validTo,
+            maxEntries: Number(maxEntries),
+          },
+        )
+        .then((r) => r.data),
+    onSuccess: (res) => {
+      onCreated();
+      toast.saved(
+        res.smsSent
+          ? `Pass created (code ${res.code}) and texted to ${res.visitorName}.`
+          : `Pass created (code ${res.code}). SMS could not be sent — share the code or link.`,
+      );
+      onClose();
+    },
+  });
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const check = validateResidentPassForm(
+      {
+        visitorName,
+        visitorPhone,
+        validFrom,
+        validTo,
+        maxEntries: Number(maxEntries),
+        unitId,
+        requiresUnitSelection: eligibleUnits.length > 1,
+      },
+      today,
+    );
+    if (!check.ok) {
+      setFormError(check.error);
+      return;
+    }
+    setFormError(null);
+    create.mutate();
+  };
+
+  return (
+    <Sheet title="Invite a visitor" onClose={onClose}>
+      <form className="fm" onSubmit={submit}>
+        <div className="fm__grid">
+          {eligibleUnits.length > 1 ? (
+            <Field id="vp-unit" label="Unit" wide>
+              <select
+                id="vp-unit"
+                className="nx-select"
+                value={unitId}
+                onChange={(e) => setUnitId(e.target.value)}
+                required
+              >
+                <option value="">Select unit…</option>
+                {eligibleUnits.map((u) => (
+                  <option key={u.unitId} value={u.unitId}>
+                    {u.propertyName} · Unit {u.unitNumber}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          ) : null}
+
+          <Field id="vp-name" label="Visitor name" wide>
+            <input
+              id="vp-name"
+              className="nx-input"
+              type="text"
+              placeholder="e.g. Peter Mwangi"
+              value={visitorName}
+              onChange={(e) => setVisitorName(e.target.value)}
+              required
+            />
+          </Field>
+
+          <Field id="vp-phone" label="Visitor phone" wide>
+            <input
+              id="vp-phone"
+              className="nx-input"
+              type="tel"
+              placeholder="0712 345 678"
+              value={visitorPhone}
+              onChange={(e) => setVisitorPhone(e.target.value)}
+              required
+            />
+          </Field>
+
+          <Field id="vp-from" label="Valid from">
+            <input
+              id="vp-from"
+              className="nx-input"
+              type="date"
+              value={validFrom}
+              onChange={(e) => {
+                setValidFrom(e.target.value);
+                if (e.target.value > validTo) setValidTo(e.target.value);
+              }}
+              required
+            />
+          </Field>
+
+          <Field id="vp-to" label="Valid to">
+            <input
+              id="vp-to"
+              className="nx-input"
+              type="date"
+              value={validTo}
+              onChange={(e) => setValidTo(e.target.value)}
+              required
+            />
+          </Field>
+
+          <Field id="vp-entries" label="Allowed entries (1–10)">
+            <input
+              id="vp-entries"
+              className="nx-input num"
+              type="number"
+              min={1}
+              max={10}
+              value={maxEntries}
+              onChange={(e) => setMaxEntries(e.target.value)}
+              required
+            />
+          </Field>
+        </div>
+
+        {formError ? (
+          <p className="ad__error" role="alert">
+            {formError}
+          </p>
+        ) : null}
+        {create.isError ? (
+          <p className="ad__error" role="alert">
+            {errorMessage(create.error)}
+          </p>
+        ) : null}
+
+        <div className="sh__foot">
+          <button type="button" className="nx-btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="nx-btn nx-btn--primary" disabled={create.isPending}>
+            {create.isPending ? 'Creating…' : 'Create & send SMS'}
+          </button>
+        </div>
+      </form>
+    </Sheet>
+  );
+}

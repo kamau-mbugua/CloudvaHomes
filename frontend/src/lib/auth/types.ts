@@ -116,6 +116,7 @@ export interface TenantUnit {
   unitNumber: string;
   propertyId?: string;
   propertyName: string;
+  visitorPassesEnabled?: boolean;
 }
 
 export interface TenantOf {
@@ -199,7 +200,7 @@ export interface Role {
   name: string;
   description: string | null;
   isSystem: boolean;
-  systemKey: 'OWNER' | 'MANAGER' | 'ACCOUNTANT' | 'CARETAKER' | null;
+  systemKey: 'OWNER' | 'MANAGER' | 'ACCOUNTANT' | 'CARETAKER' | 'GUARD' | null;
   permissions: string[];
   memberCount: number;
 }

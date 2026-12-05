@@ -86,6 +86,7 @@ export interface SessionPayload {
       unitNumber: string;
       propertyId: string;
       propertyName: string;
+      visitorPassesEnabled: boolean;
     }[];
   }[];
   /** True when the user had tenant tenancies and every one of them is archived (>12 months, nothing owed). */
@@ -626,7 +627,7 @@ export class SessionsService {
               select: {
                 id: true,
                 number: true,
-                property: { select: { id: true, name: true } },
+                property: { select: { id: true, name: true, visitorPassesEnabled: true } },
               },
             },
           },
@@ -764,6 +765,7 @@ export class SessionsService {
             unitNumber: tc.unit.number,
             propertyId: tc.unit.property.id,
             propertyName: tc.unit.property.name,
+            visitorPassesEnabled: tc.unit.property.visitorPassesEnabled,
           })),
       })),
       ...(hasArchivedTenancies ? { hasArchivedTenancies: true } : {}),

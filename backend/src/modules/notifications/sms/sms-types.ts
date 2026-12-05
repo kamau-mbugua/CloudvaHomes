@@ -53,7 +53,8 @@ export type OrgSmsType =
   | 'application_invite'
   | 'waitlist_joined'
   | 'waitlist_match'
-  | 'landlord_repair_approval';
+  | 'landlord_repair_approval'
+  | 'visitor_pass';
 
 export type OrgSmsSpec = { kind: 'org'; orgId: string; type: OrgSmsType };
 export type SmsSpec = { kind: 'platform'; type: PlatformSmsType } | OrgSmsSpec;

@@ -1,3 +1,4 @@
+import { isGuardOnlyPermissions } from '../../features/gate/rules';
 import { isPlatformOperator, landingFor, type MenuHere } from './portals';
 import { switchContext } from './session';
 import type { Place, Session } from './types';
@@ -32,14 +33,16 @@ export function setPlace(place: Place): Promise<Session> {
  * has it, otherwise the existing fallback (`landingFor` when they have no organisation,
  * `/app` when they do).
  */
-export function homeFor(session: Session): '/app' | '/admin' | '/tenant' | '/owner' {
+export function homeFor(session: Session): '/app' | '/gate' | '/admin' | '/tenant' | '/owner' {
+  const staffHome =
+    session.activeOrganization && isGuardOnlyPermissions(session.permissions) ? '/gate' : '/app';
   const place = session.user.defaultPlace;
   if (place === 'PLATFORM' && isPlatformOperator(session.user)) return '/admin';
   if (place === 'TENANT' && session.tenantOf.length > 0) return '/tenant';
   if (place === 'OWNER' && session.ownerOf.length > 0) return '/owner';
   if (place === 'STAFF' && (session.activeOrganization || session.organizations.length > 0)) {
-    return '/app';
+    return staffHome;
   }
   const fallback = landingFor(session);
-  return fallback && fallback !== 'choose' ? fallback : '/app';
+  return fallback && fallback !== 'choose' ? fallback : staffHome;
 }

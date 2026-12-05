@@ -73,6 +73,7 @@ describe('Maintenance permission backfill (e2e)', () => {
       MANAGER: MAINTENANCE,
       CARETAKER: MAINTENANCE,
       ACCOUNTANT: ['maintenance:view'],
+      GUARD: [],
       Custom: [],
     });
   });

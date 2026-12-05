@@ -40,6 +40,7 @@ function snapshot(p: PropertyRow) {
     use: p.use,
     mode: p.mode,
     restrictAmenitiesAfterDays: p.restrictAmenitiesAfterDays,
+    visitorPassesEnabled: p.visitorPassesEnabled,
     landlordId: p.landlordId,
     status: p.status,
   };
@@ -56,6 +57,7 @@ function toProperty(p: PropertyRow, occ: Occupancy = NO_UNITS) {
     use: p.use,
     mode: p.mode,
     restrictAmenitiesAfterDays: p.restrictAmenitiesAfterDays,
+    visitorPassesEnabled: p.visitorPassesEnabled,
     status: p.status,
     landlord: p.landlord,
     ...occ,
@@ -137,6 +139,7 @@ export class PropertiesService {
           use: dto.use ?? 'RESIDENTIAL',
           mode,
           restrictAmenitiesAfterDays: dto.restrictAmenitiesAfterDays ?? null,
+          visitorPassesEnabled: dto.visitorPassesEnabled ?? false,
           landlordId,
         },
         include: INCLUDE,
@@ -221,6 +224,9 @@ export class PropertiesService {
             : dto.restrictAmenitiesAfterDays !== undefined
               ? { restrictAmenitiesAfterDays: dto.restrictAmenitiesAfterDays }
               : {}),
+          ...(dto.visitorPassesEnabled !== undefined
+            ? { visitorPassesEnabled: dto.visitorPassesEnabled }
+            : {}),
           ...(landlordId !== undefined ? { landlordId } : {}),
           ...(dto.status !== undefined ? { status: dto.status } : {}),
         },

@@ -62,6 +62,10 @@ const VendorsPage = lazy(() => import('./features/maintenance/VendorsPage').then
 const MaintenancePage = lazy(() => import('./features/maintenance/MaintenancePage').then((m) => ({ default: m.MaintenancePage })));
 const VendorJobPage = lazy(() => import('./features/maintenance/VendorJobPage').then((m) => ({ default: m.VendorJobPage })));
 const WorkOrderLinkPage = lazy(() => import('./features/maintenance/WorkOrderLinkPage').then((m) => ({ default: m.WorkOrderLinkPage })));
+const VisitorPassPublicPage = lazy(() => import('./features/gate/VisitorPassPublicPage').then((m) => ({ default: m.VisitorPassPublicPage })));
+const GatePage = lazy(() => import('./features/gate/GatePage').then((m) => ({ default: m.GatePage })));
+const StaffVisitorsPage = lazy(() => import('./features/gate/StaffVisitorsPage').then((m) => ({ default: m.StaffVisitorsPage })));
+const TenantVisitorsPage = lazy(() => import('./features/tenant/TenantVisitorsPage').then((m) => ({ default: m.TenantVisitorsPage })));
 
 const ReportsPage = lazy(() => import('./features/reports/ReportsPage').then((m) => ({ default: m.ReportsPage })));
 const AgreementsPage = lazy(() => import('./features/agency/AgreementsPage').then((m) => ({ default: m.AgreementsPage })));
@@ -179,6 +183,7 @@ const BUILT: Record<string, { element: ReactNode; children?: { path: string; tit
   'unit-categories': { element: <UnitSetupPage /> },
   maintenance: { element: <MaintenancePage /> },
   vendors: { element: <VendorsPage /> },
+  visitors: { element: <StaffVisitorsPage /> },
   tenants: { element: <TenantsPage />, children: [{ path: ':tenantId', title: 'Tenant details', element: <TenantDetailPage /> }] },
   tenancies: { element: <TenanciesPage /> },
   messages: { element: <MessagesPage /> },
@@ -239,6 +244,17 @@ export default function App() {
               <Route path="/waitlist/stop/:token" element={<WaitlistStopPage />} />
               <Route path="/r/:token" element={<VendorJobPage />} />
               <Route path="/w/:token" element={<WorkOrderLinkPage />} />
+              <Route path="/v/:token" element={<VisitorPassPublicPage />} />
+              <Route
+                path="/gate"
+                element={(
+                  <RequireAuth>
+                    <RequirePermission permission="gate:record" orgKinds={['LANDLORD', 'AGENCY']}>
+                      <GatePage />
+                    </RequirePermission>
+                  </RequireAuth>
+                )}
+              />
               <Route path="/account" element={<AccountRedirect />} />
 
               <Route path="/app" element={<RequireAuth><AppShell /></RequireAuth>}>
@@ -346,6 +362,7 @@ export default function App() {
                 <Route path="funds" element={<TenantFundStatementsPage />} />
                 <Route path="payments" element={<TenantPaymentsPage />} />
                 <Route path="requests" element={<TenantRequestsPage />} />
+                <Route path="visitors" element={<TenantVisitorsPage />} />
                 <Route path="documents" element={<TenantDocumentsPage />} />
                 <Route path="notices" element={<TenantNoticesPage />} />
                 <Route path="profile" element={<TenantProfilePage />} />
