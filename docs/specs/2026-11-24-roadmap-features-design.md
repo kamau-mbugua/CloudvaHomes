@@ -397,7 +397,13 @@ one to assign the job to, no quotes, no costs and no SLA.
   - Staff record a bill paid by hand. Voiding an unpaid bill reverses the expense and returns
     the work order to Done.
   - Vendors get a KRA PIN and encrypted payout details.
-- [ ] Approval limits (slice 3), with withholding tax as a setting for each organisation.
+- [x] Approval limits. *Done 2026-12-05 (slice 3):*
+  - A `WORK_ORDER` approval rule: quotes and agreed amounts at or above it need
+    `work-orders:approve` (managers and owners).
+  - For agencies, a limit on the management agreement. Amounts at or above it wait for the
+    landlord, who approves or declines in the owner portal. A manager can record the
+    landlord's answer, and the landlord is always told.
+- [ ] Paying vendors by M-Pesa, with withholding tax as a setting for each organisation (slice 4).
 - [x] Response targets per priority (urgent 1 day, high 3, medium 7, low 14), a Late badge and
   filter, and `WORK_ORDERS_OVERDUE` on the dashboard.
 - [ ] The organisation sets its own targets.

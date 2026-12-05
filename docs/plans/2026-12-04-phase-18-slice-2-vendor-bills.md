@@ -369,7 +369,7 @@ Web (vitest): the rules files in E.
   dialog says so. **Legal to confirm the wording** before this goes to customers.
 - **Vendor KRA PINs and payout details** are personal data for sole traders. They are
   encrypted, masked, need a step-up to change, and every full view is audited.
-- **Withholding tax** is not calculated in this slice. *(Decided 2026-12-04: slice 3 adds it
+- **Withholding tax** is not calculated in this slice. *(Decided 2026-12-04: slice 4 adds it
   as a setting for each organisation, off by default. See the Phase 18 plan.)*
 
 ## Progress
