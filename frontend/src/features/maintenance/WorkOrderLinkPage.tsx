@@ -5,6 +5,7 @@ import { api, buildUrl, errorMessage } from '../../lib/api/client';
 import type { DataEnvelope } from '../../lib/api/types';
 import { formatDateTime } from '../../lib/dates';
 import { minorToInput } from '../../lib/money';
+import { formatMaintenancePlace } from './planned';
 import {
   MAINTENANCE_CATEGORIES,
   MAINTENANCE_PRIORITIES,
@@ -272,7 +273,10 @@ export function WorkOrderLinkPage() {
               <div>
                 <dt>Property & unit</dt>
                 <dd>
-                  {wo.property.name} · Unit {wo.unit.number} (Floor {wo.unit.floor})
+                  {formatMaintenancePlace(wo.property.name, wo.unit, {
+                    style: 'public',
+                    includeFloor: true,
+                  })}
                   {wo.property.location ? ` · ${wo.property.location}` : ''}
                 </dd>
               </div>

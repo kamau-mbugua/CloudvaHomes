@@ -22,6 +22,8 @@ import { maskMpesaPhone } from '../payments/deposit-settlement/deposit-settlemen
 import { nextCode } from '../portfolio/codes.js';
 import { optionalText } from '../portfolio/fields.js';
 import { propertyScope } from '../portfolio/property-scope.js';
+import { maintenancePlace, maintenancePlaceLabel } from './place.js';
+import { decidePlannedAutoSend, type PlannedAutoSendDecision } from './planned-schedule.js';
 import { readWithholdingTax, withholdingFor } from './vendor-bill-math.js';
 import { VendorsService } from './vendors.service.js';
 import { workOrderLimits } from './work-order-limits.js';
@@ -683,7 +685,8 @@ export class WorkOrdersService {
         photoUploadIds: req.photoUploadIds,
       },
       property: { name: req.property.name, location: req.property.location },
-      unit: { number: req.unit.number, floor: req.unit.floor },
+      unit: req.unit ? { number: req.unit.number, floor: req.unit.floor } : null,
+      place: maintenancePlace(req.property.name, req.unit?.number),
       organization: { name: org.name, phone: org.phone },
       vendor: { name: row.vendor.name },
       quote:
@@ -909,7 +912,7 @@ export class WorkOrdersService {
       const org = await this.orgContact(ctx.orgId);
       const text =
         `${org.name}: work order ${created.number} — ${req.title} (${req.priority.toLowerCase()}) at ` +
-        `${req.unit.number}, ${req.property.name}. Details: ${this.workOrderUrl(freshToken.token)} ` +
+        `${maintenancePlace(req.property.name, req.unit?.number)}. Details: ${this.workOrderUrl(freshToken.token)} ` +
         `Access: call ${org.phone}.`;
       vendorNotified = await this.sendVendorSmsSafely(ctx.orgId, vendor.phone, text);
     }
@@ -1096,7 +1099,7 @@ export class WorkOrdersService {
       const req = updated.maintenanceRequest;
       const text =
         `${org.name}: work order ${updated.number} — ${req.title} (${req.priority.toLowerCase()}) at ` +
-        `${req.unit.number}, ${req.property.name}. Details: ${this.workOrderUrl(freshToken.token)} ` +
+        `${maintenancePlace(req.property.name, req.unit?.number)}. Details: ${this.workOrderUrl(freshToken.token)} ` +
         `Access: call ${org.phone}.`;
       vendorNotified = await this.sendVendorSmsSafely(ctx.orgId, updated.vendor.phone, text);
     }
@@ -1238,7 +1241,7 @@ export class WorkOrdersService {
           {
             organizationName: result.organizationName,
             propertyName: req.property.name,
-            unitNumber: req.unit.number,
+            unitNumber: req.unit?.number ?? null,
             jobTitle: req.title,
             workOrderNumber: result.updated.number,
             amount: expectedQuoteTotal,
@@ -1256,7 +1259,7 @@ export class WorkOrdersService {
       const req = result.updated.maintenanceRequest;
       const text =
         `${org.name}: quote ${smsKes(expectedQuoteTotal)} approved for ${result.updated.number} ` +
-        `(${req.title} at ${req.unit.number}, ${req.property.name}). Details: ${this.workOrderUrl(token)}`;
+        `(${req.title} at ${maintenancePlace(req.property.name, req.unit?.number)}). Details: ${this.workOrderUrl(token)}`;
       vendorNotified = await this.sendVendorSmsSafely(ctx.orgId, result.updated.vendor.phone, text);
     }
 
@@ -1364,7 +1367,7 @@ export class WorkOrdersService {
         {
           organizationName,
           propertyName: req.property.name,
-          unitNumber: req.unit.number,
+          unitNumber: req.unit?.number ?? null,
           jobTitle: req.title,
           workOrderNumber: updated.number,
           amount,
@@ -1508,7 +1511,7 @@ export class WorkOrdersService {
         {
           organizationName,
           propertyName: req.property.name,
-          unitNumber: req.unit.number,
+          unitNumber: req.unit?.number ?? null,
           jobTitle: req.title,
           workOrderNumber: updated.number,
           amount,
@@ -1526,7 +1529,7 @@ export class WorkOrdersService {
         const req = updated.maintenanceRequest;
         const text =
           `${org.name}: quote ${smsKes(amount)} approved for ${updated.number} ` +
-          `(${req.title} at ${req.unit.number}, ${req.property.name}). Details: ${this.workOrderUrl(token)}`;
+          `(${req.title} at ${maintenancePlace(req.property.name, req.unit?.number)}). Details: ${this.workOrderUrl(token)}`;
         vendorNotified = await this.sendVendorSmsSafely(ctx.orgId, updated.vendor.phone, text);
       }
     }
@@ -1697,7 +1700,7 @@ export class WorkOrdersService {
     await this.notifications.notifyOrgStaff(ctx.orgId, {
       kind: 'MAINTENANCE_UPDATE',
       title: `Landlord approved ${updated.number}`,
-      body: `The landlord approved ${req.title} (${req.property.name} · Unit ${req.unit.number}) for ${smsKes(amount)}.`,
+      body: `The landlord approved ${req.title} (${maintenancePlaceLabel(req.property.name, req.unit?.number)}) for ${smsKes(amount)}.`,
       actionUrl: `/app/maintenance?q=${encodeURIComponent(req.number)}`,
     });
 
@@ -1707,7 +1710,7 @@ export class WorkOrdersService {
         const org = await this.orgContact(ctx.orgId);
         const text =
           `${org.name}: quote ${smsKes(amount)} approved for ${updated.number} ` +
-          `(${req.title} at ${req.unit.number}, ${req.property.name}). Details: ${this.workOrderUrl(token)}`;
+          `(${req.title} at ${maintenancePlace(req.property.name, req.unit?.number)}). Details: ${this.workOrderUrl(token)}`;
         await this.sendVendorSmsSafely(ctx.orgId, vendorPhone, text);
       }
     }
@@ -1819,7 +1822,7 @@ export class WorkOrdersService {
     await this.notifications.notifyOrgStaff(ctx.orgId, {
       kind: 'MAINTENANCE_UPDATE',
       title: `Landlord declined ${updated.number}`,
-      body: `The landlord declined ${req.title} (${req.property.name} · Unit ${req.unit.number}, ${smsKes(amount)}): ${note}`,
+      body: `The landlord declined ${req.title} (${maintenancePlaceLabel(req.property.name, req.unit?.number)}, ${smsKes(amount)}): ${note}`,
       actionUrl: `/app/maintenance?q=${encodeURIComponent(req.number)}`,
     });
 
@@ -1979,7 +1982,7 @@ export class WorkOrdersService {
 
       await this.expenses.validateCreate({
         propertyId: req.property.id,
-        unitId: req.unit.id,
+        unitId: req.unit?.id ?? null,
         fundId: payer === 'FUND' ? resolvedFundId : null,
         incurredOn,
       });
@@ -2019,7 +2022,7 @@ export class WorkOrdersService {
         const expense = await this.expenses.createInTx(tx, {
           orgId: ctx.orgId,
           propertyId: req.property.id,
-          unitId: req.unit.id,
+          unitId: req.unit?.id ?? null,
           fundId: payer === 'FUND' ? resolvedFundId : null,
           category: 'REPAIRS',
           name: `${before.number} — ${req.title}`.slice(0, 200),
@@ -2245,7 +2248,7 @@ export class WorkOrdersService {
       const org = await this.orgContact(ctx.orgId);
       const req = updated.maintenanceRequest;
       const text =
-        `${org.name}: ${updated.number} (${req.title} at ${req.unit.number}, ${req.property.name}) sent back — ` +
+        `${org.name}: ${updated.number} (${req.title} at ${maintenancePlace(req.property.name, req.unit?.number)}) sent back — ` +
         `${clipForSms(note, 60)}. Details: ${this.workOrderUrl(token)}`;
       vendorNotified = await this.sendVendorSmsSafely(ctx.orgId, updated.vendor.phone, text);
     }
@@ -2318,7 +2321,7 @@ export class WorkOrdersService {
       const org = await this.orgContact(ctx.orgId);
       const req = updated.maintenanceRequest;
       const text =
-        `${org.name}: work order ${updated.number} (${req.title} at ${req.unit.number}, ${req.property.name}) ` +
+        `${org.name}: work order ${updated.number} (${req.title} at ${maintenancePlace(req.property.name, req.unit?.number)}) ` +
         `cancelled — ${clipForSms(reason, 60)}.`;
       vendorNotified = await this.sendVendorSmsSafely(ctx.orgId, updated.vendor.phone, text);
     }
@@ -2523,7 +2526,7 @@ export class WorkOrdersService {
     await this.notifications.notifyOrgStaff(row.orgId, {
       kind: 'MAINTENANCE_UPDATE',
       title: `Vendor accepted ${updated.number}`,
-      body: `${updated.vendor.name} accepted ${req.title} (${req.property.name} · Unit ${req.unit.number}).`,
+      body: `${updated.vendor.name} accepted ${req.title} (${maintenancePlaceLabel(req.property.name, req.unit?.number)}).`,
       actionUrl: '/maintenance',
     });
 
@@ -2594,7 +2597,7 @@ export class WorkOrdersService {
     await this.notifications.notifyOrgStaff(row.orgId, {
       kind: 'MAINTENANCE_UPDATE',
       title: `Vendor declined ${updated.number}`,
-      body: `${updated.vendor.name} declined ${req.title} (${req.property.name} · Unit ${req.unit.number}): ${reason}`,
+      body: `${updated.vendor.name} declined ${req.title} (${maintenancePlaceLabel(req.property.name, req.unit?.number)}): ${reason}`,
       actionUrl: '/maintenance',
     });
 
@@ -2698,7 +2701,7 @@ export class WorkOrdersService {
     await this.notifications.notifyOrgStaff(row.orgId, {
       kind: 'MAINTENANCE_UPDATE',
       title: `Quote received on ${updated.number} (${smsKes(total)})`,
-      body: `${updated.vendor.name} sent a quote of ${smsKes(total)} for ${req.title} (${req.property.name} · Unit ${req.unit.number}).`,
+      body: `${updated.vendor.name} sent a quote of ${smsKes(total)} for ${req.title} (${maintenancePlaceLabel(req.property.name, req.unit?.number)}).`,
       actionUrl: '/maintenance',
     });
 
@@ -2908,10 +2911,139 @@ export class WorkOrdersService {
     await this.notifications.notifyOrgStaff(row.orgId, {
       kind: 'MAINTENANCE_UPDATE',
       title: `Vendor marked ${updated.number} done`,
-      body: `${updated.vendor.name} marked ${req.title} done (${req.property.name} · Unit ${req.unit.number}).`,
+      body: `${updated.vendor.name} marked ${req.title} done (${maintenancePlaceLabel(req.property.name, req.unit?.number)}).`,
       actionUrl: '/maintenance',
     });
 
     return this.toPublicView(updated, org);
+  }
+
+  /**
+   * Creates a work order inside a planned-maintenance run's transaction.
+   * Caller has already verified that the vendor is active.
+   */
+  async createForPlannedRunInTx(
+    tx: Tx,
+    input: {
+      orgId: string;
+      maintenanceRequestId: string;
+      propertyId: string;
+      vendorId: string;
+      instructions: string | null;
+      quoteRequired: boolean;
+      agreedAmount: bigint | null;
+      autoSend: boolean;
+      year: string;
+      now: Date;
+    },
+  ): Promise<{
+    id: string;
+    number: string;
+    status: WorkOrderStatus;
+    decision: PlannedAutoSendDecision;
+    token: string | null;
+  }> {
+    let rule: { minAmount: bigint } | null = null;
+    let landlordLimit: bigint | null = null;
+    if (input.autoSend && !input.quoteRequired) {
+      const limits = await this.resolveLimits(
+        tx,
+        input.orgId,
+        input.propertyId,
+        input.agreedAmount,
+      );
+      rule = limits.rule;
+      landlordLimit = limits.landlordLimit;
+    }
+
+    const decision = decidePlannedAutoSend({
+      autoSend: input.autoSend,
+      quoteRequired: input.quoteRequired,
+      agreedAmount: input.agreedAmount,
+      rule,
+      landlordLimit,
+    });
+
+    const initialStatus: WorkOrderStatus = decision.send ? 'SENT' : 'DRAFT';
+    const freshToken = decision.send ? this.newToken(input.orgId) : null;
+    const number = await nextCode(
+      tx,
+      input.orgId,
+      `work_order:${input.year}`,
+      `WO-${input.year}-`,
+      6,
+    );
+
+    const wo = await tx.workOrder.create({
+      data: {
+        orgId: input.orgId,
+        maintenanceRequestId: input.maintenanceRequestId,
+        vendorId: input.vendorId,
+        number,
+        status: initialStatus,
+        instructions: input.instructions,
+        quoteRequired: input.quoteRequired,
+        agreedAmount: input.quoteRequired ? null : input.agreedAmount,
+        ...(freshToken ? { ...freshToken.data, sentAt: input.now } : {}),
+        createdById: null,
+      },
+    });
+
+    if (decision.send) {
+      await tx.maintenanceRequest.updateMany({
+        where: { id: input.maintenanceRequestId, status: 'OPEN' },
+        data: { status: 'IN_PROGRESS' },
+      });
+    }
+
+    await tx.workOrderUpdate.create({
+      data: {
+        orgId: input.orgId,
+        workOrderId: wo.id,
+        actor: 'STAFF',
+        userId: null,
+        fromStatus: null,
+        toStatus: initialStatus,
+      },
+    });
+
+    await this.audit.record(
+      {
+        action: 'work_order.create',
+        entity: 'work_order',
+        entityId: wo.id,
+        after: auditSnapshot(wo),
+      },
+      tx,
+    );
+
+    return {
+      id: wo.id,
+      number: wo.number,
+      status: initialStatus,
+      decision,
+      token: freshToken?.token ?? null,
+    };
+  }
+
+  /** Sends the initial work-order SMS after a planned run auto-sends a work order. */
+  async sendPlannedWorkOrderSms(
+    orgId: string,
+    input: {
+      number: string;
+      title: string;
+      priority: string;
+      propertyName: string;
+      unitNumber: string | null;
+      vendorPhone: string;
+      token: string;
+    },
+  ): Promise<boolean> {
+    const org = await this.orgContact(orgId);
+    const text =
+      `${org.name}: work order ${input.number} — ${input.title} (${input.priority.toLowerCase()}) at ` +
+      `${maintenancePlace(input.propertyName, input.unitNumber)}. Details: ${this.workOrderUrl(input.token)} ` +
+      `Access: call ${org.phone}.`;
+    return this.sendVendorSmsSafely(orgId, input.vendorPhone, text);
   }
 }

@@ -4,6 +4,7 @@ import type { OrgKind } from '../../generated/prisma/client.js';
 import { DB, type Db } from '../../prisma/prisma.module.js';
 import { orgContext } from '../auth/decorators.js';
 import { MaintenanceService } from '../maintenance/maintenance.service.js';
+import { maintenancePlaceLabel } from '../maintenance/place.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { PaymentsService } from '../payments/payments.service.js';
 import { decodeCursor, encodeCursor } from './cursor.js';
@@ -404,7 +405,7 @@ export class PublicApiService {
         orgId: ctx.orgId,
         kind: 'MAINTENANCE_CREATED',
         title: `New maintenance ticket ${created.number} from ${ctx.apiKeyName ?? 'API key'}`,
-        body: `${created.title} (${created.property.name} · Unit ${created.unit.number})`,
+        body: `${created.title} (${maintenancePlaceLabel(created.property.name, created.unit?.number)})`,
         actionUrl: `/app/maintenance?q=${encodeURIComponent(created.number)}`,
       });
     }

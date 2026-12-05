@@ -52,6 +52,12 @@ import type {
   UpdateMaintenanceRequestDto,
   VendorCompleteJobDto,
 } from './maintenance.dto.js';
+import {
+  maintenanceExpenseSuffix,
+  maintenanceLatePlace,
+  maintenancePlace,
+  maintenancePlaceLabel,
+} from './place.js';
 
 /** Photos a vendor can add to a job through their link. */
 const MAX_VENDOR_PHOTOS = 10;
@@ -80,6 +86,7 @@ const INCLUDE = {
     },
   },
   vendor: { select: { id: true, name: true, phone: true } },
+  plannedJob: { select: { id: true, title: true } },
   workOrders: {
     select: {
       status: true,
@@ -94,7 +101,7 @@ const FINAL_WORK_ORDER_SET = new Set<WorkOrderStatus>(WORK_ORDER_FINAL_STATUSES)
 
 type MaintenanceRow = MaintenanceRequest & {
   property: { id: string; code: string; name: string };
-  unit: { id: string; number: string; floor: number };
+  unit: { id: string; number: string; floor: number } | null;
   tenant: {
     id: string;
     code: string;
@@ -112,6 +119,7 @@ type MaintenanceRow = MaintenanceRequest & {
     voidedAt: Date | null;
   } | null;
   vendor: { id: string; name: string; phone: string } | null;
+  plannedJob: { id: string; title: string } | null;
   workOrders: {
     status: WorkOrderStatus;
     createdAt: Date;
@@ -265,7 +273,7 @@ export class MaintenanceService {
       });
       const text =
         `${org.name}: job ${before.number} — ${before.title} (${before.priority.toLowerCase()}) at ` +
-        `${before.unit.number}, ${before.property.name}. Details: ${this.vendorUrl(token)} ` +
+        `${maintenancePlace(before.property.name, before.unit?.number)}. Details: ${this.vendorUrl(token)} ` +
         `Access: call ${org.phone}.`;
       try {
         await this.notifications.sendVendorJob(before.orgId, vendor.phone, text);
@@ -345,6 +353,8 @@ export class MaintenanceService {
           : null,
         vendor: r.vendor,
         assignedAt: r.assignedAt,
+        plannedJob: r.plannedJob ? { id: r.plannedJob.id, title: r.plannedJob.title } : null,
+        plannedFor: r.plannedFor ? formatDateOnly(r.plannedFor) : null,
         workOrders: {
           total: r.workOrders.length,
           open: r.workOrders.filter((w) => !FINAL_WORK_ORDER_SET.has(w.status)).length,
@@ -374,7 +384,7 @@ export class MaintenanceService {
       resolvedAt: r.resolvedAt,
       resolutionNote: r.resolutionNote,
       property: { id: r.property.id, name: r.property.name },
-      unit: { id: r.unit.id, number: r.unit.number },
+      unit: r.unit ? { id: r.unit.id, number: r.unit.number } : null,
       photoUploadIds: r.photoUploadIds,
       stage: tenantStage(r, r.workOrders),
       vendorName: tenantVendorName(r, r.workOrders),
@@ -474,8 +484,11 @@ export class MaintenanceService {
       include: INCLUDE,
     });
     if (!existing) return null;
+    const targetMatches = dto.unitId
+      ? existing.unitId === dto.unitId
+      : existing.unitId === null && existing.propertyId === dto.propertyId;
     if (
-      existing.unitId !== dto.unitId ||
+      !targetMatches ||
       existing.title !== dto.title.trim() ||
       existing.description !== dto.description.trim()
     ) {
@@ -490,34 +503,59 @@ export class MaintenanceService {
 
   async createForStaff(dto: CreateMaintenanceRequestDto, idempotencyKey?: string) {
     const ctx = orgContext();
+    const hasUnit = Boolean(dto.unitId);
+    const hasProperty = Boolean(dto.propertyId);
+    if (hasUnit === hasProperty) {
+      throw AppError.fieldInvalid(
+        hasUnit ? 'propertyId' : 'unitId',
+        'Send either unitId or propertyId, not both',
+      );
+    }
     if (idempotencyKey) {
       const replayed = await this.replay(idempotencyKey, dto);
       if (replayed) return replayed;
     }
 
-    const unit = await this.db.unit.findFirst({
-      where: { id: dto.unitId, property: propertyScope() },
-      include: {
-        property: { select: { id: true, code: true, name: true } },
-        tenancies: {
-          where: { kind: 'OCCUPANCY', status: { in: ['ACTIVE', 'NOTICE'] } },
-          orderBy: { startDate: 'desc' },
-          take: 1,
-          select: { id: true, tenantId: true },
-        },
-      },
-    });
-    if (!unit) throw AppError.notFound('Unit');
+    let propertyId: string;
+    let unitId: string | null = null;
+    let tenancyId: string | null = null;
+    let tenantId: string | null = null;
 
-    const activeTenancy = unit.tenancies[0];
-    let tenantId: string | null = dto.tenantId ?? activeTenancy?.tenantId ?? null;
-    if (dto.tenantId) {
-      const tenant = await this.db.tenant.findFirst({
-        where: { id: dto.tenantId },
+    if (dto.unitId) {
+      const unit = await this.db.unit.findFirst({
+        where: { id: dto.unitId, property: propertyScope() },
+        include: {
+          property: { select: { id: true, code: true, name: true } },
+          tenancies: {
+            where: { kind: 'OCCUPANCY', status: { in: ['ACTIVE', 'NOTICE'] } },
+            orderBy: { startDate: 'desc' },
+            take: 1,
+            select: { id: true, tenantId: true },
+          },
+        },
+      });
+      if (!unit) throw AppError.notFound('Unit');
+
+      const activeTenancy = unit.tenancies[0];
+      propertyId = unit.property.id;
+      unitId = unit.id;
+      tenancyId = activeTenancy?.id ?? null;
+      tenantId = dto.tenantId ?? activeTenancy?.tenantId ?? null;
+      if (dto.tenantId) {
+        const tenant = await this.db.tenant.findFirst({
+          where: { id: dto.tenantId },
+          select: { id: true },
+        });
+        if (!tenant) throw AppError.notFound('Tenant');
+        tenantId = tenant.id;
+      }
+    } else {
+      const property = await this.db.property.findFirst({
+        where: { AND: [{ id: dto.propertyId! }, propertyScope()] },
         select: { id: true },
       });
-      if (!tenant) throw AppError.notFound('Tenant');
-      tenantId = tenant.id;
+      if (!property) throw AppError.notFound('Property');
+      propertyId = property.id;
     }
 
     const photoIds = [...new Set(dto.photoUploadIds ?? [])];
@@ -533,9 +571,9 @@ export class MaintenanceService {
         const created = await tx.maintenanceRequest.create({
           data: {
             orgId: ctx.orgId,
-            propertyId: unit.property.id,
-            unitId: unit.id,
-            tenancyId: activeTenancy?.id ?? null,
+            propertyId,
+            unitId,
+            tenancyId,
             tenantId,
             number,
             category: dto.category ?? 'OTHER',
@@ -580,7 +618,7 @@ export class MaintenanceService {
         tenantId: row.tenant.id,
         kind: 'MAINTENANCE_CREATED',
         title: `Maintenance ticket ${row.number} opened`,
-        body: `${row.title} (${row.property.name} · Unit ${row.unit.number})`,
+        body: `${row.title} (${maintenancePlaceLabel(row.property.name, row.unit?.number)})`,
         actionUrl: '/tenant',
       });
     }
@@ -685,7 +723,7 @@ export class MaintenanceService {
     await this.notifications.notifyOrgStaff(ctx.orgId, {
       kind: 'MAINTENANCE_CREATED',
       title: `New maintenance request ${row.number}`,
-      body: `${row.title} — ${row.property.name} Unit ${row.unit.number}`,
+      body: `${row.title} — ${maintenanceLatePlace(row.property.name, row.unit?.number)}`,
       actionUrl: '/maintenance',
       excludeUserId: ctx.userId,
     });
@@ -967,7 +1005,10 @@ export class MaintenanceService {
       category: 'REPAIRS' as const,
       name:
         dto.name?.trim() ||
-        `${before.number}: ${before.title} (Unit ${before.unit.number})`.slice(0, 160),
+        `${before.number}: ${before.title} ${maintenanceExpenseSuffix(before.unit?.number)}`.slice(
+          0,
+          160,
+        ),
       payee: dto.payee,
       reference: dto.reference ?? before.number,
       amount: BigInt(dto.amount),
@@ -1110,7 +1151,7 @@ export class MaintenanceService {
       vendorPhotoUploadIds: string[];
       vendorCompletedAt: Date | null;
       property: { name: string; location: string | null };
-      unit: { number: string; floor: number };
+      unit: { number: string; floor: number } | null;
       vendor: { name: string } | null;
     },
     org: { name: string; phone: string },
@@ -1123,7 +1164,7 @@ export class MaintenanceService {
       priority: row.priority,
       status: row.status,
       property: { name: row.property.name, location: row.property.location },
-      unit: { number: row.unit.number, floor: row.unit.floor },
+      unit: row.unit ? { number: row.unit.number, floor: row.unit.floor } : null,
       organization: { name: org.name, phone: org.phone },
       vendor: row.vendor ? { name: row.vendor.name } : null,
       photoUploadIds: row.photoUploadIds,
@@ -1240,7 +1281,7 @@ export class MaintenanceService {
     await this.notifications.notifyOrgStaff(row.orgId, {
       kind: 'MAINTENANCE_UPDATE',
       title: `Vendor marked ${updated.number} done`,
-      body: `${vendorName} reported work complete on ${updated.title} (${updated.property.name} · Unit ${updated.unit.number}).`,
+      body: `${vendorName} reported work complete on ${updated.title} (${maintenancePlaceLabel(updated.property.name, updated.unit?.number)}).`,
       actionUrl: '/maintenance',
     });
 

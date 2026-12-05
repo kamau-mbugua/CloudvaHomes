@@ -44,6 +44,8 @@ import {
 } from './vendorBillRules';
 import { workOrderLimitUi } from './workOrderLimitRules';
 import { previewWithholding, vendorBillPayoutUi } from './vendorPayoutRules';
+import { formatMaintenancePlace } from './planned';
+import { PlannedJobsTab } from './PlannedJobsTab';
 import { orderVendorsForRequest } from './vendorPickerRules';
 
 type MaintenancePageEnvelope = PageEnvelope<MaintenanceRequestItem> & {
@@ -73,6 +75,10 @@ export function MaintenancePage() {
   const [creating, setCreating] = useState(false);
   const [selected, setSelected] = useState<MaintenanceRequestItem | null>(null);
   const [converting, setConverting] = useState<MaintenanceRequestItem | null>(null);
+  const tab = filters.get('tab') === 'planned' ? 'planned' : 'requests';
+  const highlightedPlanId = filters.get('planId') || null;
+  const openPlannedTab = (planId?: string) =>
+    filters.setFilter({ tab: 'planned', planId: planId ?? '' });
 
   const query = { q, propertyId, status, priority, category, late };
   const list = useQuery({
@@ -93,6 +99,27 @@ export function MaintenancePage() {
 
   return (
     <div className="pg">
+      <div className="ad__rowbtns" style={{ marginBottom: '0.85rem' }}>
+        <button
+          type="button"
+          className={`nx-btn nx-btn--sm ${tab === 'requests' ? 'nx-btn--primary' : ''}`}
+          onClick={() => filters.setFilter({ tab: '', planId: '' })}
+        >
+          Requests
+        </button>
+        <button
+          type="button"
+          className={`nx-btn nx-btn--sm ${tab === 'planned' ? 'nx-btn--primary' : ''}`}
+          onClick={() => openPlannedTab()}
+        >
+          Planned
+        </button>
+      </div>
+
+      {tab === 'planned' ? (
+        <PlannedJobsTab highlightId={highlightedPlanId} />
+      ) : (
+        <>
       {counts ? (
         <div
           style={{
@@ -235,16 +262,34 @@ export function MaintenancePage() {
                 <tr key={r.id} className="pf__row" onClick={() => setSelected(r)}>
                   <td>
                     <strong className="code">{r.number}</strong>
+                    {r.plannedJob ? (
+                      <button
+                        type="button"
+                        className="ad__badge ad__badge--neutral"
+                        style={{ marginLeft: 6, cursor: 'pointer', border: 'none' }}
+                        title={`Planned: ${r.plannedJob.title}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openPlannedTab(r.plannedJob!.id);
+                        }}
+                      >
+                        Planned
+                      </button>
+                    ) : null}
                     <span className="ad__sub">
                       {r.title} · {formatDay(r.createdAt.slice(0, 10))}
                     </span>
                   </td>
                   <td>
                     <strong>
-                      {r.property.name} · {r.unit.number}
+                      {formatMaintenancePlace(r.property.name, r.unit, { style: 'table' })}
                     </strong>
                     <span className="ad__sub">
-                      {r.tenant ? `${r.tenant.name} (${r.tenant.code})` : 'Vacant / no tenant'}
+                      {r.unit
+                        ? r.tenant
+                          ? `${r.tenant.name} (${r.tenant.code})`
+                          : 'Vacant / no tenant'
+                        : 'Whole property'}
                     </span>
                   </td>
                   <td>{MAINTENANCE_CATEGORIES[r.category] ?? r.category}</td>
@@ -330,6 +375,8 @@ export function MaintenancePage() {
       {converting ? (
         <ConvertToExpenseSheet request={converting} onClose={() => setConverting(null)} />
       ) : null}
+        </>
+      )}
     </div>
   );
 }
@@ -358,7 +405,8 @@ function CreateMaintenanceSheet({ onClose }: { onClose: () => void }) {
 
   const create = useMutation({
     mutationFn: (body: {
-      unitId: string;
+      unitId?: string;
+      propertyId?: string;
       category: string;
       priority: string;
       title: string;
@@ -374,8 +422,10 @@ function CreateMaintenanceSheet({ onClose }: { onClose: () => void }) {
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    const target = unitId ? { unitId } : propertyId ? { propertyId } : null;
+    if (!target) return;
     create.mutate({
-      unitId,
+      ...target,
       category,
       priority,
       title: title.trim(),
@@ -405,9 +455,8 @@ function CreateMaintenanceSheet({ onClose }: { onClose: () => void }) {
               className="nx-select"
               value={unitId}
               onChange={(e) => setUnitId(e.target.value)}
-              required
             >
-              <option value="">Select unit…</option>
+              <option value="">{propertyId ? 'Whole property' : 'Select a property or unit…'}</option>
               {units.map((u) => (
                 <option key={u.id} value={u.id}>
                   {u.property.name} · Unit {u.number}
@@ -495,7 +544,7 @@ function CreateMaintenanceSheet({ onClose }: { onClose: () => void }) {
           <button
             type="submit"
             className="nx-btn nx-btn--primary"
-            disabled={create.isPending || uploading || !unitId}
+            disabled={create.isPending || uploading || (!unitId && !propertyId)}
           >
             {create.isPending ? 'Saving…' : 'Create request'}
           </button>
@@ -574,9 +623,18 @@ function MaintenanceDetailSheet({
           <div>
             <dt>Property & unit</dt>
             <dd>
-              {request.property.name} · Unit {request.unit.number}
+              {formatMaintenancePlace(request.property.name, request.unit, { style: 'detail' })}
             </dd>
           </div>
+          {request.plannedJob ? (
+            <div>
+              <dt>Planned schedule</dt>
+              <dd>
+                {request.plannedJob.title}
+                {request.plannedFor ? ` (${formatDay(request.plannedFor)})` : ''}
+              </dd>
+            </div>
+          ) : null}
           <div>
             <dt>Tenant</dt>
             <dd>{request.tenant ? `${request.tenant.name} (${request.tenant.phone})` : 'Vacant'}</dd>
@@ -771,7 +829,7 @@ function ConvertToExpenseSheet({
   const [incurredOn, setIncurredOn] = useState(todayInNairobi());
   const [payee, setPayee] = useState('');
   const [name, setName] = useState(
-    `${request.number}: ${request.title} (Unit ${request.unit.number})`,
+    `${request.number}: ${request.title} ${request.unit ? `(Unit ${request.unit.number})` : '(whole property)'}`,
   );
 
   const convert = useMutation({

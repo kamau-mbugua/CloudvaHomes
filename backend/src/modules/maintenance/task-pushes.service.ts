@@ -5,6 +5,7 @@ import { AppError } from '../../common/errors/app-error.js';
 import { type OrgStatus, Prisma } from '../../generated/prisma/client.js';
 import { DB, type Db } from '../../prisma/prisma.module.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
+import { maintenanceLatePlace } from './place.js';
 import { readResponseTargets, type ResponseHours } from './sla.js';
 import {
   becameLateInLast24h,
@@ -134,7 +135,7 @@ export class TaskPushesService {
           orgId: r.orgId,
           kind: 'MAINTENANCE_LATE',
           title: 'Repair is late',
-          body: `${r.title} — ${r.property.name} Unit ${r.unit.number} is past its ${hours}-hour target.`,
+          body: `${r.title} — ${maintenanceLatePlace(r.property.name, r.unit?.number)} is past its ${hours}-hour target.`,
           actionUrl: '/app/maintenance?late=true',
         });
         late++;

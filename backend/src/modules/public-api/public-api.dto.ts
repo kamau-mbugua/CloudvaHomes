@@ -741,8 +741,8 @@ export class PublicMaintenanceRequestDto {
   @ApiProperty({ format: 'uuid' })
   propertyId!: string;
 
-  @ApiProperty({ format: 'uuid' })
-  unitId!: string;
+  @ApiProperty({ type: String, format: 'uuid', nullable: true })
+  unitId!: string | null;
 
   @ApiProperty({ type: String, format: 'uuid', nullable: true })
   tenancyId!: string | null;

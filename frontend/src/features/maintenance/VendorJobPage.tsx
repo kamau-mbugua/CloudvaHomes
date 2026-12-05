@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, buildUrl, errorMessage } from '../../lib/api/client';
 import type { DataEnvelope } from '../../lib/api/types';
 import { formatDay, todayInNairobi } from '../../lib/dates';
+import { formatMaintenancePlace } from './planned';
 import {
   MAINTENANCE_CATEGORIES,
   MAINTENANCE_PRIORITIES,
@@ -115,7 +116,7 @@ export function VendorJobPage() {
               <div>
                 <dt>Property & unit</dt>
                 <dd>
-                  {job.property.name} · Unit {job.unit.number}
+                  {formatMaintenancePlace(job.property.name, job.unit, { style: 'public' })}
                   {job.property.location ? ` (${job.property.location})` : ''}
                 </dd>
               </div>

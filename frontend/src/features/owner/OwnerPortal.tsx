@@ -189,7 +189,7 @@ function OwnerRepairsSection({ landlordId, agencyName }: { landlordId: string; a
                   </span>
                 </div>
                 <p className="ad__sub" style={{ margin: '0.2rem 0 0' }}>
-                  {item.property.name} · Unit {item.unit.number} · {item.vendor.name}
+                  {item.property.name} · {item.unit ? `Unit ${item.unit.number}` : 'Whole property'} · {item.vendor.name}
                   {item.amount !== null ? ` · ${formatKES(item.amount)}` : ''}
                   {item.decidedAt ? ` · ${formatDateTime(item.decidedAt)}` : ''}
                 </p>
@@ -255,7 +255,7 @@ function OwnerPendingRepairCard({ landlordId, item }: { landlordId: string; item
         {item.amount !== null ? <strong className="num">{formatKES(item.amount)}</strong> : null}
       </div>
       <span className="ad__sub">
-        {item.property.name} · Unit {item.unit.number} · Vendor: {item.vendor.name}
+        {item.property.name} · {item.unit ? `Unit ${item.unit.number}` : 'Whole property'} · Vendor: {item.vendor.name}
         {item.requestedAt ? ` · Asked ${formatDateTime(item.requestedAt)}` : ''}
       </span>
       {item.jobDescription ? (

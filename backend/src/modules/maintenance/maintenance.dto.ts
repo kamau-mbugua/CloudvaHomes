@@ -90,9 +90,20 @@ export class ListMaintenanceQueryDto extends PaginationQueryDto {
 }
 
 export class CreateMaintenanceRequestDto {
-  @ApiProperty()
+  @ApiPropertyOptional({
+    description: 'Unit this request belongs to. Send either unitId or propertyId, not both.',
+  })
+  @IsOptional()
   @IsUUID()
-  unitId!: string;
+  unitId?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Property for a whole-property request (no unit). Send either unitId or propertyId.',
+  })
+  @IsOptional()
+  @IsUUID()
+  propertyId?: string;
 
   @ApiPropertyOptional()
   @IsOptional()

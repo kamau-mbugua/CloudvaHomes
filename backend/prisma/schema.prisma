@@ -82,6 +82,7 @@ model User {
   createdVendorBills      VendorBill[]      @relation("CreatedVendorBills")
   paidVendorBills         VendorBill[]      @relation("PaidVendorBills")
   voidedVendorBills       VendorBill[]      @relation("VoidedVendorBills")
+  createdPlannedJobs      PlannedJob[]      @relation("CreatedPlannedJobs")
 
   @@map("users")
 }
@@ -409,6 +410,7 @@ model Property {
   moveInCharges       MoveInCharge[]
   expenses            Expense[]
   recurringExpenses   RecurringExpense[]
+  plannedJobs         PlannedJob[]
   maintenanceRequests MaintenanceRequest[]
   vendorBills         VendorBill[]
   vacancies           Vacancy[]
@@ -513,6 +515,7 @@ model Unit {
   cleaningTasks       CleaningTask[]
   expenses            Expense[]
   meters              Meter[]
+  plannedJobs         PlannedJob[]
   maintenanceRequests MaintenanceRequest[]
   vacancies           Vacancy[]
   applicants          Applicant[]
@@ -1482,6 +1485,7 @@ model Vendor {
 
   payoutUpdatedBy User?                @relation("UpdatedVendorPayouts", fields: [payoutUpdatedById], references: [id], onDelete: SetNull)
   jobs            MaintenanceRequest[]
+  plannedJobs     PlannedJob[]
   workOrders      WorkOrder[]
   vendorBills     VendorBill[]
 
@@ -1490,14 +1494,16 @@ model Vendor {
   @@map("vendors")
 }
 
-/// A maintenance or repair request raised by a tenant or recorded by staff for a unit.
+/// A maintenance or repair request raised by a tenant or recorded by staff for a property or unit.
 model MaintenanceRequest {
   id                   String              @id @default(uuid(7)) @db.Uuid
   orgId                String              @db.Uuid
   propertyId           String              @db.Uuid
-  unitId               String              @db.Uuid
+  unitId               String?             @db.Uuid
   tenancyId            String?             @db.Uuid
   tenantId             String?             @db.Uuid
+  plannedJobId         String?             @db.Uuid
+  plannedFor           DateTime?           @db.Date
   number               String // "MNT-2026-000001"
   category             MaintenanceCategory @default(OTHER)
   priority             MaintenancePriority @default(MEDIUM)
@@ -1527,19 +1533,57 @@ model MaintenanceRequest {
   createdAt            DateTime            @default(now())
   updatedAt            DateTime            @updatedAt
 
-  property Property @relation(fields: [propertyId], references: [id], onDelete: Restrict)
-  unit     Unit     @relation(fields: [unitId], references: [id], onDelete: Restrict)
-  tenant   Tenant?  @relation(fields: [tenantId], references: [id], onDelete: SetNull)
-  expense  Expense? @relation(fields: [expenseId], references: [id], onDelete: SetNull)
-  vendor   Vendor?  @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  property   Property    @relation(fields: [propertyId], references: [id], onDelete: Restrict)
+  unit       Unit?       @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  tenant     Tenant?     @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+  expense    Expense?    @relation(fields: [expenseId], references: [id], onDelete: SetNull)
+  vendor     Vendor?     @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  plannedJob PlannedJob? @relation(fields: [plannedJobId], references: [id], onDelete: Restrict)
   workOrders WorkOrder[]
 
   @@unique([orgId, number])
   @@unique([orgId, idempotencyKey])
+  @@unique([plannedJobId, plannedFor])
   @@index([orgId, status, createdAt])
   @@index([orgId, propertyId, createdAt])
+  @@index([orgId, plannedJobId])
   @@index([tenantId, createdAt])
   @@map("maintenance_requests")
+}
+
+/// Recurring maintenance schedule (phase 18, slice 6): creates maintenance requests and optional work orders.
+model PlannedJob {
+  id            String              @id @default(uuid(7)) @db.Uuid
+  orgId         String              @db.Uuid
+  propertyId    String              @db.Uuid
+  unitId        String?             @db.Uuid
+  title         String
+  description   String
+  category      MaintenanceCategory @default(OTHER)
+  priority      MaintenancePriority @default(MEDIUM)
+  vendorId      String?             @db.Uuid
+  instructions  String?
+  quoteRequired Boolean             @default(true)
+  agreedAmount  BigInt?
+  autoSend      Boolean             @default(false)
+  everyMonths   Int // 1 monthly … 12 yearly
+  dayOfMonth    Int // 1–28
+  nextDue       DateTime            @db.Date
+  endDate       DateTime?           @db.Date
+  status        RecordStatus        @default(ACTIVE)
+  createdById   String?             @db.Uuid
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+
+  property  Property             @relation(fields: [propertyId], references: [id], onDelete: Restrict)
+  unit      Unit?                @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  vendor    Vendor?              @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  createdBy User?                @relation("CreatedPlannedJobs", fields: [createdById], references: [id], onDelete: SetNull)
+  requests  MaintenanceRequest[]
+
+  @@index([orgId, status, nextDue])
+  @@index([orgId, propertyId])
+  @@map("planned_jobs")
 }
 
 // ───────────────────────────── Work orders (phase 18, slice 1) ─────────────────────────────

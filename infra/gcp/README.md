@@ -349,6 +349,21 @@ gcloud scheduler jobs create http hodi-webhook-sweep --location "$REGION" \
   --attempt-deadline 2m
 ```
 
+## 14d. Planned maintenance (phase 18, slice 6)
+
+Daily at 01:30 Nairobi (`30 1 * * * /usr/local/bin/job.sh planned-maintenance` on the VM), creates
+due planned maintenance requests and optional work orders across open organisations (idempotent per
+plan and due date):
+
+```bash
+gcloud scheduler jobs create http hodi-planned-maintenance --location "$REGION" \
+  --schedule "30 1 * * *" --time-zone "Africa/Nairobi" \
+  --uri "$API_URL/api/v1/internal/jobs/planned-maintenance" --http-method POST \
+  --headers "Content-Type=application/json" --message-body '{}' \
+  --oidc-service-account-email "$SCHED_SA" --oidc-token-audience "$API_URL" \
+  --attempt-deadline 10m
+```
+
 ## 15. VMs (created 2026-10-28)
 
 Hodi's first server is a Compute Engine VM. It is not the Cloud Run setup in §1–§9; that remains

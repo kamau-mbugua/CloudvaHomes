@@ -9,6 +9,8 @@ import { PortfolioModule } from '../portfolio/portfolio.module.js';
 import { MaintenanceController, PublicVendorJobsController } from './maintenance.controller.js';
 import { MaintenanceService } from './maintenance.service.js';
 import { OwnerWorkOrdersController } from './owner-work-orders.controller.js';
+import { PlannedJobsController, PlannedJobsInternalController } from './planned-jobs.controller.js';
+import { PlannedJobsService } from './planned-jobs.service.js';
 import { TaskPushesController } from './task-pushes.controller.js';
 import { TaskPushesService } from './task-pushes.service.js';
 import { VendorBillsController } from './vendor-bills.controller.js';
@@ -29,6 +31,8 @@ import { WorkOrdersService } from './work-orders.service.js';
     OwnerWorkOrdersController,
     VendorBillsController,
     TaskPushesController,
+    PlannedJobsController,
+    PlannedJobsInternalController,
   ],
   providers: [
     MaintenanceService,
@@ -36,6 +40,7 @@ import { WorkOrdersService } from './work-orders.service.js';
     WorkOrdersService,
     VendorBillsService,
     TaskPushesService,
+    PlannedJobsService,
     JobTokenVerifier,
     JobsGuard,
   ],

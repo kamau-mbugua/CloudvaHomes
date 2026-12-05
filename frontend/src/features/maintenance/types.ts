@@ -13,7 +13,9 @@ export interface MaintenanceRequestItem {
   tenantRating?: { stars: number; comment: string | null; ratedAt: string } | null;
   createdAt: string;
   property: { id: string; code: string; name: string };
-  unit: { id: string; number: string; floor: number };
+  unit: { id: string; number: string; floor: number } | null;
+  plannedJob?: { id: string; title: string } | null;
+  plannedFor?: string | null;
   tenant: {
     id: string;
     code: string;
@@ -261,7 +263,8 @@ export interface PublicWorkOrder {
     photoUploadIds: string[];
   };
   property: { name: string; location: string | null };
-  unit: { number: string; floor: number };
+  unit: { number: string; floor: number } | null;
+  place?: string;
   organization: { name: string; phone: string };
   vendor: { name: string };
   quote: {
@@ -290,7 +293,7 @@ export interface PublicVendorJob {
   priority: 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT';
   status: 'OPEN' | 'IN_PROGRESS' | 'RESOLVED' | 'CANCELLED';
   property: { name: string; location: string | null };
-  unit: { number: string; floor: number };
+  unit: { number: string; floor: number } | null;
   organization: { name: string; phone: string };
   vendor: { name: string } | null;
   photoUploadIds: string[];
@@ -344,4 +347,40 @@ export interface Vendor {
   active: boolean;
   openJobs?: number;
   createdAt: string;
+}
+
+export interface PlannedJobItem {
+  id: string;
+  property: { id: string; code: string; name: string };
+  unit: { id: string; number: string } | null;
+  title: string;
+  description: string;
+  category: string;
+  priority: 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT';
+  vendor: { id: string; name: string; phone: string; active: boolean } | null;
+  instructions: string | null;
+  quoteRequired: boolean;
+  agreedAmount: number | null;
+  autoSend: boolean;
+  everyMonths: number;
+  dayOfMonth: number;
+  nextDue: string;
+  endDate: string | null;
+  status: 'ACTIVE' | 'INACTIVE';
+  requestsCount: number;
+  lastRequest: {
+    id: string;
+    number: string;
+    status: string;
+    plannedFor: string | null;
+  } | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PlannedRunSummary {
+  created: number;
+  skipped: number;
+  sent: number;
+  drafted: number;
 }

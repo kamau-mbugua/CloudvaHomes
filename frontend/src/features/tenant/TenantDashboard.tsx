@@ -73,7 +73,7 @@ export function TenantDashboard() {
   const openRequests = requests
     .flatMap((q) => q.data ?? [])
     .filter((r) => r.status === 'OPEN' || r.status === 'IN_PROGRESS')
-    .filter((r) => !tenancyId || r.unit.id === unitIdOf(homes[0]))
+    .filter((r) => !tenancyId || r.unit?.id === unitIdOf(homes[0]))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const todo = todoItems(o, scope, inspections.flatMap((q) => q.data ?? []), todayInNairobi());
   const button = payButton(rows);

@@ -231,7 +231,7 @@ export interface OwnerWorkOrderItem {
   jobTitle: string;
   jobDescription: string;
   property: { id: string; name: string };
-  unit: { id: string; number: string };
+  unit: { id: string; number: string } | null;
   vendor: { name: string };
   agency: { name: string };
   quoteRequired: boolean;

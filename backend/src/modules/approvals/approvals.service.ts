@@ -9,6 +9,7 @@ import { orgContext, requireStepUp } from '../auth/decorators.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { settlementAmounts } from '../payments/deposit-settlement/settlement-math.js';
 import { allowedPropertyIds, propertyScope, tenancyScope } from '../portfolio/property-scope.js';
+import { maintenancePlace } from '../maintenance/place.js';
 import { workOrderLimits } from '../maintenance/work-order-limits.js';
 import {
   APPROVAL_RULE_KINDS,
@@ -384,7 +385,7 @@ export class ApprovalsService {
         .map((w) => ({
           kind: 'WORK_ORDER_APPROVE' as const,
           id: w.id,
-          title: `${w.number} · ${w.maintenanceRequest.title}, ${w.maintenanceRequest.unit.number}, ${w.maintenanceRequest.property.name}`,
+          title: `${w.number} · ${w.maintenanceRequest.title}, ${maintenancePlace(w.maintenanceRequest.property.name, w.maintenanceRequest.unit?.number)}`,
           amount: w.quoteTotal!,
           requestedBy: null,
           requestedAt: w.quotedAt ?? w.updatedAt,

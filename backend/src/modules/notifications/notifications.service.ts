@@ -7,6 +7,7 @@ import { smsKes } from '../../common/money/money.js';
 import { ENV } from '../../config/config.module.js';
 import type { Env } from '../../config/env.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
+import { maintenancePlace } from '../maintenance/place.js';
 import {
   type EmailTemplateKey,
   interpolateTemplate,
@@ -518,7 +519,7 @@ export class NotificationsService {
     p: {
       organizationName: string;
       propertyName: string;
-      unitNumber: string;
+      unitNumber: string | null;
       jobTitle: string;
       workOrderNumber: string;
       amount: bigint;
@@ -528,7 +529,7 @@ export class NotificationsService {
   ): Promise<void> {
     const portalLink = `${this.env.APP_URL.replace(/\/$/, '')}/owner`;
     const amountText = smsKes(p.amount);
-    const place = `${p.unitNumber}, ${p.propertyName}`;
+    const place = maintenancePlace(p.propertyName, p.unitNumber);
     let subject: string;
     let emailText: string;
     let smsText: string;
