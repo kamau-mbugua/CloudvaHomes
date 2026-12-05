@@ -4,6 +4,7 @@ export const MONEY_PERMISSIONS = [
   'channels:manage',
   'remittances:approve',
   'remittances:pay',
+  'vendor-bills:pay',
   'stay-payments:refund',
   'reconciliation:update',
 ] as const;

@@ -92,13 +92,14 @@ export function pnlCategories(report: { rows: readonly Pick<PnlFigures, 'expense
 }
 
 /** The tab on the reports page, from the address. */
-export type ReportTab = 'pnl' | 'arrears' | 'occupancy' | 'mri' | 'vacancies';
+export type ReportTab = 'pnl' | 'arrears' | 'occupancy' | 'mri' | 'vacancies' | 'wht';
 
 export function readReportTab(value: string): ReportTab {
   return value === 'arrears' ||
     value === 'occupancy' ||
     value === 'mri' ||
-    value === 'vacancies'
+    value === 'vacancies' ||
+    value === 'wht'
     ? value
     : 'pnl';
 }

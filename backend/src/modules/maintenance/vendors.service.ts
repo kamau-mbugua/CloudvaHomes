@@ -149,6 +149,7 @@ export class VendorsService {
 
   async setPayout(id: string, dto: PayoutDto) {
     requireStepUp();
+    const ctx = orgContext();
     const v = await this.find(id);
     const details: Record<string, string> = { method: dto.method };
     let phone: string | undefined;
@@ -183,6 +184,7 @@ export class VendorsService {
           ),
           payoutHint: hint,
           payoutUpdatedAt: new Date(),
+          payoutUpdatedById: ctx.userId,
         },
       });
       await this.audit.record(
@@ -202,6 +204,7 @@ export class VendorsService {
 
   async removePayout(id: string) {
     requireStepUp();
+    const ctx = orgContext();
     const v = await this.find(id);
     const updated = await this.db.$transaction(async (tx) => {
       const row = await tx.vendor.update({
@@ -211,6 +214,7 @@ export class VendorsService {
           payoutEnc: null,
           payoutHint: null,
           payoutUpdatedAt: new Date(),
+          payoutUpdatedById: ctx.userId,
         },
       });
       await this.audit.record(

@@ -12,6 +12,7 @@ import { readOrgDocumentInstructions } from '../../common/pdf/pdf.js';
 import { RolesService } from '../roles/roles.service.js';
 import { readReminders } from '../tenant-portal/reminders.js';
 import { readLateFees, storeLateFees } from '../billing/late-fees/late-fees.js';
+import { readWithholdingTax, storeWithholdingTax } from '../maintenance/vendor-bill-math.js';
 import { DEFAULT_RULES } from '../stays/rules/terms.js';
 import { InvitationsService } from '../users/invitations.service.js';
 import type { CreateOrganizationDto, UpdateOrganizationDto } from './organizations.dto.js';
@@ -37,6 +38,7 @@ function toOrg(o: Organization, depositRefundSecondApprover: boolean) {
     staffTwoFactor: o.staffTwoFactor,
     reminders: readReminders(o.settings),
     lateFees: readLateFees(o.settings),
+    withholdingTax: readWithholdingTax(o.settings),
     invoiceInstructions: docInstructions.invoiceInstructions,
     receiptInstructions: docInstructions.receiptInstructions,
     createdAt: o.createdAt,
@@ -96,22 +98,38 @@ export class OrganizationsService {
   async updateCurrent(dto: UpdateOrganizationDto) {
     const ctx = orgContext();
     const { orgId } = ctx;
-    if (dto.staffTwoFactor !== undefined || dto.depositRefundSecondApprover !== undefined) {
+    if (
+      dto.staffTwoFactor !== undefined ||
+      dto.depositRefundSecondApprover !== undefined ||
+      dto.withholdingTax !== undefined
+    ) {
       const [current, currentRule] = await Promise.all([
         this.db.organization.findUniqueOrThrow({
           where: { id: orgId },
-          select: { staffTwoFactor: true },
+          select: { kind: true, staffTwoFactor: true, settings: true },
         }),
         this.db.approvalRule.findUnique({
           where: { orgId_kind: { orgId, kind: 'DEPOSIT_REFUND' } },
           select: { id: true },
         }),
       ]);
-      // Changing who needs a second code or a second approver is security: confirm it's you.
+      if (dto.withholdingTax !== undefined && current.kind === 'HOST') {
+        throw AppError.forbidden(
+          'RENT_ONLY',
+          'Withholding tax is only used by landlords and agencies',
+        );
+      }
+      const prevWht = readWithholdingTax(current.settings);
+      const whtChanged =
+        dto.withholdingTax !== undefined &&
+        (prevWht.enabled !== dto.withholdingTax.enabled ||
+          prevWht.rateBps !== dto.withholdingTax.rateBps);
+      // Changing who needs a second code, a second approver, or withholding tax needs a step-up.
       if (
         (dto.staffTwoFactor !== undefined && current.staffTwoFactor !== dto.staffTwoFactor) ||
         (dto.depositRefundSecondApprover !== undefined &&
-          Boolean(currentRule) !== dto.depositRefundSecondApprover)
+          Boolean(currentRule) !== dto.depositRefundSecondApprover) ||
+        whtChanged
       ) {
         requireStepUp();
       }
@@ -139,6 +157,7 @@ export class OrganizationsService {
         if (
           dto.reminders ||
           dto.lateFees ||
+          dto.withholdingTax ||
           dto.invoiceInstructions !== undefined ||
           dto.receiptInstructions !== undefined
         ) {
@@ -159,6 +178,9 @@ export class OrganizationsService {
               percentBps: dto.lateFees.percentBps,
               graceDays: dto.lateFees.graceDays,
             });
+          }
+          if (dto.withholdingTax) {
+            nextSettings.withholdingTax = storeWithholdingTax(dto.withholdingTax);
           }
           if (dto.invoiceInstructions !== undefined || dto.receiptInstructions !== undefined) {
             nextSettings.documentInstructions = {

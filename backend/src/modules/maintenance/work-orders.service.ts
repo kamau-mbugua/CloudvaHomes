@@ -18,9 +18,11 @@ import { InvoiceIssuer } from '../billing/invoices/invoice-issuer.js';
 import { ExpensesService } from '../expenses/expenses.service.js';
 import { UploadsService } from '../files/uploads.service.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
+import { maskMpesaPhone } from '../payments/deposit-settlement/deposit-settlement.service.js';
 import { nextCode } from '../portfolio/codes.js';
 import { optionalText } from '../portfolio/fields.js';
 import { propertyScope } from '../portfolio/property-scope.js';
+import { readWithholdingTax, withholdingFor } from './vendor-bill-math.js';
 import { VendorsService } from './vendors.service.js';
 import { workOrderLimits } from './work-order-limits.js';
 import { computeWorkOrderQuote, formatQuoteQuantity } from './work-order-math.js';
@@ -90,9 +92,11 @@ const STAFF_INCLUDE = {
       id: true,
       name: true,
       phone: true,
+      kraPin: true,
       payoutMethod: true,
       payoutHint: true,
       payoutUpdatedAt: true,
+      payoutUpdatedById: true,
     },
   },
   maintenanceRequest: {
@@ -124,6 +128,18 @@ const STAFF_INCLUDE = {
       fund: { select: { id: true, name: true } },
       tenantInvoice: {
         select: { id: true, number: true, status: true, total: true, creditedAmount: true },
+      },
+      payouts: {
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: 1,
+        select: {
+          state: true,
+          amount: true,
+          phone: true,
+          receipt: true,
+          resultDesc: true,
+          createdAt: true,
+        },
       },
     },
   },
@@ -174,6 +190,7 @@ type OwnerWorkOrderRow = Prisma.WorkOrderGetPayload<{ select: typeof OWNER_WORK_
 interface ViewLimitContext {
   rule: { minAmount: bigint } | null;
   landlordLimits: Map<string, bigint | null>;
+  hasB2cAccount: boolean;
 }
 
 const PUBLIC_INCLUDE = {
@@ -380,12 +397,13 @@ export class WorkOrdersService {
     orgId: string,
     rows: readonly StaffWorkOrderRow[],
   ): Promise<ViewLimitContext> {
-    const [org, rule] = await Promise.all([
+    const [org, rule, b2cCount] = await Promise.all([
       this.db.organization.findUnique({ where: { id: orgId }, select: { kind: true } }),
       this.db.approvalRule.findUnique({
         where: { orgId_kind: { orgId, kind: 'WORK_ORDER' } },
         select: { minAmount: true },
       }),
+      this.db.payoutAccount.count({ where: { kind: 'MPESA_B2C' } }),
     ]);
     const landlordLimits = new Map<string, bigint | null>();
     if (org?.kind === 'AGENCY') {
@@ -404,7 +422,7 @@ export class WorkOrdersService {
         }),
       );
     }
-    return { rule, landlordLimits };
+    return { rule, landlordLimits, hasB2cAccount: b2cCount > 0 };
   }
 
   private async renderStaffView(row: StaffWorkOrderRow) {
@@ -483,6 +501,7 @@ export class WorkOrdersService {
         id: row.vendor.id,
         name: row.vendor.name,
         phone: row.vendor.phone,
+        kraPin: row.vendor.kraPin,
         payout: row.vendor.payoutMethod
           ? {
               method: row.vendor.payoutMethod,
@@ -492,31 +511,79 @@ export class WorkOrdersService {
           : null,
       },
       bill: row.bills[0]
-        ? {
-            id: row.bills[0].id,
-            number: row.bills[0].number,
-            amount: row.bills[0].amount,
-            payer: row.bills[0].payer,
-            status: row.bills[0].status,
-            expenseId: row.bills[0].expenseId,
-            fundId: row.bills[0].fundId,
-            fund: row.bills[0].fund,
-            tenantInvoiceId: row.bills[0].tenantInvoiceId,
-            tenantInvoice: row.bills[0].tenantInvoice
-              ? {
-                  id: row.bills[0].tenantInvoice.id,
-                  number: row.bills[0].tenantInvoice.number,
-                  status: row.bills[0].tenantInvoice.status,
-                  total: row.bills[0].tenantInvoice.total,
-                  creditedAmount: row.bills[0].tenantInvoice.creditedAmount,
-                }
-              : null,
-            tenantAmount: row.bills[0].tenantAmount,
-            paidOn: row.bills[0].paidOn ? formatDateOnly(row.bills[0].paidOn) : null,
-            paidMethod: row.bills[0].paidMethod,
-            paidReference: row.bills[0].paidReference,
-            paidAt: row.bills[0].paidAt,
-          }
+        ? (() => {
+            const b = row.bills[0]!;
+            const latestPayout = b.payouts[0] ?? null;
+            const hasOpenPayout =
+              latestPayout?.state === 'PENDING' || latestPayout?.state === 'UNCERTAIN';
+            const netAmount = b.amount - b.withholdingAmount;
+            const userId = currentContext()?.userId ?? null;
+            const canPayMpesa = perms.has('vendor-bills:pay');
+            const ruleApplies = workOrderLimits({
+              amount: b.amount,
+              rule: limitCtx.rule,
+              landlordLimit: null,
+            }).needsApprover;
+            const blockedBySecondPerson =
+              ruleApplies &&
+              userId !== null &&
+              (b.createdById === userId || row.vendor.payoutUpdatedById === userId);
+            const hasWht = b.withholdingAmount > 0n || b.withholdingExemptReason !== null;
+            return {
+              id: b.id,
+              number: b.number,
+              amount: b.amount,
+              netAmount,
+              withholding: hasWht
+                ? {
+                    rateBps: b.withholdingRateBps,
+                    amount: b.withholdingAmount,
+                    exemptReason: b.withholdingExemptReason,
+                  }
+                : null,
+              payer: b.payer,
+              status: b.status,
+              expenseId: b.expenseId,
+              fundId: b.fundId,
+              fund: b.fund,
+              tenantInvoiceId: b.tenantInvoiceId,
+              tenantInvoice: b.tenantInvoice
+                ? {
+                    id: b.tenantInvoice.id,
+                    number: b.tenantInvoice.number,
+                    status: b.tenantInvoice.status,
+                    total: b.tenantInvoice.total,
+                    creditedAmount: b.tenantInvoice.creditedAmount,
+                  }
+                : null,
+              tenantAmount: b.tenantAmount,
+              paidOn: b.paidOn ? formatDateOnly(b.paidOn) : null,
+              paidMethod: b.paidMethod,
+              paidReference: b.paidReference,
+              paidAt: b.paidAt,
+              payout: latestPayout
+                ? {
+                    state: latestPayout.state,
+                    amount: latestPayout.amount,
+                    maskedPhone: row.vendor.payoutHint ?? maskMpesaPhone(latestPayout.phone),
+                    receipt: latestPayout.receipt,
+                    resultDesc: latestPayout.resultDesc,
+                    createdAt: latestPayout.createdAt,
+                  }
+                : null,
+              canSendPayout:
+                canPayMpesa &&
+                b.status === 'UNPAID' &&
+                !hasOpenPayout &&
+                row.vendor.payoutMethod === 'MPESA' &&
+                netAmount > 0n &&
+                netAmount % 100n === 0n &&
+                limitCtx.hasB2cAccount &&
+                !blockedBySecondPerson,
+              canResolvePayout:
+                canPayMpesa && latestPayout?.state === 'UNCERTAIN' && !blockedBySecondPerson,
+            };
+          })()
         : null,
       quoteLines: row.quoteLines.map((l) => ({
         id: l.id,
@@ -1848,11 +1915,41 @@ export class WorkOrdersService {
     const payer: WorkOrderPayer = dto.payer ?? 'OWNER';
     let resolvedFundId: string | null = null;
     let tenantAmount: bigint | null = null;
+    let withholdingRateBps: number | null = null;
+    let withholdingAmount = 0n;
+    let withholdingExemptReason: string | null = null;
     const incurredOn = todayInNairobi(before.doneAt ?? now);
 
     if (billAmount > 0n) {
       if (!ctx.permissions.has('expenses:create')) throw AppError.forbidden();
       if (payer === 'TENANT' && !ctx.permissions.has('invoices:create')) throw AppError.forbidden();
+
+      const orgRow = await this.db.organization.findUniqueOrThrow({
+        where: { id: ctx.orgId },
+        select: { settings: true },
+      });
+      const whtSetting = readWithholdingTax(orgRow.settings);
+      if (whtSetting.enabled) {
+        if (dto.withholdingExempt) {
+          const reason = dto.withholdingExemptReason?.trim() ?? '';
+          if (!reason) {
+            throw AppError.fieldInvalid(
+              'withholdingExemptReason',
+              'Enter a reason for exempting this bill from withholding tax',
+            );
+          }
+          withholdingExemptReason = reason;
+        } else {
+          withholdingRateBps = whtSetting.rateBps;
+          withholdingAmount = withholdingFor(billAmount, whtSetting.rateBps);
+        }
+        if (billAmount - withholdingAmount < 1n) {
+          throw AppError.fieldInvalid(
+            'billAmount',
+            'Net amount after withholding must be at least KES 0.01',
+          );
+        }
+      }
 
       if (payer === 'FUND') {
         if (!dto.fundId) throw AppError.fieldInvalid('fundId', 'Choose a fund');
@@ -1969,6 +2066,9 @@ export class WorkOrdersService {
             vendorId: before.vendorId,
             propertyId: req.property.id,
             amount: billAmount,
+            withholdingRateBps,
+            withholdingAmount,
+            withholdingExemptReason,
             payer,
             expenseId: expense.id,
             fundId: payer === 'FUND' ? resolvedFundId : null,
@@ -1990,6 +2090,9 @@ export class WorkOrdersService {
               vendorId: bill.vendorId,
               propertyId: bill.propertyId,
               amount: bill.amount,
+              withholdingRateBps: bill.withholdingRateBps,
+              withholdingAmount: bill.withholdingAmount,
+              withholdingExemptReason: bill.withholdingExemptReason,
               payer: bill.payer,
               expenseId: bill.expenseId,
               fundId: bill.fundId,

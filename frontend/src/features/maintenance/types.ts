@@ -108,10 +108,29 @@ export interface VendorPayoutDetails {
   updatedAt: string | null;
 }
 
+export interface VendorBillWithholding {
+  rateBps: number | null;
+  amount: number;
+  exemptReason: string | null;
+}
+
+export type VendorBillPayoutState = 'PENDING' | 'SUCCESS' | 'FAILED' | 'UNCERTAIN';
+
+export interface VendorBillPayoutSummary {
+  state: VendorBillPayoutState;
+  amount: number;
+  maskedPhone: string;
+  receipt: string | null;
+  resultDesc: string | null;
+  createdAt: string;
+}
+
 export interface WorkOrderBillSummary {
   id: string;
   number: string;
   amount: number;
+  netAmount?: number;
+  withholding?: VendorBillWithholding;
   payer: WorkOrderPayer;
   status: VendorBillStatus;
   expenseId: string;
@@ -130,6 +149,9 @@ export interface WorkOrderBillSummary {
   paidMethod: VendorBillPaidMethod | null;
   paidReference: string | null;
   paidAt: string | null;
+  payout?: VendorBillPayoutSummary | null;
+  canSendPayout?: boolean;
+  canResolvePayout?: boolean;
 }
 
 export interface VendorBillItem extends WorkOrderBillSummary {
@@ -145,6 +167,7 @@ export interface VendorBillItem extends WorkOrderBillSummary {
     id: string;
     name: string;
     phone: string;
+    kraPin?: string | null;
     payout: VendorPayoutSummary | null;
   };
   property: { id: string; code: string; name: string };
@@ -188,7 +211,13 @@ export interface WorkOrderItem {
   updatedAt: string;
   tenancyId?: string | null;
   property?: { id: string; code: string; name: string; mode: 'RENTAL' | 'ESTATE' | 'SECTIONAL' };
-  vendor: { id: string; name: string; phone: string; payout?: VendorPayoutSummary | null };
+  vendor: {
+    id: string;
+    name: string;
+    phone: string;
+    kraPin?: string | null;
+    payout?: VendorPayoutSummary | null;
+  };
   bill?: WorkOrderBillSummary | null;
   quoteLines: WorkOrderQuoteLineItem[];
   updates: WorkOrderUpdateItem[];

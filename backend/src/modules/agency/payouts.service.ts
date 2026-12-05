@@ -6,21 +6,24 @@ import { AppError } from '../../common/errors/app-error.js';
 import { smsKes } from '../../common/money/money.js';
 import { ENV } from '../../config/config.module.js';
 import type { Env } from '../../config/env.js';
-import type { PayoutAccount } from '../../generated/prisma/client.js';
+import type { Payout, PayoutAccount } from '../../generated/prisma/client.js';
 import { violatesUnique } from '../../prisma/errors.js';
-import { DB, type Db } from '../../prisma/prisma.module.js';
+import { DB, type Db, type Tx } from '../../prisma/prisma.module.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
+import { approvalRuleApplies } from '../approvals/approval-rules.math.js';
 import { AuditService } from '../audit/audit.service.js';
 import { orgContext, requireStepUp } from '../auth/decorators.js';
 import { todayInNairobi } from '../billing/billing-math.js';
 import { payoutHookUrls } from '../banks/urls.js';
 import { DarajaClient, type DarajaTarget } from '../mpesa/daraja.client.js';
 import { parseB2cResult, toMsisdn } from '../mpesa/daraja.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
 import {
   DepositSettlementService,
   maskMpesaPhone,
 } from '../payments/deposit-settlement/deposit-settlement.service.js';
 import { LedgerService } from '../payments/ledger.service.js';
+import { propertyScope } from '../portfolio/property-scope.js';
 import type {
   BulkFileQueryDto,
   ResolvePayoutDto,
@@ -42,14 +45,42 @@ const stateError = (message: string) => AppError.conflict(message, 'REMITTANCE_S
 const secretContext = (a: Pick<PayoutAccount, 'orgId' | 'id'>) =>
   `${a.orgId}:payout.${a.id}.secrets`;
 
+export interface VendorBillPayoutResultEvent {
+  payout: Payout;
+  outcome: 'SUCCESS' | 'FAILED';
+  receipt?: string;
+  code?: string | null;
+  desc?: string;
+  userId: string | null;
+}
+
+export type VendorBillResultHook = (tx: Tx, event: VendorBillPayoutResultEvent) => Promise<void>;
+
 /**
- * Money out (design §5.3, phase 10 & phase 14): M-Pesa B2C remittance and deposit-refund payouts,
- * plus bank bulk files for remittances. A payout is never retried automatically; anything unclear
- * waits for a person.
+ * Locks a vendor_bills row (`SELECT … FOR UPDATE`) inside a transaction so M-Pesa payout send,
+ * manual pay, and void cannot race each other.
+ */
+export async function lockVendorBillRow(
+  tx: Tx,
+  billId: string,
+): Promise<{ id: string; status: string }> {
+  const rows = await tx.$queryRaw<
+    { id: string; status: string }[]
+  >`SELECT "id", "status"::text AS "status" FROM "vendor_bills" WHERE "id" = ${billId}::uuid FOR UPDATE`;
+  const row = rows[0];
+  if (!row) throw AppError.notFound('Vendor bill');
+  return row;
+}
+
+/**
+ * Money out (design §5.3, phase 10, phase 14 & phase 18): M-Pesa B2C remittance, deposit-refund,
+ * and vendor-bill payouts, plus bank bulk files for remittances. A payout is never retried
+ * automatically; anything unclear waits for a person.
  */
 @Injectable()
 export class PayoutsService {
   private readonly log = new Logger(PayoutsService.name);
+  private vendorBillHooks: VendorBillResultHook[] = [];
 
   constructor(
     @Inject(DB) private readonly db: Db,
@@ -61,7 +92,13 @@ export class PayoutsService {
     private readonly remittances: RemittancesService,
     private readonly settlements: DepositSettlementService,
     private readonly ledger: LedgerService,
+    private readonly notifications: NotificationsService,
   ) {}
+
+  /** Registers a hook called inside the payout result transaction for vendor-bill payouts. */
+  onVendorBillResult(hook: VendorBillResultHook) {
+    this.vendorBillHooks.push(hook);
+  }
 
   // ── Payout accounts ──
 
@@ -434,6 +471,200 @@ export class PayoutsService {
     return this.settlements.get(tenancyId);
   }
 
+  // ── Sending a vendor bill payout (phase 18, slice 4) ──
+
+  private async assertVendorBillSecondPerson(
+    orgId: string,
+    bill: {
+      amount: bigint;
+      createdById: string | null;
+      vendor: { payoutUpdatedById: string | null };
+    },
+    userId: string,
+  ) {
+    const rule = await this.db.approvalRule.findUnique({
+      where: { orgId_kind: { orgId, kind: 'WORK_ORDER' } },
+      select: { minAmount: true },
+    });
+    if (!approvalRuleApplies(rule, bill.amount)) return;
+    if (bill.createdById === userId) {
+      throw AppError.conflict(
+        'Someone other than the person who verified the work order must send this payout.',
+        'SAME_PERSON',
+      );
+    }
+    if (bill.vendor.payoutUpdatedById === userId) {
+      throw AppError.conflict(
+        'Someone other than the person who last changed the vendor’s payout details must send this payout.',
+        'SAME_PERSON',
+      );
+    }
+  }
+
+  async sendVendorBill(billId: string, idempotencyKey?: string) {
+    requireStepUp();
+    const ctx = orgContext();
+
+    if (idempotencyKey) {
+      const done = await this.db.payout.findFirst({ where: { idempotencyKey } });
+      if (done) {
+        if (done.vendorBillId !== billId) {
+          throw AppError.conflict(
+            'This Idempotency-Key was already used for another payout',
+            'IDEMPOTENCY_MISMATCH',
+          );
+        }
+        return;
+      }
+    }
+
+    const bill = await this.db.vendorBill.findFirst({
+      where: { id: billId, property: propertyScope() },
+      include: {
+        vendor: {
+          select: {
+            id: true,
+            orgId: true,
+            name: true,
+            payoutMethod: true,
+            payoutEnc: true,
+            payoutHint: true,
+            payoutUpdatedById: true,
+          },
+        },
+        workOrder: { select: { number: true } },
+      },
+    });
+    if (!bill) throw AppError.notFound('Vendor bill');
+    if (bill.status !== 'UNPAID') {
+      throw AppError.conflict('Only an unpaid vendor bill can be paid', 'VENDOR_BILL_STATE');
+    }
+
+    await this.assertVendorBillSecondPerson(ctx.orgId, bill, ctx.userId);
+
+    if (bill.vendor.payoutMethod !== 'MPESA' || !bill.vendor.payoutEnc) {
+      throw AppError.conflict('The vendor’s payout method isn’t M-Pesa', 'PAYOUT_NOT_MPESA');
+    }
+    const details = JSON.parse(
+      this.cipher.decrypt(
+        bill.vendor.payoutEnc,
+        `${bill.vendor.orgId}:vendor.${bill.vendor.id}.payout`,
+      ),
+    ) as { phone?: string };
+    if (!details.phone) {
+      throw AppError.conflict('The vendor’s payout method isn’t M-Pesa', 'PAYOUT_NOT_MPESA');
+    }
+
+    const netAmount = bill.amount - bill.withholdingAmount;
+    if (netAmount <= 0n || netAmount % 100n !== 0n) {
+      throw new AppError(
+        422,
+        'WHOLE_SHILLINGS',
+        'M-Pesa sends whole shillings only. Record this payment by hand.',
+      );
+    }
+
+    const account = await this.db.payoutAccount.findFirst({ where: { kind: 'MPESA_B2C' } });
+    if (!account) {
+      throw AppError.conflict('Set up the M-Pesa payout account first', 'NO_PAYOUT_ACCOUNT');
+    }
+    const { target, secrets } = this.target(account);
+
+    const ourRef = `HODI-${randomUUID()}`;
+    let payoutId: string;
+    try {
+      payoutId = await this.db.$transaction(async (tx) => {
+        const locked = await lockVendorBillRow(tx, bill.id);
+        if (locked.status !== 'UNPAID') {
+          throw AppError.conflict('Only an unpaid vendor bill can be paid', 'VENDOR_BILL_STATE');
+        }
+        const openCount = await tx.payout.count({
+          where: { vendorBillId: bill.id, state: { in: ['PENDING', 'UNCERTAIN'] } },
+        });
+        if (openCount > 0) {
+          throw AppError.conflict(
+            'An M-Pesa payout is already in progress or awaiting confirmation for this bill.',
+            'VENDOR_BILL_PAYOUT_OPEN',
+          );
+        }
+        const p = await tx.payout.create({
+          data: {
+            orgId: ctx.orgId,
+            remittanceId: null,
+            depositSettlementId: null,
+            vendorBillId: bill.id,
+            accountId: account.id,
+            amount: netAmount,
+            phone: details.phone!,
+            originatorConversationId: ourRef,
+            idempotencyKey: idempotencyKey ?? null,
+            requestedById: ctx.userId,
+          },
+        });
+        await this.audit.record(
+          {
+            action: 'vendor_bill.payout_send',
+            entity: 'vendor_bill',
+            entityId: bill.id,
+            after: {
+              number: bill.number,
+              payoutId: p.id,
+              gross: bill.amount,
+              withholding: bill.withholdingAmount,
+              net: netAmount,
+              to: bill.vendor.payoutHint ?? maskMpesaPhone(details.phone!),
+            },
+          },
+          tx,
+        );
+        return p.id;
+      });
+    } catch (e) {
+      if (idempotencyKey && violatesUnique(e, 'idempotencyKey')) {
+        return;
+      }
+      if (
+        violatesUnique(e, 'payouts_one_open_per_vendor_bill') ||
+        violatesUnique(e, 'vendorBillId')
+      ) {
+        throw AppError.conflict(
+          'An M-Pesa payout is already in progress or awaiting confirmation for this bill.',
+          'VENDOR_BILL_PAYOUT_OPEN',
+        );
+      }
+      throw e;
+    }
+
+    await this.dispatchB2c({
+      payoutId,
+      account,
+      target,
+      secrets,
+      phone: details.phone,
+      amount: netAmount,
+      remarks: `${bill.number} ${bill.workOrder.number}`.slice(0, 100),
+      occasion: bill.number,
+      vendorBillNotice: { orgId: ctx.orgId, billNumber: bill.number },
+    });
+  }
+
+  private async notifyVendorBillPayoutIssue(
+    orgId: string,
+    billNumber: string,
+    kind: 'FAILED' | 'UNCERTAIN',
+    detail: string,
+  ) {
+    await this.notifications.notifyOrgStaff(orgId, {
+      kind: 'MAINTENANCE_UPDATE',
+      title:
+        kind === 'FAILED'
+          ? `M-Pesa payout failed for ${billNumber}`
+          : `M-Pesa payout unconfirmed for ${billNumber}`,
+      body: detail,
+      actionUrl: '/app/vendors',
+    });
+  }
+
   private async dispatchB2c(p: {
     payoutId: string;
     account: PayoutAccount;
@@ -443,6 +674,7 @@ export class PayoutsService {
     amount: bigint;
     remarks: string;
     occasion: string;
+    vendorBillNotice?: { orgId: string; billNumber: string };
   }) {
     const urls = payoutHookUrls(this.env, p.account.callbackToken);
     try {
@@ -472,7 +704,7 @@ export class PayoutsService {
       }
       // No clear answer (network, timeout): M-Pesa may have queued it. Never resend blindly.
       this.log.error({ err: e, payoutId: p.payoutId }, 'B2C request without a clear answer');
-      await this.db.payout.updateMany({
+      const { count } = await this.db.payout.updateMany({
         where: { id: p.payoutId, state: 'PENDING' },
         data: {
           state: 'UNCERTAIN',
@@ -480,17 +712,33 @@ export class PayoutsService {
             'Lost contact with M-Pesa while sending. Check the B2C statement before doing anything.',
         },
       });
+      if (count > 0 && p.vendorBillNotice) {
+        await this.notifyVendorBillPayoutIssue(
+          p.vendorBillNotice.orgId,
+          p.vendorBillNotice.billNumber,
+          'UNCERTAIN',
+          `Lost contact with M-Pesa while sending payment for ${p.vendorBillNotice.billNumber}. Check the M-Pesa statement before trying again.`,
+        );
+      }
     }
   }
 
-  private async fail(payoutId: string, code: string | null, desc: string) {
+  private async fail(
+    payoutId: string,
+    code: string | null,
+    desc: string,
+    userId: string | null = null,
+    notifyStaff = true,
+  ) {
     const p = await this.db.payout.findUniqueOrThrow({ where: { id: payoutId } });
+    let transitioned = false;
     await this.db.$transaction(async (tx) => {
       const { count } = await tx.payout.updateMany({
         where: { id: payoutId, state: { in: ['PENDING', 'UNCERTAIN'] } },
         data: { state: 'FAILED', resultCode: code, resultDesc: desc, completedAt: new Date() },
       });
       if (!count) return;
+      transitioned = true;
       if (p.remittanceId) {
         await tx.remittance.updateMany({
           where: { id: p.remittanceId, status: 'SENDING' },
@@ -523,8 +771,24 @@ export class PayoutsService {
           },
           tx,
         );
+      } else if (p.vendorBillId) {
+        for (const hook of this.vendorBillHooks) {
+          await hook(tx, { payout: p, outcome: 'FAILED', code, desc, userId });
+        }
       }
     });
+    if (transitioned && p.vendorBillId && notifyStaff) {
+      const bill = await this.prisma.vendorBill.findUnique({
+        where: { id: p.vendorBillId },
+        select: { number: true },
+      });
+      await this.notifyVendorBillPayoutIssue(
+        p.orgId,
+        bill?.number ?? 'vendor bill',
+        'FAILED',
+        `M-Pesa payment for ${bill?.number ?? 'vendor bill'} failed: ${desc}`,
+      );
+    }
   }
 
   private async succeed(payoutId: string, receipt: string, userId: string | null, note?: string) {
@@ -601,6 +865,30 @@ export class PayoutsService {
           });
         }
       }
+      return;
+    }
+
+    if (p.vendorBillId) {
+      await this.db.$transaction(async (tx) => {
+        const { count } = await tx.payout.updateMany({
+          where: { id: payoutId, state: { in: ['PENDING', 'UNCERTAIN'] } },
+          data: {
+            state: 'SUCCESS',
+            receipt,
+            completedAt: new Date(),
+            ...(userId ? { resolvedById: userId, resolvedNote: note ?? null } : {}),
+          },
+        });
+        if (!count) return; // a retried callback
+        for (const hook of this.vendorBillHooks) {
+          await hook(tx, {
+            payout: p,
+            outcome: 'SUCCESS',
+            receipt,
+            userId: userId ?? p.requestedById,
+          });
+        }
+      });
     }
   }
 
@@ -627,25 +915,49 @@ export class PayoutsService {
       }
       if (p.state !== 'PENDING') return;
       if (timedOut) {
-        await this.db.payout.updateMany({
+        const { count } = await this.db.payout.updateMany({
           where: { id: p.id, state: 'PENDING' },
           data: {
             state: 'UNCERTAIN',
             resultDesc: 'M-Pesa timed out before confirming. Check the B2C statement.',
           },
         });
+        if (count > 0 && p.vendorBillId) {
+          const bill = await this.prisma.vendorBill.findUnique({
+            where: { id: p.vendorBillId },
+            select: { number: true },
+          });
+          await this.notifyVendorBillPayoutIssue(
+            p.orgId,
+            bill?.number ?? 'vendor bill',
+            'UNCERTAIN',
+            `M-Pesa timed out before confirming payment for ${bill?.number ?? 'vendor bill'}. Check the M-Pesa statement.`,
+          );
+        }
         return;
       }
       if (res.resultCode === '0' && res.receipt) {
         if (res.amount !== null && res.amount !== p.amount) {
           this.log.error({ payoutId: p.id }, 'B2C result amount differs from the payout');
-          await this.db.payout.updateMany({
+          const { count } = await this.db.payout.updateMany({
             where: { id: p.id, state: 'PENDING' },
             data: {
               state: 'UNCERTAIN',
               resultDesc: 'M-Pesa reported a different amount. Check the B2C statement.',
             },
           });
+          if (count > 0 && p.vendorBillId) {
+            const bill = await this.prisma.vendorBill.findUnique({
+              where: { id: p.vendorBillId },
+              select: { number: true },
+            });
+            await this.notifyVendorBillPayoutIssue(
+              p.orgId,
+              bill?.number ?? 'vendor bill',
+              'UNCERTAIN',
+              `M-Pesa reported a different amount for ${bill?.number ?? 'vendor bill'}. Check the M-Pesa statement.`,
+            );
+          }
           return;
         }
         await this.succeed(p.id, res.receipt, null);
@@ -728,12 +1040,83 @@ export class PayoutsService {
     return this.settlements.get(tenancyId);
   }
 
+  /** A person's answer for an UNCERTAIN vendor-bill payout, after checking the M-Pesa statement. */
+  async resolveVendorBill(billId: string, dto: ResolvePayoutDto) {
+    requireStepUp();
+    const ctx = orgContext();
+    const bill = await this.db.vendorBill.findFirst({
+      where: { id: billId, property: propertyScope() },
+      include: {
+        vendor: { select: { payoutHint: true, payoutUpdatedById: true } },
+      },
+    });
+    if (!bill) throw AppError.notFound('Vendor bill');
+
+    await this.assertVendorBillSecondPerson(ctx.orgId, bill, ctx.userId);
+
+    const p = await this.db.payout.findFirst({
+      where: { vendorBillId: bill.id, state: 'UNCERTAIN' },
+    });
+    if (!p) {
+      throw AppError.conflict(
+        'There is no unconfirmed vendor payout to resolve.',
+        'NO_UNCERTAIN_PAYOUT',
+      );
+    }
+
+    const note = dto.note.trim();
+    if (dto.outcome === 'PAID') {
+      await this.succeed(p.id, dto.receipt!.toUpperCase(), ctx.userId, note);
+    } else {
+      await this.db.payout.update({
+        where: { id: p.id },
+        data: { resolvedById: ctx.userId, resolvedNote: note },
+      });
+      await this.fail(p.id, null, `Not paid (checked by a person): ${note}`, ctx.userId, false);
+    }
+
+    await this.audit.record({
+      action: 'vendor_bill.payout_resolve',
+      entity: 'vendor_bill',
+      entityId: bill.id,
+      after: {
+        number: bill.number,
+        payoutId: p.id,
+        to: bill.vendor.payoutHint ?? maskMpesaPhone(p.phone),
+        outcome: dto.outcome,
+        receipt: dto.receipt?.toUpperCase() ?? null,
+        note,
+      },
+    });
+  }
+
   /** Scheduled: PENDING payouts with no answer for 30 minutes become UNCERTAIN. Never resent. */
   async sweep(now = Date.now()) {
+    const cutoff = new Date(now - PAYOUT_ANSWER_MS);
+    // Read stale vendor-bill payouts first so we can notify staff after the single updateMany.
+    const staleVendorPayouts = await this.prisma.payout.findMany({
+      where: { state: 'PENDING', createdAt: { lt: cutoff }, vendorBillId: { not: null } },
+      select: {
+        id: true,
+        orgId: true,
+        vendorBill: { select: { number: true } },
+      },
+    });
     const { count } = await this.prisma.payout.updateMany({
-      where: { state: 'PENDING', createdAt: { lt: new Date(now - PAYOUT_ANSWER_MS) } },
+      where: { state: 'PENDING', createdAt: { lt: cutoff } },
       data: { state: 'UNCERTAIN', resultDesc: 'No answer from M-Pesa. Check the B2C statement.' },
     });
+    if (count > 0 && staleVendorPayouts.length > 0) {
+      for (const vp of staleVendorPayouts) {
+        const billNo = vp.vendorBill?.number ?? 'vendor bill';
+        await this.notifyVendorBillPayoutIssue(
+          vp.orgId,
+          billNo,
+          'UNCERTAIN',
+          `No answer from M-Pesa for ${billNo} after 30 minutes. Check the M-Pesa statement.`,
+        );
+      }
+    }
     return { uncertain: count };
   }
 

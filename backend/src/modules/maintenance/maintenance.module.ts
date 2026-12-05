@@ -1,5 +1,6 @@
-import { Module } from '@nestjs/common';
+import { Module, type OnModuleInit } from '@nestjs/common';
 import { AgencyModule } from '../agency/agency.module.js';
+import { PayoutsService } from '../agency/payouts.service.js';
 import { BillingModule } from '../billing/billing.module.js';
 import { ExpensesModule } from '../expenses/expenses.module.js';
 import { FilesModule } from '../files/files.module.js';
@@ -40,4 +41,13 @@ import { WorkOrdersService } from './work-orders.service.js';
   ],
   exports: [MaintenanceService],
 })
-export class MaintenanceModule {}
+export class MaintenanceModule implements OnModuleInit {
+  constructor(
+    private readonly payouts: PayoutsService,
+    private readonly vendorBills: VendorBillsService,
+  ) {}
+
+  onModuleInit() {
+    this.payouts.onVendorBillResult((tx, e) => this.vendorBills.handlePayoutResult(tx, e));
+  }
+}

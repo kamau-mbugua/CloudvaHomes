@@ -364,6 +364,7 @@ function OrganizationForm({ org }: { org: Organization }) {
         <div className="fm fm--single pg-narrow">
           <div className="fm__main">
             <ApprovalsSection org={org} canEdit={canEdit} />
+            {org.kind !== 'HOST' ? <WithholdingTaxSection org={org} canEdit={canEdit} /> : null}
             <StaffTwoFactorSection org={org} canEdit={canEdit} />
             <ApiKeysSection isOwner={isOwner} />
             <WebhooksSection isOwner={isOwner} />
@@ -420,6 +421,115 @@ function StaffTwoFactorSection({ org, canEdit }: { org: Organization; canEdit: b
           </label>
         ))}
       </fieldset>
+      {!canEdit ? <p className="ad__muted">Your role can see this setting but not change it.</p> : null}
+    </section>
+  );
+}
+
+/**
+ * Phase 18, slice 4: withholding tax on vendor bills (off by default).
+ * Changing enabled or rate asks for a step-up code.
+ */
+function WithholdingTaxSection({ org, canEdit }: { org: Organization; canEdit: boolean }) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const saved = org.withholdingTax ?? { enabled: false, rateBps: 300 };
+  const [enabled, setEnabled] = useState(saved.enabled);
+  const [rateText, setRateText] = useState(String(saved.rateBps / 100));
+  const [rateError, setRateError] = useState<string | null>(null);
+
+  const parsedRateBps = Math.round(Number(rateText) * 100);
+  const rateValid =
+    rateText.trim() !== '' &&
+    Number.isFinite(parsedRateBps) &&
+    parsedRateBps >= 1 &&
+    parsedRateBps <= 3000;
+  const dirty = enabled !== saved.enabled || (rateValid && parsedRateBps !== saved.rateBps);
+
+  const save = useMutation({
+    mutationFn: (body: { enabled: boolean; rateBps: number }) =>
+      api.patch<DataEnvelope<Organization>>('/organization', { withholdingTax: body }),
+    onSuccess: async () => {
+      setRateError(null);
+      toast.saved('Withholding tax settings updated.');
+      await queryClient.invalidateQueries({ queryKey: keys.organization });
+    },
+    onError: (error) => toast.failed(settingsErrorMessage(error)),
+  });
+
+  const submit = () => {
+    if (!rateValid) {
+      setRateError('Enter a rate between 0.01% and 30%.');
+      return;
+    }
+    setRateError(null);
+    save.mutate({ enabled, rateBps: parsedRateBps });
+  };
+
+  return (
+    <section className="fm__section" aria-label="Withholding tax">
+      <h2>Withholding tax</h2>
+      <p>
+        Ask your accountant whether withholding tax applies to your vendors and at what rate.
+        KodiHQ works out the amounts and lists them for you; it doesn’t file or pay anything to KRA.
+      </p>
+      <label className="tm__toggle">
+        <input
+          type="checkbox"
+          checked={enabled}
+          disabled={!canEdit || save.isPending}
+          onChange={(e) => setEnabled(e.target.checked)}
+        />
+        <span>
+          <strong>Calculate withholding tax on new vendor bills</strong>
+          <span className="ad__muted">Off by default. Existing bills are not changed.</span>
+        </span>
+      </label>
+      <div className="fm__grid" style={{ marginTop: '0.75rem' }}>
+        <div className={`fld ${rateError ? 'is-bad' : ''}`}>
+          <label htmlFor="wht-rate">Withholding rate (%)</label>
+          <input
+            id="wht-rate"
+            inputMode="decimal"
+            value={rateText}
+            disabled={!canEdit || save.isPending}
+            aria-invalid={Boolean(rateError)}
+            onChange={(e) => {
+              setRateText(e.target.value);
+              setRateError(null);
+            }}
+          />
+          {rateError ? (
+            <span className="fld__err" role="alert">{rateError}</span>
+          ) : (
+            <span className="hint">Between 0.01% and 30% (e.g. 3 or 5).</span>
+          )}
+        </div>
+      </div>
+      {canEdit && dirty ? (
+        <div className="pg-actions" style={{ marginTop: '0.75rem' }}>
+          <button
+            type="button"
+            className="nx-btn nx-btn--sm"
+            disabled={save.isPending}
+            onClick={() => {
+              setEnabled(saved.enabled);
+              setRateText(String(saved.rateBps / 100));
+              setRateError(null);
+            }}
+          >
+            Discard
+          </button>
+          <button
+            type="button"
+            className="nx-btn nx-btn--sm nx-btn--primary"
+            disabled={save.isPending}
+            onClick={submit}
+          >
+            {save.isPending ? 'Saving…' : 'Save withholding tax'}
+          </button>
+        </div>
+      ) : null}
       {!canEdit ? <p className="ad__muted">Your role can see this setting but not change it.</p> : null}
     </section>
   );

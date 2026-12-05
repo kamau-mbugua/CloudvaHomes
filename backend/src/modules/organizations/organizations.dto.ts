@@ -81,6 +81,23 @@ export class RemindersDto {
   overdueDays!: number[];
 }
 
+export class WithholdingTaxDto {
+  @ApiProperty({ description: 'Calculate withholding tax on new vendor bills (default off)' })
+  @IsBoolean()
+  enabled!: boolean;
+
+  @ApiProperty({
+    minimum: 1,
+    maximum: 3000,
+    description: 'Basis points of the gross bill amount (300 = 3%, max 30%)',
+  })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(3000)
+  rateBps!: number;
+}
+
 export class UpdateOrganizationDto {
   @ApiPropertyOptional()
   @IsOptional()
@@ -152,6 +169,12 @@ export class UpdateOrganizationDto {
   @ValidateNested()
   @Type(() => LateFeesDto)
   lateFees?: LateFeesDto;
+
+  @ApiPropertyOptional({ type: WithholdingTaxDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => WithholdingTaxDto)
+  withholdingTax?: WithholdingTaxDto;
 
   @ApiPropertyOptional({
     nullable: true,

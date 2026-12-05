@@ -10,6 +10,7 @@ import type {
   OccupancyReport,
   PnlReport,
   VacancyReport,
+  WithholdingTaxReport,
 } from './types';
 
 /**
@@ -38,6 +39,7 @@ const PATHS = {
   occupancy: '/reports/occupancy',
   mri: '/reports/rental-income-tax',
   vacancies: '/reports/vacancies',
+  wht: '/reports/withholding-tax',
 } as const;
 
 interface Shapes {
@@ -46,6 +48,7 @@ interface Shapes {
   occupancy: OccupancyReport;
   mri: MriReport;
   vacancies: VacancyReport;
+  wht: WithholdingTaxReport;
 }
 
 export function useReport<K extends keyof Shapes>(kind: K, params: Params, enabled = true) {
@@ -63,6 +66,7 @@ const NAMES: Record<keyof Shapes, string> = {
   occupancy: 'occupancy',
   mri: 'rental-income-tax',
   vacancies: 'vacancies',
+  wht: 'withholding-tax',
 };
 
 /**

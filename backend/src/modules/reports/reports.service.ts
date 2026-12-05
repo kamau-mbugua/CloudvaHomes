@@ -1008,6 +1008,83 @@ export class ReportsService {
     );
   }
 
+  // ── Withholding tax on paid vendor bills (phase 18, slice 4) ──
+
+  async withholdingTax(period: string) {
+    const { start, end } = monthBounds(period);
+    const bills = await this.db.vendorBill.findMany({
+      where: {
+        status: 'PAID',
+        paidOn: { gte: start, lte: end },
+        withholdingAmount: { gt: 0n },
+        property: propertyScope(),
+      },
+      include: {
+        vendor: { select: { id: true, name: true, kraPin: true } },
+        property: { select: { id: true, code: true, name: true } },
+      },
+      orderBy: [{ paidOn: 'asc' }, { number: 'asc' }],
+    });
+
+    const rows = bills.map((b) => ({
+      id: b.id,
+      number: b.number,
+      paidOn: b.paidOn ? formatDateOnly(b.paidOn) : null,
+      vendorId: b.vendor.id,
+      vendorName: b.vendor.name,
+      kraPin: b.vendor.kraPin,
+      propertyId: b.property.id,
+      propertyName: b.property.name,
+      gross: b.amount,
+      rateBps: b.withholdingRateBps ?? 0,
+      withheld: b.withholdingAmount,
+      net: b.amount - b.withholdingAmount,
+      paidMethod: b.paidMethod,
+      paidReference: b.paidReference,
+    }));
+
+    return {
+      period,
+      rows,
+      totals: {
+        gross: rows.reduce((s, r) => s + r.gross, 0n),
+        withheld: rows.reduce((s, r) => s + r.withheld, 0n),
+        net: rows.reduce((s, r) => s + r.net, 0n),
+      },
+    };
+  }
+
+  withholdingTaxCsv(r: Awaited<ReturnType<ReportsService['withholdingTax']>>): string {
+    return toCsv(
+      [
+        'Bill number',
+        'Paid date',
+        'Vendor',
+        'KRA PIN',
+        'Property',
+        'Gross (KES)',
+        'Rate',
+        'Withheld (KES)',
+        'Net (KES)',
+        'Method',
+        'Reference',
+      ],
+      r.rows.map((x) => [
+        x.number,
+        x.paidOn ?? '',
+        x.vendorName,
+        x.kraPin ?? '',
+        x.propertyName,
+        x.gross,
+        `${(x.rateBps / 100).toFixed(2)}%`,
+        x.withheld,
+        x.net,
+        x.paidMethod ?? '',
+        x.paidReference ?? '',
+      ]),
+    );
+  }
+
   arrearsCsv(r: Awaited<ReturnType<ReportsService['arrears']>>): string {
     return toCsv(
       [

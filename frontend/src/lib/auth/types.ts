@@ -235,6 +235,8 @@ export interface Organization {
   reminders?: ReminderSettings;
   /** Phase 13: late fees, plus (agencies) agreements that don't say who keeps them. */
   lateFees?: import('../../features/settings/lateFees').LateFeeView;
+  /** Phase 18, slice 4: withholding tax on vendor bills (off by default). */
+  withholdingTax?: { enabled: boolean; rateBps: number };
 }
 
 /** `Organization.reminders` (phase 7). */

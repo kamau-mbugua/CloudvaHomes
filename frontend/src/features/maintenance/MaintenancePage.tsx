@@ -5,6 +5,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { api, errorMessage } from '../../lib/api/client';
 import type { DataEnvelope, PageEnvelope, PageMeta } from '../../lib/api/types';
 import { useCan, useSession } from '../../lib/auth/useAuth';
+import type { Organization } from '../../lib/auth/types';
 import { formatDateTime, formatDay, todayInNairobi } from '../../lib/dates';
 import { formatKES, minorToInput, parseAmount } from '../../lib/money';
 import { useToast } from '../../lib/useToast';
@@ -42,6 +43,7 @@ import {
   verifySummaryLine,
 } from './vendorBillRules';
 import { workOrderLimitUi } from './workOrderLimitRules';
+import { previewWithholding, vendorBillPayoutUi } from './vendorPayoutRules';
 
 type MaintenancePageEnvelope = PageEnvelope<MaintenanceRequestItem> & {
   meta: PageMeta & {
@@ -1291,6 +1293,12 @@ function WorkOrderDetailPanel({
   const [recordingLandlord, setRecordingLandlord] = useState(false);
   const [landlordDecision, setLandlordDecision] = useState<'APPROVED' | 'DECLINED'>('APPROVED');
   const [landlordNote, setLandlordNote] = useState('');
+  const [confirmingPayout, setConfirmingPayout] = useState(false);
+  const [payoutIdemKey, setPayoutIdemKey] = useState<string | null>(null);
+  const [resolvingPayout, setResolvingPayout] = useState(false);
+  const [resolveOutcome, setResolveOutcome] = useState<'PAID' | 'NOT_PAID'>('PAID');
+  const [resolveReceipt, setResolveReceipt] = useState('');
+  const [resolveNote, setResolveNote] = useState('');
 
   const copyLink = useMutation({
     mutationFn: () =>
@@ -1423,6 +1431,50 @@ function WorkOrderDetailPanel({
       setVoidingBill(false);
       setVoidReason('');
       toast.saved(`Bill ${wo.bill?.number} voided.`);
+    },
+    onError: (err) => toast.failed(errorMessage(err)),
+  });
+
+  const sendPayoutMut = useMutation({
+    mutationFn: () => {
+      const key = payoutIdemKey ?? crypto.randomUUID();
+      setPayoutIdemKey(key);
+      return api.post(`/vendor-bills/${encodeURIComponent(wo.bill!.id)}/payout`, {}, {
+        headers: { 'Idempotency-Key': key },
+      });
+    },
+    onSuccess: async () => {
+      await Promise.all([
+        onChanged(),
+        qc.invalidateQueries({ queryKey: ['vendor-bills'] }),
+      ]);
+      setConfirmingPayout(false);
+      setPayoutIdemKey(null);
+      toast.saved(`M-Pesa payout started for ${wo.bill?.number}.`);
+    },
+    onError: (err) => toast.failed(errorMessage(err)),
+  });
+
+  const resolvePayoutMut = useMutation({
+    mutationFn: () =>
+      api.post(`/vendor-bills/${encodeURIComponent(wo.bill!.id)}/payout/resolve`, {
+        outcome: resolveOutcome,
+        ...(resolveOutcome === 'PAID' ? { receipt: resolveReceipt.trim() } : {}),
+        ...(resolveNote.trim() ? { note: resolveNote.trim() } : {}),
+      }),
+    onSuccess: async () => {
+      await Promise.all([
+        onChanged(),
+        qc.invalidateQueries({ queryKey: ['vendor-bills'] }),
+      ]);
+      setResolvingPayout(false);
+      setResolveReceipt('');
+      setResolveNote('');
+      toast.saved(
+        resolveOutcome === 'PAID'
+          ? `Bill ${wo.bill?.number} marked paid.`
+          : `Payout marked not paid on ${wo.bill?.number}.`,
+      );
     },
     onError: (err) => toast.failed(errorMessage(err)),
   });
@@ -1794,13 +1846,50 @@ function WorkOrderDetailPanel({
           canUpdateExpenses,
           tenantInvoice: bill.tenantInvoice,
         });
+        const payoutUi = vendorBillPayoutUi({
+          status: bill.status,
+          payout: bill.payout,
+          canSendPayout: bill.canSendPayout,
+          canResolvePayout: bill.canResolvePayout,
+          canPay: actions.showPay,
+          canVoid: actions.showVoid,
+        });
+        const netAmount = bill.netAmount ?? bill.amount;
+        const withheld = bill.withholding?.amount ?? 0;
+        const showManualPay = payoutUi.showRecordPaid;
+        const showManualVoid = payoutUi.showVoid;
         const refRequired = paidMethod === 'MPESA' || paidMethod === 'BANK';
+        const payoutBadgeClass =
+          payoutUi.payoutDisplay?.kind === 'PAID'
+            ? 'ad__badge--ok'
+            : payoutUi.payoutDisplay?.kind === 'FAILED'
+              ? 'ad__badge--err'
+              : 'ad__badge--warn';
+        const payoutDetail =
+          payoutUi.payoutDisplay?.kind === 'FAILED'
+            ? payoutUi.payoutDisplay.reason
+            : payoutUi.payoutDisplay?.kind === 'UNCERTAIN'
+              ? payoutUi.payoutDisplay.guidance
+              : null;
         return (
           <div className="ag__card" style={{ padding: '0.75rem', display: 'grid', gap: 8 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <div>
                 <strong className="code">{bill.number}</strong>{' '}
                 <span className="num">{formatKES(bill.amount)}</span>
+                {withheld > 0 ? (
+                  <span className="ad__sub">
+                    Withheld {formatKES(withheld)}
+                    {bill.withholding?.rateBps
+                      ? ` (${(bill.withholding.rateBps / 100).toFixed(bill.withholding.rateBps % 100 === 0 ? 0 : 2)}%)`
+                      : ''}{' '}
+                    · Net to pay {formatKES(netAmount)}
+                  </span>
+                ) : bill.withholding?.exemptReason ? (
+                  <span className="ad__sub">
+                    Exempt from withholding ({bill.withholding.exemptReason})
+                  </span>
+                ) : null}
                 <span className="ad__sub">
                   Payer: {bill.payer}
                   {bill.fund ? ` (${bill.fund.name})` : ''}
@@ -1815,6 +1904,16 @@ function WorkOrderDetailPanel({
                     : 'Void'}
               </span>
             </div>
+
+            {payoutUi.payoutDisplay ? (
+              <div style={{ display: 'grid', gap: 2, fontSize: '0.88rem' }}>
+                <div>
+                  <strong>M-Pesa payout:</strong>{' '}
+                  <span className={`ad__badge ${payoutBadgeClass}`}>{payoutUi.payoutDisplay.label}</span>
+                </div>
+                {payoutDetail ? <span className="ad__muted">{payoutDetail}</span> : null}
+              </div>
+            ) : null}
 
             <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', fontSize: '0.88rem' }}>
               <Link to={`/app/expenses?q=${encodeURIComponent(wo.number)}`}>View expense</Link>
@@ -1832,25 +1931,54 @@ function WorkOrderDetailPanel({
             ) : null}
 
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              {actions.showPay ? (
+              {payoutUi.showSendMpesa ? (
                 <button
                   type="button"
                   className="nx-btn nx-btn--sm nx-btn--primary"
                   onClick={() => {
+                    setConfirmingPayout((v) => !v);
+                    setPayingBill(false);
+                    setVoidingBill(false);
+                    setResolvingPayout(false);
+                    setPayoutIdemKey(crypto.randomUUID());
+                  }}
+                >
+                  Pay by M-Pesa
+                </button>
+              ) : null}
+              {payoutUi.showResolvePayout ? (
+                <button
+                  type="button"
+                  className="nx-btn nx-btn--sm nx-btn--primary"
+                  onClick={() => {
+                    setResolvingPayout((v) => !v);
+                    setConfirmingPayout(false);
+                  }}
+                >
+                  Resolve payout
+                </button>
+              ) : null}
+              {showManualPay ? (
+                <button
+                  type="button"
+                  className={`nx-btn nx-btn--sm${payoutUi.showSendMpesa ? '' : ' nx-btn--primary'}`}
+                  onClick={() => {
                     setPayingBill((v) => !v);
                     setVoidingBill(false);
+                    setConfirmingPayout(false);
                   }}
                 >
                   Record paid
                 </button>
               ) : null}
-              {actions.showVoid ? (
+              {showManualVoid ? (
                 <button
                   type="button"
                   className="nx-btn nx-btn--sm"
                   onClick={() => {
                     setVoidingBill((v) => !v);
                     setPayingBill(false);
+                    setConfirmingPayout(false);
                   }}
                 >
                   Void bill
@@ -1858,8 +1986,112 @@ function WorkOrderDetailPanel({
               ) : null}
             </div>
 
-            {payingBill && actions.showPay ? (
+            {confirmingPayout && payoutUi.showSendMpesa ? (
               <div style={{ display: 'grid', gap: 8, borderTop: '1px solid var(--nx-border, #e2e8f0)', paddingTop: 8 }}>
+                <p style={{ margin: 0, fontSize: '0.9rem' }}>
+                  Send <strong className="num">{formatKES(netAmount)}</strong> to{' '}
+                  <strong>{wo.vendor.name}</strong>
+                  {wo.vendor.payout?.masked ? ` (${wo.vendor.payout.masked})` : ''} by M-Pesa.
+                </p>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="nx-btn nx-btn--sm nx-btn--primary"
+                    disabled={sendPayoutMut.isPending}
+                    onClick={() => sendPayoutMut.mutate()}
+                  >
+                    {sendPayoutMut.isPending ? 'Sending…' : 'Confirm M-Pesa payout'}
+                  </button>
+                  <button
+                    type="button"
+                    className="nx-btn nx-btn--sm"
+                    onClick={() => {
+                      setConfirmingPayout(false);
+                      setPayoutIdemKey(null);
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
+            {resolvingPayout && payoutUi.showResolvePayout ? (
+              <div style={{ display: 'grid', gap: 8, borderTop: '1px solid var(--nx-border, #e2e8f0)', paddingTop: 8 }}>
+                <p className="ad__muted" style={{ margin: 0, fontSize: '0.86rem' }}>
+                  Check the M-Pesa statement first, then record whether the transfer went through.
+                </p>
+                <div style={{ display: 'flex', gap: 12 }}>
+                  <label>
+                    <input
+                      type="radio"
+                      name={`wo-resolve-${wo.id}`}
+                      checked={resolveOutcome === 'PAID'}
+                      onChange={() => setResolveOutcome('PAID')}
+                    />{' '}
+                    Paid
+                  </label>
+                  <label>
+                    <input
+                      type="radio"
+                      name={`wo-resolve-${wo.id}`}
+                      checked={resolveOutcome === 'NOT_PAID'}
+                      onChange={() => setResolveOutcome('NOT_PAID')}
+                    />{' '}
+                    Not paid
+                  </label>
+                </div>
+                {resolveOutcome === 'PAID' ? (
+                  <Field id={`wo-resolve-rcpt-${wo.id}`} label="M-Pesa receipt">
+                    <input
+                      id={`wo-resolve-rcpt-${wo.id}`}
+                      className="nx-input"
+                      type="text"
+                      placeholder="e.g. RKT4M12345"
+                      value={resolveReceipt}
+                      onChange={(e) => setResolveReceipt(e.target.value)}
+                    />
+                  </Field>
+                ) : null}
+                <Field id={`wo-resolve-note-${wo.id}`} label="Note (optional)">
+                  <input
+                    id={`wo-resolve-note-${wo.id}`}
+                    className="nx-input"
+                    type="text"
+                    value={resolveNote}
+                    onChange={(e) => setResolveNote(e.target.value)}
+                  />
+                </Field>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="nx-btn nx-btn--sm nx-btn--primary"
+                    disabled={
+                      resolvePayoutMut.isPending
+                      || (resolveOutcome === 'PAID' && !resolveReceipt.trim())
+                    }
+                    onClick={() => resolvePayoutMut.mutate()}
+                  >
+                    {resolvePayoutMut.isPending ? 'Saving…' : 'Save resolution'}
+                  </button>
+                  <button
+                    type="button"
+                    className="nx-btn nx-btn--sm"
+                    onClick={() => setResolvingPayout(false)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
+            {payingBill && showManualPay ? (
+              <div style={{ display: 'grid', gap: 8, borderTop: '1px solid var(--nx-border, #e2e8f0)', paddingTop: 8 }}>
+                {withheld > 0 ? (
+                  <span className="ad__sub">
+                    Amount to pay vendor (after withholding): <strong className="num">{formatKES(netAmount)}</strong>
+                  </span>
+                ) : null}
                 {wo.vendor.payout?.masked ? (
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <span className="ad__sub">Payout: {wo.vendor.payout.masked}</span>
@@ -1942,7 +2174,7 @@ function WorkOrderDetailPanel({
               </div>
             ) : null}
 
-            {voidingBill && actions.showVoid ? (
+            {voidingBill && showManualVoid ? (
               <div style={{ display: 'grid', gap: 6, borderTop: '1px solid var(--nx-border, #e2e8f0)', paddingTop: 8 }}>
                 <textarea
                   className="nx-textarea"
@@ -2016,6 +2248,7 @@ function VerifyWorkOrderForm({
   onCancel: () => void;
 }) {
   const toast = useToast();
+  const canViewSettings = useCan('settings:view');
   const approvedCap = wo.approvedAmount ?? wo.agreedAmount ?? 0;
   const defaultShillings = minorToInput(approvedCap).replace(/,/g, '');
   const [payer, setPayer] = useState<WorkOrderPayer>('OWNER');
@@ -2023,6 +2256,17 @@ function VerifyWorkOrderForm({
   const [tenantAmountShillings, setTenantAmountShillings] = useState(defaultShillings);
   const [fundId, setFundId] = useState('');
   const [note, setNote] = useState('');
+  const [withholdingExempt, setWithholdingExempt] = useState(false);
+  const [withholdingExemptReason, setWithholdingExemptReason] = useState('');
+
+  const orgQuery = useQuery({
+    queryKey: ['organization'],
+    queryFn: () => api.get<DataEnvelope<Organization>>('/organization').then((r) => r.data),
+    enabled: canViewSettings && orgKind !== 'HOST',
+    staleTime: 60_000,
+    retry: false,
+  });
+  const whtSetting = orgQuery.data?.withholdingTax;
 
   const showFundPicker = isEstatePropertyMode(wo.property?.mode);
   const funds = usePropertyFunds(wo.property?.id ?? '', {
@@ -2043,6 +2287,17 @@ function VerifyWorkOrderForm({
     fundId,
     tenantAmountShillings,
   });
+
+  const whtActive = Boolean(whtSetting?.enabled) && (check.billAmountMinor ?? 0) > 0;
+  const whtPreview = whtActive
+    ? previewWithholding(
+        check.billAmountMinor ?? 0,
+        whtSetting?.rateBps ?? 300,
+        withholdingExempt,
+      )
+    : null;
+  const whtExemptMissingReason = whtActive && withholdingExempt && !withholdingExemptReason.trim();
+  const whtNetInvalid = Boolean(whtPreview && whtPreview.net < 1);
 
   const selectedFund = (funds.data ?? []).find((f) => f.id === fundId);
   const summary = check.valid
@@ -2068,6 +2323,12 @@ function VerifyWorkOrderForm({
             ? { tenantAmount: check.tenantAmountMinor }
             : {}),
           ...(note.trim() ? { note: note.trim() } : {}),
+          ...(whtActive && withholdingExempt
+            ? {
+                withholdingExempt: true,
+                withholdingExemptReason: withholdingExemptReason.trim(),
+              }
+            : {}),
         },
       ),
     onSuccess: async () => {
@@ -2162,6 +2423,60 @@ function VerifyWorkOrderForm({
         />
       </Field>
 
+      {whtActive && whtPreview ? (
+        <div
+          style={{
+            borderTop: '1px solid var(--nx-border, #e2e8f0)',
+            paddingTop: '0.6rem',
+            display: 'grid',
+            gap: '0.5rem',
+          }}
+        >
+          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: '0.88rem' }}>
+            <span>
+              Gross: <strong className="num">{formatKES(whtPreview.gross)}</strong>
+            </span>
+            <span>
+              Withheld (
+              {((whtSetting?.rateBps ?? 300) / 100).toFixed(
+                (whtSetting?.rateBps ?? 300) % 100 === 0 ? 0 : 2,
+              )}
+              %):{' '}
+              <strong className="num">{formatKES(whtPreview.withheld)}</strong>
+            </span>
+            <span>
+              Net to vendor: <strong className="num">{formatKES(whtPreview.net)}</strong>
+            </span>
+          </div>
+          {!withholdingExempt && !wo.vendor.kraPin ? (
+            <p className="ad__muted" style={{ margin: 0, fontSize: '0.84rem' }}>
+              This vendor has no KRA PIN on file. Add it on the Vendors page before filing with KRA.
+            </p>
+          ) : null}
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.88rem' }}>
+            <input
+              type="checkbox"
+              checked={withholdingExempt}
+              onChange={(e) => setWithholdingExempt(e.target.checked)}
+            />
+            Exempt from withholding
+          </label>
+          {withholdingExempt ? (
+            <Field id={`ver-wht-exempt-${wo.id}`} label="Exemption reason">
+              <input
+                id={`ver-wht-exempt-${wo.id}`}
+                className="nx-input"
+                type="text"
+                placeholder="e.g. Materials only — no labour"
+                value={withholdingExemptReason}
+                onChange={(e) => setWithholdingExemptReason(e.target.value)}
+                required
+              />
+            </Field>
+          ) : null}
+        </div>
+      ) : null}
+
       {summary ? (
         <p className="ad__sub" style={{ margin: 0 }}>
           {summary}
@@ -2176,7 +2491,7 @@ function VerifyWorkOrderForm({
         <button
           type="button"
           className="nx-btn nx-btn--sm nx-btn--primary"
-          disabled={verifyMut.isPending || !check.valid}
+          disabled={verifyMut.isPending || !check.valid || whtExemptMissingReason || whtNetInvalid}
           onClick={() => verifyMut.mutate()}
         >
           {verifyMut.isPending ? 'Verifying…' : 'Confirm verify'}

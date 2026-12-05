@@ -22,6 +22,7 @@ import {
   type VendorPayoutMethod,
 } from './types';
 import { validateKraPin, vendorBillActions } from './vendorBillRules';
+import { vendorBillPayoutUi } from './vendorPayoutRules';
 import { VENDORS_KEY } from './vendorsApi';
 
 const BILLS_KEY = ['vendor-bills'] as const;
@@ -210,6 +211,8 @@ function VendorBillsTab() {
   const status = filters.get('status') || 'UNPAID';
   const canUpdateExpenses = useCan('expenses:update');
   const [paying, setPaying] = useState<VendorBillItem | null>(null);
+  const [sendingPayout, setSendingPayout] = useState<VendorBillItem | null>(null);
+  const [resolving, setResolving] = useState<VendorBillItem | null>(null);
 
   const list = useQuery({
     queryKey: [...BILLS_KEY, 'list', { status, page }],
@@ -272,6 +275,22 @@ function VendorBillsTab() {
                   canUpdateExpenses,
                   tenantInvoice: b.tenantInvoice,
                 });
+                const payoutUi = vendorBillPayoutUi({
+                  status: b.status,
+                  payout: b.payout,
+                  canSendPayout: b.canSendPayout,
+                  canResolvePayout: b.canResolvePayout,
+                  canPay: actions.showPay,
+                });
+                const withheld = b.withholding?.amount ?? 0;
+                const netAmount = b.netAmount ?? b.amount;
+                const showManualPay = payoutUi.showRecordPaid;
+                const payoutDetail =
+                  payoutUi.payoutDisplay?.kind === 'FAILED'
+                    ? payoutUi.payoutDisplay.reason
+                    : payoutUi.payoutDisplay?.kind === 'UNCERTAIN'
+                      ? payoutUi.payoutDisplay.guidance
+                      : null;
                 return (
                   <tr key={b.id}>
                     <td>
@@ -286,7 +305,14 @@ function VendorBillsTab() {
                     </td>
                     <td>{b.property.name}</td>
                     <td>{b.payer}</td>
-                    <td className="num">{formatKES(b.amount)}</td>
+                    <td className="num">
+                      {formatKES(b.amount)}
+                      {withheld > 0 ? (
+                        <span className="ad__sub">
+                          Withheld {formatKES(withheld)} · Net {formatKES(netAmount)}
+                        </span>
+                      ) : null}
+                    </td>
                     <td>
                       <span
                         className={`ad__badge ${
@@ -303,17 +329,43 @@ function VendorBillsTab() {
                             ? 'Unpaid'
                             : 'Void'}
                       </span>
+                      {payoutUi.payoutDisplay ? (
+                        <span className="ad__sub">
+                          M-Pesa: {payoutUi.payoutDisplay.label}
+                          {payoutDetail ? ` — ${payoutDetail}` : ''}
+                        </span>
+                      ) : null}
                     </td>
                     <td className="ad__right">
-                      {actions.showPay ? (
-                        <button
-                          type="button"
-                          className="nx-btn nx-btn--sm nx-btn--primary"
-                          onClick={() => setPaying(b)}
-                        >
-                          Record paid
-                        </button>
-                      ) : null}
+                      <div style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                        {payoutUi.showSendMpesa ? (
+                          <button
+                            type="button"
+                            className="nx-btn nx-btn--sm nx-btn--primary"
+                            onClick={() => setSendingPayout(b)}
+                          >
+                            Pay by M-Pesa
+                          </button>
+                        ) : null}
+                        {payoutUi.showResolvePayout ? (
+                          <button
+                            type="button"
+                            className="nx-btn nx-btn--sm nx-btn--primary"
+                            onClick={() => setResolving(b)}
+                          >
+                            Resolve
+                          </button>
+                        ) : null}
+                        {showManualPay ? (
+                          <button
+                            type="button"
+                            className={`nx-btn nx-btn--sm${payoutUi.showSendMpesa ? '' : ' nx-btn--primary'}`}
+                            onClick={() => setPaying(b)}
+                          >
+                            Record paid
+                          </button>
+                        ) : null}
+                      </div>
                     </td>
                   </tr>
                 );
@@ -324,7 +376,189 @@ function VendorBillsTab() {
       )}
       <Pager meta={list.data?.meta} onPage={(next) => filters.setFilter({ page: String(next) })} />
       {paying ? <RecordBillPaidSheet bill={paying} onClose={() => setPaying(null)} /> : null}
+      {sendingPayout ? (
+        <SendBillPayoutSheet bill={sendingPayout} onClose={() => setSendingPayout(null)} />
+      ) : null}
+      {resolving ? (
+        <ResolveBillPayoutSheet bill={resolving} onClose={() => setResolving(null)} />
+      ) : null}
     </>
+  );
+}
+
+function SendBillPayoutSheet({ bill, onClose }: { bill: VendorBillItem; onClose: () => void }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [idemKey] = useState(() => crypto.randomUUID());
+  const netAmount = bill.netAmount ?? bill.amount;
+  const withheld = bill.withholding?.amount ?? 0;
+
+  const sendMut = useMutation({
+    mutationFn: () =>
+      api.post(
+        `/vendor-bills/${encodeURIComponent(bill.id)}/payout`,
+        {},
+        { headers: { 'Idempotency-Key': idemKey } },
+      ),
+    onSuccess: async () => {
+      toast.saved(`M-Pesa payout started for ${bill.number}.`);
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: BILLS_KEY }),
+        qc.invalidateQueries({ queryKey: ['work-orders'] }),
+        qc.invalidateQueries({ queryKey: ['maintenance-requests'] }),
+      ]);
+      onClose();
+    },
+    onError: (err) => toast.failed(errorMessage(err)),
+  });
+
+  return (
+    <Sheet
+      title={`Pay by M-Pesa — ${bill.number}`}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="nx-btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="nx-btn nx-btn--primary"
+            disabled={sendMut.isPending}
+            onClick={() => sendMut.mutate()}
+          >
+            {sendMut.isPending ? 'Sending…' : `Send ${formatKES(netAmount)}`}
+          </button>
+        </>
+      }
+    >
+      <div className="ag__card" style={{ padding: '0.85rem', display: 'grid', gap: 6 }}>
+        <strong>{bill.vendor.name}</strong>
+        <span className="ad__sub">
+          Destination: {bill.vendor.payout?.masked ?? 'M-Pesa'}
+        </span>
+        <span className="ad__sub">
+          Bill gross: <strong className="num">{formatKES(bill.amount)}</strong>
+          {withheld > 0 ? (
+            <>
+              {' '}· Withheld: <strong className="num">{formatKES(withheld)}</strong>
+            </>
+          ) : null}
+        </span>
+        <span style={{ fontSize: '1rem' }}>
+          Amount to send: <strong className="num">{formatKES(netAmount)}</strong>
+        </span>
+      </div>
+    </Sheet>
+  );
+}
+
+function ResolveBillPayoutSheet({ bill, onClose }: { bill: VendorBillItem; onClose: () => void }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [outcome, setOutcome] = useState<'PAID' | 'NOT_PAID'>('PAID');
+  const [receipt, setReceipt] = useState('');
+  const [note, setNote] = useState('');
+
+  const resolveMut = useMutation({
+    mutationFn: () =>
+      api.post(`/vendor-bills/${encodeURIComponent(bill.id)}/payout/resolve`, {
+        outcome,
+        ...(outcome === 'PAID' ? { receipt: receipt.trim() } : {}),
+        ...(note.trim() ? { note: note.trim() } : {}),
+      }),
+    onSuccess: async () => {
+      toast.saved(
+        outcome === 'PAID'
+          ? `Bill ${bill.number} marked paid.`
+          : `Payout marked not paid on ${bill.number}.`,
+      );
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: BILLS_KEY }),
+        qc.invalidateQueries({ queryKey: ['work-orders'] }),
+        qc.invalidateQueries({ queryKey: ['maintenance-requests'] }),
+      ]);
+      onClose();
+    },
+    onError: (err) => toast.failed(errorMessage(err)),
+  });
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (outcome === 'PAID' && !receipt.trim()) return;
+    resolveMut.mutate();
+  };
+
+  return (
+    <Sheet
+      title={`Resolve payout — ${bill.number}`}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="nx-btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            type="submit"
+            form="resolve-bill-payout-form"
+            className="nx-btn nx-btn--primary"
+            disabled={resolveMut.isPending || (outcome === 'PAID' && !receipt.trim())}
+          >
+            {resolveMut.isPending ? 'Saving…' : 'Save resolution'}
+          </button>
+        </>
+      }
+    >
+      <p className="ad__muted" style={{ marginTop: 0 }}>
+        Check the M-Pesa statement first, then record whether the transfer went through.
+      </p>
+      <form id="resolve-bill-payout-form" className="fm" onSubmit={submit}>
+        <div style={{ display: 'flex', gap: 16, marginBottom: '0.75rem' }}>
+          <label>
+            <input
+              type="radio"
+              name="resolve-outcome"
+              checked={outcome === 'PAID'}
+              onChange={() => setOutcome('PAID')}
+            />{' '}
+            Paid
+          </label>
+          <label>
+            <input
+              type="radio"
+              name="resolve-outcome"
+              checked={outcome === 'NOT_PAID'}
+              onChange={() => setOutcome('NOT_PAID')}
+            />{' '}
+            Not paid
+          </label>
+        </div>
+        <div className="fm__grid">
+          {outcome === 'PAID' ? (
+            <Field id="rp-receipt" label="M-Pesa receipt" wide>
+              <input
+                id="rp-receipt"
+                className="nx-input"
+                type="text"
+                placeholder="e.g. RKT4M12345"
+                value={receipt}
+                onChange={(e) => setReceipt(e.target.value)}
+                required
+              />
+            </Field>
+          ) : null}
+          <Field id="rp-note" label="Note (optional)" wide>
+            <input
+              id="rp-note"
+              className="nx-input"
+              type="text"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+            />
+          </Field>
+        </div>
+      </form>
+    </Sheet>
   );
 }
 
@@ -397,8 +631,13 @@ function RecordBillPaidSheet({ bill, onClose }: { bill: VendorBillItem; onClose:
     >
       <div className="ag__card" style={{ marginBottom: '1rem', padding: '0.85rem', display: 'grid', gap: 6 }}>
         <strong>
-          {bill.vendor.name} · <span className="num">{formatKES(bill.amount)}</span>
+          {bill.vendor.name} · <span className="num">{formatKES(bill.netAmount ?? bill.amount)}</span>
         </strong>
+        {(bill.withholding?.amount ?? 0) > 0 ? (
+          <span className="ad__sub">
+            Gross {formatKES(bill.amount)} · Withheld {formatKES(bill.withholding!.amount)}
+          </span>
+        ) : null}
         {bill.vendor.payout?.masked ? (
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <span className="ad__sub">Payout: {bill.vendor.payout.masked}</span>

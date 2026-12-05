@@ -19,4 +19,10 @@ describe('staffNeedsSecondCode', () => {
       ]),
     ).toBe(true);
   });
+
+  it('counts paying vendor bills by M-Pesa as handling money (phase 18, slice 4)', () => {
+    expect(staffNeedsSecondCode([{ rule: 'MONEY_ROLES', permissions: ['vendor-bills:pay'] }])).toBe(
+      true,
+    );
+  });
 });

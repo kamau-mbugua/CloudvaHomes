@@ -53,6 +53,7 @@ const RENT_ONLY_KEY_SET = new Set([
   ...VACANCY_PERMISSIONS.map((p) => p.key),
   ...APPLICANT_PERMISSIONS.map((p) => p.key),
   'work-orders:approve',
+  'vendor-bills:pay',
 ]);
 
 export const PERMISSION_CATALOGUE: PermissionGroup[] = [
@@ -137,6 +138,7 @@ export const PERMISSION_CATALOGUE: PermissionGroup[] = [
     permissions: [
       ...crud('maintenance', 'maintenance requests', ['view', 'create', 'update']),
       { key: 'work-orders:approve', label: 'Approve work orders above the limit' },
+      { key: 'vendor-bills:pay', label: 'Pay vendor bills by M-Pesa' },
     ],
   },
   {
@@ -257,6 +259,7 @@ export function systemRoleDefaults(kind: OrgKind): Record<SystemRole, RoleDefaul
             'channels:manage',
             'remittances:approve',
             'remittances:pay',
+            'vendor-bills:pay',
             'payments:refund',
             'users:delete',
             'settings:update',
@@ -282,6 +285,7 @@ export function systemRoleDefaults(kind: OrgKind): Record<SystemRole, RoleDefaul
         'expenses:update',
         'remittances:create',
         'remittances:pay',
+        'vendor-bills:pay',
       ],
     },
     CARETAKER: {

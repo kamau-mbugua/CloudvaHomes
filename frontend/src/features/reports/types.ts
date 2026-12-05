@@ -184,3 +184,30 @@ export interface VacancyReport {
     sources: Record<string, number>;
   };
 }
+
+export interface WithholdingTaxRow {
+  id: string;
+  number: string;
+  paidOn: string | null;
+  vendorId: string;
+  vendorName: string;
+  kraPin: string | null;
+  propertyId: string;
+  propertyName: string;
+  gross: number;
+  rateBps: number;
+  withheld: number;
+  net: number;
+  paidMethod: string | null;
+  paidReference: string | null;
+}
+
+export interface WithholdingTaxReport {
+  period: string;
+  rows: WithholdingTaxRow[];
+  totals: {
+    gross: number;
+    withheld: number;
+    net: number;
+  };
+}

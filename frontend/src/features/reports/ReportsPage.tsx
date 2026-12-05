@@ -51,6 +51,7 @@ const TABS: { id: ReportTab; label: string }[] = [
   { id: 'occupancy', label: 'Occupancy' },
   { id: 'vacancies', label: 'Vacancies' },
   { id: 'mri', label: 'Rental income tax' },
+  { id: 'wht', label: 'Withholding tax' },
 ];
 
 export function ReportsPage() {
@@ -74,7 +75,8 @@ export function ReportsPage() {
         : tab === 'arrears' ? <ArrearsTab propertyId={propertyId} />
           : tab === 'vacancies' ? <VacanciesTab propertyId={propertyId} />
             : tab === 'mri' ? <MriTab />
-              : <OccupancyTab propertyId={propertyId} />}
+              : tab === 'wht' ? <WithholdingTaxTab />
+                : <OccupancyTab propertyId={propertyId} />}
     </div>
   );
 }
@@ -510,6 +512,82 @@ function MriTab() {
                   </tr>
                 </tfoot>
               ) : null}
+            </table>
+          </div>
+        ) : null}
+      </ReportState>
+    </section>
+  );
+}
+
+/** Withholding tax on paid vendor bills (phase 18, slice 4). */
+function WithholdingTaxTab() {
+  const filters = useListFilters();
+  const month = isPeriod(filters.get('month')) ? filters.get('month') : currentPeriod();
+  const params = { period: month };
+  const report = useReport('wht', params);
+  const data = report.data;
+
+  return (
+    <section>
+      <div className="ad__filters">
+        <MonthPicker value={month} max={currentPeriod()} onChange={(p) => filters.setFilter({ month: p })} />
+        <DownloadCsv onDownload={() => downloadReportCsv('wht', params, { from: month, to: month })} />
+      </div>
+      <p className="lf__notice lf__notice--warn rp__note">
+        Bills paid in {formatPeriod(month)} with tax withheld. KodiHQ lists the figures for your accountant; it doesn’t file or pay KRA.
+      </p>
+      <ReportState query={report} empty={false}>
+        {data && data.rows.length === 0 ? (
+          <div className="ad__tablewrap">
+            <EmptyState
+              title="No withholding tax in this month"
+              detail={`No paid vendor bills had tax withheld in ${formatPeriod(month)}.`}
+            />
+          </div>
+        ) : data ? (
+          <div className="ad__tablewrap">
+            <table className="ad__table rp__table">
+              <thead>
+                <tr>
+                  <th scope="col">Bill</th>
+                  <th scope="col">Paid date</th>
+                  <th scope="col">Vendor</th>
+                  <th scope="col">KRA PIN</th>
+                  <th scope="col">Property</th>
+                  <th scope="col" className="num">Gross</th>
+                  <th scope="col" className="num">Rate</th>
+                  <th scope="col" className="num">Withheld</th>
+                  <th scope="col" className="num">Net</th>
+                  <th scope="col">Method & ref</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.rows.map((r) => (
+                  <tr key={r.id}>
+                    <td><span className="code">{r.number}</span></td>
+                    <td>{r.paidOn ?? '—'}</td>
+                    <th scope="row">{r.vendorName}</th>
+                    <td>{r.kraPin ? <span className="code">{r.kraPin}</span> : <span className="ad__muted">Missing</span>}</td>
+                    <td>{r.propertyName}</td>
+                    <td className="num">{formatKES(r.gross)}</td>
+                    <td className="num">{mriRate(r.rateBps)}</td>
+                    <td className="num"><strong>{formatKES(r.withheld)}</strong></td>
+                    <td className="num">{formatKES(r.net)}</td>
+                    <td>{[r.paidMethod, r.paidReference].filter(Boolean).join(' · ') || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <th scope="row" colSpan={5}>Total</th>
+                  <td className="num">{formatKES(data.totals.gross)}</td>
+                  <td />
+                  <td className="num"><strong>{formatKES(data.totals.withheld)}</strong></td>
+                  <td className="num">{formatKES(data.totals.net)}</td>
+                  <td />
+                </tr>
+              </tfoot>
             </table>
           </div>
         ) : null}

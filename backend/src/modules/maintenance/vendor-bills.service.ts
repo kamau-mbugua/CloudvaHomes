@@ -1,15 +1,19 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { currentContext } from '../../common/context/request-context.js';
 import { formatDateOnly, parseDateOnly } from '../../common/dates/date-only.js';
 import { AppError } from '../../common/errors/app-error.js';
 import { toSkipTake } from '../../common/http/pagination.js';
 import { paginated } from '../../common/http/response.js';
-import type { Prisma } from '../../generated/prisma/client.js';
-import { DB, type Db } from '../../prisma/prisma.module.js';
+import type { Prisma, VendorBillPaidMethod } from '../../generated/prisma/client.js';
+import { DB, type Db, type Tx } from '../../prisma/prisma.module.js';
+import { lockVendorBillRow, type VendorBillPayoutResultEvent } from '../agency/payouts.service.js';
+import { approvalRuleApplies } from '../approvals/approval-rules.math.js';
 import { AuditService } from '../audit/audit.service.js';
 import { orgContext } from '../auth/decorators.js';
 import { todayInNairobi } from '../billing/billing-math.js';
 import { ExpensesService } from '../expenses/expenses.service.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
+import { maskMpesaPhone } from '../payments/deposit-settlement/deposit-settlement.service.js';
 import { optionalText } from '../portfolio/fields.js';
 import { propertyScope } from '../portfolio/property-scope.js';
 import type {
@@ -24,9 +28,11 @@ const BILL_INCLUDE = {
       id: true,
       name: true,
       phone: true,
+      kraPin: true,
       payoutMethod: true,
       payoutHint: true,
       payoutUpdatedAt: true,
+      payoutUpdatedById: true,
     },
   },
   property: { select: { id: true, code: true, name: true } },
@@ -43,9 +49,27 @@ const BILL_INCLUDE = {
   tenantInvoice: {
     select: { id: true, number: true, status: true, total: true, creditedAmount: true },
   },
+  payouts: {
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    take: 1,
+    select: {
+      id: true,
+      state: true,
+      amount: true,
+      phone: true,
+      receipt: true,
+      resultDesc: true,
+      createdAt: true,
+    },
+  },
 } satisfies Prisma.VendorBillInclude;
 
 type VendorBillRow = Prisma.VendorBillGetPayload<{ include: typeof BILL_INCLUDE }>;
+
+interface BillViewContext {
+  hasB2cAccount: boolean;
+  workOrderRule: { minAmount: bigint } | null;
+}
 
 export function isTenantInvoiceCleared(inv: {
   status: string;
@@ -57,16 +81,43 @@ export function isTenantInvoiceCleared(inv: {
 
 @Injectable()
 export class VendorBillsService {
+  private readonly log = new Logger(VendorBillsService.name);
+
   constructor(
     @Inject(DB) private readonly db: Db,
     private readonly audit: AuditService,
     private readonly expenses: ExpensesService,
+    private readonly notifications: NotificationsService,
   ) {}
 
-  private toView(row: VendorBillRow) {
-    const perms = currentContext()?.permissions ?? new Set<string>();
+  private async loadViewContext(orgId: string): Promise<BillViewContext> {
+    const [b2cCount, workOrderRule] = await Promise.all([
+      this.db.payoutAccount.count({ where: { kind: 'MPESA_B2C' } }),
+      this.db.approvalRule.findUnique({
+        where: { orgId_kind: { orgId, kind: 'WORK_ORDER' } },
+        select: { minAmount: true },
+      }),
+    ]);
+    return { hasB2cAccount: b2cCount > 0, workOrderRule };
+  }
+
+  private toView(row: VendorBillRow, viewCtx: BillViewContext) {
+    const ctx = currentContext();
+    const perms = ctx?.permissions ?? new Set<string>();
+    const userId = ctx?.userId ?? null;
     const canUpdate = perms.has('expenses:update');
+    const canPayMpesa = perms.has('vendor-bills:pay');
     const tenantInvoiceCleared = !row.tenantInvoice || isTenantInvoiceCleared(row.tenantInvoice);
+    const netAmount = row.amount - row.withholdingAmount;
+    const latestPayout = row.payouts[0] ?? null;
+    const hasOpenPayout = latestPayout?.state === 'PENDING' || latestPayout?.state === 'UNCERTAIN';
+    const ruleApplies = approvalRuleApplies(viewCtx.workOrderRule, row.amount);
+    const blockedBySecondPerson =
+      ruleApplies &&
+      userId !== null &&
+      (row.createdById === userId || row.vendor.payoutUpdatedById === userId);
+
+    const hasWithholding = row.withholdingAmount > 0n || row.withholdingExemptReason !== null;
 
     return {
       id: row.id,
@@ -83,6 +134,7 @@ export class VendorBillsService {
         id: row.vendor.id,
         name: row.vendor.name,
         phone: row.vendor.phone,
+        kraPin: row.vendor.kraPin,
         payout: row.vendor.payoutMethod
           ? {
               method: row.vendor.payoutMethod,
@@ -93,6 +145,14 @@ export class VendorBillsService {
       },
       property: row.property,
       amount: row.amount,
+      netAmount,
+      withholding: hasWithholding
+        ? {
+            rateBps: row.withholdingRateBps,
+            amount: row.withholdingAmount,
+            exemptReason: row.withholdingExemptReason,
+          }
+        : null,
       payer: row.payer,
       expenseId: row.expenseId,
       fundId: row.fundId,
@@ -117,9 +177,35 @@ export class VendorBillsService {
       voidReason: row.voidReason,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
-      canPay: canUpdate && row.status === 'UNPAID',
-      canVoid: canUpdate && row.status === 'UNPAID' && tenantInvoiceCleared,
+      payout: latestPayout
+        ? {
+            state: latestPayout.state,
+            amount: latestPayout.amount,
+            maskedPhone: row.vendor.payoutHint ?? maskMpesaPhone(latestPayout.phone),
+            receipt: latestPayout.receipt,
+            resultDesc: latestPayout.resultDesc,
+            createdAt: latestPayout.createdAt,
+          }
+        : null,
+      canPay: canUpdate && row.status === 'UNPAID' && !hasOpenPayout,
+      canVoid: canUpdate && row.status === 'UNPAID' && !hasOpenPayout && tenantInvoiceCleared,
+      canSendPayout:
+        canPayMpesa &&
+        row.status === 'UNPAID' &&
+        !hasOpenPayout &&
+        row.vendor.payoutMethod === 'MPESA' &&
+        netAmount > 0n &&
+        netAmount % 100n === 0n &&
+        viewCtx.hasB2cAccount &&
+        !blockedBySecondPerson,
+      canResolvePayout:
+        canPayMpesa && latestPayout?.state === 'UNCERTAIN' && !blockedBySecondPerson,
     };
+  }
+
+  private async renderView(row: VendorBillRow) {
+    const viewCtx = await this.loadViewContext(row.orgId);
+    return this.toView(row, viewCtx);
   }
 
   private async findForStaff(id: string): Promise<VendorBillRow> {
@@ -141,7 +227,8 @@ export class VendorBillsService {
       ],
     };
 
-    const [rows, total] = await Promise.all([
+    const { orgId } = orgContext();
+    const [rows, total, viewCtx] = await Promise.all([
       this.db.vendorBill.findMany({
         where,
         include: BILL_INCLUDE,
@@ -149,17 +236,171 @@ export class VendorBillsService {
         ...toSkipTake(q),
       }),
       this.db.vendorBill.count({ where }),
+      this.loadViewContext(orgId),
     ]);
 
     return paginated(
-      rows.map((r) => this.toView(r)),
+      rows.map((r) => this.toView(r, viewCtx)),
       total,
       q,
     );
   }
 
   async get(id: string) {
-    return this.toView(await this.findForStaff(id));
+    return this.renderView(await this.findForStaff(id));
+  }
+
+  /**
+   * Shared in-transaction mark-paid logic used by both manual `pay` and M-Pesa B2C payout success.
+   * When `allowAlreadyMoved` is true (payout callback), a 0-row match logs and returns
+   * `{ conflictStatus }` instead of throwing so the payout's SUCCESS is never rolled back.
+   */
+  async markPaidInTx(
+    tx: Tx,
+    bill: { id: string; orgId: string; number: string; workOrderId: string; status: string },
+    opts: {
+      method: VendorBillPaidMethod;
+      reference: string | null;
+      paidOn: string;
+      paidById: string | null;
+      actorId?: string | null;
+      allowAlreadyMoved?: boolean;
+    },
+  ): Promise<{ conflictStatus?: string }> {
+    const now = new Date();
+    const { count } = await tx.vendorBill.updateMany({
+      where: { id: bill.id, status: 'UNPAID' },
+      data: {
+        status: 'PAID',
+        paidOn: parseDateOnly(opts.paidOn),
+        paidMethod: opts.method,
+        paidReference: opts.reference,
+        paidAt: now,
+        paidById: opts.paidById,
+      },
+    });
+    if (!count) {
+      const live = await tx.vendorBill.findUnique({
+        where: { id: bill.id },
+        select: { status: true },
+      });
+      if (opts.allowAlreadyMoved) {
+        const status = live?.status ?? 'UNKNOWN';
+        this.log.error(
+          { billId: bill.id, billNumber: bill.number, status, reference: opts.reference },
+          'M-Pesa paid vendor bill but bill was not UNPAID',
+        );
+        return { conflictStatus: status };
+      }
+      if (live?.status === 'PAID') {
+        throw AppError.conflict('This vendor bill is already paid', 'VENDOR_BILL_PAID');
+      }
+      throw AppError.conflict('This vendor bill can’t be paid', 'VENDOR_BILL_VOID');
+    }
+
+    const woRes = await tx.workOrder.updateMany({
+      where: { id: bill.workOrderId, status: 'VERIFIED' },
+      data: { status: 'PAID' },
+    });
+    if (!woRes.count && !opts.allowAlreadyMoved) {
+      throw AppError.conflict(
+        'This work order has moved on. Refresh to see where it is.',
+        'WORK_ORDER_STATE',
+      );
+    }
+
+    const updateNote = opts.reference
+      ? `Bill ${bill.number} paid via ${opts.method} (${opts.reference})`
+      : `Bill ${bill.number} paid via ${opts.method}`;
+    await tx.workOrderUpdate.create({
+      data: {
+        orgId: bill.orgId,
+        workOrderId: bill.workOrderId,
+        actor: 'STAFF',
+        userId: opts.paidById,
+        fromStatus: 'VERIFIED',
+        toStatus: 'PAID',
+        note: updateNote,
+      },
+    });
+
+    await this.audit.record(
+      {
+        orgId: bill.orgId,
+        actorId: opts.actorId !== undefined ? opts.actorId : opts.paidById,
+        action: 'vendor_bill.pay',
+        entity: 'vendor_bill',
+        entityId: bill.id,
+        before: { status: bill.status },
+        after: {
+          number: bill.number,
+          status: 'PAID',
+          paidOn: opts.paidOn,
+          paidMethod: opts.method,
+          paidReference: opts.reference,
+        },
+      },
+      tx,
+    );
+
+    return {};
+  }
+
+  /** Hook registered with PayoutsService in MaintenanceModule.onModuleInit. */
+  async handlePayoutResult(tx: Tx, event: VendorBillPayoutResultEvent): Promise<void> {
+    const billId = event.payout.vendorBillId;
+    if (!billId) return;
+
+    const bill = await tx.vendorBill.findUnique({
+      where: { id: billId },
+      select: {
+        id: true,
+        orgId: true,
+        number: true,
+        workOrderId: true,
+        status: true,
+        vendor: { select: { payoutHint: true } },
+      },
+    });
+    if (!bill) return;
+
+    if (event.outcome === 'SUCCESS') {
+      const res = await this.markPaidInTx(tx, bill, {
+        method: 'MPESA',
+        reference: event.receipt ?? null,
+        paidOn: todayInNairobi(),
+        paidById: event.userId,
+        actorId: event.userId,
+        allowAlreadyMoved: true,
+      });
+      if (res.conflictStatus) {
+        await this.notifications.notifyOrgStaff(bill.orgId, {
+          kind: 'MAINTENANCE_UPDATE',
+          title: `Check vendor bill ${bill.number}`,
+          body: `M-Pesa paid ${bill.number} but the bill was already ${res.conflictStatus}. Check it.`,
+          actionUrl: '/app/vendors',
+        });
+      }
+      return;
+    }
+
+    await this.audit.record(
+      {
+        orgId: event.payout.orgId,
+        actorId: event.userId,
+        action: 'vendor_bill.payout_failed',
+        entity: 'vendor_bill',
+        entityId: bill.id,
+        after: {
+          number: bill.number,
+          payoutId: event.payout.id,
+          to: bill.vendor.payoutHint ?? maskMpesaPhone(event.payout.phone),
+          code: event.code ?? null,
+          desc: event.desc ?? null,
+        },
+      },
+      tx,
+    );
   }
 
   async pay(id: string, dto: PayVendorBillDto) {
@@ -186,83 +427,33 @@ export class VendorBillsService {
       );
     }
 
-    const now = new Date();
-
     const updated = await this.db.$transaction(async (tx) => {
-      const { count } = await tx.vendorBill.updateMany({
-        where: { id: before.id, status: 'UNPAID' },
-        data: {
-          status: 'PAID',
-          paidOn: parseDateOnly(dto.paidOn),
-          paidMethod: dto.method,
-          paidReference: reference,
-          paidAt: now,
-          paidById: ctx.userId,
-        },
+      await lockVendorBillRow(tx, before.id);
+      const openPayouts = await tx.payout.count({
+        where: { vendorBillId: before.id, state: { in: ['PENDING', 'UNCERTAIN'] } },
       });
-      if (!count) {
-        const live = await tx.vendorBill.findUnique({
-          where: { id: before.id },
-          select: { status: true },
-        });
-        if (live?.status === 'PAID') {
-          throw AppError.conflict('This vendor bill is already paid', 'VENDOR_BILL_PAID');
-        }
-        throw AppError.conflict('This vendor bill can’t be paid', 'VENDOR_BILL_VOID');
-      }
-
-      const woRes = await tx.workOrder.updateMany({
-        where: { id: before.workOrderId, status: 'VERIFIED' },
-        data: { status: 'PAID' },
-      });
-      if (!woRes.count) {
+      if (openPayouts > 0) {
         throw AppError.conflict(
-          'This work order has moved on. Refresh to see where it is.',
-          'WORK_ORDER_STATE',
+          'An M-Pesa payout is already in progress or awaiting confirmation for this bill.',
+          'VENDOR_BILL_PAYOUT_OPEN',
         );
       }
 
-      const updateNote = reference
-        ? `Bill ${before.number} paid via ${dto.method} (${reference})`
-        : `Bill ${before.number} paid via ${dto.method}`;
-      await tx.workOrderUpdate.create({
-        data: {
-          orgId: ctx.orgId,
-          workOrderId: before.workOrderId,
-          actor: 'STAFF',
-          userId: ctx.userId,
-          fromStatus: 'VERIFIED',
-          toStatus: 'PAID',
-          note: updateNote,
-        },
+      await this.markPaidInTx(tx, before, {
+        method: dto.method,
+        reference,
+        paidOn: dto.paidOn,
+        paidById: ctx.userId,
+        actorId: ctx.userId,
       });
 
-      const after = await tx.vendorBill.findUniqueOrThrow({
+      return tx.vendorBill.findUniqueOrThrow({
         where: { id: before.id },
         include: BILL_INCLUDE,
       });
-
-      await this.audit.record(
-        {
-          action: 'vendor_bill.pay',
-          entity: 'vendor_bill',
-          entityId: before.id,
-          before: { status: before.status },
-          after: {
-            number: after.number,
-            status: after.status,
-            paidOn: dto.paidOn,
-            paidMethod: dto.method,
-            paidReference: reference,
-          },
-        },
-        tx,
-      );
-
-      return after;
     });
 
-    return this.toView(updated);
+    return this.renderView(updated);
   }
 
   async void(id: string, dto: VoidVendorBillDto) {
@@ -276,6 +467,17 @@ export class VendorBillsService {
     const now = new Date();
 
     const updated = await this.db.$transaction(async (tx) => {
+      await lockVendorBillRow(tx, before.id);
+      const openPayouts = await tx.payout.count({
+        where: { vendorBillId: before.id, state: { in: ['PENDING', 'UNCERTAIN'] } },
+      });
+      if (openPayouts > 0) {
+        throw AppError.conflict(
+          'An M-Pesa payout is already in progress or awaiting confirmation for this bill.',
+          'VENDOR_BILL_PAYOUT_OPEN',
+        );
+      }
+
       const live = await tx.vendorBill.findUniqueOrThrow({
         where: { id: before.id },
         include: {
@@ -368,6 +570,6 @@ export class VendorBillsService {
       return after;
     });
 
-    return this.toView(updated);
+    return this.renderView(updated);
   }
 }

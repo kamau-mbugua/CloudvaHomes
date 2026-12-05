@@ -56,6 +56,17 @@ class RentalIncomeTaxQueryDto {
   format?: 'json' | 'csv';
 }
 
+class WithholdingTaxQueryDto {
+  @IsPeriod({ optional: true })
+  @IsOptional()
+  period?: string;
+
+  @ApiPropertyOptional({ enum: ['json', 'csv'] })
+  @IsOptional()
+  @IsIn(['json', 'csv'])
+  format?: 'json' | 'csv';
+}
+
 class PnlQueryDto extends FormatDto {
   @IsPeriod({ optional: true })
   @IsOptional()
@@ -127,6 +138,19 @@ export class ReportsController {
     });
     return q.format === 'csv'
       ? sendCsv(res, `rental-income-tax-${r.period}.csv`, this.reports.rentalIncomeTaxCsv(r))
+      : ok(r);
+  }
+
+  /** Monthly withholding tax report on paid vendor bills (phase 18, slice 4). */
+  @Get('withholding-tax')
+  @RequirePermission('reports:view')
+  async withholdingTax(
+    @Query() q: WithholdingTaxQueryDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const r = await this.reports.withholdingTax(q.period ?? periodOf(todayInNairobi()));
+    return q.format === 'csv'
+      ? sendCsv(res, `withholding-tax-${r.period}.csv`, this.reports.withholdingTaxCsv(r))
       : ok(r);
   }
 

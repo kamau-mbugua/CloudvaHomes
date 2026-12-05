@@ -140,6 +140,20 @@ export class VerifyWorkOrderDto extends WorkOrderOptionalNoteDto {
   @Min(0)
   @Max(MAX_MINOR)
   tenantAmount?: number | null;
+
+  @ApiPropertyOptional({
+    description: 'When withholding tax is enabled, mark this bill exempt (requires a reason)',
+  })
+  @IsOptional()
+  @IsBoolean()
+  withholdingExempt?: boolean;
+
+  @ApiPropertyOptional({ nullable: true, description: 'Required when withholdingExempt is true' })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  @MaxLength(500)
+  withholdingExemptReason?: string | null;
 }
 
 export class CancelWorkOrderDto {
