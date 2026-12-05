@@ -380,7 +380,13 @@ one to assign the job to, no quotes, no costs and no SLA.
 
 ### Progress (2026-11-25)
 - [x] Vendor list: name, phone, email, trades, notes, archive (Properties → Vendors).
-- [ ] Vendor payout details, KRA PIN, service area and rating.
+- [x] Vendor payout details, KRA PIN, service area and rating. *Payout details and KRA PIN
+  done 2026-12-04 (slice 2); service area and rating done 2026-12-05 (slice 5):*
+  - Staff rate the vendor when verifying a work order, or later. The vendor shows the staff
+    average and the tenants' average separately, and never sees either.
+  - A vendor can be limited to some properties; the vendor picker lists those first.
+  - Whoever last changed a vendor's payout details can't send or resolve that vendor's
+    payout (the owner is exempt), and the vendor gets a text when they change.
 - [ ] Vendor sign-in with a view of their own jobs.
 - [x] Assign a maintenance request to a vendor; the vendor gets an SMS with the job and the
   organisation's number (one vendor per request, no link yet).
@@ -417,8 +423,12 @@ one to assign the job to, no quotes, no costs and no SLA.
     a person.
 - [x] Response targets per priority (urgent 1 day, high 3, medium 7, low 14), a Late badge and
   filter, and `WORK_ORDERS_OVERDUE` on the dashboard.
-- [ ] The organisation sets its own targets.
-- [ ] Tenant sees progress in the portal and rates the job.
+- [x] The organisation sets its own targets. *Done 2026-12-05 (slice 5):* response hours per
+  priority in Settings → Organisation, used by the list, the dashboard and the daily late-job
+  push, with a switch to show the target date to tenants (off by default).
+- [x] Tenant sees progress in the portal and rates the job. *Done 2026-12-05 (slice 5):* a
+  tenant-only view with a progress stage and the repairer's name, no costs or staff details.
+  The tenant rates a resolved job once, within 30 days; a low rating notifies staff.
 - [ ] Planned maintenance.
 
 ---
