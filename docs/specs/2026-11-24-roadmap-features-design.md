@@ -403,7 +403,18 @@ one to assign the job to, no quotes, no costs and no SLA.
   - For agencies, a limit on the management agreement. Amounts at or above it wait for the
     landlord, who approves or declines in the owner portal. A manager can record the
     landlord's answer, and the landlord is always told.
-- [ ] Paying vendors by M-Pesa, with withholding tax as a setting for each organisation (slice 4).
+- [x] Paying vendors by M-Pesa, with withholding tax as a setting for each organisation.
+  *Done 2026-12-05 (slice 4):*
+  - Withholding tax is off by default. When it's on, the organisation sets the rate. A bill
+    can be marked exempt with a reason. The bill records gross, withheld and net, and the
+    expense stays at gross.
+  - A monthly withholding tax report, with KRA PINs and CSV export, for the accountant.
+    KodiHQ doesn't file or remit to KRA.
+  - Staff with `vendor-bills:pay` (owners and accountants) send the net amount by M-Pesa B2C,
+    with a one-time code. Under the work-order approval rule, the sender can't be the person
+    who verified the job or who last changed the vendor's payout details.
+  - Manual pay and void wait while a payout is open. An unconfirmed payout is resolved by
+    a person.
 - [x] Response targets per priority (urgent 1 day, high 3, medium 7, low 14), a Late badge and
   filter, and `WORK_ORDERS_OVERDUE` on the dashboard.
 - [ ] The organisation sets its own targets.
