@@ -53,6 +53,8 @@ export interface Agreement {
   holdDeposits: boolean;
   /** Who keeps late fees on these properties; null = not set, so no late fees (phase 13). */
   lateFeeRecipient: LateFeeRecipient | null;
+  /** Cents; repairs at or above this amount wait for landlord approval in the owner portal. */
+  repairApprovalLimit?: number | null;
   /** YYYY-MM-DD. */
   startDate: string;
   endDate: string | null;
@@ -212,3 +214,35 @@ export interface OwnerLandlord {
 }
 
 export type LateFeeRecipient = 'LANDLORD' | 'AGENCY';
+
+export interface OwnerWorkOrderQuoteLine {
+  id: string;
+  position: number;
+  description: string;
+  quantity: string;
+  unitAmount: number;
+  amount: number;
+}
+
+export interface OwnerWorkOrderItem {
+  id: string;
+  number: string;
+  status: string;
+  jobTitle: string;
+  jobDescription: string;
+  property: { id: string; name: string };
+  unit: { id: string; number: string };
+  vendor: { name: string };
+  agency: { name: string };
+  quoteRequired: boolean;
+  agreedAmount: number | null;
+  quoteTotal: number | null;
+  quoteNote: string | null;
+  quotedAt: string | null;
+  quoteLines: OwnerWorkOrderQuoteLine[];
+  amount: number | null;
+  decision: 'PENDING' | 'APPROVED' | 'DECLINED' | null;
+  requestedAt: string | null;
+  decidedAt: string | null;
+  decisionNote: string | null;
+}

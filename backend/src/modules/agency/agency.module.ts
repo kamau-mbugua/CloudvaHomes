@@ -53,6 +53,7 @@ import { StatementsService } from './statements.service.js';
     JobTokenVerifier,
     JobsGuard,
   ],
+  exports: [AgreementsService, OwnerService],
 })
 export class AgencyModule implements OnModuleInit {
   constructor(

@@ -70,8 +70,17 @@ export function AgreementSheet({ agreement, landlordId, onClose }: { agreement?:
     const checked = checkAgreement(draft);
     if (!checked.ok) { setErrors(checked.errors); return; }
     setErrors({});
-    // On edit, the API clears an end date with "" (null means "leave it").
-    save.mutate(agreement ? { ...checked.body, endDate: checked.body.endDate ?? '' } : { ...checked.body });
+    // On edit, the API clears an end date with "" (null means "leave it"), and clears
+    // repairApprovalLimit with null only when a previously set value was cleared.
+    const editRepairLimit =
+      agreement && agreement.repairApprovalLimit != null && checked.body.repairApprovalLimit === undefined
+        ? { repairApprovalLimit: null }
+        : {};
+    save.mutate(
+      agreement
+        ? { ...checked.body, ...editRepairLimit, endDate: checked.body.endDate ?? '' }
+        : { ...checked.body },
+    );
   };
 
   const percent = draft.commissionBasis !== 'FIXED_MONTHLY';
@@ -189,6 +198,23 @@ export function AgreementSheet({ agreement, landlordId, onClose }: { agreement?:
             <option value="LANDLORD">The landlord (paid out with the rent)</option>
             <option value="AGENCY">The agency (kept as agency income)</option>
           </select>
+        </Field>
+
+        <Field
+          id="ag-repair-limit"
+          label="Landlord approves repairs from (KES)"
+          error={errors.repairApprovalLimit}
+          optional
+          hint="Repairs at or above this amount wait for the landlord in their owner portal."
+        >
+          <input
+            id="ag-repair-limit"
+            inputMode="decimal"
+            placeholder="Leave blank if the agency approves on its own"
+            value={draft.repairApprovalLimit ?? ''}
+            onChange={(e) => set('repairApprovalLimit', e.target.value)}
+            aria-invalid={Boolean(errors.repairApprovalLimit)}
+          />
         </Field>
 
         <div className="fld">

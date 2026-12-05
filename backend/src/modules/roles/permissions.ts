@@ -52,6 +52,7 @@ const STAYS_KEY_SET = new Set(STAYS_PERMISSIONS.map((p) => p.key));
 const RENT_ONLY_KEY_SET = new Set([
   ...VACANCY_PERMISSIONS.map((p) => p.key),
   ...APPLICANT_PERMISSIONS.map((p) => p.key),
+  'work-orders:approve',
 ]);
 
 export const PERMISSION_CATALOGUE: PermissionGroup[] = [
@@ -133,7 +134,10 @@ export const PERMISSION_CATALOGUE: PermissionGroup[] = [
   {
     group: 'maintenance',
     label: 'Maintenance',
-    permissions: crud('maintenance', 'maintenance requests', ['view', 'create', 'update']),
+    permissions: [
+      ...crud('maintenance', 'maintenance requests', ['view', 'create', 'update']),
+      { key: 'work-orders:approve', label: 'Approve work orders above the limit' },
+    ],
   },
   {
     group: 'reports',

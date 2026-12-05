@@ -13,9 +13,9 @@ import {
 } from './approvalRules';
 
 describe('visibleApprovalRuleKinds', () => {
-  it('shows both remittances and deposit refunds to agencies, only deposit refunds to landlords, and none to hosts', () => {
-    expect(visibleApprovalRuleKinds('AGENCY')).toEqual(['REMITTANCE', 'DEPOSIT_REFUND']);
-    expect(visibleApprovalRuleKinds('LANDLORD')).toEqual(['DEPOSIT_REFUND']);
+  it('shows remittances, deposit refunds and work orders to agencies, deposit refunds and work orders to landlords, and none to hosts', () => {
+    expect(visibleApprovalRuleKinds('AGENCY')).toEqual(['REMITTANCE', 'DEPOSIT_REFUND', 'WORK_ORDER']);
+    expect(visibleApprovalRuleKinds('LANDLORD')).toEqual(['DEPOSIT_REFUND', 'WORK_ORDER']);
     expect(visibleApprovalRuleKinds('HOST')).toEqual([]);
     expect(visibleApprovalRuleKinds(null)).toEqual([]);
   });

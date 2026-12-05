@@ -22,6 +22,7 @@ import {
   ApproveWorkOrderQuoteDto,
   CancelWorkOrderDto,
   CreateWorkOrderDto,
+  RecordLandlordApprovalDto,
   SendWorkOrderDto,
   UpdateWorkOrderDto,
   VendorDeclineWorkOrderDto,
@@ -68,6 +69,23 @@ export class WorkOrdersController {
   @RequirePermission('maintenance:update')
   async send(@Param('id', ParseUUIDPipe) id: string, @Body() dto: SendWorkOrderDto) {
     return ok(await this.workOrders.send(id, dto));
+  }
+
+  @Post('work-orders/:id/request-landlord-approval')
+  @HttpCode(200)
+  @RequirePermission('maintenance:update')
+  async requestLandlordApproval(@Param('id', ParseUUIDPipe) id: string) {
+    return ok(await this.workOrders.requestLandlordApproval(id));
+  }
+
+  @Post('work-orders/:id/landlord-approval')
+  @HttpCode(200)
+  @RequirePermission('work-orders:approve')
+  async recordLandlordApproval(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RecordLandlordApprovalDto,
+  ) {
+    return ok(await this.workOrders.recordLandlordApproval(id, dto));
   }
 
   @Post('work-orders/:id/approve-quote')

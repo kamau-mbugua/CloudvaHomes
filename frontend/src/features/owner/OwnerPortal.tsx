@@ -1,17 +1,24 @@
 import { useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useOutletContext, useSearchParams } from 'react-router-dom';
 import { PortalShell } from '../../app/PortalShell';
+import { api } from '../../lib/api/client';
 import { pickOwnerProfile } from '../../lib/auth/owner';
 import type { OwnerOf } from '../../lib/auth/types';
 import { useSession } from '../../lib/auth/useAuth';
+import { formatDateTime } from '../../lib/dates';
+import { formatKES } from '../../lib/money';
 import { currentPeriod } from '../../lib/periods';
+import { useToast } from '../../lib/useToast';
 import { EmptyState } from '../../components/EmptyState';
 import { CardSkeleton, TableSkeleton } from '../../components/Loading';
 import { checkMonthRange } from '../reports/rules';
 import {
-  downloadOwnerStatement, ownerErrorMessage, useOwnerLandlord, useOwnerRemittances, useOwnerStatement,
+  agencyKeys, downloadOwnerStatement, ownerErrorMessage, useOwnerLandlord, useOwnerRemittances,
+  useOwnerStatement, useOwnerWorkOrders,
 } from '../agency/api';
 import { PAYOUT_METHOD } from '../agency/labels';
+import type { OwnerWorkOrderItem } from '../agency/types';
 import { ArrearsSummary, BalanceTiles, MonthRangeBar, OccupancySummary, PayoutCards, StatementView } from '../agency/ui';
 
 /**
@@ -81,6 +88,8 @@ export function OwnerOverviewPage() {
         <p className="hint">If these aren’t yours, contact {org.name} at once. You’re told whenever they change.</p>
       </section>
 
+      <OwnerRepairsSection landlordId={owner.landlordId} agencyName={org.name} />
+
       {d.occupancy && d.occupancy.rows.length > 0 ? <OccupancySummary report={d.occupancy} title="Your properties" /> : null}
       {d.arrears ? <ArrearsSummary arrears={d.arrears} /> : null}
 
@@ -128,6 +137,208 @@ export function OwnerPayoutsPage() {
         : list.isPending ? <TableSkeleton />
           : rows.length === 0 ? <div className="ph"><EmptyState title="No payouts yet" detail="Each month the agency prepares a payout of what it collected for you, less commission and expenses. They’ll show here." /></div>
             : <PayoutCards rows={rows} />}
+    </div>
+  );
+}
+
+function OwnerRepairsSection({ landlordId, agencyName }: { landlordId: string; agencyName: string }) {
+  const pendingQuery = useOwnerWorkOrders(landlordId, 'PENDING');
+  const decidedQuery = useOwnerWorkOrders(landlordId, 'DECIDED');
+  const pending = pendingQuery.data ?? [];
+  const decided = decidedQuery.data ?? [];
+
+  if (pendingQuery.isPending && decidedQuery.isPending) return null;
+  if (pending.length === 0 && decided.length === 0) return null;
+
+  return (
+    <section className="ag__card" aria-label="Repairs to approve">
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+        <h3 style={{ margin: 0 }}>Repairs to approve ({pending.length})</h3>
+      </div>
+      <p className="hint" style={{ marginTop: 4 }}>
+        {agencyName} will tell the vendor once you approve.
+      </p>
+
+      {pending.length === 0 ? (
+        <p className="ad__muted">No repairs waiting for your approval.</p>
+      ) : (
+        <div style={{ display: 'grid', gap: '0.75rem', marginTop: '0.5rem' }}>
+          {pending.map((item) => (
+            <OwnerPendingRepairCard key={item.id} landlordId={landlordId} item={item} />
+          ))}
+        </div>
+      )}
+
+      {decided.length > 0 ? (
+        <div style={{ marginTop: '1rem' }}>
+          <h4 style={{ margin: '0 0 0.5rem' }}>Recent decisions</h4>
+          <div style={{ display: 'grid', gap: '0.5rem' }}>
+            {decided.map((item) => (
+              <div
+                key={item.id}
+                style={{
+                  border: '1px solid var(--nx-border, #e2e8f0)',
+                  borderRadius: 6,
+                  padding: '0.6rem',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                  <strong>{item.number} · {item.jobTitle}</strong>
+                  <span className={`nx-badge ${item.decision === 'APPROVED' ? 'nx-badge--green' : 'nx-badge--red'}`}>
+                    {item.decision === 'APPROVED' ? 'Approved' : 'Declined'}
+                  </span>
+                </div>
+                <p className="ad__sub" style={{ margin: '0.2rem 0 0' }}>
+                  {item.property.name} · Unit {item.unit.number} · {item.vendor.name}
+                  {item.amount !== null ? ` · ${formatKES(item.amount)}` : ''}
+                  {item.decidedAt ? ` · ${formatDateTime(item.decidedAt)}` : ''}
+                </p>
+                {item.decisionNote ? (
+                  <p style={{ margin: '0.25rem 0 0', whiteSpace: 'pre-wrap' }}>{item.decisionNote}</p>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+function OwnerPendingRepairCard({ landlordId, item }: { landlordId: string; item: OwnerWorkOrderItem }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [note, setNote] = useState('');
+  const [declining, setDeclining] = useState(false);
+
+  const refresh = () =>
+    qc.invalidateQueries({ queryKey: [...agencyKeys.owner, landlordId, 'work-orders'] });
+
+  const approve = useMutation({
+    mutationFn: () =>
+      api.post(`/owner/landlords/${encodeURIComponent(landlordId)}/work-orders/${encodeURIComponent(item.id)}/approve`, {
+        note: note.trim() || undefined,
+      }),
+    onSuccess: async () => {
+      await refresh();
+      toast.saved(`Approved ${item.number}. ${item.agency.name} will tell the vendor.`);
+    },
+    onError: (err) => toast.failed(ownerErrorMessage(err)),
+  });
+
+  const decline = useMutation({
+    mutationFn: () =>
+      api.post(`/owner/landlords/${encodeURIComponent(landlordId)}/work-orders/${encodeURIComponent(item.id)}/decline`, {
+        note: note.trim(),
+      }),
+    onSuccess: async () => {
+      await refresh();
+      toast.saved(`Declined ${item.number}. ${item.agency.name} has been notified.`);
+    },
+    onError: (err) => toast.failed(ownerErrorMessage(err)),
+  });
+
+  const busy = approve.isPending || decline.isPending;
+
+  return (
+    <div
+      style={{
+        border: '1px solid var(--nx-border, #e2e8f0)',
+        borderRadius: 6,
+        padding: '0.75rem',
+        display: 'grid',
+        gap: '0.5rem',
+      }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+        <strong>{item.number} · {item.jobTitle}</strong>
+        {item.amount !== null ? <strong className="num">{formatKES(item.amount)}</strong> : null}
+      </div>
+      <span className="ad__sub">
+        {item.property.name} · Unit {item.unit.number} · Vendor: {item.vendor.name}
+        {item.requestedAt ? ` · Asked ${formatDateTime(item.requestedAt)}` : ''}
+      </span>
+      {item.jobDescription ? (
+        <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{item.jobDescription}</p>
+      ) : null}
+
+      {item.quoteLines.length > 0 ? (
+        <div className="ad__tablewrap">
+          <table className="ad__table">
+            <thead>
+              <tr>
+                <th>Item</th>
+                <th className="ad__right">Qty</th>
+                <th className="ad__right">Unit</th>
+                <th className="ad__right">Amount</th>
+              </tr>
+            </thead>
+            <tbody>
+              {item.quoteLines.map((l) => (
+                <tr key={l.id}>
+                  <td>{l.description}</td>
+                  <td className="ad__right num">{l.quantity}</td>
+                  <td className="ad__right num">{formatKES(l.unitAmount)}</td>
+                  <td className="ad__right num">{formatKES(l.amount)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+
+      <label className="ad__field">
+        <span>{declining ? 'Reason for declining (required)' : 'Note (optional)'}</span>
+        <textarea
+          className="ad__input"
+          rows={2}
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          placeholder={declining ? 'Tell the agency why you are declining…' : 'Optional note for the agency…'}
+        />
+      </label>
+
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        {!declining ? (
+          <>
+            <button
+              type="button"
+              className="nx-btn nx-btn--sm nx-btn--primary"
+              disabled={busy}
+              onClick={() => approve.mutate()}
+            >
+              {approve.isPending ? 'Approving…' : 'Approve'}
+            </button>
+            <button
+              type="button"
+              className="nx-btn nx-btn--sm"
+              disabled={busy}
+              onClick={() => setDeclining(true)}
+            >
+              Decline
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              className="nx-btn nx-btn--sm nx-btn--primary"
+              disabled={busy || !note.trim()}
+              onClick={() => decline.mutate()}
+            >
+              {decline.isPending ? 'Declining…' : 'Confirm decline'}
+            </button>
+            <button
+              type="button"
+              className="nx-btn nx-btn--sm"
+              disabled={busy}
+              onClick={() => setDeclining(false)}
+            >
+              Cancel
+            </button>
+          </>
+        )}
+      </div>
     </div>
   );
 }

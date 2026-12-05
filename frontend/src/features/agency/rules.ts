@@ -72,13 +72,15 @@ export interface AgreementDraft {
   holdDeposits: boolean;
   /** '' = not set: no late fees on these properties. */
   lateFeeRecipient: '' | LateFeeRecipient;
+  /** '' = blank: agency approves repairs on its own. */
+  repairApprovalLimit?: string;
   startDate: string;
   endDate: string;
 }
 
 export type AgreementField =
   | 'landlordId' | 'propertyIds' | 'commissionBasis' | 'rate' | 'fixedAmount' | 'commissionableLines' | 'collection'
-  | 'remittanceDay' | 'startDate' | 'endDate';
+  | 'remittanceDay' | 'repairApprovalLimit' | 'startDate' | 'endDate';
 
 export interface AgreementBody {
   landlordId: string;
@@ -92,6 +94,7 @@ export interface AgreementBody {
   deductExpenses: boolean;
   holdDeposits: boolean;
   lateFeeRecipient: LateFeeRecipient | null;
+  repairApprovalLimit?: number | null;
   startDate: string;
   endDate: string | null;
 }
@@ -130,6 +133,7 @@ export function agreementToDraft(a: Agreement): AgreementDraft {
     deductExpenses: a.deductExpenses,
     holdDeposits: a.holdDeposits,
     lateFeeRecipient: a.lateFeeRecipient ?? '',
+    repairApprovalLimit: a.repairApprovalLimit ? minorToInput(a.repairApprovalLimit) : '',
     startDate: a.startDate.slice(0, 10),
     endDate: a.endDate ? a.endDate.slice(0, 10) : '',
   };
@@ -164,6 +168,15 @@ export function checkAgreement(d: AgreementDraft): CheckedAgreement {
     errors.remittanceDay = 'A day from 1 to 28, so every month has it.';
   }
 
+  const repairRaw = (d.repairApprovalLimit ?? '').trim();
+  let repairApprovalLimit: number | undefined;
+  if (repairRaw) {
+    const parsed = parseAmount(repairRaw);
+    if (!parsed.ok) errors.repairApprovalLimit = parsed.error;
+    else if (parsed.minor < 1) errors.repairApprovalLimit = 'Enter an amount above zero, or leave blank.';
+    else repairApprovalLimit = parsed.minor;
+  }
+
   if (!isDay(d.startDate)) errors.startDate = 'Choose the day the agreement starts.';
   if (d.endDate && !isDay(d.endDate)) errors.endDate = 'Choose a real day, or leave it empty.';
   else if (d.endDate && isDay(d.startDate) && d.endDate < d.startDate) errors.endDate = 'The end can’t be before the start.';
@@ -184,6 +197,7 @@ export function checkAgreement(d: AgreementDraft): CheckedAgreement {
       deductExpenses: d.deductExpenses,
       holdDeposits: d.holdDeposits,
       lateFeeRecipient: d.lateFeeRecipient || null,
+      ...(repairApprovalLimit !== undefined ? { repairApprovalLimit } : {}),
       startDate: d.startDate,
       endDate: d.endDate || null,
     },

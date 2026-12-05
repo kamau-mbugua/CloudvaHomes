@@ -3,7 +3,11 @@ import type { ApprovalRuleKind, RemittanceDirection } from '../../generated/pris
 /** Largest minimum threshold accepted: KES 1,000,000,000.00 in integer minor units (cents). */
 export const MAX_APPROVAL_MIN_AMOUNT = 100_000_000_000;
 
-export const APPROVAL_RULE_KINDS: readonly ApprovalRuleKind[] = ['REMITTANCE', 'DEPOSIT_REFUND'];
+export const APPROVAL_RULE_KINDS: readonly ApprovalRuleKind[] = [
+  'REMITTANCE',
+  'DEPOSIT_REFUND',
+  'WORK_ORDER',
+];
 
 /**
  * Whether an approval rule applies to `amount` (minor units).
@@ -29,7 +33,11 @@ export function remittanceRuleApplies(
 }
 
 export type PendingApprovalKind =
-  'REMITTANCE_APPROVE' | 'REMITTANCE_RELEASE' | 'DEPOSIT_APPROVE' | 'DEPOSIT_RELEASE';
+  | 'REMITTANCE_APPROVE'
+  | 'REMITTANCE_RELEASE'
+  | 'DEPOSIT_APPROVE'
+  | 'DEPOSIT_RELEASE'
+  | 'WORK_ORDER_APPROVE';
 
 export interface PendingApprovalItem {
   kind: PendingApprovalKind;

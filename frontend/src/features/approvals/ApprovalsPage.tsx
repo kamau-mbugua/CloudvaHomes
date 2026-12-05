@@ -57,7 +57,11 @@ export function ApprovalsPage() {
             <tbody>
               {rows.map((item) => {
                 const meta = PENDING_APPROVAL_STEP[item.kind];
-                const who = item.requestedBy ? item.requestedBy.name : 'Nightly run';
+                const who = item.requestedBy
+                  ? item.requestedBy.name
+                  : item.kind === 'WORK_ORDER_APPROVE'
+                    ? 'Vendor'
+                    : 'Nightly run';
                 return (
                   <tr key={`${item.kind}:${item.id}`}>
                     <td>

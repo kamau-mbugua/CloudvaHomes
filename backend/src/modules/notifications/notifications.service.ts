@@ -507,6 +507,89 @@ export class NotificationsService {
     await this.dispatchSms({ kind: 'org', orgId, type: 'vendor_job' }, phone, text);
   }
 
+  /**
+   * Phase 18, slice 3: tells a landlord (e-mail + SMS from the agency's units) when a repair
+   * needs their approval in the owner portal, or when the agency recorded their answer.
+   * Best effort: logs failures and never throws.
+   */
+  async sendLandlordRepairApproval(
+    orgId: string,
+    to: Recipient,
+    p: {
+      organizationName: string;
+      propertyName: string;
+      unitNumber: string;
+      jobTitle: string;
+      workOrderNumber: string;
+      amount: bigint;
+      mode: 'REQUESTED' | 'RECORDED_APPROVED' | 'RECORDED_DECLINED';
+      note?: string | null;
+    },
+  ): Promise<void> {
+    const portalLink = `${this.env.APP_URL.replace(/\/$/, '')}/owner`;
+    const amountText = smsKes(p.amount);
+    const place = `${p.unitNumber}, ${p.propertyName}`;
+    let subject: string;
+    let emailText: string;
+    let smsText: string;
+
+    if (p.mode === 'REQUESTED') {
+      subject = `${p.organizationName}: repair needs your approval (${amountText})`;
+      emailText =
+        `${p.organizationName} is asking for your approval for a repair on ${place}.\n\n` +
+        `Work order: ${p.workOrderNumber}\n` +
+        `Job: ${p.jobTitle}\n` +
+        `Amount: ${amountText}\n\n` +
+        `Sign in to your owner portal to approve or decline: ${portalLink}`;
+      smsText =
+        `${p.organizationName}: repair on ${place} (${p.jobTitle}, ${amountText}) ` +
+        `needs your approval in the owner portal: ${portalLink}`;
+    } else {
+      const verb = p.mode === 'RECORDED_APPROVED' ? 'approved' : 'declined';
+      const noteLine = p.note ? `\nNote: ${p.note}` : '';
+      subject = `${p.organizationName}: repair ${verb} (${amountText})`;
+      emailText =
+        `${p.organizationName} recorded that you ${verb} a repair on ${place}.\n\n` +
+        `Work order: ${p.workOrderNumber}\n` +
+        `Job: ${p.jobTitle}\n` +
+        `Amount: ${amountText}${noteLine}\n\n` +
+        `View details in your owner portal: ${portalLink}`;
+      smsText =
+        `${p.organizationName} recorded that you ${verb} the repair on ${place} ` +
+        `(${p.jobTitle}, ${amountText}). Portal: ${portalLink}`;
+    }
+
+    const tasks: Promise<void>[] = [];
+    if (to.email) {
+      tasks.push(
+        this.dispatchEmail(
+          { to: to.email, subject, text: emailText },
+          'landlord_repair_approval',
+        ).catch((err: unknown) => {
+          this.logger.warn(
+            { err, orgId, workOrderNumber: p.workOrderNumber },
+            'Landlord repair approval e-mail failed',
+          );
+        }),
+      );
+    }
+    if (to.phone) {
+      tasks.push(
+        this.dispatchSms(
+          { kind: 'org', orgId, type: 'landlord_repair_approval' },
+          to.phone,
+          smsText,
+        ).catch((err: unknown) => {
+          this.logger.warn(
+            { err, orgId, workOrderNumber: p.workOrderNumber },
+            'Landlord repair approval SMS failed',
+          );
+        }),
+      );
+    }
+    await Promise.all(tasks);
+  }
+
   /** A landlord was given owner-portal access. */
   async sendOwnerPortalAccess(to: Recipient, p: { organizationName: string }): Promise<void> {
     const link = `${this.env.APP_URL.replace(/\/$/, '')}/owner`;

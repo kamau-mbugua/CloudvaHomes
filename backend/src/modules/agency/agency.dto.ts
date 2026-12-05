@@ -15,11 +15,12 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ValidateIf,
 } from 'class-validator';
 import { IsDateOnly } from '../../common/dates/date-only.js';
 import { PaginationQueryDto } from '../../common/http/pagination.js';
 import { IsPeriod } from '../billing/billing.dto.js';
-import { IsMinorAmount } from '../portfolio/money.dto.js';
+import { IsMinorAmount, MAX_MINOR } from '../portfolio/money.dto.js';
 
 const BASES = ['PERCENT_OF_COLLECTED', 'PERCENT_OF_INVOICED', 'FIXED_MONTHLY'] as const;
 const LINES = ['RENT', 'CHARGE', 'MOVE_IN', 'ADJUSTMENT'] as const;
@@ -108,6 +109,22 @@ export class CreateAgreementDto {
   @IsIn(['LANDLORD', 'AGENCY'])
   lateFeeRecipient?: 'LANDLORD' | 'AGENCY' | null;
 
+  @ApiPropertyOptional({
+    type: 'integer',
+    minimum: 1,
+    maximum: MAX_MINOR,
+    nullable: true,
+    description:
+      'Repairs at or above this amount (cents) wait for landlord approval in the owner portal. Null = agency approves on its own.',
+  })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @Type(() => Number)
+  @IsInt({ message: 'repairApprovalLimit must be a whole number of cents' })
+  @Min(1)
+  @Max(MAX_MINOR)
+  repairApprovalLimit?: number | null;
+
   @IsDateOnly()
   startDate!: string;
 
@@ -172,6 +189,22 @@ export class UpdateAgreementDto {
   @IsOptional()
   @IsIn(['LANDLORD', 'AGENCY'])
   lateFeeRecipient?: 'LANDLORD' | 'AGENCY' | null;
+
+  @ApiPropertyOptional({
+    type: 'integer',
+    minimum: 1,
+    maximum: MAX_MINOR,
+    nullable: true,
+    description:
+      'Repairs at or above this amount (cents) wait for landlord approval in the owner portal. Null = agency approves on its own.',
+  })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @Type(() => Number)
+  @IsInt({ message: 'repairApprovalLimit must be a whole number of cents' })
+  @Min(1)
+  @Max(MAX_MINOR)
+  repairApprovalLimit?: number | null;
 }
 
 export class LedgerQueryDto extends PaginationQueryDto {

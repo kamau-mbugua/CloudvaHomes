@@ -236,3 +236,29 @@ export class VendorDoneWorkOrderDto {
   @IsUUID('all', { each: true })
   photoUploadIds?: string[];
 }
+
+export const LANDLORD_APPROVAL_DECISIONS = ['APPROVED', 'DECLINED'] as const;
+export type LandlordApprovalDecision = (typeof LANDLORD_APPROVAL_DECISIONS)[number];
+
+export class RecordLandlordApprovalDto {
+  @ApiProperty({ enum: LANDLORD_APPROVAL_DECISIONS })
+  @IsIn(LANDLORD_APPROVAL_DECISIONS)
+  decision!: LandlordApprovalDecision;
+
+  @ApiProperty({
+    description: 'How the landlord answered (e.g. "Approved by phone with J. Kamau, 4 Dec")',
+  })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(2000)
+  note!: string;
+}
+
+export const OWNER_WORK_ORDER_STATUSES = ['PENDING', 'DECIDED'] as const;
+
+export class OwnerWorkOrdersQueryDto {
+  @ApiPropertyOptional({ enum: OWNER_WORK_ORDER_STATUSES })
+  @IsOptional()
+  @IsIn(OWNER_WORK_ORDER_STATUSES)
+  status?: (typeof OWNER_WORK_ORDER_STATUSES)[number];
+}

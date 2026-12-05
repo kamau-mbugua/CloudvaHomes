@@ -1,7 +1,7 @@
 import type { OrgKind } from '../../lib/auth/types';
 import { formatKES, minorToInput, parseAmount } from '../../lib/money';
 
-export type ApprovalRuleKind = 'REMITTANCE' | 'DEPOSIT_REFUND';
+export type ApprovalRuleKind = 'REMITTANCE' | 'DEPOSIT_REFUND' | 'WORK_ORDER';
 
 export interface ApprovalRuleSummary {
   kind: ApprovalRuleKind;
@@ -14,7 +14,8 @@ export type PendingApprovalKind =
   | 'REMITTANCE_APPROVE'
   | 'REMITTANCE_RELEASE'
   | 'DEPOSIT_APPROVE'
-  | 'DEPOSIT_RELEASE';
+  | 'DEPOSIT_RELEASE'
+  | 'WORK_ORDER_APPROVE';
 
 export interface PendingApprovalItem {
   kind: PendingApprovalKind;
@@ -33,6 +34,7 @@ export const APPROVALS_NAV_PERMISSIONS = [
   'remittances:approve',
   'remittances:pay',
   'payments:refund',
+  'work-orders:approve',
 ] as const;
 
 export const APPROVAL_RULE_META: Record<
@@ -48,6 +50,11 @@ export const APPROVAL_RULE_META: Record<
     title: 'Deposit refunds',
     description:
       'When on, the person who sends a deposit statement can’t approve it, and the person who approves it can’t pay out the refund.',
+  },
+  WORK_ORDER: {
+    title: 'Work orders: quotes and agreed amounts from (KES)',
+    description:
+      'When on, quotes and agreed amounts at or above this amount need a manager or owner to approve.',
   },
 };
 
@@ -75,12 +82,17 @@ export const PENDING_APPROVAL_STEP: Record<
     actionLabel: 'Open to refund',
     byPrefix: 'Approved by',
   },
+  WORK_ORDER_APPROVE: {
+    label: 'Work order · Approve',
+    actionLabel: 'Review & approve',
+    byPrefix: 'Quoted by',
+  },
 };
 
 /** Which approval rule rows appear in Settings → Organisation: remittances show only for agencies. */
 export function visibleApprovalRuleKinds(orgKind: OrgKind | null | undefined): ApprovalRuleKind[] {
-  if (orgKind === 'AGENCY') return ['REMITTANCE', 'DEPOSIT_REFUND'];
-  if (orgKind === 'LANDLORD') return ['DEPOSIT_REFUND'];
+  if (orgKind === 'AGENCY') return ['REMITTANCE', 'DEPOSIT_REFUND', 'WORK_ORDER'];
+  if (orgKind === 'LANDLORD') return ['DEPOSIT_REFUND', 'WORK_ORDER'];
   return [];
 }
 

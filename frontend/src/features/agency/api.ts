@@ -6,7 +6,7 @@ import { keys as portfolioKeys } from '../portfolio/api';
 import { paymentsErrorMessage } from '../payments/api';
 import { unwrap, unwrapList } from '../payments/rules';
 import { bulkFilename, statementFilename } from './rules';
-import type { Agreement, LandlordAccount, LedgerBucket, LedgerEntry, OwnerLandlord, OwnerStatement, Remittance } from './types';
+import type { Agreement, LandlordAccount, LedgerBucket, LedgerEntry, OwnerLandlord, OwnerStatement, OwnerWorkOrderItem, Remittance } from './types';
 
 /**
  * Query keys, reads, PDF downloads and error messages for agency accounting.
@@ -133,6 +133,17 @@ export function useOwnerRemittances(landlordId: string) {
   return useQuery({
     queryKey: [...agencyKeys.owner, landlordId, 'remittances'],
     queryFn: () => api.get<unknown>(`/owner/landlords/${landlordId}/remittances`).then((body) => readPage<Remittance>(body)),
+    enabled: Boolean(landlordId),
+  });
+}
+
+export function useOwnerWorkOrders(landlordId: string, status: 'PENDING' | 'DECIDED') {
+  return useQuery({
+    queryKey: [...agencyKeys.owner, landlordId, 'work-orders', status],
+    queryFn: () =>
+      api
+        .get<unknown>(`/owner/landlords/${landlordId}/work-orders`, { status })
+        .then((body) => unwrapList<OwnerWorkOrderItem>(body)),
     enabled: Boolean(landlordId),
   });
 }

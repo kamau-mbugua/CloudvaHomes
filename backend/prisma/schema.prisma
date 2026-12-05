@@ -70,10 +70,13 @@ model User {
   createdApiKeys          ApiKey[]          @relation("CreatedApiKeys")
   revokedApiKeys          ApiKey[]          @relation("RevokedApiKeys")
   createdWebhookEndpoints WebhookEndpoint[] @relation("CreatedWebhookEndpoints")
-  approvedWorkOrders      WorkOrder[]       @relation("ApprovedWorkOrders")
-  verifiedWorkOrders      WorkOrder[]       @relation("VerifiedWorkOrders")
-  cancelledWorkOrders     WorkOrder[]       @relation("CancelledWorkOrders")
-  createdWorkOrders       WorkOrder[]       @relation("CreatedWorkOrders")
+  approvedWorkOrders          WorkOrder[]       @relation("ApprovedWorkOrders")
+  verifiedWorkOrders          WorkOrder[]       @relation("VerifiedWorkOrders")
+  cancelledWorkOrders         WorkOrder[]       @relation("CancelledWorkOrders")
+  createdWorkOrders           WorkOrder[]       @relation("CreatedWorkOrders")
+  landlordRequestedWorkOrders WorkOrder[]       @relation("LandlordRequestedWorkOrders")
+  landlordDecidedWorkOrders   WorkOrder[]       @relation("LandlordDecidedWorkOrders")
+  landlordRecordedWorkOrders  WorkOrder[]       @relation("LandlordRecordedWorkOrders")
   workOrderUpdates        WorkOrderUpdate[] @relation("AuthoredWorkOrderUpdates")
   createdVendorBills      VendorBill[]      @relation("CreatedVendorBills")
   paidVendorBills         VendorBill[]      @relation("PaidVendorBills")
@@ -1549,6 +1552,13 @@ enum WorkOrderStatus {
 enum WorkOrderActor {
   STAFF
   VENDOR
+  LANDLORD
+}
+
+enum WorkOrderLandlordApproval {
+  PENDING
+  APPROVED
+  DECLINED
 }
 
 /// A job sent to a vendor on a maintenance request, with its own vendor link (/w/<token>).
@@ -1566,10 +1576,18 @@ model WorkOrder {
   quoteNote            String?
   quotedAt             DateTime?
   quotePhotoUploadIds  String[]        @default([]) @db.Uuid
-  approvedAmount       BigInt?
-  approvedAt           DateTime?
-  approvedById         String?         @db.Uuid
-  tokenHash            String?         @unique
+  approvedAmount          BigInt?
+  approvedAt              DateTime?
+  approvedById            String?                    @db.Uuid
+  landlordApproval        WorkOrderLandlordApproval?
+  landlordApprovalAmount  BigInt?
+  landlordRequestedAt     DateTime?
+  landlordRequestedById   String?                    @db.Uuid
+  landlordDecidedAt       DateTime?
+  landlordDecisionNote    String?
+  landlordDecidedByUserId String?                    @db.Uuid
+  landlordRecordedById    String?                    @db.Uuid
+  tokenHash               String?                    @unique
   tokenEnc             Bytes?
   photoUploadIds       String[]        @default([]) @db.Uuid
   sentAt               DateTime?
@@ -1589,17 +1607,21 @@ model WorkOrder {
 
   maintenanceRequest MaintenanceRequest   @relation(fields: [maintenanceRequestId], references: [id], onDelete: Restrict)
   vendor             Vendor               @relation(fields: [vendorId], references: [id], onDelete: Restrict)
-  approvedBy         User?                @relation("ApprovedWorkOrders", fields: [approvedById], references: [id], onDelete: SetNull)
-  verifiedBy         User?                @relation("VerifiedWorkOrders", fields: [verifiedById], references: [id], onDelete: SetNull)
-  cancelledBy        User?                @relation("CancelledWorkOrders", fields: [cancelledById], references: [id], onDelete: SetNull)
-  createdBy          User?                @relation("CreatedWorkOrders", fields: [createdById], references: [id], onDelete: SetNull)
-  quoteLines         WorkOrderQuoteLine[]
-  updates            WorkOrderUpdate[]
-  bills              VendorBill[]
+  approvedBy          User?                @relation("ApprovedWorkOrders", fields: [approvedById], references: [id], onDelete: SetNull)
+  verifiedBy          User?                @relation("VerifiedWorkOrders", fields: [verifiedById], references: [id], onDelete: SetNull)
+  cancelledBy         User?                @relation("CancelledWorkOrders", fields: [cancelledById], references: [id], onDelete: SetNull)
+  createdBy           User?                @relation("CreatedWorkOrders", fields: [createdById], references: [id], onDelete: SetNull)
+  landlordRequestedBy User?                @relation("LandlordRequestedWorkOrders", fields: [landlordRequestedById], references: [id], onDelete: SetNull)
+  landlordDecidedBy   User?                @relation("LandlordDecidedWorkOrders", fields: [landlordDecidedByUserId], references: [id], onDelete: SetNull)
+  landlordRecordedBy  User?                @relation("LandlordRecordedWorkOrders", fields: [landlordRecordedById], references: [id], onDelete: SetNull)
+  quoteLines          WorkOrderQuoteLine[]
+  updates             WorkOrderUpdate[]
+  bills               VendorBill[]
 
   @@unique([orgId, number])
   @@index([orgId, maintenanceRequestId])
   @@index([orgId, vendorId, status])
+  @@index([orgId, landlordApproval])
   @@map("work_orders")
 }
 
@@ -1723,6 +1745,8 @@ model ManagementAgreement {
   /// Who keeps late fees on these properties. Null = not decided: no late fees are charged
   /// on them (owner decision 2026-11-04 — there is deliberately no default).
   lateFeeRecipient    LateFeeRecipient?
+  /// Repairs at or above this amount (minor units) wait for the landlord in the owner portal.
+  repairApprovalLimit BigInt?
   startDate           DateTime          @db.Date
   endDate             DateTime?         @db.Date
   createdAt           DateTime          @default(now())
@@ -3223,6 +3247,7 @@ model EstateDocument {
 enum ApprovalRuleKind {
   REMITTANCE
   DEPOSIT_REFUND
+  WORK_ORDER
 }
 
 /// Maker-checker rule per organisation for outgoing money (remittances and deposit refunds).

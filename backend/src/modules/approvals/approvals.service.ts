@@ -8,7 +8,8 @@ import { AuditService } from '../audit/audit.service.js';
 import { orgContext, requireStepUp } from '../auth/decorators.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { settlementAmounts } from '../payments/deposit-settlement/settlement-math.js';
-import { allowedPropertyIds, tenancyScope } from '../portfolio/property-scope.js';
+import { allowedPropertyIds, propertyScope, tenancyScope } from '../portfolio/property-scope.js';
+import { workOrderLimits } from '../maintenance/work-order-limits.js';
 import {
   APPROVAL_RULE_KINDS,
   approvalRuleApplies,
@@ -40,7 +41,7 @@ export class ApprovalsService {
 
   async listRules(): Promise<ApprovalRuleSummary[]> {
     const { orgId } = orgContext();
-    const [rows, remApprovers, remReleasers, depHandlers] = await Promise.all([
+    const [rows, remApprovers, remReleasers, depHandlers, woApprovers] = await Promise.all([
       this.db.approvalRule.findMany(),
       this.notifications.findStaffWithPermission(orgId, {
         permission: 'remittances:approve',
@@ -53,6 +54,9 @@ export class ApprovalsService {
       this.notifications.findStaffWithPermission(orgId, {
         permission: 'payments:refund',
       }),
+      this.notifications.findStaffWithPermission(orgId, {
+        permission: 'work-orders:approve',
+      }),
     ]);
     const byKind = new Map(rows.map((r) => [r.kind, r]));
     return APPROVAL_RULE_KINDS.map((kind) => {
@@ -60,21 +64,37 @@ export class ApprovalsService {
       return {
         kind,
         rule: row ? { minAmount: row.minAmount, updatedAt: row.updatedAt } : null,
-        peopleWhoCanApprove: kind === 'REMITTANCE' ? remApprovers.length : depHandlers.length,
-        peopleWhoCanRelease: kind === 'REMITTANCE' ? remReleasers.length : depHandlers.length,
+        peopleWhoCanApprove:
+          kind === 'REMITTANCE'
+            ? remApprovers.length
+            : kind === 'WORK_ORDER'
+              ? woApprovers.length
+              : depHandlers.length,
+        peopleWhoCanRelease:
+          kind === 'REMITTANCE'
+            ? remReleasers.length
+            : kind === 'WORK_ORDER'
+              ? woApprovers.length
+              : depHandlers.length,
       };
     });
   }
 
   async setRule(kind: ApprovalRuleKind, dto: SetApprovalRuleDto): Promise<ApprovalRuleSummary> {
     const ctx = orgContext();
-    if (kind === 'REMITTANCE') {
+    if (kind === 'REMITTANCE' || kind === 'WORK_ORDER') {
       const org = await this.db.organization.findUniqueOrThrow({
         where: { id: ctx.orgId },
         select: { kind: true },
       });
-      if (org.kind !== 'AGENCY') {
+      if (kind === 'REMITTANCE' && org.kind !== 'AGENCY') {
         throw AppError.forbidden('AGENCY_ONLY', 'Remittances are only used by agencies');
+      }
+      if (kind === 'WORK_ORDER' && org.kind === 'HOST') {
+        throw AppError.forbidden(
+          'RENT_ONLY',
+          'Work-order approval limits are only used by landlords and agencies',
+        );
       }
     }
     const minAmount = BigInt(dto.minAmount);
@@ -146,80 +166,112 @@ export class ApprovalsService {
     const canApproveRem = perms.has('remittances:approve');
     const canPayRem = perms.has('remittances:pay');
     const canRefundDeposit = perms.has('payments:refund');
-    if (!canApproveRem && !canPayRem && !canRefundDeposit) return [];
+    const canApproveWorkOrders = perms.has('work-orders:approve');
+    if (!canApproveRem && !canPayRem && !canRefundDeposit && !canApproveWorkOrders) return [];
 
     const seesAllProperties = !allowedPropertyIds() && !opts.propertyId;
     const rules = await this.db.approvalRule.findMany();
     const remittanceRule = rules.find((r) => r.kind === 'REMITTANCE') ?? null;
     const depositRule = rules.find((r) => r.kind === 'DEPOSIT_REFUND') ?? null;
+    const workOrderRule = rules.find((r) => r.kind === 'WORK_ORDER') ?? null;
 
     const inProperty = opts.propertyId ? { unit: { propertyId: opts.propertyId } } : {};
 
-    const [draftRemittances, approvedRemittances, agreedSettlements, approvedSettlements] =
-      await Promise.all([
-        canApproveRem && seesAllProperties
-          ? this.db.remittance.findMany({
-              where: {
-                status: 'DRAFT',
-                OR: [{ draftedById: null }, { draftedById: { not: ctx.userId } }],
+    const [
+      draftRemittances,
+      approvedRemittances,
+      agreedSettlements,
+      approvedSettlements,
+      quotedWorkOrders,
+    ] = await Promise.all([
+      canApproveRem && seesAllProperties
+        ? this.db.remittance.findMany({
+            where: {
+              status: 'DRAFT',
+              OR: [{ draftedById: null }, { draftedById: { not: ctx.userId } }],
+            },
+            include: { landlord: { select: { name: true } } },
+          })
+        : Promise.resolve([]),
+      canPayRem && seesAllProperties && remittanceRule
+        ? this.db.remittance.findMany({
+            where: {
+              status: 'APPROVED',
+              direction: 'TO_LANDLORD',
+              net: { gte: remittanceRule.minAmount },
+              OR: [{ approvedById: null }, { approvedById: { not: ctx.userId } }],
+            },
+            include: { landlord: { select: { name: true } } },
+          })
+        : Promise.resolve([]),
+      canRefundDeposit
+        ? this.db.depositSettlement.findMany({
+            where: {
+              status: 'AGREED',
+              tenancy: {
+                AND: [tenancyScope(), inProperty, { kind: 'OCCUPANCY', status: 'ENDED' }],
               },
-              include: { landlord: { select: { name: true } } },
-            })
-          : Promise.resolve([]),
-        canPayRem && seesAllProperties && remittanceRule
-          ? this.db.remittance.findMany({
-              where: {
-                status: 'APPROVED',
-                direction: 'TO_LANDLORD',
-                net: { gte: remittanceRule.minAmount },
-                OR: [{ approvedById: null }, { approvedById: { not: ctx.userId } }],
-              },
-              include: { landlord: { select: { name: true } } },
-            })
-          : Promise.resolve([]),
-        canRefundDeposit
-          ? this.db.depositSettlement.findMany({
-              where: {
-                status: 'AGREED',
-                tenancy: {
-                  AND: [tenancyScope(), inProperty, { kind: 'OCCUPANCY', status: 'ENDED' }],
+            },
+            include: {
+              deductions: true,
+              tenancy: {
+                select: {
+                  tenantId: true,
+                  depositHeld: true,
+                  tenant: { select: { firstName: true, lastName: true } },
+                  unit: { select: { number: true, property: { select: { name: true } } } },
                 },
               },
-              include: {
-                deductions: true,
-                tenancy: {
-                  select: {
-                    tenantId: true,
-                    depositHeld: true,
-                    tenant: { select: { firstName: true, lastName: true } },
-                    unit: { select: { number: true, property: { select: { name: true } } } },
-                  },
+            },
+          })
+        : Promise.resolve([]),
+      canRefundDeposit && depositRule
+        ? this.db.depositSettlement.findMany({
+            where: {
+              status: 'APPROVED',
+              refundAmount: { gt: 0n, gte: depositRule.minAmount },
+              OR: [{ approvedById: null }, { approvedById: { not: ctx.userId } }],
+              tenancy: {
+                AND: [tenancyScope(), inProperty, { kind: 'OCCUPANCY' }],
+              },
+            },
+            include: {
+              tenancy: {
+                select: {
+                  tenantId: true,
+                  tenant: { select: { firstName: true, lastName: true } },
+                  unit: { select: { number: true, property: { select: { name: true } } } },
                 },
               },
-            })
-          : Promise.resolve([]),
-        canRefundDeposit && depositRule
-          ? this.db.depositSettlement.findMany({
-              where: {
-                status: 'APPROVED',
-                refundAmount: { gt: 0n, gte: depositRule.minAmount },
-                OR: [{ approvedById: null }, { approvedById: { not: ctx.userId } }],
-                tenancy: {
-                  AND: [tenancyScope(), inProperty, { kind: 'OCCUPANCY' }],
+            },
+          })
+        : Promise.resolve([]),
+      canApproveWorkOrders && workOrderRule
+        ? this.db.workOrder.findMany({
+            where: {
+              status: 'QUOTED',
+              quoteTotal: { not: null },
+              OR: [{ landlordApproval: null }, { landlordApproval: { not: 'PENDING' } }],
+              maintenanceRequest: {
+                property: {
+                  AND: [propertyScope(), ...(opts.propertyId ? [{ id: opts.propertyId }] : [])],
                 },
               },
-              include: {
-                tenancy: {
-                  select: {
-                    tenantId: true,
-                    tenant: { select: { firstName: true, lastName: true } },
-                    unit: { select: { number: true, property: { select: { name: true } } } },
-                  },
+            },
+            include: {
+              maintenanceRequest: {
+                select: {
+                  id: true,
+                  number: true,
+                  title: true,
+                  property: { select: { name: true } },
+                  unit: { select: { number: true } },
                 },
               },
-            })
-          : Promise.resolve([]),
-      ]);
+            },
+          })
+        : Promise.resolve([]),
+    ]);
 
     const openPayoutSettlementIds =
       approvedSettlements.length > 0
@@ -320,6 +372,24 @@ export class ApprovalsService {
         requestedAt: s.approvedAt ?? s.createdAt,
         link: `/app/tenants/${s.tenancy.tenantId}`,
       })),
+      ...quotedWorkOrders
+        .filter(
+          (w) =>
+            workOrderLimits({
+              amount: w.quoteTotal,
+              rule: workOrderRule,
+              landlordLimit: null,
+            }).needsApprover,
+        )
+        .map((w) => ({
+          kind: 'WORK_ORDER_APPROVE' as const,
+          id: w.id,
+          title: `${w.number} · ${w.maintenanceRequest.title}, ${w.maintenanceRequest.unit.number}, ${w.maintenanceRequest.property.name}`,
+          amount: w.quoteTotal!,
+          requestedBy: null,
+          requestedAt: w.quotedAt ?? w.updatedAt,
+          link: `/app/maintenance?q=${encodeURIComponent(w.maintenanceRequest.number)}`,
+        })),
     ];
 
     return sortPendingApprovals(raw);

@@ -158,7 +158,12 @@ describe('filterNav', () => {
       if (d.to === '/app') expect(d.permission).toBeUndefined();
       else if (d.to === '/app/approvals') {
         expect(d.permission).toBeUndefined();
-        expect(d.anyPermission).toEqual(['remittances:approve', 'remittances:pay', 'payments:refund']);
+        expect(d.anyPermission).toEqual([
+          'remittances:approve',
+          'remittances:pay',
+          'payments:refund',
+          'work-orders:approve',
+        ]);
       } else expect(d.permission).toMatch(/^[a-z-]+:view$/);
     }
   });

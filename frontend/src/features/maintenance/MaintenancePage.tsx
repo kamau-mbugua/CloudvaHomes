@@ -41,6 +41,7 @@ import {
   verifyPayerOptions,
   verifySummaryLine,
 } from './vendorBillRules';
+import { workOrderLimitUi } from './workOrderLimitRules';
 
 type MaintenancePageEnvelope = PageEnvelope<MaintenanceRequestItem> & {
   meta: PageMeta & {
@@ -1287,6 +1288,9 @@ function WorkOrderDetailPanel({
   const [fullPayout, setFullPayout] = useState<VendorPayoutDetails | null>(null);
   const [voidingBill, setVoidingBill] = useState(false);
   const [voidReason, setVoidReason] = useState('');
+  const [recordingLandlord, setRecordingLandlord] = useState(false);
+  const [landlordDecision, setLandlordDecision] = useState<'APPROVED' | 'DECLINED'>('APPROVED');
+  const [landlordNote, setLandlordNote] = useState('');
 
   const copyLink = useMutation({
     mutationFn: () =>
@@ -1330,12 +1334,50 @@ function WorkOrderDetailPanel({
         `/work-orders/${encodeURIComponent(wo.id)}/approve-quote`,
         { quoteTotal: wo.quoteTotal },
       ),
-    onSuccess: async () => {
+    onSuccess: async (res) => {
       await onChanged();
-      toast.saved(`Approved quote on ${wo.number}.`);
+      if (res.data.landlordApproval?.status === 'PENDING') {
+        toast.saved(`Sent ${wo.number} to the landlord for approval.`);
+      } else {
+        toast.saved(`Approved quote on ${wo.number}.`);
+      }
     },
     onError: (err) => toast.failed(errorMessage(err)),
   });
+
+  const askLandlordMut = useMutation({
+    mutationFn: () =>
+      api.post<DataEnvelope<WorkOrderItem>>(
+        `/work-orders/${encodeURIComponent(wo.id)}/request-landlord-approval`,
+        {},
+      ),
+    onSuccess: async () => {
+      await onChanged();
+      toast.saved(`Sent ${wo.number} to the landlord for approval.`);
+    },
+    onError: (err) => toast.failed(errorMessage(err)),
+  });
+
+  const recordLandlordMut = useMutation({
+    mutationFn: () =>
+      api.post<DataEnvelope<WorkOrderItem>>(
+        `/work-orders/${encodeURIComponent(wo.id)}/landlord-approval`,
+        { decision: landlordDecision, note: landlordNote.trim() },
+      ),
+    onSuccess: async () => {
+      await onChanged();
+      setRecordingLandlord(false);
+      setLandlordNote('');
+      toast.saved(
+        landlordDecision === 'APPROVED'
+          ? `Recorded landlord approval on ${wo.number}.`
+          : `Recorded landlord decline on ${wo.number}.`,
+      );
+    },
+    onError: (err) => toast.failed(errorMessage(err)),
+  });
+
+  const limitUi = workOrderLimitUi(wo);
 
   const revealPayout = useMutation({
     mutationFn: () =>
@@ -1503,8 +1545,42 @@ function WorkOrderDetailPanel({
         </div>
       ) : null}
 
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        {wo.canSend ? (
+      {limitUi.landlordBadge?.kind === 'WAITING' ? (
+        <div
+          style={{
+            padding: '0.5rem 0.65rem',
+            borderRadius: 6,
+            background: 'var(--nx-surface-alt, #f8fafc)',
+            border: '1px solid var(--nx-border, #e2e8f0)',
+          }}
+        >
+          <span className="nx-badge nx-badge--amber">Waiting for the landlord</span>
+          {limitUi.landlordBadge.requestedAt ? (
+            <span className="ad__sub" style={{ marginLeft: 8 }}>
+              Asked {formatDateTime(limitUi.landlordBadge.requestedAt)}
+            </span>
+          ) : null}
+        </div>
+      ) : limitUi.landlordBadge?.kind === 'DECLINED' ? (
+        <div
+          style={{
+            padding: '0.5rem 0.65rem',
+            borderRadius: 6,
+            background: 'var(--nx-surface-alt, #f8fafc)',
+            border: '1px solid var(--nx-border, #e2e8f0)',
+          }}
+        >
+          <span className="nx-badge nx-badge--red">Landlord declined</span>
+          {limitUi.landlordBadge.note ? (
+            <p style={{ margin: '0.35rem 0 0', whiteSpace: 'pre-wrap' }}>
+              {limitUi.landlordBadge.note}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+        {limitUi.primaryAction.kind === 'SEND' ? (
           <button
             type="button"
             className="nx-btn nx-btn--sm nx-btn--primary"
@@ -1514,7 +1590,17 @@ function WorkOrderDetailPanel({
             {sendMut.isPending ? 'Sending…' : 'Send'}
           </button>
         ) : null}
-        {wo.canApproveQuote && wo.quoteTotal !== null ? (
+        {limitUi.primaryAction.kind === 'ASK_LANDLORD' ? (
+          <button
+            type="button"
+            className="nx-btn nx-btn--sm nx-btn--primary"
+            disabled={askLandlordMut.isPending}
+            onClick={() => askLandlordMut.mutate()}
+          >
+            {askLandlordMut.isPending ? 'Sending…' : 'Ask the landlord'}
+          </button>
+        ) : null}
+        {limitUi.primaryAction.kind === 'APPROVE_QUOTE' ? (
           <button
             type="button"
             className="nx-btn nx-btn--sm nx-btn--primary"
@@ -1522,6 +1608,18 @@ function WorkOrderDetailPanel({
             onClick={() => approveMut.mutate()}
           >
             {approveMut.isPending ? 'Approving…' : 'Approve quote'}
+          </button>
+        ) : null}
+        {limitUi.primaryAction.kind === 'NEEDS_MANAGER' ? (
+          <span className="nx-badge nx-badge--amber">Needs a manager to approve</span>
+        ) : null}
+        {limitUi.showRecordLandlordAnswer ? (
+          <button
+            type="button"
+            className="nx-btn nx-btn--sm"
+            onClick={() => setRecordingLandlord((v) => !v)}
+          >
+            {recordingLandlord ? 'Close' : 'Record the landlord’s answer'}
           </button>
         ) : null}
         {wo.canRejectQuote ? (
@@ -1570,6 +1668,70 @@ function WorkOrderDetailPanel({
           </button>
         ) : null}
       </div>
+
+      {recordingLandlord ? (
+        <div
+          style={{
+            border: '1px solid var(--nx-border, #e2e8f0)',
+            borderRadius: 6,
+            padding: '0.65rem',
+            display: 'grid',
+            gap: '0.5rem',
+          }}
+        >
+          <strong>Record the landlord’s answer</strong>
+          <p className="ad__muted" style={{ margin: 0 }}>
+            The landlord is notified by e-mail and SMS whenever their answer is recorded.
+          </p>
+          <div style={{ display: 'flex', gap: 12 }}>
+            <label className="fld__check">
+              <input
+                type="radio"
+                name={`la-dec-${wo.id}`}
+                checked={landlordDecision === 'APPROVED'}
+                onChange={() => setLandlordDecision('APPROVED')}
+              />{' '}
+              Approved
+            </label>
+            <label className="fld__check">
+              <input
+                type="radio"
+                name={`la-dec-${wo.id}`}
+                checked={landlordDecision === 'DECLINED'}
+                onChange={() => setLandlordDecision('DECLINED')}
+              />{' '}
+              Declined
+            </label>
+          </div>
+          <textarea
+            className="nx-textarea"
+            rows={2}
+            placeholder="e.g. Approved by phone with J. Kamau, 4 Dec"
+            value={landlordNote}
+            onChange={(e) => setLandlordNote(e.target.value)}
+          />
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button
+              type="button"
+              className="nx-btn nx-btn--sm nx-btn--primary"
+              disabled={recordLandlordMut.isPending || !landlordNote.trim()}
+              onClick={() => recordLandlordMut.mutate()}
+            >
+              {recordLandlordMut.isPending ? 'Saving…' : 'Save answer'}
+            </button>
+            <button
+              type="button"
+              className="nx-btn nx-btn--sm"
+              onClick={() => {
+                setRecordingLandlord(false);
+                setLandlordNote('');
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {promptMode ? (
         <div style={{ display: 'grid', gap: 6 }}>

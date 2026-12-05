@@ -148,7 +148,12 @@ function ApprovalRuleRow({
         <span>
           <strong>{meta.title}</strong>
           <span className="ad__muted">{meta.description}</span>
-          <span className="hint">{describeApprovalRule(summary.rule)}</span>
+          <span className="hint">
+            {describeApprovalRule(summary.rule)} ·{' '}
+            {summary.peopleWhoCanApprove === 1
+              ? '1 person can approve'
+              : `${summary.peopleWhoCanApprove} people can approve`}
+          </span>
         </span>
       </label>
 

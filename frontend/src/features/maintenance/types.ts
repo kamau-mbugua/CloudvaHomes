@@ -63,13 +63,26 @@ export interface WorkOrderQuoteLineItem {
 
 export interface WorkOrderUpdateItem {
   id: string;
-  actor: 'STAFF' | 'VENDOR';
+  actor: 'STAFF' | 'VENDOR' | 'LANDLORD';
   user?: { id: string; name: string } | null;
   fromStatus: WorkOrderStatus | null;
   toStatus: WorkOrderStatus | null;
   note: string | null;
   photoUploadIds: string[];
   createdAt: string;
+}
+
+export type WorkOrderLandlordApprovalStatus = 'PENDING' | 'APPROVED' | 'DECLINED';
+
+export interface WorkOrderLandlordApprovalInfo {
+  status: WorkOrderLandlordApprovalStatus;
+  amount: number | null;
+  requestedAt: string | null;
+  requestedBy: { id: string; name: string } | null;
+  decidedAt: string | null;
+  decisionNote: string | null;
+  decidedBy: { id: string; name: string } | null;
+  recordedBy: { id: string; name: string } | null;
 }
 
 export type WorkOrderPayer = 'OWNER' | 'TENANT' | 'FUND';
@@ -158,6 +171,7 @@ export interface WorkOrderItem {
   approvedAmount: number | null;
   approvedAt: string | null;
   approvedById: string | null;
+  landlordApproval?: WorkOrderLandlordApprovalInfo | null;
   photoUploadIds: string[];
   sentAt: string | null;
   acceptedAt: string | null;
@@ -179,6 +193,9 @@ export interface WorkOrderItem {
   quoteLines: WorkOrderQuoteLineItem[];
   updates: WorkOrderUpdateItem[];
   hasLink: boolean;
+  needsApprover?: boolean;
+  needsLandlordApproval?: boolean;
+  canRecordLandlordApproval?: boolean;
   canEdit: boolean;
   canSend: boolean;
   canApproveQuote: boolean;

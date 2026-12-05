@@ -9,6 +9,7 @@ import { ENV } from '../../config/config.module.js';
 import type { Env } from '../../config/env.js';
 import type { Prisma, WorkOrderPayer, WorkOrderStatus } from '../../generated/prisma/client.js';
 import { DB, type Db, type Tx } from '../../prisma/prisma.module.js';
+import { AgreementsService } from '../agency/agreements.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { randomToken, sha256 } from '../auth/crypto.js';
 import { orgContext } from '../auth/decorators.js';
@@ -21,11 +22,13 @@ import { nextCode } from '../portfolio/codes.js';
 import { optionalText } from '../portfolio/fields.js';
 import { propertyScope } from '../portfolio/property-scope.js';
 import { VendorsService } from './vendors.service.js';
+import { workOrderLimits } from './work-order-limits.js';
 import { computeWorkOrderQuote, formatQuoteQuantity } from './work-order-math.js';
 import type {
   ApproveWorkOrderQuoteDto,
   CancelWorkOrderDto,
   CreateWorkOrderDto,
+  RecordLandlordApprovalDto,
   SendWorkOrderDto,
   UpdateWorkOrderDto,
   VendorDeclineWorkOrderDto,
@@ -34,6 +37,7 @@ import type {
   VendorUpdateWorkOrderDto,
   VerifyWorkOrderDto,
   WorkOrderNoteRequiredDto,
+  WorkOrderOptionalNoteDto,
 } from './work-orders.dto.js';
 
 export const MAX_WORK_ORDER_PHOTOS = 10;
@@ -63,6 +67,23 @@ export const WORK_ORDER_OPEN_SENT_STATUSES: readonly WorkOrderStatus[] = [
 
 const FINAL_SET = new Set<WorkOrderStatus>(WORK_ORDER_FINAL_STATUSES);
 
+const CLEAR_LANDLORD_APPROVAL = {
+  landlordApproval: null,
+  landlordApprovalAmount: null,
+  landlordRequestedAt: null,
+  landlordRequestedById: null,
+  landlordDecidedAt: null,
+  landlordDecisionNote: null,
+  landlordDecidedByUserId: null,
+  landlordRecordedById: null,
+} as const;
+
+const NOT_LANDLORD_PENDING = {
+  OR: [{ landlordApproval: null }, { landlordApproval: { not: 'PENDING' as const } }],
+};
+
+const USER_NAME_SELECT = { select: { id: true, firstName: true, lastName: true } } as const;
+
 const STAFF_INCLUDE = {
   vendor: {
     select: {
@@ -82,15 +103,18 @@ const STAFF_INCLUDE = {
       priority: true,
       status: true,
       tenancyId: true,
-      property: { select: { id: true, code: true, name: true, mode: true } },
+      property: { select: { id: true, code: true, name: true, mode: true, landlordId: true } },
       unit: { select: { id: true, number: true, floor: true } },
     },
   },
+  landlordRequestedBy: USER_NAME_SELECT,
+  landlordDecidedBy: USER_NAME_SELECT,
+  landlordRecordedBy: USER_NAME_SELECT,
   quoteLines: { orderBy: { position: 'asc' } },
   updates: {
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     include: {
-      user: { select: { id: true, firstName: true, lastName: true } },
+      user: USER_NAME_SELECT,
     },
   },
   bills: {
@@ -106,6 +130,51 @@ const STAFF_INCLUDE = {
 } satisfies Prisma.WorkOrderInclude;
 
 type StaffWorkOrderRow = Prisma.WorkOrderGetPayload<{ include: typeof STAFF_INCLUDE }>;
+
+const OWNER_WORK_ORDER_SELECT = {
+  id: true,
+  number: true,
+  status: true,
+  quoteRequired: true,
+  agreedAmount: true,
+  quoteTotal: true,
+  quoteNote: true,
+  quotedAt: true,
+  landlordApproval: true,
+  landlordApprovalAmount: true,
+  landlordRequestedAt: true,
+  landlordDecidedAt: true,
+  landlordDecisionNote: true,
+  vendor: { select: { name: true } },
+  maintenanceRequest: {
+    select: {
+      id: true,
+      number: true,
+      title: true,
+      description: true,
+      property: { select: { id: true, name: true } },
+      unit: { select: { id: true, number: true } },
+    },
+  },
+  quoteLines: {
+    orderBy: { position: 'asc' },
+    select: {
+      id: true,
+      position: true,
+      description: true,
+      quantity: true,
+      unitAmount: true,
+      amount: true,
+    },
+  },
+} satisfies Prisma.WorkOrderSelect;
+
+type OwnerWorkOrderRow = Prisma.WorkOrderGetPayload<{ select: typeof OWNER_WORK_ORDER_SELECT }>;
+
+interface ViewLimitContext {
+  rule: { minAmount: bigint } | null;
+  landlordLimits: Map<string, bigint | null>;
+}
 
 const PUBLIC_INCLUDE = {
   vendor: { select: { name: true } },
@@ -123,6 +192,7 @@ const PUBLIC_INCLUDE = {
   },
   quoteLines: { orderBy: { position: 'asc' } },
   updates: {
+    where: { actor: { not: 'LANDLORD' } },
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     select: {
       id: true,
@@ -208,6 +278,24 @@ function auditSnapshot(w: {
   };
 }
 
+function approverRequiredError(): AppError {
+  return AppError.forbidden(
+    'WORK_ORDER_APPROVER_REQUIRED',
+    'This amount needs a manager or owner to approve.',
+  );
+}
+
+function landlordApprovalRequiredError(): AppError {
+  return AppError.conflict(
+    'Ask the landlord to approve this repair before sending it to the vendor.',
+    'LANDLORD_APPROVAL_REQUIRED',
+  );
+}
+
+function userRef(u: { id: string; firstName: string; lastName: string } | null | undefined) {
+  return u ? { id: u.id, name: `${u.firstName} ${u.lastName}`.trim() } : null;
+}
+
 @Injectable()
 export class WorkOrdersService {
   constructor(
@@ -218,6 +306,7 @@ export class WorkOrdersService {
     private readonly vendors: VendorsService,
     private readonly expenses: ExpensesService,
     private readonly issuer: InvoiceIssuer,
+    private readonly agreements: AgreementsService,
     private readonly cipher: FieldCipher,
     private readonly rateLimit: RateLimitService,
     @Inject(ENV) private readonly env: Env,
@@ -242,10 +331,109 @@ export class WorkOrdersService {
     return row.tokenEnc ? this.cipher.decrypt(row.tokenEnc, `${row.orgId}:work_order.token`) : null;
   }
 
-  private toStaffView(row: StaffWorkOrderRow) {
+  private async resolveLimits(
+    client: Db | Tx,
+    orgId: string,
+    propertyId: string,
+    amount: bigint | null,
+  ) {
+    const [org, rule, prop] = await Promise.all([
+      client.organization.findUniqueOrThrow({
+        where: { id: orgId },
+        select: { kind: true, name: true },
+      }),
+      client.approvalRule.findUnique({
+        where: { orgId_kind: { orgId, kind: 'WORK_ORDER' } },
+        select: { minAmount: true },
+      }),
+      client.property.findUnique({
+        where: { id: propertyId },
+        select: {
+          landlordId: true,
+          landlord: { select: { id: true, name: true, phone: true, email: true } },
+        },
+      }),
+    ]);
+
+    let landlordLimit: bigint | null = null;
+    if (org.kind === 'AGENCY' && prop?.landlordId) {
+      const agreement = await this.agreements.applicable(
+        client,
+        prop.landlordId,
+        propertyId,
+        todayInNairobi(),
+      );
+      landlordLimit = agreement?.repairApprovalLimit ?? null;
+    }
+
+    const limits = workOrderLimits({ amount, rule, landlordLimit });
+    return {
+      ...limits,
+      rule,
+      landlordLimit,
+      landlord: prop?.landlord ?? null,
+      organizationName: org.name,
+    };
+  }
+
+  private async loadViewLimitContext(
+    orgId: string,
+    rows: readonly StaffWorkOrderRow[],
+  ): Promise<ViewLimitContext> {
+    const [org, rule] = await Promise.all([
+      this.db.organization.findUnique({ where: { id: orgId }, select: { kind: true } }),
+      this.db.approvalRule.findUnique({
+        where: { orgId_kind: { orgId, kind: 'WORK_ORDER' } },
+        select: { minAmount: true },
+      }),
+    ]);
+    const landlordLimits = new Map<string, bigint | null>();
+    if (org?.kind === 'AGENCY') {
+      const today = todayInNairobi();
+      const seen = new Map<string, string>();
+      for (const r of rows) {
+        const prop = r.maintenanceRequest.property;
+        if (prop.landlordId && !seen.has(prop.id)) {
+          seen.set(prop.id, prop.landlordId);
+        }
+      }
+      await Promise.all(
+        [...seen.entries()].map(async ([propertyId, landlordId]) => {
+          const ag = await this.agreements.applicable(this.db, landlordId, propertyId, today);
+          landlordLimits.set(propertyId, ag?.repairApprovalLimit ?? null);
+        }),
+      );
+    }
+    return { rule, landlordLimits };
+  }
+
+  private async renderStaffView(row: StaffWorkOrderRow) {
+    const limitCtx = await this.loadViewLimitContext(row.orgId, [row]);
+    return this.toStaffView(row, limitCtx);
+  }
+
+  private toStaffView(row: StaffWorkOrderRow, limitCtx: ViewLimitContext) {
     const perms = currentContext()?.permissions ?? new Set<string>();
     const canUpdate = perms.has('maintenance:update');
+    const canApproveWorkOrders = perms.has('work-orders:approve');
     const isFinal = FINAL_SET.has(row.status);
+    const activeAmount =
+      row.status === 'QUOTED'
+        ? row.quoteTotal
+        : row.status === 'DRAFT' && !row.quoteRequired
+          ? row.agreedAmount
+          : null;
+    const limits = workOrderLimits({
+      amount: activeAmount,
+      rule: limitCtx.rule,
+      landlordLimit: limitCtx.landlordLimits.get(row.maintenanceRequest.property.id) ?? null,
+    });
+    const needsApprover = activeAmount !== null && limits.needsApprover && !canApproveWorkOrders;
+    const needsLandlordApproval =
+      row.status === 'DRAFT' &&
+      !row.quoteRequired &&
+      limits.needsLandlord &&
+      !(row.landlordApproval === 'APPROVED' && row.landlordApprovalAmount === row.agreedAmount);
 
     return {
       id: row.id,
@@ -262,6 +450,18 @@ export class WorkOrdersService {
       approvedAmount: row.approvedAmount,
       approvedAt: row.approvedAt,
       approvedById: row.approvedById,
+      landlordApproval: row.landlordApproval
+        ? {
+            status: row.landlordApproval,
+            amount: row.landlordApprovalAmount,
+            requestedAt: row.landlordRequestedAt,
+            requestedBy: userRef(row.landlordRequestedBy),
+            decidedAt: row.landlordDecidedAt,
+            decisionNote: row.landlordDecisionNote,
+            decidedBy: userRef(row.landlordDecidedBy),
+            recordedBy: userRef(row.landlordRecordedBy),
+          }
+        : null,
       photoUploadIds: row.photoUploadIds,
       sentAt: row.sentAt,
       acceptedAt: row.acceptedAt,
@@ -329,12 +529,7 @@ export class WorkOrdersService {
       updates: row.updates.map((u) => ({
         id: u.id,
         actor: u.actor,
-        user: u.user
-          ? {
-              id: u.user.id,
-              name: `${u.user.firstName} ${u.user.lastName}`,
-            }
-          : null,
+        user: userRef(u.user),
         fromStatus: u.fromStatus,
         toStatus: u.toStatus,
         note: u.note,
@@ -342,14 +537,51 @@ export class WorkOrdersService {
         createdAt: u.createdAt,
       })),
       hasLink: Boolean(row.tokenHash),
+      needsApprover,
+      needsLandlordApproval,
+      canRecordLandlordApproval:
+        canApproveWorkOrders &&
+        (row.landlordApproval === 'PENDING' || row.landlordApproval === 'DECLINED'),
       canEdit: canUpdate && row.status === 'DRAFT',
       canSend: canUpdate && row.status === 'DRAFT',
-      canApproveQuote: canUpdate && row.status === 'QUOTED',
+      canApproveQuote: canUpdate && row.status === 'QUOTED' && row.landlordApproval !== 'PENDING',
       canRejectQuote: canUpdate && row.status === 'QUOTED',
       canVerify: canUpdate && row.status === 'DONE',
       canSendBack: canUpdate && row.status === 'DONE',
       canCancel: canUpdate && !isFinal,
       canManageLink: canUpdate && row.sentAt !== null,
+    };
+  }
+
+  private toOwnerView(row: OwnerWorkOrderRow, agencyName: string) {
+    return {
+      id: row.id,
+      number: row.number,
+      status: row.status,
+      jobTitle: row.maintenanceRequest.title,
+      jobDescription: row.maintenanceRequest.description,
+      property: row.maintenanceRequest.property,
+      unit: row.maintenanceRequest.unit,
+      vendor: { name: row.vendor.name },
+      agency: { name: agencyName },
+      quoteRequired: row.quoteRequired,
+      agreedAmount: row.agreedAmount,
+      quoteTotal: row.quoteTotal,
+      quoteNote: row.quoteNote,
+      quotedAt: row.quotedAt,
+      quoteLines: row.quoteLines.map((l) => ({
+        id: l.id,
+        position: l.position,
+        description: l.description,
+        quantity: formatQuoteQuantity(l.quantity),
+        unitAmount: l.unitAmount,
+        amount: l.amount,
+      })),
+      amount: row.landlordApprovalAmount ?? row.quoteTotal ?? row.agreedAmount,
+      decision: row.landlordApproval,
+      requestedAt: row.landlordRequestedAt,
+      decidedAt: row.landlordDecidedAt,
+      decisionNote: row.landlordDecisionNote,
     };
   }
 
@@ -397,15 +629,17 @@ export class WorkOrdersService {
               quotedAt: row.quotedAt,
             }
           : null,
-      updates: row.updates.map((u) => ({
-        id: u.id,
-        actor: u.actor,
-        fromStatus: u.fromStatus,
-        toStatus: u.toStatus,
-        note: u.note,
-        photoUploadIds: u.photoUploadIds,
-        createdAt: u.createdAt,
-      })),
+      updates: row.updates
+        .filter((u) => u.actor !== 'LANDLORD')
+        .map((u) => ({
+          id: u.id,
+          actor: u.actor,
+          fromStatus: u.fromStatus,
+          toStatus: u.toStatus,
+          note: u.note,
+          photoUploadIds: u.photoUploadIds,
+          createdAt: u.createdAt,
+        })),
       photoUploadIds: row.photoUploadIds,
       canAccept: row.status === 'SENT' && !row.quoteRequired,
       canDecline: row.status === 'SENT' || row.status === 'QUOTED',
@@ -466,17 +700,18 @@ export class WorkOrdersService {
   // ── Staff operations ──
 
   async listForRequest(requestId: string) {
-    await this.findScopedRequest(requestId);
+    const req = await this.findScopedRequest(requestId);
     const rows = await this.db.workOrder.findMany({
       where: { maintenanceRequestId: requestId },
       include: STAFF_INCLUDE,
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
-    return rows.map((r) => this.toStaffView(r));
+    const limitCtx = await this.loadViewLimitContext(req.orgId, rows);
+    return rows.map((r) => this.toStaffView(r, limitCtx));
   }
 
   async get(id: string) {
-    return this.toStaffView(await this.findForStaff(id));
+    return this.renderStaffView(await this.findForStaff(id));
   }
 
   async create(requestId: string, dto: CreateWorkOrderDto) {
@@ -532,6 +767,16 @@ export class WorkOrdersService {
           'This vendor already has an open work order on this job',
           'WORK_ORDER_OPEN',
         );
+      }
+
+      if (sendNow && !quoteRequired) {
+        const limits = await this.resolveLimits(tx, ctx.orgId, req.property.id, agreedAmount);
+        if (limits.needsApprover && !ctx.permissions.has('work-orders:approve')) {
+          throw approverRequiredError();
+        }
+        if (limits.needsLandlord) {
+          throw landlordApprovalRequiredError();
+        }
       }
 
       const number = await nextCode(tx, ctx.orgId, `work_order:${year}`, `WO-${year}-`, 6);
@@ -596,7 +841,7 @@ export class WorkOrdersService {
       vendorNotified = await this.sendVendorSmsSafely(ctx.orgId, vendor.phone, text);
     }
 
-    return { ...this.toStaffView(created), vendorNotified };
+    return { ...(await this.renderStaffView(created)), vendorNotified };
   }
 
   async edit(id: string, dto: UpdateWorkOrderDto) {
@@ -627,6 +872,8 @@ export class WorkOrdersService {
       dto.instructions !== undefined
         ? (optionalText(dto.instructions ?? undefined) ?? null)
         : before.instructions;
+    const amountOrModeChanged =
+      nextAgreedAmount !== before.agreedAmount || nextQuoteRequired !== before.quoteRequired;
 
     const updated = await this.db.$transaction(async (tx) => {
       const { count } = await tx.workOrder.updateMany({
@@ -635,6 +882,7 @@ export class WorkOrdersService {
           instructions: nextInstructions,
           quoteRequired: nextQuoteRequired,
           agreedAmount: nextAgreedAmount,
+          ...(amountOrModeChanged ? CLEAR_LANDLORD_APPROVAL : {}),
         },
       });
       if (!count) throw workOrderStateError();
@@ -669,7 +917,7 @@ export class WorkOrdersService {
       return after;
     });
 
-    return this.toStaffView(updated);
+    return this.renderStaffView(updated);
   }
 
   async send(id: string, dto: SendWorkOrderDto) {
@@ -685,8 +933,47 @@ export class WorkOrdersService {
         throw AppError.conflict('This job is closed', 'MAINTENANCE_CLOSED');
       }
 
+      const live = await tx.workOrder.findUnique({
+        where: { id: before.id },
+        select: {
+          status: true,
+          quoteRequired: true,
+          agreedAmount: true,
+          landlordApproval: true,
+          landlordApprovalAmount: true,
+        },
+      });
+      if (!live || live.status !== 'DRAFT') throw workOrderStateError();
+
+      if (!live.quoteRequired) {
+        const limits = await this.resolveLimits(
+          tx,
+          ctx.orgId,
+          before.maintenanceRequest.property.id,
+          live.agreedAmount,
+        );
+        if (limits.needsApprover && !ctx.permissions.has('work-orders:approve')) {
+          throw approverRequiredError();
+        }
+        if (
+          limits.needsLandlord &&
+          !(
+            live.landlordApproval === 'APPROVED' &&
+            live.landlordApprovalAmount !== null &&
+            live.landlordApprovalAmount === live.agreedAmount
+          )
+        ) {
+          throw landlordApprovalRequiredError();
+        }
+      }
+
       const { count } = await tx.workOrder.updateMany({
-        where: { id: before.id, status: 'DRAFT' },
+        where: {
+          id: before.id,
+          status: 'DRAFT',
+          quoteRequired: live.quoteRequired,
+          ...(!live.quoteRequired ? { agreedAmount: live.agreedAmount } : {}),
+        },
         data: {
           status: 'SENT',
           sentAt: now,
@@ -741,7 +1028,7 @@ export class WorkOrdersService {
       vendorNotified = await this.sendVendorSmsSafely(ctx.orgId, updated.vendor.phone, text);
     }
 
-    return { ...this.toStaffView(updated), vendorNotified };
+    return { ...(await this.renderStaffView(updated)), vendorNotified };
   }
 
   async approveQuote(id: string, dto: ApproveWorkOrderQuoteDto) {
@@ -750,12 +1037,85 @@ export class WorkOrdersService {
     const expectedQuoteTotal = BigInt(dto.quoteTotal);
     const now = new Date();
 
-    const updated = await this.db.$transaction(async (tx) => {
+    const result = await this.db.$transaction(async (tx) => {
+      const limits = await this.resolveLimits(
+        tx,
+        ctx.orgId,
+        before.maintenanceRequest.property.id,
+        expectedQuoteTotal,
+      );
+
+      if (limits.needsApprover && !ctx.permissions.has('work-orders:approve')) {
+        throw approverRequiredError();
+      }
+
+      if (limits.needsLandlord) {
+        const { count } = await tx.workOrder.updateMany({
+          where: {
+            id: before.id,
+            status: 'QUOTED',
+            quoteTotal: expectedQuoteTotal,
+            ...NOT_LANDLORD_PENDING,
+          },
+          data: {
+            landlordApproval: 'PENDING',
+            landlordApprovalAmount: expectedQuoteTotal,
+            landlordRequestedAt: now,
+            landlordRequestedById: ctx.userId,
+            landlordDecidedAt: null,
+            landlordDecisionNote: null,
+            landlordDecidedByUserId: null,
+            landlordRecordedById: null,
+          },
+        });
+        if (!count) throw workOrderStateError();
+
+        await tx.workOrderUpdate.create({
+          data: {
+            orgId: ctx.orgId,
+            workOrderId: before.id,
+            actor: 'STAFF',
+            userId: ctx.userId,
+            fromStatus: 'QUOTED',
+            toStatus: 'QUOTED',
+            note: 'Sent to the landlord for approval',
+          },
+        });
+
+        const after = await tx.workOrder.findUniqueOrThrow({
+          where: { id: before.id },
+          include: STAFF_INCLUDE,
+        });
+
+        await this.audit.record(
+          {
+            action: 'work_order.landlord_requested',
+            entity: 'work_order',
+            entityId: before.id,
+            before: auditSnapshot(before),
+            after: {
+              ...auditSnapshot(after),
+              landlordApproval: 'PENDING',
+              landlordApprovalAmount: expectedQuoteTotal,
+            },
+          },
+          tx,
+        );
+
+        return {
+          outcome: 'LANDLORD_PENDING' as const,
+          updated: after,
+          landlord: limits.landlord,
+          organizationName: limits.organizationName,
+        };
+      }
+
       const { count } = await tx.workOrder.updateMany({
         where: {
           id: before.id,
           status: 'QUOTED',
           quoteTotal: expectedQuoteTotal,
+          ...NOT_LANDLORD_PENDING,
         },
         data: {
           status: 'APPROVED',
@@ -793,21 +1153,604 @@ export class WorkOrdersService {
         tx,
       );
 
-      return after;
+      return { outcome: 'APPROVED' as const, updated: after };
     });
 
-    const token = this.openToken(updated);
+    if (result.outcome === 'LANDLORD_PENDING') {
+      if (result.landlord) {
+        const req = result.updated.maintenanceRequest;
+        await this.notifications.sendLandlordRepairApproval(
+          ctx.orgId,
+          { email: result.landlord.email, phone: result.landlord.phone },
+          {
+            organizationName: result.organizationName,
+            propertyName: req.property.name,
+            unitNumber: req.unit.number,
+            jobTitle: req.title,
+            workOrderNumber: result.updated.number,
+            amount: expectedQuoteTotal,
+            mode: 'REQUESTED',
+          },
+        );
+      }
+      return { ...(await this.renderStaffView(result.updated)), vendorNotified: false };
+    }
+
+    const token = this.openToken(result.updated);
     let vendorNotified = false;
     if (token) {
       const org = await this.orgContact(ctx.orgId);
-      const req = updated.maintenanceRequest;
+      const req = result.updated.maintenanceRequest;
       const text =
-        `${org.name}: quote ${smsKes(expectedQuoteTotal)} approved for ${updated.number} ` +
+        `${org.name}: quote ${smsKes(expectedQuoteTotal)} approved for ${result.updated.number} ` +
         `(${req.title} at ${req.unit.number}, ${req.property.name}). Details: ${this.workOrderUrl(token)}`;
-      vendorNotified = await this.sendVendorSmsSafely(ctx.orgId, updated.vendor.phone, text);
+      vendorNotified = await this.sendVendorSmsSafely(ctx.orgId, result.updated.vendor.phone, text);
     }
 
-    return { ...this.toStaffView(updated), vendorNotified };
+    return { ...(await this.renderStaffView(result.updated)), vendorNotified };
+  }
+
+  async requestLandlordApproval(id: string) {
+    const ctx = orgContext();
+    const before = await this.findForStaff(id);
+    const now = new Date();
+
+    const { updated, landlord, organizationName, amount } = await this.db.$transaction(
+      async (tx) => {
+        const live = await tx.workOrder.findUnique({
+          where: { id: before.id },
+          select: { status: true, quoteRequired: true, agreedAmount: true },
+        });
+        if (!live || live.status !== 'DRAFT' || live.quoteRequired || live.agreedAmount === null) {
+          throw workOrderStateError();
+        }
+
+        const limits = await this.resolveLimits(
+          tx,
+          ctx.orgId,
+          before.maintenanceRequest.property.id,
+          live.agreedAmount,
+        );
+        if (limits.needsApprover && !ctx.permissions.has('work-orders:approve')) {
+          throw approverRequiredError();
+        }
+        if (!limits.needsLandlord) {
+          throw AppError.conflict(
+            'This work order does not require landlord approval.',
+            'WORK_ORDER_STATE',
+          );
+        }
+
+        const { count } = await tx.workOrder.updateMany({
+          where: {
+            id: before.id,
+            status: 'DRAFT',
+            quoteRequired: false,
+            agreedAmount: live.agreedAmount,
+            ...NOT_LANDLORD_PENDING,
+          },
+          data: {
+            landlordApproval: 'PENDING',
+            landlordApprovalAmount: live.agreedAmount,
+            landlordRequestedAt: now,
+            landlordRequestedById: ctx.userId,
+            landlordDecidedAt: null,
+            landlordDecisionNote: null,
+            landlordDecidedByUserId: null,
+            landlordRecordedById: null,
+          },
+        });
+        if (!count) throw workOrderStateError();
+
+        await tx.workOrderUpdate.create({
+          data: {
+            orgId: ctx.orgId,
+            workOrderId: before.id,
+            actor: 'STAFF',
+            userId: ctx.userId,
+            fromStatus: 'DRAFT',
+            toStatus: 'DRAFT',
+            note: 'Sent to the landlord for approval',
+          },
+        });
+
+        const after = await tx.workOrder.findUniqueOrThrow({
+          where: { id: before.id },
+          include: STAFF_INCLUDE,
+        });
+
+        await this.audit.record(
+          {
+            action: 'work_order.landlord_requested',
+            entity: 'work_order',
+            entityId: before.id,
+            before: auditSnapshot(before),
+            after: {
+              ...auditSnapshot(after),
+              landlordApproval: 'PENDING',
+              landlordApprovalAmount: live.agreedAmount,
+            },
+          },
+          tx,
+        );
+
+        return {
+          updated: after,
+          landlord: limits.landlord,
+          organizationName: limits.organizationName,
+          amount: live.agreedAmount,
+        };
+      },
+    );
+
+    if (landlord) {
+      const req = updated.maintenanceRequest;
+      await this.notifications.sendLandlordRepairApproval(
+        ctx.orgId,
+        { email: landlord.email, phone: landlord.phone },
+        {
+          organizationName,
+          propertyName: req.property.name,
+          unitNumber: req.unit.number,
+          jobTitle: req.title,
+          workOrderNumber: updated.number,
+          amount,
+          mode: 'REQUESTED',
+        },
+      );
+    }
+
+    return this.renderStaffView(updated);
+  }
+
+  async recordLandlordApproval(id: string, dto: RecordLandlordApprovalDto) {
+    const ctx = orgContext();
+    const note = requireTrimmedText(dto.note, 'note', 'how the landlord answered');
+    const before = await this.findForStaff(id);
+    const now = new Date();
+
+    const { updated, movedToApproved, amount, landlord, organizationName } =
+      await this.db.$transaction(async (tx) => {
+        const live = await tx.workOrder.findUnique({
+          where: { id: before.id },
+          select: {
+            status: true,
+            quoteTotal: true,
+            agreedAmount: true,
+            landlordApproval: true,
+            landlordApprovalAmount: true,
+            landlordRequestedById: true,
+          },
+        });
+        if (
+          !live ||
+          (live.landlordApproval !== 'PENDING' && live.landlordApproval !== 'DECLINED') ||
+          (live.status !== 'QUOTED' && live.status !== 'DRAFT') ||
+          live.landlordApprovalAmount === null
+        ) {
+          throw workOrderStateError();
+        }
+
+        const expectedAmount = live.status === 'QUOTED' ? live.quoteTotal : live.agreedAmount;
+        if (expectedAmount === null || expectedAmount !== live.landlordApprovalAmount) {
+          throw workOrderStateError();
+        }
+
+        const shouldApproveWorkOrder = dto.decision === 'APPROVED' && live.status === 'QUOTED';
+        const nextStatus: WorkOrderStatus = shouldApproveWorkOrder ? 'APPROVED' : live.status;
+
+        const { count } = await tx.workOrder.updateMany({
+          where: {
+            id: before.id,
+            status: live.status,
+            landlordApproval: live.landlordApproval,
+            landlordApprovalAmount: expectedAmount,
+            ...(live.status === 'QUOTED'
+              ? { quoteTotal: expectedAmount }
+              : { agreedAmount: expectedAmount }),
+          },
+          data: {
+            landlordApproval: dto.decision,
+            landlordDecidedAt: now,
+            landlordDecisionNote: note,
+            landlordDecidedByUserId: null,
+            landlordRecordedById: ctx.userId,
+            ...(shouldApproveWorkOrder
+              ? {
+                  status: 'APPROVED',
+                  approvedAmount: expectedAmount,
+                  approvedAt: now,
+                  approvedById: live.landlordRequestedById ?? ctx.userId,
+                }
+              : {}),
+          },
+        });
+        if (!count) throw workOrderStateError();
+
+        await tx.workOrderUpdate.create({
+          data: {
+            orgId: ctx.orgId,
+            workOrderId: before.id,
+            // The landlord's answer, recorded by staff (userId): LANDLORD keeps it off the vendor's link.
+            actor: 'LANDLORD',
+            userId: ctx.userId,
+            fromStatus: live.status,
+            toStatus: nextStatus,
+            note,
+          },
+        });
+
+        const after = await tx.workOrder.findUniqueOrThrow({
+          where: { id: before.id },
+          include: STAFF_INCLUDE,
+        });
+
+        await this.audit.record(
+          {
+            action:
+              dto.decision === 'APPROVED'
+                ? 'work_order.landlord_approve'
+                : 'work_order.landlord_decline',
+            entity: 'work_order',
+            entityId: before.id,
+            before: {
+              ...auditSnapshot(before),
+              landlordApproval: live.landlordApproval,
+            },
+            after: {
+              ...auditSnapshot(after),
+              landlordApproval: dto.decision,
+              landlordRecordedById: ctx.userId,
+              note,
+            },
+          },
+          tx,
+        );
+
+        const [org, prop] = await Promise.all([
+          tx.organization.findUniqueOrThrow({
+            where: { id: ctx.orgId },
+            select: { name: true },
+          }),
+          tx.property.findUnique({
+            where: { id: before.maintenanceRequest.property.id },
+            select: { landlord: { select: { id: true, name: true, phone: true, email: true } } },
+          }),
+        ]);
+
+        return {
+          updated: after,
+          movedToApproved: shouldApproveWorkOrder,
+          amount: expectedAmount,
+          landlord: prop?.landlord ?? null,
+          organizationName: org.name,
+        };
+      });
+
+    if (landlord) {
+      const req = updated.maintenanceRequest;
+      await this.notifications.sendLandlordRepairApproval(
+        ctx.orgId,
+        { email: landlord.email, phone: landlord.phone },
+        {
+          organizationName,
+          propertyName: req.property.name,
+          unitNumber: req.unit.number,
+          jobTitle: req.title,
+          workOrderNumber: updated.number,
+          amount,
+          mode: dto.decision === 'APPROVED' ? 'RECORDED_APPROVED' : 'RECORDED_DECLINED',
+          note,
+        },
+      );
+    }
+
+    let vendorNotified = false;
+    if (movedToApproved) {
+      const token = this.openToken(updated);
+      if (token) {
+        const org = await this.orgContact(ctx.orgId);
+        const req = updated.maintenanceRequest;
+        const text =
+          `${org.name}: quote ${smsKes(amount)} approved for ${updated.number} ` +
+          `(${req.title} at ${req.unit.number}, ${req.property.name}). Details: ${this.workOrderUrl(token)}`;
+        vendorNotified = await this.sendVendorSmsSafely(ctx.orgId, updated.vendor.phone, text);
+      }
+    }
+
+    return { ...(await this.renderStaffView(updated)), vendorNotified };
+  }
+
+  // ── Owner portal operations (/api/v1/owner/landlords/:landlordId/work-orders*) ──
+
+  async listForOwner(status?: 'PENDING' | 'DECIDED') {
+    const ctx = orgContext();
+    const [org, rows] = await Promise.all([
+      this.db.organization.findUniqueOrThrow({
+        where: { id: ctx.orgId },
+        select: { name: true },
+      }),
+      this.db.workOrder.findMany({
+        where: {
+          maintenanceRequest: { property: propertyScope() },
+          landlordApproval:
+            status === 'DECIDED'
+              ? { in: ['APPROVED', 'DECLINED'] }
+              : status === 'PENDING'
+                ? 'PENDING'
+                : { not: null },
+        },
+        select: OWNER_WORK_ORDER_SELECT,
+        orderBy:
+          status === 'DECIDED'
+            ? [{ landlordDecidedAt: 'desc' }, { id: 'desc' }]
+            : [{ landlordRequestedAt: 'asc' }, { id: 'asc' }],
+      }),
+    ]);
+    return rows.map((r) => this.toOwnerView(r, org.name));
+  }
+
+  async ownerApprove(id: string, dto: WorkOrderOptionalNoteDto) {
+    const ctx = orgContext();
+    const note = optionalText(dto.note ?? undefined) ?? null;
+    const now = new Date();
+
+    const scoped = await this.db.workOrder.findFirst({
+      where: { id, maintenanceRequest: { property: propertyScope() } },
+      select: { id: true },
+    });
+    if (!scoped) throw AppError.notFound('Work order');
+
+    const { updated, agencyName, movedToApproved, amount, vendorPhone, tokenEnc } =
+      await this.db.$transaction(async (tx) => {
+        const live = await tx.workOrder.findUnique({
+          where: { id: scoped.id },
+          select: {
+            id: true,
+            orgId: true,
+            number: true,
+            maintenanceRequestId: true,
+            vendorId: true,
+            status: true,
+            quoteRequired: true,
+            agreedAmount: true,
+            quoteTotal: true,
+            approvedAmount: true,
+            landlordApproval: true,
+            landlordApprovalAmount: true,
+            landlordRequestedById: true,
+            tokenEnc: true,
+            vendor: { select: { phone: true } },
+          },
+        });
+        if (
+          !live ||
+          live.landlordApproval !== 'PENDING' ||
+          (live.status !== 'QUOTED' && live.status !== 'DRAFT') ||
+          live.landlordApprovalAmount === null
+        ) {
+          throw workOrderStateError();
+        }
+
+        const expectedAmount = live.status === 'QUOTED' ? live.quoteTotal : live.agreedAmount;
+        if (expectedAmount === null || expectedAmount !== live.landlordApprovalAmount) {
+          throw workOrderStateError();
+        }
+
+        const shouldApproveWorkOrder = live.status === 'QUOTED';
+        const nextStatus: WorkOrderStatus = shouldApproveWorkOrder ? 'APPROVED' : live.status;
+
+        const { count } = await tx.workOrder.updateMany({
+          where: {
+            id: live.id,
+            status: live.status,
+            landlordApproval: 'PENDING',
+            landlordApprovalAmount: expectedAmount,
+            ...(live.status === 'QUOTED'
+              ? { quoteTotal: expectedAmount }
+              : { agreedAmount: expectedAmount }),
+          },
+          data: {
+            landlordApproval: 'APPROVED',
+            landlordDecidedAt: now,
+            landlordDecisionNote: note,
+            landlordDecidedByUserId: ctx.userId,
+            landlordRecordedById: null,
+            ...(shouldApproveWorkOrder
+              ? {
+                  status: 'APPROVED',
+                  approvedAmount: expectedAmount,
+                  approvedAt: now,
+                  approvedById: live.landlordRequestedById,
+                }
+              : {}),
+          },
+        });
+        if (!count) throw workOrderStateError();
+
+        await tx.workOrderUpdate.create({
+          data: {
+            orgId: ctx.orgId,
+            workOrderId: live.id,
+            actor: 'LANDLORD',
+            userId: ctx.userId,
+            fromStatus: live.status,
+            toStatus: nextStatus,
+            note,
+          },
+        });
+
+        const [org, after] = await Promise.all([
+          tx.organization.findUniqueOrThrow({
+            where: { id: ctx.orgId },
+            select: { name: true },
+          }),
+          tx.workOrder.findUniqueOrThrow({
+            where: { id: live.id },
+            select: OWNER_WORK_ORDER_SELECT,
+          }),
+        ]);
+
+        await this.audit.record(
+          {
+            action: 'work_order.landlord_approve',
+            entity: 'work_order',
+            entityId: live.id,
+            before: { ...auditSnapshot(live), landlordApproval: 'PENDING' },
+            after: {
+              ...auditSnapshot({
+                ...live,
+                status: nextStatus,
+                approvedAmount: shouldApproveWorkOrder ? expectedAmount : live.approvedAmount,
+              }),
+              landlordApproval: 'APPROVED',
+              note,
+            },
+          },
+          tx,
+        );
+
+        return {
+          updated: after,
+          agencyName: org.name,
+          movedToApproved: shouldApproveWorkOrder,
+          amount: expectedAmount,
+          vendorPhone: live.vendor.phone,
+          tokenEnc: live.tokenEnc,
+        };
+      });
+
+    const req = updated.maintenanceRequest;
+    await this.notifications.notifyOrgStaff(ctx.orgId, {
+      kind: 'MAINTENANCE_UPDATE',
+      title: `Landlord approved ${updated.number}`,
+      body: `The landlord approved ${req.title} (${req.property.name} · Unit ${req.unit.number}) for ${smsKes(amount)}.`,
+      actionUrl: `/app/maintenance?q=${encodeURIComponent(req.number)}`,
+    });
+
+    if (movedToApproved) {
+      const token = this.openToken({ orgId: ctx.orgId, tokenEnc });
+      if (token) {
+        const org = await this.orgContact(ctx.orgId);
+        const text =
+          `${org.name}: quote ${smsKes(amount)} approved for ${updated.number} ` +
+          `(${req.title} at ${req.unit.number}, ${req.property.name}). Details: ${this.workOrderUrl(token)}`;
+        await this.sendVendorSmsSafely(ctx.orgId, vendorPhone, text);
+      }
+    }
+
+    return this.toOwnerView(updated, agencyName);
+  }
+
+  async ownerDecline(id: string, dto: WorkOrderNoteRequiredDto) {
+    const ctx = orgContext();
+    const note = requireTrimmedText(dto.note, 'note', 'a reason for declining');
+    const now = new Date();
+
+    const scoped = await this.db.workOrder.findFirst({
+      where: { id, maintenanceRequest: { property: propertyScope() } },
+      select: { id: true },
+    });
+    if (!scoped) throw AppError.notFound('Work order');
+
+    const { updated, agencyName, amount } = await this.db.$transaction(async (tx) => {
+      const live = await tx.workOrder.findUnique({
+        where: { id: scoped.id },
+        select: {
+          id: true,
+          orgId: true,
+          number: true,
+          maintenanceRequestId: true,
+          vendorId: true,
+          status: true,
+          quoteRequired: true,
+          agreedAmount: true,
+          quoteTotal: true,
+          approvedAmount: true,
+          landlordApproval: true,
+          landlordApprovalAmount: true,
+        },
+      });
+      if (
+        !live ||
+        live.landlordApproval !== 'PENDING' ||
+        (live.status !== 'QUOTED' && live.status !== 'DRAFT') ||
+        live.landlordApprovalAmount === null
+      ) {
+        throw workOrderStateError();
+      }
+
+      const expectedAmount = live.status === 'QUOTED' ? live.quoteTotal : live.agreedAmount;
+      if (expectedAmount === null || expectedAmount !== live.landlordApprovalAmount) {
+        throw workOrderStateError();
+      }
+
+      const { count } = await tx.workOrder.updateMany({
+        where: {
+          id: live.id,
+          status: live.status,
+          landlordApproval: 'PENDING',
+          landlordApprovalAmount: expectedAmount,
+          ...(live.status === 'QUOTED'
+            ? { quoteTotal: expectedAmount }
+            : { agreedAmount: expectedAmount }),
+        },
+        data: {
+          landlordApproval: 'DECLINED',
+          landlordDecidedAt: now,
+          landlordDecisionNote: note,
+          landlordDecidedByUserId: ctx.userId,
+          landlordRecordedById: null,
+        },
+      });
+      if (!count) throw workOrderStateError();
+
+      await tx.workOrderUpdate.create({
+        data: {
+          orgId: ctx.orgId,
+          workOrderId: live.id,
+          actor: 'LANDLORD',
+          userId: ctx.userId,
+          fromStatus: live.status,
+          toStatus: live.status,
+          note,
+        },
+      });
+
+      const [org, after] = await Promise.all([
+        tx.organization.findUniqueOrThrow({
+          where: { id: ctx.orgId },
+          select: { name: true },
+        }),
+        tx.workOrder.findUniqueOrThrow({
+          where: { id: live.id },
+          select: OWNER_WORK_ORDER_SELECT,
+        }),
+      ]);
+
+      await this.audit.record(
+        {
+          action: 'work_order.landlord_decline',
+          entity: 'work_order',
+          entityId: live.id,
+          before: { ...auditSnapshot(live), landlordApproval: 'PENDING' },
+          after: { ...auditSnapshot(live), landlordApproval: 'DECLINED', note },
+        },
+        tx,
+      );
+
+      return { updated: after, agencyName: org.name, amount: expectedAmount };
+    });
+
+    const req = updated.maintenanceRequest;
+    await this.notifications.notifyOrgStaff(ctx.orgId, {
+      kind: 'MAINTENANCE_UPDATE',
+      title: `Landlord declined ${updated.number}`,
+      body: `The landlord declined ${req.title} (${req.property.name} · Unit ${req.unit.number}, ${smsKes(amount)}): ${note}`,
+      actionUrl: `/app/maintenance?q=${encodeURIComponent(req.number)}`,
+    });
+
+    return this.toOwnerView(updated, agencyName);
   }
 
   async rejectQuote(id: string, dto: WorkOrderNoteRequiredDto) {
@@ -834,6 +1777,7 @@ export class WorkOrdersService {
           quoteNote: null,
           quotedAt: null,
           quotePhotoUploadIds: [],
+          ...CLEAR_LANDLORD_APPROVAL,
         },
       });
       if (!count) throw workOrderStateError();
@@ -885,7 +1829,7 @@ export class WorkOrdersService {
       vendorNotified = await this.sendVendorSmsSafely(ctx.orgId, updated.vendor.phone, text);
     }
 
-    return { ...this.toStaffView(updated), vendorNotified };
+    return { ...(await this.renderStaffView(updated)), vendorNotified };
   }
 
   async verify(id: string, dto: VerifyWorkOrderDto) {
@@ -1088,7 +2032,7 @@ export class WorkOrdersService {
       return after;
     });
 
-    return this.toStaffView(updated);
+    return this.renderStaffView(updated);
   }
 
   async sendBack(id: string, dto: WorkOrderNoteRequiredDto) {
@@ -1149,7 +2093,7 @@ export class WorkOrdersService {
       vendorNotified = await this.sendVendorSmsSafely(ctx.orgId, updated.vendor.phone, text);
     }
 
-    return { ...this.toStaffView(updated), vendorNotified };
+    return { ...(await this.renderStaffView(updated)), vendorNotified };
   }
 
   async cancel(id: string, dto: CancelWorkOrderDto) {
@@ -1162,7 +2106,7 @@ export class WorkOrdersService {
     const { updated, fromStatus, hadBeenSent } = await this.db.$transaction(async (tx) => {
       const live = await tx.workOrder.findUnique({
         where: { id: before.id },
-        select: { status: true, sentAt: true },
+        select: { status: true, sentAt: true, landlordApproval: true },
       });
       if (!live || FINAL_SET.has(live.status)) throw workOrderStateError();
 
@@ -1176,6 +2120,7 @@ export class WorkOrdersService {
           cancelledAt: now,
           cancelledById: ctx.userId,
           cancelReason: reason,
+          ...(live.landlordApproval === 'PENDING' ? CLEAR_LANDLORD_APPROVAL : {}),
         },
       });
       if (!count) throw workOrderStateError();
@@ -1221,7 +2166,7 @@ export class WorkOrdersService {
       vendorNotified = await this.sendVendorSmsSafely(ctx.orgId, updated.vendor.phone, text);
     }
 
-    return { ...this.toStaffView(updated), vendorNotified };
+    return { ...(await this.renderStaffView(updated)), vendorNotified };
   }
 
   async getLink(id: string) {
@@ -1510,11 +2455,14 @@ export class WorkOrdersService {
       this.db.$transaction(async (tx) => {
         const live = await tx.workOrder.findUnique({
           where: { id: row.id },
-          select: { status: true, quoteRequired: true, acceptedAt: true },
+          select: { status: true, quoteRequired: true, acceptedAt: true, landlordApproval: true },
         });
         if (!live || !live.quoteRequired || (live.status !== 'SENT' && live.status !== 'QUOTED')) {
           throw workOrderStateError();
         }
+
+        const hadLandlordRequest =
+          live.landlordApproval === 'PENDING' || live.landlordApproval === 'DECLINED';
 
         const { count } = await tx.workOrder.updateMany({
           where: {
@@ -1529,6 +2477,7 @@ export class WorkOrdersService {
             quotePhotoUploadIds: photoIds,
             quotedAt: now,
             ...(live.acceptedAt ? {} : { acceptedAt: now }),
+            ...CLEAR_LANDLORD_APPROVAL,
           },
         });
         if (!count) throw workOrderStateError();
@@ -1546,6 +2495,13 @@ export class WorkOrdersService {
           })),
         });
 
+        const withdrawnNote = 'Landlord approval request withdrawn because the quote changed.';
+        const updateNote = hadLandlordRequest
+          ? quoteNote
+            ? `${quoteNote} (${withdrawnNote})`
+            : withdrawnNote
+          : quoteNote;
+
         await tx.workOrderUpdate.create({
           data: {
             orgId: row.orgId,
@@ -1554,7 +2510,7 @@ export class WorkOrdersService {
             userId: null,
             fromStatus: live.status,
             toStatus: 'QUOTED',
-            note: quoteNote,
+            note: updateNote,
             photoUploadIds: photoIds,
           },
         });

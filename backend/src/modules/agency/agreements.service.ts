@@ -41,6 +41,7 @@ export function toAgreement(a: Row, today = todayInNairobi()) {
     deductExpenses: a.deductExpenses,
     holdDeposits: a.holdDeposits,
     lateFeeRecipient: a.lateFeeRecipient,
+    repairApprovalLimit: a.repairApprovalLimit,
     ...range(a),
     active: covers({ ...range(a), propertyIds: [] }, '', today),
     createdAt: a.createdAt,
@@ -119,6 +120,10 @@ export class AgreementsService {
           deductExpenses: dto.deductExpenses ?? true,
           holdDeposits: dto.holdDeposits ?? true,
           lateFeeRecipient: dto.lateFeeRecipient ?? null,
+          repairApprovalLimit:
+            dto.repairApprovalLimit !== undefined && dto.repairApprovalLimit !== null
+              ? BigInt(dto.repairApprovalLimit)
+              : null,
           startDate: parseDateOnly(dto.startDate),
           endDate: dto.endDate ? parseDateOnly(dto.endDate) : null,
         },
@@ -141,9 +146,9 @@ export class AgreementsService {
   async update(id: string, dto: UpdateAgreementDto) {
     const before = await this.find(id);
     const used = await this.db.landlordLedgerEntry.count({ where: { agreementId: id } });
-    // The end date, and who keeps late fees, can change under booked money: each fee invoice
-    // records who kept it when it was issued, so nothing already booked moves.
-    const ALWAYS_EDITABLE = new Set(['endDate', 'lateFeeRecipient']);
+    // The end date, who keeps late fees, and repair approval limit can change under booked
+    // money: none of them alters anything already booked.
+    const ALWAYS_EDITABLE = new Set(['endDate', 'lateFeeRecipient', 'repairApprovalLimit']);
     const termsChanging = Object.entries(dto).some(
       ([k, v]) => !ALWAYS_EDITABLE.has(k) && v !== undefined,
     );
@@ -182,6 +187,12 @@ export class AgreementsService {
           ...(dto.deductExpenses !== undefined ? { deductExpenses: dto.deductExpenses } : {}),
           ...(dto.holdDeposits !== undefined ? { holdDeposits: dto.holdDeposits } : {}),
           ...(dto.lateFeeRecipient !== undefined ? { lateFeeRecipient: dto.lateFeeRecipient } : {}),
+          ...(dto.repairApprovalLimit !== undefined
+            ? {
+                repairApprovalLimit:
+                  dto.repairApprovalLimit === null ? null : BigInt(dto.repairApprovalLimit),
+              }
+            : {}),
         },
         include: LANDLORD,
       });

@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api/client';
 import { useCan } from '../../lib/auth/useAuth';
 import { formatDay, todayInNairobi } from '../../lib/dates';
+import { formatKES } from '../../lib/money';
 import { useToast } from '../../lib/useToast';
 import { ConfirmDelete } from '../../components/ConfirmDelete';
 import { EmptyState } from '../../components/EmptyState';
@@ -130,7 +131,11 @@ export function AgreementsTable({ rows, canUpdate, canDelete, onEdit, onEnd, sho
                 <td>
                   {COLLECTION_MODE[a.collection] ?? a.collection}
                   <span className="ad__sub">
-                    {[a.deductExpenses ? 'Expenses deducted' : 'Expenses not deducted', a.holdDeposits ? 'deposits held' : 'deposits passed on'].join(' · ')}
+                    {[
+                      a.deductExpenses ? 'Expenses deducted' : 'Expenses not deducted',
+                      a.holdDeposits ? 'deposits held' : 'deposits passed on',
+                      a.repairApprovalLimit ? `Landlord approves repairs from ${formatKES(a.repairApprovalLimit)}` : null,
+                    ].filter(Boolean).join(' · ')}
                   </span>
                 </td>
                 <td>{ordinal(a.remittanceDay)} of the month</td>
