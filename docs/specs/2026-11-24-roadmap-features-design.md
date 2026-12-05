@@ -873,8 +873,14 @@ at the gate. A digital pass is a visible, daily-use feature that keeps residents
 the Guard role and assigned gates or properties).
 
 ### Progress (2026-11-25)
-- [ ] Pre-registered visitor passes (SMS with QR and code).
-- [ ] Guard role and gate screen.
+- [x] Pre-registered visitor passes (SMS with QR and code). *Done 2026-12-05 (slice 1):*
+  switched on per property, off by default. Tenants and estate owners create passes in the
+  web portal (one day to a week, 1–10 entries). The visitor gets a 6-digit code and a link to
+  a QR pass, and the resident is told when they arrive. No ID numbers are stored.
+- [x] Guard role and gate screen. *Done 2026-12-05 (slice 1):* a built-in Guard role
+  (landlord and agency organisations) limited to its properties, and a phone-sized gate
+  screen in the web app: type the code or scan the QR code, let in with an optional plate,
+  and mark out. Wrong guesses are limited. Staff see passes and the gate log per property.
 - [ ] Walk-in approvals.
 - [ ] Repeating passes for deliveries and staff.
 - [ ] Logs, reports and CSV export.
