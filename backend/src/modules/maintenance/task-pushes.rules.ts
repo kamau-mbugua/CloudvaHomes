@@ -1,7 +1,12 @@
 import { parseDateOnly } from '../../common/dates/date-only.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 import { nairobiToday } from '../stays/bookings/booking-view.js';
-import { isOverdue, SLA_HOURS } from './sla.js';
+import {
+  isOverdue,
+  RESPONSE_PRIORITIES,
+  type ResponseHours,
+  type ResponsePriority,
+} from './sla.js';
 
 export interface PushMembership {
   status: string;
@@ -86,26 +91,28 @@ export function formatPeriodLabel(period: string): string {
   return `${MONTH_NAMES[monthIdx]!} ${year}`;
 }
 
-type Priority = keyof typeof SLA_HOURS;
-
 /**
  * Open or in-progress request whose SLA target passed within the last 24 hours:
  * `now - 24h <= createdAt + SLA < now`.
  */
 export function becameLateInLast24h(
-  p: { priority: Priority; status: string; createdAt: Date },
+  p: { priority: ResponsePriority; status: string; createdAt: Date },
   now: Date,
+  hours: Readonly<ResponseHours>,
 ): boolean {
-  if (!isOverdue(p, now)) return false;
-  const lateAtMs = p.createdAt.getTime() + SLA_HOURS[p.priority] * 3_600_000;
+  if (!isOverdue(p, now, hours)) return false;
+  const lateAtMs = p.createdAt.getTime() + hours[p.priority] * 3_600_000;
   return now.getTime() - lateAtMs <= LATE_PUSH_WINDOW_MS;
 }
 
-export function recentlyOverdueWhere(now: Date): Prisma.MaintenanceRequestWhereInput {
+export function recentlyOverdueWhere(
+  now: Date,
+  hours: Readonly<ResponseHours>,
+): Prisma.MaintenanceRequestWhereInput {
   return {
     status: { in: ['OPEN', 'IN_PROGRESS'] },
-    OR: (Object.keys(SLA_HOURS) as Priority[]).map((priority) => {
-      const slaMs = SLA_HOURS[priority] * 3_600_000;
+    OR: RESPONSE_PRIORITIES.map((priority) => {
+      const slaMs = hours[priority] * 3_600_000;
       return {
         priority,
         createdAt: {

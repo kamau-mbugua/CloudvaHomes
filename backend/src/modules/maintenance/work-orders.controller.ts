@@ -7,6 +7,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Res,
   UploadedFile,
   UseInterceptors,
@@ -22,6 +23,7 @@ import {
   ApproveWorkOrderQuoteDto,
   CancelWorkOrderDto,
   CreateWorkOrderDto,
+  RateWorkOrderDto,
   RecordLandlordApprovalDto,
   SendWorkOrderDto,
   UpdateWorkOrderDto,
@@ -110,6 +112,12 @@ export class WorkOrdersController {
   @RequirePermission('maintenance:update')
   async verify(@Param('id', ParseUUIDPipe) id: string, @Body() dto: VerifyWorkOrderDto) {
     return ok(await this.workOrders.verify(id, dto));
+  }
+
+  @Put('work-orders/:id/rating')
+  @RequirePermission('maintenance:update')
+  async rateVendor(@Param('id', ParseUUIDPipe) id: string, @Body() dto: RateWorkOrderDto) {
+    return ok(await this.workOrders.rateVendor(id, dto));
   }
 
   @Post('work-orders/:id/send-back')

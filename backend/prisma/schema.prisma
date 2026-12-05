@@ -1467,8 +1467,9 @@ model Vendor {
   name      String
   phone     String
   email     String?
-  trades          MaintenanceCategory[]
-  notes           String?
+  trades            MaintenanceCategory[]
+  propertyIds       String[]              @default([]) @db.Uuid
+  notes             String?
   kraPin          String?
   payoutMethod    PayoutMethod?
   payoutEnc       Bytes?
@@ -1519,6 +1520,9 @@ model MaintenanceRequest {
   createdById          String?             @db.Uuid
   resolvedById         String?             @db.Uuid
   resolvedAt           DateTime?
+  tenantRating         Int?
+  tenantRatingComment  String?
+  tenantRatedAt        DateTime?
   idempotencyKey       String?
   createdAt            DateTime            @default(now())
   updatedAt            DateTime            @updatedAt
@@ -1600,6 +1604,8 @@ model WorkOrder {
   verifiedAt           DateTime?
   doneNote             String?
   verifiedById         String?         @db.Uuid
+  vendorRating         Int?
+  vendorRatingNote     String?
   cancelledAt          DateTime?
   cancelledById        String?         @db.Uuid
   cancelReason         String?

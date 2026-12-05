@@ -39,7 +39,10 @@ import { sendFile } from '../files/uploads.controller.js';
 import { MAX_UPLOAD_BYTES } from '../files/uploads.service.js';
 import { renderOwnerFundStatementPdf } from '../funds/owner-fund-statement-pdf.js';
 import { JobsGuard } from '../jobs/job-auth.js';
-import { CreateTenantMaintenanceRequestDto } from '../maintenance/maintenance.dto.js';
+import {
+  CreateTenantMaintenanceRequestDto,
+  RateMaintenanceRequestDto,
+} from '../maintenance/maintenance.dto.js';
 import { StatementQueryDto } from '../payments/payments.dto.js';
 import { renderReceiptPdf, renderStatementPdf, renderUnitStatementPdf } from '../payments/pdfs.js';
 import { renderPaymentCertificatePdf } from './payment-certificate-pdf.js';
@@ -251,6 +254,16 @@ export class TenantPortalController {
     @Body() dto: CreateTenantMaintenanceRequestDto,
   ) {
     return ok(await this.portal.createRequest(id, dto));
+  }
+
+  @Post(':id/requests/:requestId/rating')
+  @HttpCode(200)
+  async rateRequest(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('requestId', ParseUUIDPipe) requestId: string,
+    @Body() dto: RateMaintenanceRequestDto,
+  ) {
+    return ok(await this.portal.rateRequest(id, requestId, dto));
   }
 
   @Post(':id/uploads')

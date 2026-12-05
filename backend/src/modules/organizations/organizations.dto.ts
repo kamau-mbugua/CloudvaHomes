@@ -98,6 +98,47 @@ export class WithholdingTaxDto {
   rateBps!: number;
 }
 
+export class ResponseTargetHoursDto {
+  @ApiProperty({ minimum: 1, maximum: 2160 })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(2160)
+  URGENT!: number;
+
+  @ApiProperty({ minimum: 1, maximum: 2160 })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(2160)
+  HIGH!: number;
+
+  @ApiProperty({ minimum: 1, maximum: 2160 })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(2160)
+  MEDIUM!: number;
+
+  @ApiProperty({ minimum: 1, maximum: 2160 })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(2160)
+  LOW!: number;
+}
+
+export class ResponseTargetsDto {
+  @ApiProperty({ type: ResponseTargetHoursDto })
+  @ValidateNested()
+  @Type(() => ResponseTargetHoursDto)
+  hours!: ResponseTargetHoursDto;
+
+  @ApiProperty({ description: 'Show the target date to tenants in the tenant portal' })
+  @IsBoolean()
+  showToTenants!: boolean;
+}
+
 export class UpdateOrganizationDto {
   @ApiPropertyOptional()
   @IsOptional()
@@ -175,6 +216,12 @@ export class UpdateOrganizationDto {
   @ValidateNested()
   @Type(() => WithholdingTaxDto)
   withholdingTax?: WithholdingTaxDto;
+
+  @ApiPropertyOptional({ type: ResponseTargetsDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ResponseTargetsDto)
+  responseTargets?: ResponseTargetsDto;
 
   @ApiPropertyOptional({
     nullable: true,

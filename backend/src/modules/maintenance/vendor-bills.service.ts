@@ -105,6 +105,7 @@ export class VendorBillsService {
     const ctx = currentContext();
     const perms = ctx?.permissions ?? new Set<string>();
     const userId = ctx?.userId ?? null;
+    const isOwner = ctx?.isOwner ?? false;
     const canUpdate = perms.has('expenses:update');
     const canPayMpesa = perms.has('vendor-bills:pay');
     const tenantInvoiceCleared = !row.tenantInvoice || isTenantInvoiceCleared(row.tenantInvoice);
@@ -112,10 +113,10 @@ export class VendorBillsService {
     const latestPayout = row.payouts[0] ?? null;
     const hasOpenPayout = latestPayout?.state === 'PENDING' || latestPayout?.state === 'UNCERTAIN';
     const ruleApplies = approvalRuleApplies(viewCtx.workOrderRule, row.amount);
-    const blockedBySecondPerson =
-      ruleApplies &&
-      userId !== null &&
-      (row.createdById === userId || row.vendor.payoutUpdatedById === userId);
+    const blockedByLastEditor =
+      !isOwner && userId !== null && row.vendor.payoutUpdatedById === userId;
+    const blockedByVerifier = ruleApplies && userId !== null && row.createdById === userId;
+    const blockedBySecondPerson = blockedByLastEditor || blockedByVerifier;
 
     const hasWithholding = row.withholdingAmount > 0n || row.withholdingExemptReason !== null;
 

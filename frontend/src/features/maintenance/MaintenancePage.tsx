@@ -44,6 +44,7 @@ import {
 } from './vendorBillRules';
 import { workOrderLimitUi } from './workOrderLimitRules';
 import { previewWithholding, vendorBillPayoutUi } from './vendorPayoutRules';
+import { orderVendorsForRequest } from './vendorPickerRules';
 
 type MaintenancePageEnvelope = PageEnvelope<MaintenanceRequestItem> & {
   meta: PageMeta & {
@@ -600,6 +601,18 @@ function MaintenanceDetailSheet({
           <p style={{ margin: '0.35rem 0 0', whiteSpace: 'pre-wrap' }}>{request.description}</p>
         </div>
 
+        {request.tenantRating ? (
+          <div className="ag__card" style={{ marginBottom: '1rem', padding: '0.85rem', display: 'grid', gap: 4 }}>
+            <strong>Tenant rating: {request.tenantRating.stars}/5</strong>
+            {request.tenantRating.comment ? (
+              <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{request.tenantRating.comment}</p>
+            ) : null}
+            <span className="ad__muted">
+              Rated {formatDay(request.tenantRating.ratedAt.slice(0, 10))}
+            </span>
+          </div>
+        ) : null}
+
         {request.photoUploadIds.length > 0 ? (
           <div style={{ marginBottom: '1rem', display: 'grid', gap: '0.5rem' }}>
             <strong>Attached photos</strong>
@@ -938,10 +951,8 @@ function VendorCard({
     );
   }
 
-  // Vendors with this trade first.
-  const options = [...(vendors.data ?? [])].sort(
-    (a, b) => Number(b.trades.includes(request.category)) - Number(a.trades.includes(request.category)),
-  );
+  // Vendors serving this property first, then by trade.
+  const options = orderVendorsForRequest(vendors.data ?? [], request.property.id, request.category);
   return (
     <div className="ag__card" style={{ marginBottom: '1rem', padding: '0.85rem', display: 'grid', gap: 8 }}>
       <strong>Vendor</strong>
@@ -955,9 +966,9 @@ function VendorCard({
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <select className="nx-select" aria-label="Vendor" value={vendorId} onChange={(e) => setVendorId(e.target.value)}>
             <option value="">Choose a vendor…</option>
-            {options.map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.name}{v.trades.includes(request.category) ? '' : ' (other trade)'}
+            {options.map((o) => (
+              <option key={o.vendor.id} value={o.vendor.id}>
+                {o.label}
               </option>
             ))}
           </select>
@@ -1016,8 +1027,10 @@ function WorkOrdersSection({
   const [openId, setOpenId] = useState<string | null>(null);
 
   const vendors = useActiveVendors(canUpdate && !closed && creating);
-  const vendorOptions = [...(vendors.data ?? [])].sort(
-    (a, b) => Number(b.trades.includes(request.category)) - Number(a.trades.includes(request.category)),
+  const vendorOptions = orderVendorsForRequest(
+    vendors.data ?? [],
+    request.property.id,
+    request.category,
   );
 
   const [vendorId, setVendorId] = useState('');
@@ -1192,10 +1205,9 @@ function WorkOrdersSection({
               required
             >
               <option value="">Choose a vendor…</option>
-              {vendorOptions.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.name}
-                  {v.trades.includes(request.category) ? '' : ' (other trade)'}
+              {vendorOptions.map((o) => (
+                <option key={o.vendor.id} value={o.vendor.id}>
+                  {o.label}
                 </option>
               ))}
             </select>
@@ -1299,6 +1311,9 @@ function WorkOrderDetailPanel({
   const [resolveOutcome, setResolveOutcome] = useState<'PAID' | 'NOT_PAID'>('PAID');
   const [resolveReceipt, setResolveReceipt] = useState('');
   const [resolveNote, setResolveNote] = useState('');
+  const [ratingVendor, setRatingVendor] = useState(false);
+  const [vendorStars, setVendorStars] = useState(wo.vendorRating ?? 5);
+  const [vendorRateNote, setVendorRateNote] = useState(wo.vendorRatingNote ?? '');
 
   const copyLink = useMutation({
     mutationFn: () =>
@@ -1475,6 +1490,23 @@ function WorkOrderDetailPanel({
           ? `Bill ${wo.bill?.number} marked paid.`
           : `Payout marked not paid on ${wo.bill?.number}.`,
       );
+    },
+    onError: (err) => toast.failed(errorMessage(err)),
+  });
+
+  const rateVendorMut = useMutation({
+    mutationFn: () =>
+      api.put(`/work-orders/${encodeURIComponent(wo.id)}/rating`, {
+        stars: vendorStars,
+        ...(vendorRateNote.trim() ? { note: vendorRateNote.trim() } : { note: null }),
+      }),
+    onSuccess: async () => {
+      await Promise.all([
+        onChanged(),
+        qc.invalidateQueries({ queryKey: ['vendors'] }),
+      ]);
+      setRatingVendor(false);
+      toast.saved(`Saved vendor rating on ${wo.number}.`);
     },
     onError: (err) => toast.failed(errorMessage(err)),
   });
@@ -1833,10 +1865,79 @@ function WorkOrderDetailPanel({
               onChanged(),
               qc.invalidateQueries({ queryKey: ['vendor-bills'] }),
               qc.invalidateQueries({ queryKey: ['expenses'] }),
+              qc.invalidateQueries({ queryKey: ['vendors'] }),
             ]);
           }}
           onCancel={() => setVerifying(false)}
         />
+      ) : null}
+
+      {wo.status === 'VERIFIED' || wo.status === 'PAID' ? (
+        <div className="ag__card" style={{ padding: '0.65rem 0.75rem', display: 'grid', gap: 6 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span>
+              <strong>Staff rating of vendor:</strong>{' '}
+              {wo.vendorRating ? `${wo.vendorRating}/5` : <span className="ad__muted">Not rated yet</span>}
+            </span>
+            {wo.canRateVendor && !ratingVendor ? (
+              <button
+                type="button"
+                className="nx-btn nx-btn--sm"
+                onClick={() => {
+                  setVendorStars(wo.vendorRating ?? 5);
+                  setVendorRateNote(wo.vendorRatingNote ?? '');
+                  setRatingVendor(true);
+                }}
+              >
+                {wo.vendorRating ? 'Change rating' : 'Rate'}
+              </button>
+            ) : null}
+          </div>
+          {wo.vendorRatingNote && !ratingVendor ? (
+            <span className="ad__sub">{wo.vendorRatingNote}</span>
+          ) : null}
+          {ratingVendor && wo.canRateVendor ? (
+            <div style={{ display: 'grid', gap: 8, borderTop: '1px solid var(--nx-border, #e2e8f0)', paddingTop: 8 }}>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    className={`nx-btn nx-btn--sm${vendorStars === n ? ' nx-btn--primary' : ''}`}
+                    onClick={() => setVendorStars(n)}
+                  >
+                    {n}★
+                  </button>
+                ))}
+              </div>
+              <input
+                className="nx-input"
+                type="text"
+                maxLength={500}
+                placeholder="Internal note about vendor’s work (optional, never shown to vendor)"
+                value={vendorRateNote}
+                onChange={(e) => setVendorRateNote(e.target.value)}
+              />
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  type="button"
+                  className="nx-btn nx-btn--sm nx-btn--primary"
+                  disabled={rateVendorMut.isPending}
+                  onClick={() => rateVendorMut.mutate()}
+                >
+                  {rateVendorMut.isPending ? 'Saving…' : 'Save rating'}
+                </button>
+                <button
+                  type="button"
+                  className="nx-btn nx-btn--sm"
+                  onClick={() => setRatingVendor(false)}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : null}
+        </div>
       ) : null}
 
       {wo.bill ? (() => {
@@ -2256,6 +2357,8 @@ function VerifyWorkOrderForm({
   const [tenantAmountShillings, setTenantAmountShillings] = useState(defaultShillings);
   const [fundId, setFundId] = useState('');
   const [note, setNote] = useState('');
+  const [vendorRating, setVendorRating] = useState<number | null>(null);
+  const [vendorRatingNote, setVendorRatingNote] = useState('');
   const [withholdingExempt, setWithholdingExempt] = useState(false);
   const [withholdingExemptReason, setWithholdingExemptReason] = useState('');
 
@@ -2323,6 +2426,12 @@ function VerifyWorkOrderForm({
             ? { tenantAmount: check.tenantAmountMinor }
             : {}),
           ...(note.trim() ? { note: note.trim() } : {}),
+          ...(vendorRating !== null
+            ? {
+                vendorRating,
+                ...(vendorRatingNote.trim() ? { vendorRatingNote: vendorRatingNote.trim() } : {}),
+              }
+            : {}),
           ...(whtActive && withholdingExempt
             ? {
                 withholdingExempt: true,
@@ -2422,6 +2531,35 @@ function VerifyWorkOrderForm({
           onChange={(e) => setNote(e.target.value)}
         />
       </Field>
+
+      <Field id={`ver-vrate-${wo.id}`} label="Rate vendor (optional, internal only)">
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          {[1, 2, 3, 4, 5].map((n) => (
+            <button
+              key={n}
+              type="button"
+              className={`nx-btn nx-btn--sm${vendorRating === n ? ' nx-btn--primary' : ''}`}
+              onClick={() => setVendorRating(vendorRating === n ? null : n)}
+            >
+              {n}★
+            </button>
+          ))}
+        </div>
+      </Field>
+
+      {vendorRating !== null ? (
+        <Field id={`ver-vrate-note-${wo.id}`} label="Vendor rating note (optional)">
+          <input
+            id={`ver-vrate-note-${wo.id}`}
+            className="nx-input"
+            type="text"
+            maxLength={500}
+            placeholder="Never shown to the vendor"
+            value={vendorRatingNote}
+            onChange={(e) => setVendorRatingNote(e.target.value)}
+          />
+        </Field>
+      ) : null}
 
       {whtActive && whtPreview ? (
         <div

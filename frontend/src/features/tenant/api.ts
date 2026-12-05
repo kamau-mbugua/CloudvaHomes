@@ -6,7 +6,6 @@ import type { InvoiceDetail, Invoice } from '../billing/types';
 import { mpesaErrorMessage } from '../mpesa/api';
 import { unwrap, unwrapList } from '../payments/rules';
 import type { Payment, Statement } from '../payments/types';
-import type { MaintenanceRequestItem } from '../maintenance/types';
 import type { Upload } from '../uploads/api';
 import type {
   ActivityItem,
@@ -174,13 +173,37 @@ export function useTenantPayments(tenantId: string, page = 1) {
   });
 }
 
+import type { TenantRequestStage } from './requestProgress';
+
+export interface TenantMaintenanceRequestItem {
+  id: string;
+  number: string;
+  title: string;
+  description: string;
+  category: string;
+  priority: 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT';
+  status: 'OPEN' | 'IN_PROGRESS' | 'RESOLVED' | 'CANCELLED';
+  createdAt: string;
+  resolvedAt: string | null;
+  resolutionNote: string | null;
+  property: { id: string; name: string };
+  unit: { id: string; number: string };
+  photoUploadIds: string[];
+  stage: TenantRequestStage;
+  vendorName: string | null;
+  targetAt: string | null;
+  late: boolean | null;
+  rating: { stars: number; comment: string | null; ratedAt: string } | null;
+  canRate: boolean;
+}
+
 export function useTenantRequests(tenantId: string, page = 1) {
   return useQuery({
     queryKey: [...keys.account(tenantId), 'requests', { page }],
     queryFn: () =>
       api
         .get<unknown>(`${base(tenantId)}/requests`, { page: page > 1 ? page : undefined })
-        .then((body) => readPage<MaintenanceRequestItem>(body)),
+        .then((body) => readPage<TenantMaintenanceRequestItem>(body)),
     placeholderData: keepPreviousData,
   });
 }
@@ -200,9 +223,21 @@ export async function createTenantRequest(
     description: string;
     photoUploadIds?: string[];
   },
-): Promise<MaintenanceRequestItem> {
+): Promise<TenantMaintenanceRequestItem> {
   const body = await api.post<unknown>(`${base(tenantId)}/requests`, dto);
-  return unwrap<MaintenanceRequestItem>(body);
+  return unwrap<TenantMaintenanceRequestItem>(body);
+}
+
+export async function rateTenantRequest(
+  tenantId: string,
+  requestId: string,
+  dto: { stars: number; comment?: string },
+): Promise<TenantMaintenanceRequestItem> {
+  const body = await api.post<unknown>(
+    `${base(tenantId)}/requests/${encodeURIComponent(requestId)}/rating`,
+    dto,
+  );
+  return unwrap<TenantMaintenanceRequestItem>(body);
 }
 
 export async function downloadTenantInvoice(tenantId: string, invoice: { id: string; number: string }): Promise<void> {

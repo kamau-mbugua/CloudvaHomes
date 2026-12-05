@@ -237,6 +237,11 @@ export interface Organization {
   lateFees?: import('../../features/settings/lateFees').LateFeeView;
   /** Phase 18, slice 4: withholding tax on vendor bills (off by default). */
   withholdingTax?: { enabled: boolean; rateBps: number };
+  /** Phase 18, slice 5: maintenance response target hours per priority & tenant visibility. */
+  responseTargets?: {
+    hours: { URGENT: number; HIGH: number; MEDIUM: number; LOW: number };
+    showToTenants: boolean;
+  };
 }
 
 /** `Organization.reminders` (phase 7). */

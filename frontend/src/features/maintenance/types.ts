@@ -10,6 +10,7 @@ export interface MaintenanceRequestItem {
   photoUploadIds: string[];
   resolutionNote: string | null;
   resolvedAt: string | null;
+  tenantRating?: { stars: number; comment: string | null; ratedAt: string } | null;
   createdAt: string;
   property: { id: string; code: string; name: string };
   unit: { id: string; number: string; floor: number };
@@ -222,6 +223,9 @@ export interface WorkOrderItem {
   quoteLines: WorkOrderQuoteLineItem[];
   updates: WorkOrderUpdateItem[];
   hasLink: boolean;
+  vendorRating?: number | null;
+  vendorRatingNote?: string | null;
+  canRateVendor?: boolean;
   needsApprover?: boolean;
   needsLandlordApproval?: boolean;
   canRecordLandlordApproval?: boolean;
@@ -320,6 +324,11 @@ export const MAINTENANCE_STATUSES: Record<string, string> = {
   CANCELLED: 'Cancelled',
 };
 
+export interface VendorRatingsSummary {
+  staff: { average: number | null; count: number };
+  tenant: { average: number | null; count: number };
+}
+
 /** Phase 18 (first step): someone maintenance jobs can be sent to. */
 export interface Vendor {
   id: string;
@@ -327,9 +336,11 @@ export interface Vendor {
   phone: string;
   email: string | null;
   trades: string[];
+  propertyIds?: string[];
   notes: string | null;
   kraPin?: string | null;
   payout?: VendorPayoutSummary | null;
+  ratings?: VendorRatingsSummary;
   active: boolean;
   openJobs?: number;
   createdAt: string;

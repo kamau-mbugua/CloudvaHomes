@@ -5,7 +5,7 @@ import { AppError } from '../../common/errors/app-error.js';
 import { type OrgStatus, Prisma } from '../../generated/prisma/client.js';
 import { DB, type Db } from '../../prisma/prisma.module.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
-import { SLA_HOURS } from './sla.js';
+import { readResponseTargets, type ResponseHours } from './sla.js';
 import {
   becameLateInLast24h,
   canReceive,
@@ -58,17 +58,46 @@ export class TaskPushesService {
       throw AppError.fieldInvalid('now', 'now must be a valid ISO timestamp');
     }
 
+    const activeOrgs = await withoutOrgScope(() =>
+      this.db.organization.findMany({
+        where: {
+          status: { notIn: EXCLUDED_ORG_STATUSES },
+          properties: {
+            some: {
+              maintenanceRequests: {
+                some: { status: { in: ['OPEN', 'IN_PROGRESS'] } },
+              },
+            },
+          },
+        },
+        select: { id: true, settings: true },
+      }),
+    );
+    if (!activeOrgs.length) return { late: 0 };
+
+    const hoursByOrg = new Map<string, ResponseHours>();
+    const orgGroups = new Map<string, { hours: ResponseHours; orgIds: string[] }>();
+    for (const org of activeOrgs) {
+      const hours = readResponseTargets(org.settings).hours;
+      hoursByOrg.set(org.id, hours);
+      const sig = `${hours.URGENT}:${hours.HIGH}:${hours.MEDIUM}:${hours.LOW}`;
+      let group = orgGroups.get(sig);
+      if (!group) {
+        group = { hours, orgIds: [] };
+        orgGroups.set(sig, group);
+      }
+      group.orgIds.push(org.id);
+    }
+
+    const orgBranches: Prisma.MaintenanceRequestWhereInput[] = [...orgGroups.values()].map((g) => ({
+      AND: [{ orgId: { in: g.orgIds } }, recentlyOverdueWhere(now, g.hours)],
+    }));
+
     const requests = await withoutOrgScope(() =>
       this.db.maintenanceRequest.findMany({
         where: {
-          AND: [
-            recentlyOverdueWhere(now),
-            {
-              property: {
-                organization: { status: { notIn: EXCLUDED_ORG_STATUSES } },
-              },
-            },
-          ],
+          status: { in: ['OPEN', 'IN_PROGRESS'] },
+          OR: orgBranches,
         },
         select: {
           id: true,
@@ -84,7 +113,10 @@ export class TaskPushesService {
       }),
     );
 
-    const eligible = requests.filter((r) => becameLateInLast24h(r, now));
+    const eligible = requests.filter((r) => {
+      const hours = hoursByOrg.get(r.orgId);
+      return hours ? becameLateInLast24h(r, now, hours) : false;
+    });
     if (!eligible.length) return { late: 0 };
 
     const membersByOrg = await this.loadMemberships([...new Set(eligible.map((r) => r.orgId))]);
@@ -95,7 +127,7 @@ export class TaskPushesService {
       const recipients = this.recipientsFor(membersByOrg.get(r.orgId) ?? [], 'maintenance:update', [
         r.propertyId,
       ]);
-      const hours = SLA_HOURS[r.priority];
+      const hours = hoursByOrg.get(r.orgId)![r.priority];
       for (const userId of recipients) {
         await this.notifications.notifyUser({
           userId,

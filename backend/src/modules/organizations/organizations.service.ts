@@ -13,6 +13,11 @@ import { RolesService } from '../roles/roles.service.js';
 import { readReminders } from '../tenant-portal/reminders.js';
 import { readLateFees, storeLateFees } from '../billing/late-fees/late-fees.js';
 import { readWithholdingTax, storeWithholdingTax } from '../maintenance/vendor-bill-math.js';
+import {
+  readResponseTargets,
+  storeResponseTargets,
+  validateResponseHours,
+} from '../maintenance/sla.js';
 import { DEFAULT_RULES } from '../stays/rules/terms.js';
 import { InvitationsService } from '../users/invitations.service.js';
 import type { CreateOrganizationDto, UpdateOrganizationDto } from './organizations.dto.js';
@@ -39,6 +44,7 @@ function toOrg(o: Organization, depositRefundSecondApprover: boolean) {
     reminders: readReminders(o.settings),
     lateFees: readLateFees(o.settings),
     withholdingTax: readWithholdingTax(o.settings),
+    responseTargets: readResponseTargets(o.settings),
     invoiceInstructions: docInstructions.invoiceInstructions,
     receiptInstructions: docInstructions.receiptInstructions,
     createdAt: o.createdAt,
@@ -134,6 +140,10 @@ export class OrganizationsService {
         requireStepUp();
       }
     }
+    if (dto.responseTargets) {
+      const errs = validateResponseHours(dto.responseTargets.hours);
+      if (errs.length > 0) throw AppError.validation(errs);
+    }
     const data: Prisma.OrganizationUpdateInput = {
       ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
       ...(dto.phone !== undefined ? { phone: requirePhone(dto.phone, 'phone') } : {}),
@@ -158,6 +168,7 @@ export class OrganizationsService {
           dto.reminders ||
           dto.lateFees ||
           dto.withholdingTax ||
+          dto.responseTargets ||
           dto.invoiceInstructions !== undefined ||
           dto.receiptInstructions !== undefined
         ) {
@@ -181,6 +192,12 @@ export class OrganizationsService {
           }
           if (dto.withholdingTax) {
             nextSettings.withholdingTax = storeWithholdingTax(dto.withholdingTax);
+          }
+          if (dto.responseTargets) {
+            nextSettings.responseTargets = storeResponseTargets({
+              hours: dto.responseTargets.hours,
+              showToTenants: dto.responseTargets.showToTenants,
+            });
           }
           if (dto.invoiceInstructions !== undefined || dto.receiptInstructions !== undefined) {
             nextSettings.documentInstructions = {

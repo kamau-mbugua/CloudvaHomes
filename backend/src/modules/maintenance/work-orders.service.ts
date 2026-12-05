@@ -30,6 +30,7 @@ import type {
   ApproveWorkOrderQuoteDto,
   CancelWorkOrderDto,
   CreateWorkOrderDto,
+  RateWorkOrderDto,
   RecordLandlordApprovalDto,
   SendWorkOrderDto,
   UpdateWorkOrderDto,
@@ -517,17 +518,19 @@ export class WorkOrdersService {
             const hasOpenPayout =
               latestPayout?.state === 'PENDING' || latestPayout?.state === 'UNCERTAIN';
             const netAmount = b.amount - b.withholdingAmount;
-            const userId = currentContext()?.userId ?? null;
+            const ctx = currentContext();
+            const userId = ctx?.userId ?? null;
+            const isOwner = ctx?.isOwner ?? false;
             const canPayMpesa = perms.has('vendor-bills:pay');
             const ruleApplies = workOrderLimits({
               amount: b.amount,
               rule: limitCtx.rule,
               landlordLimit: null,
             }).needsApprover;
-            const blockedBySecondPerson =
-              ruleApplies &&
-              userId !== null &&
-              (b.createdById === userId || row.vendor.payoutUpdatedById === userId);
+            const blockedByLastEditor =
+              !isOwner && userId !== null && row.vendor.payoutUpdatedById === userId;
+            const blockedByVerifier = ruleApplies && userId !== null && b.createdById === userId;
+            const blockedBySecondPerson = blockedByLastEditor || blockedByVerifier;
             const hasWht = b.withholdingAmount > 0n || b.withholdingExemptReason !== null;
             return {
               id: b.id,
@@ -604,6 +607,9 @@ export class WorkOrdersService {
         createdAt: u.createdAt,
       })),
       hasLink: Boolean(row.tokenHash),
+      vendorRating: row.vendorRating,
+      vendorRatingNote: row.vendorRatingNote,
+      canRateVendor: canUpdate && (row.status === 'VERIFIED' || row.status === 'PAID'),
       needsApprover,
       needsLandlordApproval,
       canRecordLandlordApproval:
@@ -1994,12 +2000,17 @@ export class WorkOrdersService {
         }
       }
 
+      const vendorRating = dto.vendorRating ?? null;
+      const vendorRatingNote =
+        vendorRating !== null ? (optionalText(dto.vendorRatingNote ?? undefined) ?? null) : null;
+
       const { count } = await tx.workOrder.updateMany({
         where: { id: before.id, status: 'DONE' },
         data: {
           status: 'VERIFIED',
           verifiedAt: now,
           verifiedById: ctx.userId,
+          ...(vendorRating !== null ? { vendorRating, vendorRatingNote } : {}),
         },
       });
       if (!count) throw workOrderStateError();
@@ -2133,6 +2144,49 @@ export class WorkOrdersService {
       );
 
       return after;
+    });
+
+    return this.renderStaffView(updated);
+  }
+
+  /** Sets or updates the staff rating of the vendor on a VERIFIED or PAID work order. */
+  async rateVendor(id: string, dto: RateWorkOrderDto) {
+    const before = await this.findForStaff(id);
+    if (before.status !== 'VERIFIED' && before.status !== 'PAID') {
+      throw workOrderStateError();
+    }
+    const note = optionalText(dto.note ?? undefined) ?? null;
+
+    const updated = await this.db.$transaction(async (tx) => {
+      const { count } = await tx.workOrder.updateMany({
+        where: { id: before.id, status: { in: ['VERIFIED', 'PAID'] } },
+        data: { vendorRating: dto.stars, vendorRatingNote: note },
+      });
+      if (!count) throw workOrderStateError();
+
+      await this.audit.record(
+        {
+          action: 'work_order.rate_vendor',
+          entity: 'work_order',
+          entityId: before.id,
+          before: {
+            number: before.number,
+            vendorRating: before.vendorRating,
+            vendorRatingNote: before.vendorRatingNote,
+          },
+          after: {
+            number: before.number,
+            vendorRating: dto.stars,
+            vendorRatingNote: note,
+          },
+        },
+        tx,
+      );
+
+      return tx.workOrder.findUniqueOrThrow({
+        where: { id: before.id },
+        include: STAFF_INCLUDE,
+      });
     });
 
     return this.renderStaffView(updated);

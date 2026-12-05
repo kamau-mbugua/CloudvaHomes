@@ -19,7 +19,21 @@ import { UploadsService } from '../files/uploads.service.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { nextCode } from '../portfolio/codes.js';
 import { optionalText } from '../portfolio/fields.js';
-import { isOverdue, overdueWhere } from './sla.js';
+import {
+  isOverdue,
+  overdueWhere,
+  readResponseTargets,
+  type ResponseHours,
+  type ResponseTargetsSetting,
+  targetAt,
+} from './sla.js';
+import {
+  canTenantRate,
+  TENANT_RATING_WINDOW_MS,
+  tenantStage,
+  tenantVendorName,
+} from './tenant-maintenance.rules.js';
+import { canReceive } from './task-pushes.rules.js';
 import { VendorsService } from './vendors.service.js';
 import { propertyScope } from '../portfolio/property-scope.js';
 import { WebhookOutbox } from '../webhooks/webhook-outbox.service.js';
@@ -34,6 +48,7 @@ import type {
   CreateMaintenanceRequestDto,
   CreateTenantMaintenanceRequestDto,
   ListMaintenanceQueryDto,
+  RateMaintenanceRequestDto,
   UpdateMaintenanceRequestDto,
   VendorCompleteJobDto,
 } from './maintenance.dto.js';
@@ -68,6 +83,8 @@ const INCLUDE = {
   workOrders: {
     select: {
       status: true,
+      createdAt: true,
+      vendor: { select: { name: true } },
       bills: { where: { status: { not: 'VOID' } }, select: { id: true } },
     },
   },
@@ -95,7 +112,12 @@ type MaintenanceRow = MaintenanceRequest & {
     voidedAt: Date | null;
   } | null;
   vendor: { id: string; name: string; phone: string } | null;
-  workOrders: { status: WorkOrderStatus; bills: { id: string }[] }[];
+  workOrders: {
+    status: WorkOrderStatus;
+    createdAt: Date;
+    vendor: { name: string };
+    bills: { id: string }[];
+  }[];
 };
 
 function snapshot(m: MaintenanceRequest) {
@@ -255,7 +277,15 @@ export class MaintenanceService {
     return { ...(await this.get(id)), vendorNotified: notified };
   }
 
-  private view(rows: MaintenanceRow[]) {
+  private async loadTargets(orgId: string): Promise<ResponseTargetsSetting> {
+    const org = await this.db.organization.findUnique({
+      where: { id: orgId },
+      select: { settings: true },
+    });
+    return readResponseTargets(org?.settings);
+  }
+
+  private view(rows: MaintenanceRow[], hours: Readonly<ResponseHours>) {
     const perms = currentContext()?.permissions ?? new Set<string>();
     const canUpdate = perms.has('maintenance:update');
     const canCreateExpense = perms.has('expenses:create');
@@ -281,6 +311,14 @@ export class MaintenanceService {
         resolutionNote: r.resolutionNote,
         resolvedById: r.resolvedById,
         resolvedAt: r.resolvedAt,
+        tenantRating:
+          r.tenantRating !== null
+            ? {
+                stars: r.tenantRating,
+                comment: r.tenantRatingComment,
+                ratedAt: r.tenantRatedAt,
+              }
+            : null,
         createdById: r.createdById,
         createdAt: r.createdAt,
         updatedAt: r.updatedAt,
@@ -311,7 +349,7 @@ export class MaintenanceService {
           total: r.workOrders.length,
           open: r.workOrders.filter((w) => !FINAL_WORK_ORDER_SET.has(w.status)).length,
         },
-        overdue: isOverdue(r, now),
+        overdue: isOverdue(r, now, hours),
         canResolve: canUpdate && !isTerminal,
         canCancel: canUpdate && !isTerminal,
         canConvertToExpense:
@@ -323,7 +361,42 @@ export class MaintenanceService {
     });
   }
 
-  private where(q: ListMaintenanceQueryDto): Prisma.MaintenanceRequestWhereInput {
+  private tenantView(rows: MaintenanceRow[], targets: ResponseTargetsSetting, now = new Date()) {
+    return rows.map((r) => ({
+      id: r.id,
+      number: r.number,
+      title: r.title,
+      description: r.description,
+      category: r.category,
+      priority: r.priority,
+      status: r.status,
+      createdAt: r.createdAt,
+      resolvedAt: r.resolvedAt,
+      resolutionNote: r.resolutionNote,
+      property: { id: r.property.id, name: r.property.name },
+      unit: { id: r.unit.id, number: r.unit.number },
+      photoUploadIds: r.photoUploadIds,
+      stage: tenantStage(r, r.workOrders),
+      vendorName: tenantVendorName(r, r.workOrders),
+      targetAt: targets.showToTenants ? targetAt(r, targets.hours) : null,
+      late: targets.showToTenants ? isOverdue(r, now, targets.hours) : null,
+      rating:
+        r.tenantRating !== null
+          ? {
+              stars: r.tenantRating,
+              comment: r.tenantRatingComment,
+              ratedAt: r.tenantRatedAt,
+            }
+          : null,
+      canRate: canTenantRate(r, now),
+    }));
+  }
+
+  private where(
+    q: ListMaintenanceQueryDto,
+    now: Date,
+    hours: Readonly<ResponseHours>,
+  ): Prisma.MaintenanceRequestWhereInput {
     const term = q.q?.trim();
     return {
       AND: [
@@ -335,7 +408,7 @@ export class MaintenanceService {
         q.priority ? { priority: q.priority } : {},
         q.category ? { category: q.category } : {},
         q.vendorId ? { vendorId: q.vendorId } : {},
-        q.late ? overdueWhere(new Date()) : {},
+        q.late ? overdueWhere(now, hours) : {},
         term
           ? {
               OR: [
@@ -353,7 +426,10 @@ export class MaintenanceService {
   }
 
   async list(q: ListMaintenanceQueryDto) {
-    const where = this.where(q);
+    const { orgId } = orgContext();
+    const targets = await this.loadTargets(orgId);
+    const now = new Date();
+    const where = this.where(q, now, targets.hours);
     const scopeWhere: Prisma.MaintenanceRequestWhereInput = {
       property: propertyScope(),
       ...(q.propertyId ? { propertyId: q.propertyId } : {}),
@@ -378,7 +454,7 @@ export class MaintenanceService {
       }),
     ]);
     return {
-      data: this.view(rows),
+      data: this.view(rows, targets.hours),
       meta: {
         ...pageMeta(total, q),
         counts: { open, inProgress, resolved, urgentOpen },
@@ -387,7 +463,9 @@ export class MaintenanceService {
   }
 
   async get(id: string) {
-    return this.view([await this.find(id)])[0]!;
+    const row = await this.find(id);
+    const targets = await this.loadTargets(row.orgId);
+    return this.view([row], targets.hours)[0]!;
   }
 
   private async replay(key: string, dto: CreateMaintenanceRequestDto) {
@@ -406,7 +484,8 @@ export class MaintenanceService {
         'IDEMPOTENCY_MISMATCH',
       );
     }
-    return { ...this.view([existing])[0]!, replayed: true as const };
+    const targets = await this.loadTargets(existing.orgId);
+    return { ...this.view([existing], targets.hours)[0]!, replayed: true as const };
   }
 
   async createForStaff(dto: CreateMaintenanceRequestDto, idempotencyKey?: string) {
@@ -506,13 +585,16 @@ export class MaintenanceService {
       });
     }
 
-    const view = this.view([row])[0]!;
+    const targets = await this.loadTargets(ctx.orgId);
+    const view = this.view([row], targets.hours)[0]!;
     return idempotencyKey !== undefined ? { ...view, replayed: false as const } : view;
   }
 
   async listForTenant(tenantId: string, q: PaginationQueryDto) {
+    const { orgId } = orgContext();
     const where: Prisma.MaintenanceRequestWhereInput = { tenantId };
-    const [rows, total] = await Promise.all([
+    const [targets, rows, total] = await Promise.all([
+      this.loadTargets(orgId),
       this.db.maintenanceRequest.findMany({
         where,
         include: INCLUDE,
@@ -522,7 +604,7 @@ export class MaintenanceService {
       this.db.maintenanceRequest.count({ where }),
     ]);
     return {
-      data: this.view(rows),
+      data: this.tenantView(rows, targets),
       meta: pageMeta(total, q),
     };
   }
@@ -608,7 +690,84 @@ export class MaintenanceService {
       excludeUserId: ctx.userId,
     });
 
-    return this.view([row])[0]!;
+    const targets = await this.loadTargets(ctx.orgId);
+    return this.tenantView([row], targets)[0]!;
+  }
+
+  /** Tenant rates a resolved maintenance request once, within 30 days of resolution. */
+  async rateForTenant(tenantId: string, requestId: string, dto: RateMaintenanceRequestDto) {
+    const ctx = orgContext();
+    const row = await this.db.maintenanceRequest.findFirst({
+      where: { id: requestId, tenantId },
+      include: INCLUDE,
+    });
+    if (!row) throw AppError.notFound('Maintenance request');
+    if (row.status !== 'RESOLVED') {
+      throw AppError.conflict('Only a resolved repair can be rated.', 'NOT_RESOLVED');
+    }
+    const now = new Date();
+    if (!row.resolvedAt || now.getTime() - row.resolvedAt.getTime() > TENANT_RATING_WINDOW_MS) {
+      throw AppError.conflict('Ratings close 30 days after a repair is resolved.', 'RATING_CLOSED');
+    }
+    const comment = optionalText(dto.comment) ?? null;
+
+    await this.db.$transaction(async (tx) => {
+      const { count } = await tx.maintenanceRequest.updateMany({
+        where: { id: row.id, tenantId, status: 'RESOLVED', tenantRating: null },
+        data: {
+          tenantRating: dto.stars,
+          tenantRatingComment: comment,
+          tenantRatedAt: now,
+        },
+      });
+      if (!count) {
+        throw AppError.conflict('This repair has already been rated.', 'ALREADY_RATED');
+      }
+      await this.audit.record(
+        {
+          action: 'maintenance.tenant_rating',
+          entity: 'maintenance_request',
+          entityId: row.id,
+          after: {
+            number: row.number,
+            stars: dto.stars,
+            hasComment: Boolean(comment),
+          },
+        },
+        tx,
+      );
+    });
+
+    if (dto.stars <= 2) {
+      const members = await withoutOrgScope(() =>
+        this.db.membership.findMany({
+          where: { orgId: ctx.orgId, status: 'ACTIVE' },
+          select: {
+            userId: true,
+            status: true,
+            propertyIds: true,
+            role: { select: { systemKey: true, permissions: true } },
+          },
+        }),
+      );
+      for (const m of members) {
+        if (!canReceive(m, 'maintenance:update', row.propertyId)) continue;
+        await this.notifications.notifyUser({
+          userId: m.userId,
+          orgId: ctx.orgId,
+          kind: 'MAINTENANCE_UPDATE',
+          title: 'Low repair rating',
+          body: `${row.number} was rated ${dto.stars}/5 by the tenant`,
+          actionUrl: '/app/maintenance',
+        });
+      }
+    }
+
+    const [updated, targets] = await Promise.all([
+      this.db.maintenanceRequest.findUniqueOrThrow({ where: { id: row.id }, include: INCLUDE }),
+      this.loadTargets(ctx.orgId),
+    ]);
+    return this.tenantView([updated], targets, now)[0]!;
   }
 
   async update(id: string, dto: UpdateMaintenanceRequestDto) {
@@ -783,7 +942,8 @@ export class MaintenanceService {
       });
     }
 
-    return this.view([row])[0]!;
+    const targets = await this.loadTargets(ctx.orgId);
+    return this.view([row], targets.hours)[0]!;
   }
 
   async convertToExpense(id: string, dto: ConvertMaintenanceToExpenseDto) {
@@ -883,7 +1043,8 @@ export class MaintenanceService {
       return updated;
     });
 
-    return this.view([row])[0]!;
+    const targets = await this.loadTargets(ctx.orgId);
+    return this.view([row], targets.hours)[0]!;
   }
 
   async photoContent(id: string, uploadId: string) {

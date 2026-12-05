@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SLA_HOURS } from './sla.js';
+import { DEFAULT_RESPONSE_HOURS } from './sla.js';
 import {
   becameLateInLast24h,
   canReceive,
@@ -82,7 +82,7 @@ describe('task push dates and late window', () => {
 
   it('keeps only open requests that became late within the last 24 hours', () => {
     const now = new Date('2026-12-10T12:00:00.000Z');
-    const urgentSlaMs = SLA_HOURS.URGENT * 3_600_000;
+    const urgentSlaMs = DEFAULT_RESPONSE_HOURS.URGENT * 3_600_000;
 
     // Became late 1 h ago (created SLA + 1 h ago) -> in
     expect(
@@ -93,6 +93,7 @@ describe('task push dates and late window', () => {
           createdAt: new Date(now.getTime() - urgentSlaMs - 1 * 3_600_000),
         },
         now,
+        DEFAULT_RESPONSE_HOURS,
       ),
     ).toBe(true);
 
@@ -105,6 +106,7 @@ describe('task push dates and late window', () => {
           createdAt: new Date(now.getTime() - urgentSlaMs - 25 * 3_600_000),
         },
         now,
+        DEFAULT_RESPONSE_HOURS,
       ),
     ).toBe(false);
 
@@ -117,6 +119,7 @@ describe('task push dates and late window', () => {
           createdAt: new Date(now.getTime() - urgentSlaMs + 1 * 3_600_000),
         },
         now,
+        DEFAULT_RESPONSE_HOURS,
       ),
     ).toBe(false);
     expect(
@@ -127,6 +130,7 @@ describe('task push dates and late window', () => {
           createdAt: new Date(now.getTime() - urgentSlaMs),
         },
         now,
+        DEFAULT_RESPONSE_HOURS,
       ),
     ).toBe(false);
 
@@ -139,6 +143,29 @@ describe('task push dates and late window', () => {
           createdAt: new Date(now.getTime() - urgentSlaMs - 1 * 3_600_000),
         },
         now,
+        DEFAULT_RESPONSE_HOURS,
+      ),
+    ).toBe(false);
+  });
+
+  it('evaluates each organisation’s jobs against its own target hours', () => {
+    const now = new Date('2026-12-10T12:00:00.000Z');
+    const orgAHours = { URGENT: 2, HIGH: 12, MEDIUM: 48, LOW: 96 };
+    const orgBHours = DEFAULT_RESPONSE_HOURS;
+    const threeHoursAgo = new Date(now.getTime() - 3 * 3_600_000);
+
+    expect(
+      becameLateInLast24h(
+        { priority: 'URGENT', status: 'OPEN', createdAt: threeHoursAgo },
+        now,
+        orgAHours,
+      ),
+    ).toBe(true);
+    expect(
+      becameLateInLast24h(
+        { priority: 'URGENT', status: 'OPEN', createdAt: threeHoursAgo },
+        now,
+        orgBHours,
       ),
     ).toBe(false);
   });

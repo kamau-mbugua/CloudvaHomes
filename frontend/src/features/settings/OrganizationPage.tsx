@@ -364,6 +364,7 @@ function OrganizationForm({ org }: { org: Organization }) {
         <div className="fm fm--single pg-narrow">
           <div className="fm__main">
             <ApprovalsSection org={org} canEdit={canEdit} />
+            <ResponseTargetsSection org={org} canEdit={canEdit} />
             {org.kind !== 'HOST' ? <WithholdingTaxSection org={org} canEdit={canEdit} /> : null}
             <StaffTwoFactorSection org={org} canEdit={canEdit} />
             <ApiKeysSection isOwner={isOwner} />
@@ -527,6 +528,169 @@ function WithholdingTaxSection({ org, canEdit }: { org: Organization; canEdit: b
             onClick={submit}
           >
             {save.isPending ? 'Saving…' : 'Save withholding tax'}
+          </button>
+        </div>
+      ) : null}
+      {!canEdit ? <p className="ad__muted">Your role can see this setting but not change it.</p> : null}
+    </section>
+  );
+}
+
+const DEFAULT_RESPONSE_HOURS = { URGENT: 24, HIGH: 72, MEDIUM: 168, LOW: 336 };
+
+/** Phase 18, slice 5: maintenance response target hours per priority & tenant visibility. */
+function ResponseTargetsSection({ org, canEdit }: { org: Organization; canEdit: boolean }) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const saved = org.responseTargets ?? {
+    hours: DEFAULT_RESPONSE_HOURS,
+    showToTenants: false,
+  };
+  const [urgent, setUrgent] = useState(String(saved.hours.URGENT));
+  const [high, setHigh] = useState(String(saved.hours.HIGH));
+  const [medium, setMedium] = useState(String(saved.hours.MEDIUM));
+  const [low, setLow] = useState(String(saved.hours.LOW));
+  const [showToTenants, setShowToTenants] = useState(saved.showToTenants);
+  const [err, setErr] = useState<string | null>(null);
+
+  const parseHours = () => {
+    const vals = {
+      URGENT: Number(urgent.trim()),
+      HIGH: Number(high.trim()),
+      MEDIUM: Number(medium.trim()),
+      LOW: Number(low.trim()),
+    };
+    for (const [k, v] of Object.entries(vals)) {
+      if (!Number.isInteger(v) || v < 1 || v > 2160) {
+        return { ok: false as const, error: `${k} hours must be a whole number between 1 and 2160.` };
+      }
+    }
+    if (vals.HIGH < vals.URGENT || vals.MEDIUM < vals.HIGH || vals.LOW < vals.MEDIUM) {
+      return {
+        ok: false as const,
+        error: 'Hours must not decrease from Urgent to Low (Urgent ≤ High ≤ Medium ≤ Low).',
+      };
+    }
+    return { ok: true as const, hours: vals };
+  };
+
+  const dirty =
+    urgent.trim() !== String(saved.hours.URGENT)
+    || high.trim() !== String(saved.hours.HIGH)
+    || medium.trim() !== String(saved.hours.MEDIUM)
+    || low.trim() !== String(saved.hours.LOW)
+    || showToTenants !== saved.showToTenants;
+
+  const save = useMutation({
+    mutationFn: (body: {
+      hours: { URGENT: number; HIGH: number; MEDIUM: number; LOW: number };
+      showToTenants: boolean;
+    }) => api.patch<DataEnvelope<Organization>>('/organization', { responseTargets: body }),
+    onSuccess: async () => {
+      setErr(null);
+      toast.saved('Maintenance response targets updated.');
+      await queryClient.invalidateQueries({ queryKey: keys.organization });
+    },
+    onError: (error) => toast.failed(settingsErrorMessage(error)),
+  });
+
+  const submit = () => {
+    const parsed = parseHours();
+    if (!parsed.ok) {
+      setErr(parsed.error);
+      return;
+    }
+    setErr(null);
+    save.mutate({ hours: parsed.hours, showToTenants });
+  };
+
+  return (
+    <section className="fm__section" aria-label="Maintenance response targets">
+      <h2>Maintenance response targets</h2>
+      <p>
+        Set how many hours each priority should be resolved in before it is marked late.
+      </p>
+      <div className="fm__grid">
+        <div className="fld">
+          <label htmlFor="sla-urgent">Urgent (hours)</label>
+          <input
+            id="sla-urgent"
+            inputMode="numeric"
+            value={urgent}
+            disabled={!canEdit || save.isPending}
+            onChange={(e) => { setUrgent(e.target.value); setErr(null); }}
+          />
+        </div>
+        <div className="fld">
+          <label htmlFor="sla-high">High (hours)</label>
+          <input
+            id="sla-high"
+            inputMode="numeric"
+            value={high}
+            disabled={!canEdit || save.isPending}
+            onChange={(e) => { setHigh(e.target.value); setErr(null); }}
+          />
+        </div>
+        <div className="fld">
+          <label htmlFor="sla-medium">Medium (hours)</label>
+          <input
+            id="sla-medium"
+            inputMode="numeric"
+            value={medium}
+            disabled={!canEdit || save.isPending}
+            onChange={(e) => { setMedium(e.target.value); setErr(null); }}
+          />
+        </div>
+        <div className="fld">
+          <label htmlFor="sla-low">Low (hours)</label>
+          <input
+            id="sla-low"
+            inputMode="numeric"
+            value={low}
+            disabled={!canEdit || save.isPending}
+            onChange={(e) => { setLow(e.target.value); setErr(null); }}
+          />
+        </div>
+      </div>
+      <label className="tm__toggle" style={{ marginTop: '0.75rem' }}>
+        <input
+          type="checkbox"
+          checked={showToTenants}
+          disabled={!canEdit || save.isPending}
+          onChange={(e) => setShowToTenants(e.target.checked)}
+        />
+        <span>
+          <strong>Show target date to tenants</strong>
+          <span className="ad__muted">
+            Off by default. Shown in the tenant portal as “We aim to fix this by …”, not a guarantee.
+          </span>
+        </span>
+      </label>
+      {err ? <p className="ad__error" role="alert" style={{ marginTop: '0.5rem' }}>{err}</p> : null}
+      {canEdit && dirty ? (
+        <div className="pg-actions" style={{ marginTop: '0.75rem' }}>
+          <button
+            type="button"
+            className="nx-btn nx-btn--sm"
+            disabled={save.isPending}
+            onClick={() => {
+              setUrgent(String(saved.hours.URGENT));
+              setHigh(String(saved.hours.HIGH));
+              setMedium(String(saved.hours.MEDIUM));
+              setLow(String(saved.hours.LOW));
+              setShowToTenants(saved.showToTenants);
+              setErr(null);
+            }}
+          >
+            Discard
+          </button>
+          <button
+            type="button"
+            className="nx-btn nx-btn--sm nx-btn--primary"
+            disabled={save.isPending}
+            onClick={submit}
+          >
+            {save.isPending ? 'Saving…' : 'Save response targets'}
           </button>
         </div>
       ) : null}

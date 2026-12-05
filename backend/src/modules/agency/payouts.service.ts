@@ -73,6 +73,36 @@ export async function lockVendorBillRow(
 }
 
 /**
+ * Locks a vendors row (`SELECT … FOR UPDATE`) inside a payout transaction so a concurrent change
+ * to the vendor's payout details either waits for the send or is seen by it.
+ */
+export async function lockVendorRow(
+  tx: Tx,
+  vendorId: string,
+): Promise<{
+  id: string;
+  orgId: string;
+  payoutMethod: string | null;
+  payoutEnc: Uint8Array | null;
+  payoutHint: string | null;
+  payoutUpdatedById: string | null;
+}> {
+  const rows = await tx.$queryRaw<
+    {
+      id: string;
+      orgId: string;
+      payoutMethod: string | null;
+      payoutEnc: Uint8Array | null;
+      payoutHint: string | null;
+      payoutUpdatedById: string | null;
+    }[]
+  >`SELECT "id", "orgId", "payoutMethod"::text AS "payoutMethod", "payoutEnc", "payoutHint", "payoutUpdatedById" FROM "vendors" WHERE "id" = ${vendorId}::uuid FOR UPDATE`;
+  const row = rows[0];
+  if (!row) throw AppError.notFound('Vendor');
+  return row;
+}
+
+/**
  * Money out (design §5.3, phase 10, phase 14 & phase 18): M-Pesa B2C remittance, deposit-refund,
  * and vendor-bill payouts, plus bank bulk files for remittances. A payout is never retried
  * automatically; anything unclear waits for a person.
@@ -473,6 +503,19 @@ export class PayoutsService {
 
   // ── Sending a vendor bill payout (phase 18, slice 4) ──
 
+  private assertNotLastVendorPayoutEditor(
+    payoutUpdatedById: string | null,
+    userId: string,
+    isOwner: boolean,
+  ) {
+    if (!isOwner && payoutUpdatedById === userId) {
+      throw AppError.conflict(
+        'Someone other than the person who last changed the vendor’s payout details must send this payout.',
+        'SAME_PERSON',
+      );
+    }
+  }
+
   private async assertVendorBillSecondPerson(
     orgId: string,
     bill: {
@@ -481,7 +524,12 @@ export class PayoutsService {
       vendor: { payoutUpdatedById: string | null };
     },
     userId: string,
+    isOwner: boolean,
   ) {
+    // Phase 18 slice 5 (E1): the last editor of the vendor's payout details can never send or
+    // resolve that vendor's payout regardless of the WORK_ORDER approval rule; owner is exempt.
+    this.assertNotLastVendorPayoutEditor(bill.vendor.payoutUpdatedById, userId, isOwner);
+
     const rule = await this.db.approvalRule.findUnique({
       where: { orgId_kind: { orgId, kind: 'WORK_ORDER' } },
       select: { minAmount: true },
@@ -490,12 +538,6 @@ export class PayoutsService {
     if (bill.createdById === userId) {
       throw AppError.conflict(
         'Someone other than the person who verified the work order must send this payout.',
-        'SAME_PERSON',
-      );
-    }
-    if (bill.vendor.payoutUpdatedById === userId) {
-      throw AppError.conflict(
-        'Someone other than the person who last changed the vendor’s payout details must send this payout.',
         'SAME_PERSON',
       );
     }
@@ -540,18 +582,9 @@ export class PayoutsService {
       throw AppError.conflict('Only an unpaid vendor bill can be paid', 'VENDOR_BILL_STATE');
     }
 
-    await this.assertVendorBillSecondPerson(ctx.orgId, bill, ctx.userId);
+    await this.assertVendorBillSecondPerson(ctx.orgId, bill, ctx.userId, ctx.isOwner);
 
     if (bill.vendor.payoutMethod !== 'MPESA' || !bill.vendor.payoutEnc) {
-      throw AppError.conflict('The vendor’s payout method isn’t M-Pesa', 'PAYOUT_NOT_MPESA');
-    }
-    const details = JSON.parse(
-      this.cipher.decrypt(
-        bill.vendor.payoutEnc,
-        `${bill.vendor.orgId}:vendor.${bill.vendor.id}.payout`,
-      ),
-    ) as { phone?: string };
-    if (!details.phone) {
       throw AppError.conflict('The vendor’s payout method isn’t M-Pesa', 'PAYOUT_NOT_MPESA');
     }
 
@@ -571,12 +604,30 @@ export class PayoutsService {
     const { target, secrets } = this.target(account);
 
     const ourRef = `HODI-${randomUUID()}`;
-    let payoutId: string;
+    let created: { payoutId: string; phone: string };
     try {
-      payoutId = await this.db.$transaction(async (tx) => {
+      created = await this.db.$transaction(async (tx) => {
         const locked = await lockVendorBillRow(tx, bill.id);
         if (locked.status !== 'UNPAID') {
           throw AppError.conflict('Only an unpaid vendor bill can be paid', 'VENDOR_BILL_STATE');
+        }
+        const lockedVendor = await lockVendorRow(tx, bill.vendor.id);
+        this.assertNotLastVendorPayoutEditor(
+          lockedVendor.payoutUpdatedById,
+          ctx.userId,
+          ctx.isOwner,
+        );
+        if (lockedVendor.payoutMethod !== 'MPESA' || !lockedVendor.payoutEnc) {
+          throw AppError.conflict('The vendor’s payout method isn’t M-Pesa', 'PAYOUT_NOT_MPESA');
+        }
+        const details = JSON.parse(
+          this.cipher.decrypt(
+            lockedVendor.payoutEnc,
+            `${lockedVendor.orgId}:vendor.${lockedVendor.id}.payout`,
+          ),
+        ) as { phone?: string };
+        if (!details.phone) {
+          throw AppError.conflict('The vendor’s payout method isn’t M-Pesa', 'PAYOUT_NOT_MPESA');
         }
         const openCount = await tx.payout.count({
           where: { vendorBillId: bill.id, state: { in: ['PENDING', 'UNCERTAIN'] } },
@@ -595,7 +646,7 @@ export class PayoutsService {
             vendorBillId: bill.id,
             accountId: account.id,
             amount: netAmount,
-            phone: details.phone!,
+            phone: details.phone,
             originatorConversationId: ourRef,
             idempotencyKey: idempotencyKey ?? null,
             requestedById: ctx.userId,
@@ -612,12 +663,12 @@ export class PayoutsService {
               gross: bill.amount,
               withholding: bill.withholdingAmount,
               net: netAmount,
-              to: bill.vendor.payoutHint ?? maskMpesaPhone(details.phone!),
+              to: lockedVendor.payoutHint ?? maskMpesaPhone(details.phone),
             },
           },
           tx,
         );
-        return p.id;
+        return { payoutId: p.id, phone: details.phone };
       });
     } catch (e) {
       if (idempotencyKey && violatesUnique(e, 'idempotencyKey')) {
@@ -636,11 +687,11 @@ export class PayoutsService {
     }
 
     await this.dispatchB2c({
-      payoutId,
+      payoutId: created.payoutId,
       account,
       target,
       secrets,
-      phone: details.phone,
+      phone: created.phone,
       amount: netAmount,
       remarks: `${bill.number} ${bill.workOrder.number}`.slice(0, 100),
       occasion: bill.number,
@@ -1052,7 +1103,7 @@ export class PayoutsService {
     });
     if (!bill) throw AppError.notFound('Vendor bill');
 
-    await this.assertVendorBillSecondPerson(ctx.orgId, bill, ctx.userId);
+    await this.assertVendorBillSecondPerson(ctx.orgId, bill, ctx.userId, ctx.isOwner);
 
     const p = await this.db.payout.findFirst({
       where: { vendorBillId: bill.id, state: 'UNCERTAIN' },

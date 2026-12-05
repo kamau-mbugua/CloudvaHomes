@@ -88,6 +88,23 @@ function VendorsListTab() {
     placeholderData: keepPreviousData,
   });
   const rows = list.data?.data ?? [];
+  const propsQuery = useQuery({
+    queryKey: ['properties', 'vendor-service-areas'],
+    queryFn: () =>
+      api
+        .get<PageEnvelope<{ id: string; name: string }>>('/properties', { pageSize: 200 })
+        .then((r) => r.data),
+    staleTime: 60_000,
+  });
+  const propNameById = new Map((propsQuery.data ?? []).map((p) => [p.id, p.name]));
+
+  const formatServiceArea = (ids?: string[]) => {
+    if (!ids || ids.length === 0) return 'All properties';
+    return ids.map((id) => propNameById.get(id) ?? 'Property').join(', ');
+  };
+
+  const formatRating = (r?: { average: number | null; count: number }) =>
+    r && r.count > 0 && r.average !== null ? `${r.average.toFixed(1)} (${r.count})` : '—';
 
   return (
     <>
@@ -150,6 +167,8 @@ function VendorsListTab() {
               <tr>
                 <th>Vendor</th>
                 <th>Trades</th>
+                <th>Service area</th>
+                <th>Ratings</th>
                 <th>Payout</th>
                 <th className="num">Open jobs</th>
                 <th>Status</th>
@@ -174,6 +193,12 @@ function VendorsListTab() {
                     {v.trades.map((t) => MAINTENANCE_CATEGORIES[t] ?? t).join(', ') || (
                       <span className="ad__muted">—</span>
                     )}
+                  </td>
+                  <td>{formatServiceArea(v.propertyIds)}</td>
+                  <td>
+                    <span className="ad__sub">
+                      Staff: {formatRating(v.ratings?.staff)} · Tenants: {formatRating(v.ratings?.tenant)}
+                    </span>
                   </td>
                   <td>
                     {v.payout?.masked ? (
@@ -718,11 +743,21 @@ function VendorSheet({ vendor, onClose }: { vendor: Vendor | null; onClose: () =
   const toast = useToast();
   const canEdit = useCan('maintenance:update');
   const canEditPayout = useCan('expenses:update');
+  const propsQuery = useQuery({
+    queryKey: ['properties', 'vendor-service-areas'],
+    queryFn: () =>
+      api
+        .get<PageEnvelope<{ id: string; name: string }>>('/properties', { pageSize: 200 })
+        .then((r) => r.data),
+    staleTime: 60_000,
+  });
   const [name, setName] = useState(vendor?.name ?? '');
   const [phone, setPhone] = useState(vendor?.phone ?? '');
   const [email, setEmail] = useState(vendor?.email ?? '');
   const [kraPin, setKraPin] = useState(vendor?.kraPin ?? '');
   const [trades, setTrades] = useState<string[]>(vendor?.trades ?? []);
+  const [propertyIds, setPropertyIds] = useState<string[]>(vendor?.propertyIds ?? []);
+  const [propertyIdsTouched, setPropertyIdsTouched] = useState(false);
   const [notes, setNotes] = useState(vendor?.notes ?? '');
   const [errors, setErrors] = useState<Record<string, string>>({});
 
@@ -806,12 +841,18 @@ function VendorSheet({ vendor, onClose }: { vendor: Vendor | null; onClose: () =
       email: email.trim() || null,
       kraPin: pinCheck.normalized ?? '',
       trades,
+      ...(propertyIdsTouched ? { propertyIds } : {}),
       notes: notes.trim() || null,
     });
   };
 
   const toggle = (t: string) =>
     setTrades((cur) => (cur.includes(t) ? cur.filter((x) => x !== t) : [...cur, t]));
+
+  const toggleProperty = (pid: string) => {
+    setPropertyIdsTouched(true);
+    setPropertyIds((cur) => (cur.includes(pid) ? cur.filter((x) => x !== pid) : [...cur, pid]));
+  };
 
   return (
     <Sheet
@@ -905,6 +946,31 @@ function VendorSheet({ vendor, onClose }: { vendor: Vendor | null; onClose: () =
             </label>
           ))}
         </fieldset>
+        {(propsQuery.data ?? []).length > 0 ? (
+          <fieldset
+            style={{
+              border: 0,
+              padding: 0,
+              marginTop: '0.75rem',
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: 8,
+            }}
+          >
+            <legend>Service area (leave all unchecked for all properties)</legend>
+            {(propsQuery.data ?? []).map((p) => (
+              <label key={p.id} className="py__daterange">
+                <input
+                  type="checkbox"
+                  checked={propertyIds.includes(p.id)}
+                  onChange={() => toggleProperty(p.id)}
+                  disabled={!canEdit}
+                />
+                <span>{p.name}</span>
+              </label>
+            ))}
+          </fieldset>
+        ) : null}
       </form>
 
       {vendor && canEditPayout ? (

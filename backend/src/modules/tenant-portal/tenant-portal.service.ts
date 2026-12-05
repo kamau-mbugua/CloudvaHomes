@@ -24,7 +24,10 @@ import { UploadsService } from '../files/uploads.service.js';
 import { FundLedgerService } from '../funds/fund-ledger.service.js';
 import { FundsService } from '../funds/funds.service.js';
 import { assertFundStatementWindow, toOwnerFundStatement } from '../funds/owner-fund-statement.js';
-import type { CreateTenantMaintenanceRequestDto } from '../maintenance/maintenance.dto.js';
+import type {
+  CreateTenantMaintenanceRequestDto,
+  RateMaintenanceRequestDto,
+} from '../maintenance/maintenance.dto.js';
 import { MaintenanceService } from '../maintenance/maintenance.service.js';
 import { StkService } from '../mpesa/stk.service.js';
 import { AccountsService } from '../payments/accounts.service.js';
@@ -621,6 +624,10 @@ export class TenantPortalService {
 
   createRequest(tenantId: string, dto: CreateTenantMaintenanceRequestDto) {
     return this.as(tenantId, () => this.maintenance.createForTenant(tenantId, dto));
+  }
+
+  rateRequest(tenantId: string, requestId: string, dto: RateMaintenanceRequestDto) {
+    return this.as(tenantId, () => this.maintenance.rateForTenant(tenantId, requestId, dto));
   }
 
   uploadMaintenancePhoto(tenantId: string, file?: { buffer: Buffer; size: number }) {

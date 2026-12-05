@@ -29,6 +29,12 @@ export class VendorsController {
     return this.vendors.list(q);
   }
 
+  @Get(':id')
+  @RequirePermission('maintenance:view')
+  async get(@Param('id', ParseUUIDPipe) id: string) {
+    return ok(await this.vendors.get(id));
+  }
+
   @Post()
   @RequirePermission('maintenance:update')
   async create(@Body() dto: CreateVendorDto) {

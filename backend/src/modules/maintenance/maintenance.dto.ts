@@ -1,15 +1,19 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
   IsIn,
+  IsInt,
   IsOptional,
   IsString,
   IsUUID,
   IsBoolean,
   IsEmail,
   Matches,
+  Max,
   MaxLength,
+  Min,
   MinLength,
   ValidateIf,
 } from 'class-validator';
@@ -237,6 +241,11 @@ export class ListVendorsQueryDto extends PaginationQueryDto {
   @IsOptional()
   @IsIn(['true', 'false', 'all'])
   active?: 'true' | 'false' | 'all';
+
+  @ApiPropertyOptional({ description: 'Only vendors serving this property (or all properties)' })
+  @IsOptional()
+  @IsUUID()
+  propertyId?: string;
 }
 
 export class CreateVendorDto {
@@ -255,6 +264,16 @@ export class CreateVendorDto {
   @ArrayMaxSize(MAINTENANCE_CATEGORIES.length)
   @IsIn(MAINTENANCE_CATEGORIES, { each: true })
   trades?: MaintenanceCategoryValue[];
+
+  @ApiPropertyOptional({
+    type: [String],
+    description: 'Properties this vendor serves; empty means all properties',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(500)
+  @IsUUID('all', { each: true })
+  propertyIds?: string[];
 
   @ApiPropertyOptional({ nullable: true })
   @IsOptional()
@@ -307,4 +326,19 @@ export class VendorCompleteJobDto {
   @ArrayMaxSize(10)
   @IsUUID('all', { each: true })
   photoUploadIds?: string[];
+}
+
+export class RateMaintenanceRequestDto {
+  @ApiProperty({ minimum: 1, maximum: 5 })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(5)
+  stars!: number;
+
+  @ApiPropertyOptional({ maxLength: 500 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  comment?: string;
 }

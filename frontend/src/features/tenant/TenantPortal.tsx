@@ -25,14 +25,14 @@ import { Field } from '../portfolio/ui';
 import {
   MAINTENANCE_CATEGORIES,
   MAINTENANCE_PRIORITIES,
-  MAINTENANCE_STATUSES,
 } from '../maintenance/types';
 import {
   createTenantRequest, downloadTenantInvoice, downloadTenantReceipt,
   downloadTenantStatement, downloadTenantUnitStatement,
-  keys as tenantKeys, tenantErrorMessage, uploadTenantPhoto,
+  keys as tenantKeys, rateTenantRequest, tenantErrorMessage, type TenantMaintenanceRequestItem, uploadTenantPhoto,
   useTenantInvoice, useTenantInvoices, useTenantOverview, useTenantPayments, useTenantRequests, useTenantStatement, useTenantUnitStatement,
 } from './api';
+import { tenantRatingDisplay, tenantStageDisplay } from './requestProgress';
 import { PaySheet } from './PaySheet';
 import { currentTenancies, homeText } from './rules';
 import type { ConsolidatedTenancy, PortalTenancy } from './types';
@@ -514,6 +514,7 @@ function RequestsSection({ account, heading, tenancyId }: { account: TenantOf; h
   const { overview } = useTenantContext();
   const [page, setPage] = useState(1);
   const [creating, setCreating] = useState(false);
+  const [ratingRequest, setRatingRequest] = useState<TenantMaintenanceRequestItem | null>(null);
   const list = useTenantRequests(account.tenantId, page);
   const orgName = account.organization.name;
   const all = currentTenancies(
@@ -546,38 +547,93 @@ function RequestsSection({ account, heading, tenancyId }: { account: TenantOf; h
         </div>
       ) : (
         <ul className="tp__rows tp__rows--card">
-          {rows.map((r) => (
-            <li key={r.id} className="tp__row tp__row--static">
-              <span className="tp__rowmain">
-                <strong>
-                  {r.title}{' '}
-                  <span
-                    className={`ad__badge ${
-                      r.status === 'RESOLVED'
-                        ? 'ad__badge--ok'
-                        : r.status === 'IN_PROGRESS'
-                          ? 'ad__badge--warn'
-                          : r.status === 'CANCELLED'
+          {rows.map((r) => {
+            const stageInfo = tenantStageDisplay(r.stage);
+            const ratingInfo = tenantRatingDisplay(r);
+            return (
+              <li key={r.id} className="tp__row tp__row--static">
+                <span className="tp__rowmain">
+                  <strong>
+                    {r.title}{' '}
+                    <span
+                      className={`ad__badge ${
+                        r.stage === 'RESOLVED'
+                          ? 'ad__badge--ok'
+                          : r.stage === 'CANCELLED'
                             ? 'ad__badge--neutral'
-                            : 'ad__badge--bad'
-                    }`}
-                  >
-                    {MAINTENANCE_STATUSES[r.status] ?? r.status}
-                  </span>
-                </strong>
-                <span className="ad__sub">
-                  <span className="code">{r.number}</span> · {r.property.name} Unit {r.unit.number} ·{' '}
-                  {MAINTENANCE_CATEGORIES[r.category] ?? r.category} · {formatDay(r.createdAt.slice(0, 10))}
-                </span>
-                <span className="ad__sub">{r.description}</span>
-                {r.resolutionNote ? (
+                            : r.stage === 'REPORTED'
+                              ? 'ad__badge--bad'
+                              : 'ad__badge--warn'
+                      }`}
+                    >
+                      {stageInfo.label}
+                    </span>
+                    {r.late ? (
+                      <>
+                        {' '}
+                        <span className="ad__badge ad__badge--bad">Late</span>
+                      </>
+                    ) : null}
+                  </strong>
+                  {!stageInfo.isCancelled ? (
+                    <span
+                      className="ad__sub"
+                      aria-label="Repair progress"
+                      style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}
+                    >
+                      {stageInfo.steps.map((step, idx) => (
+                        <span
+                          key={step.key}
+                          style={{
+                            fontWeight: idx === stageInfo.activeIndex ? 600 : 400,
+                            opacity: idx <= stageInfo.activeIndex ? 1 : 0.45,
+                          }}
+                        >
+                          {idx > 0 ? '→ ' : ''}
+                          {step.label}
+                        </span>
+                      ))}
+                    </span>
+                  ) : null}
                   <span className="ad__sub">
-                    <strong>Update:</strong> {r.resolutionNote}
+                    <span className="code">{r.number}</span> · {r.property.name} Unit {r.unit.number} ·{' '}
+                    {MAINTENANCE_CATEGORIES[r.category] ?? r.category} · {formatDay(r.createdAt.slice(0, 10))}
                   </span>
-                ) : null}
-              </span>
-            </li>
-          ))}
+                  {r.vendorName ? (
+                    <span className="ad__sub">Repairer: {r.vendorName}</span>
+                  ) : null}
+                  {r.targetAt ? (
+                    <span className="ad__sub">
+                      We aim to fix this by {formatDay(r.targetAt.slice(0, 10))}
+                    </span>
+                  ) : null}
+                  <span className="ad__sub">{r.description}</span>
+                  {r.resolutionNote ? (
+                    <span className="ad__sub">
+                      <strong>Update:</strong> {r.resolutionNote}
+                    </span>
+                  ) : null}
+                  {ratingInfo.showSavedRating && r.rating ? (
+                    <span className="ad__sub">
+                      <strong>Your rating:</strong> {r.rating.stars}/5
+                      {r.rating.comment ? ` — ${r.rating.comment}` : ''}
+                    </span>
+                  ) : null}
+                  {ratingInfo.showRateButton ? (
+                    <span style={{ marginTop: 4 }}>
+                      <button
+                        type="button"
+                        className="nx-btn nx-btn--sm"
+                        onClick={() => setRatingRequest(r)}
+                      >
+                        Rate this repair
+                      </button>
+                    </span>
+                  ) : null}
+                </span>
+              </li>
+            );
+          })}
         </ul>
       )}
       <Pager meta={list.data?.meta} onPage={setPage} />
@@ -590,7 +646,104 @@ function RequestsSection({ account, heading, tenancyId }: { account: TenantOf; h
           onClose={() => setCreating(false)}
         />
       ) : null}
+
+      {ratingRequest ? (
+        <TenantRateRequestSheet
+          tenantId={account.tenantId}
+          orgName={orgName}
+          request={ratingRequest}
+          onClose={() => setRatingRequest(null)}
+        />
+      ) : null}
     </section>
+  );
+}
+
+function TenantRateRequestSheet({
+  tenantId,
+  orgName,
+  request,
+  onClose,
+}: {
+  tenantId: string;
+  orgName: string;
+  request: TenantMaintenanceRequestItem;
+  onClose: () => void;
+}) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [stars, setStars] = useState(5);
+  const [comment, setComment] = useState('');
+
+  const rateMut = useMutation({
+    mutationFn: () =>
+      rateTenantRequest(tenantId, request.id, {
+        stars,
+        ...(comment.trim() ? { comment: comment.trim() } : {}),
+      }),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: [...tenantKeys.account(tenantId), 'requests'] });
+      toast.saved('Thank you for rating this repair.');
+      onClose();
+    },
+  });
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    rateMut.mutate();
+  };
+
+  return (
+    <Sheet title={`Rate repair — ${request.number}`} onClose={onClose}>
+      <form className="fm" onSubmit={submit}>
+        <div className="fm__grid">
+          <Field id="t-rate-stars" label="How was the repair?" wide>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {[1, 2, 3, 4, 5].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  className={`nx-btn nx-btn--sm${stars === n ? ' nx-btn--primary' : ''}`}
+                  onClick={() => setStars(n)}
+                >
+                  {n} {n === 1 ? 'star' : 'stars'}
+                </button>
+              ))}
+            </div>
+          </Field>
+          <Field id="t-rate-comment" label="Comment (optional)" wide>
+            <textarea
+              id="t-rate-comment"
+              className="nx-textarea"
+              rows={3}
+              maxLength={500}
+              placeholder="Share anything that went well or could be better…"
+              value={comment}
+              onChange={(e) => setComment(e.target.value)}
+            />
+          </Field>
+        </div>
+
+        {rateMut.isError ? (
+          <p className="ad__error" role="alert">
+            {tenantErrorMessage(rateMut.error, orgName)}
+          </p>
+        ) : null}
+
+        <div className="sh__foot">
+          <button type="button" className="nx-btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            type="submit"
+            className="nx-btn nx-btn--primary"
+            disabled={rateMut.isPending}
+          >
+            {rateMut.isPending ? 'Saving…' : 'Submit rating'}
+          </button>
+        </div>
+      </form>
+    </Sheet>
   );
 }
 

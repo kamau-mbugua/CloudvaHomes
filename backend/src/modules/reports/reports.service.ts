@@ -13,7 +13,12 @@ import {
   tenancyScope,
   unitScope,
 } from '../portfolio/property-scope.js';
-import { isOverdue, overdueWhere } from '../maintenance/sla.js';
+import {
+  isOverdue,
+  overdueWhere,
+  readResponseTargets,
+  type ResponseHours,
+} from '../maintenance/sla.js';
 import { summarizePendingApprovals } from '../approvals/approval-rules.math.js';
 import { ApprovalsService } from '../approvals/approvals.service.js';
 import { addDaysIso } from '../applicants/application-rules.js';
@@ -77,6 +82,14 @@ export class ReportsService {
 
   private org() {
     return orgContext().orgId;
+  }
+
+  private async loadResponseHours(): Promise<ResponseHours> {
+    const org = await this.db.organization.findUnique({
+      where: { id: this.org() },
+      select: { settings: true },
+    });
+    return readResponseTargets(org?.settings).hours;
   }
 
   /** `AND <col> = ANY(...)` for property-limited callers, and for an optional property filter. */
@@ -275,8 +288,9 @@ export class ReportsService {
             )
         : Promise.resolve([]),
       perms?.has('maintenance:view') && propIds.length
-        ? this.db.maintenanceRequest
-            .findMany({
+        ? Promise.all([
+            this.loadResponseHours(),
+            this.db.maintenanceRequest.findMany({
               where: {
                 AND: [
                   { property: propertyScope() },
@@ -289,29 +303,29 @@ export class ReportsService {
                 unit: { select: { id: true, number: true } },
                 vendor: { select: { id: true, name: true, phone: true } },
               },
-            })
-            .then((rows) =>
-              rows
-                .map((r) => ({
-                  id: r.id,
-                  number: r.number,
-                  title: r.title,
-                  category: r.category,
-                  priority: r.priority,
-                  status: r.status,
-                  overdue: isOverdue(r, now),
-                  unit: r.unit,
-                  property: r.property,
-                  vendor: r.vendor,
-                  createdAt: r.createdAt,
-                }))
-                .sort(
-                  (a, b) =>
-                    Number(b.overdue) - Number(a.overdue) ||
-                    (priorityRank[a.priority] ?? 9) - (priorityRank[b.priority] ?? 9) ||
-                    a.createdAt.getTime() - b.createdAt.getTime(),
-                ),
-            )
+            }),
+          ]).then(([responseHours, rows]) =>
+            rows
+              .map((r) => ({
+                id: r.id,
+                number: r.number,
+                title: r.title,
+                category: r.category,
+                priority: r.priority,
+                status: r.status,
+                overdue: isOverdue(r, now, responseHours),
+                unit: r.unit,
+                property: r.property,
+                vendor: r.vendor,
+                createdAt: r.createdAt,
+              }))
+              .sort(
+                (a, b) =>
+                  Number(b.overdue) - Number(a.overdue) ||
+                  (priorityRank[a.priority] ?? 9) - (priorityRank[b.priority] ?? 9) ||
+                  a.createdAt.getTime() - b.createdAt.getTime(),
+              ),
+          )
         : Promise.resolve([]),
     ]);
 
@@ -458,7 +472,7 @@ export class ReportsService {
             AND: [
               { property: propertyScope() },
               propertyId ? { propertyId } : {},
-              overdueWhere(new Date()),
+              overdueWhere(new Date(), await this.loadResponseHours()),
             ],
           },
         })
