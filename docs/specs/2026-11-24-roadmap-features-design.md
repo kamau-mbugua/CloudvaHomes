@@ -429,7 +429,12 @@ one to assign the job to, no quotes, no costs and no SLA.
 - [x] Tenant sees progress in the portal and rates the job. *Done 2026-12-05 (slice 5):* a
   tenant-only view with a progress stage and the repairer's name, no costs or staff details.
   The tenant rates a resolved job once, within 30 days; a low rating notifies staff.
-- [ ] Planned maintenance.
+- [x] Planned maintenance. *Done 2026-12-05 (slice 6):* plans repeat every 1 to 12 months on
+  a property or a unit, with an optional vendor and end date. The nightly run creates only
+  the latest due job, skips while the last one is still open, and sends the work order only
+  when auto-send is on and nothing needs approval (otherwise a draft for staff). Planned jobs
+  on a unit don't attach the tenant. Maintenance requests can now be for the whole property,
+  with no unit.
 
 ---
 
