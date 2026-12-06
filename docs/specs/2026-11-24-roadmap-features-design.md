@@ -881,7 +881,12 @@ the Guard role and assigned gates or properties).
   (landlord and agency organisations) limited to its properties, and a phone-sized gate
   screen in the web app: type the code or scan the QR code, let in with an optional plate,
   and mark out. Wrong guesses are limited. Staff see passes and the gate log per property.
-- [ ] Walk-in approvals.
+- [x] Walk-in approvals. *Done 2026-12-06 (slice 2):* the guard records a visitor with no
+  pass, and every resident of the unit gets an in-app notification and an SMS link to let
+  them in or turn them away. The first answer counts, for 30 minutes. With no answer in 3
+  minutes, or straight away for an empty unit, the guard decides, and the log records who
+  decided. Walk-ins enter once, on the day, and show in "Inside now" and the gate log. Also
+  fixed in slice 2: a pass stops working once the resident who made it no longer lives there.
 - [ ] Repeating passes for deliveries and staff.
 - [ ] Logs, reports and CSV export.
 - [ ] Arrears rule (phase 16).
