@@ -288,29 +288,63 @@ describe('Gate privacy and settings (phase 27, slice 5, e2e)', () => {
       walkInGuardWaitMinutes: 3,
       exportReasonRequired: false,
       privacyPolicyUrl: null,
+      logRetentionMonths: 12,
     });
 
     // Manager without settings:update gets 403
     await patch(
       '/organization',
-      { gate: { walkInGuardWaitMinutes: 2, exportReasonRequired: false, privacyPolicyUrl: null } },
+      {
+        gate: {
+          walkInGuardWaitMinutes: 2,
+          exportReasonRequired: false,
+          privacyPolicyUrl: null,
+          logRetentionMonths: 12,
+        },
+      },
       403,
       manager,
     );
 
     // Bad values & wrong types (never coerced) -> 422
     const badPayloads = [
-      { walkInGuardWaitMinutes: 0, exportReasonRequired: false, privacyPolicyUrl: null },
-      { walkInGuardWaitMinutes: 16, exportReasonRequired: false, privacyPolicyUrl: null },
-      { walkInGuardWaitMinutes: 2.5, exportReasonRequired: false, privacyPolicyUrl: null },
-      { walkInGuardWaitMinutes: '5', exportReasonRequired: false, privacyPolicyUrl: null },
-      { walkInGuardWaitMinutes: 3, exportReasonRequired: 'true', privacyPolicyUrl: null },
+      {
+        walkInGuardWaitMinutes: 0,
+        exportReasonRequired: false,
+        privacyPolicyUrl: null,
+        logRetentionMonths: 12,
+      },
+      {
+        walkInGuardWaitMinutes: 16,
+        exportReasonRequired: false,
+        privacyPolicyUrl: null,
+        logRetentionMonths: 12,
+      },
+      {
+        walkInGuardWaitMinutes: 2.5,
+        exportReasonRequired: false,
+        privacyPolicyUrl: null,
+        logRetentionMonths: 12,
+      },
+      {
+        walkInGuardWaitMinutes: '5',
+        exportReasonRequired: false,
+        privacyPolicyUrl: null,
+        logRetentionMonths: 12,
+      },
+      {
+        walkInGuardWaitMinutes: 3,
+        exportReasonRequired: 'true',
+        privacyPolicyUrl: null,
+        logRetentionMonths: 12,
+      },
       {
         walkInGuardWaitMinutes: 3,
         exportReasonRequired: false,
         privacyPolicyUrl: 'http://bad.example.com',
+        logRetentionMonths: 12,
       },
-      { walkInGuardWaitMinutes: 3, exportReasonRequired: false }, // missing privacyPolicyUrl
+      { walkInGuardWaitMinutes: 3, exportReasonRequired: false, logRetentionMonths: 12 }, // missing privacyPolicyUrl
     ];
     for (const gate of badPayloads) {
       await patch('/organization', { gate }, 422, owner);
@@ -338,13 +372,14 @@ describe('Gate privacy and settings (phase 27, slice 5, e2e)', () => {
     expect(earlyDefault.error.code).toBe('TOO_EARLY');
     expect(earlyDefault.error.message).toContain('Wait 3 minutes');
 
-    // Owner saves all three settings -> audited & read back
+    // Owner saves all gate settings -> audited & read back
     const saved = (
       await patch('/organization', {
         gate: {
           walkInGuardWaitMinutes: 1,
           exportReasonRequired: true,
           privacyPolicyUrl: 'https://kilimani.co.ke/privacy',
+          logRetentionMonths: 12,
         },
       })
     ).data;
@@ -352,6 +387,7 @@ describe('Gate privacy and settings (phase 27, slice 5, e2e)', () => {
       walkInGuardWaitMinutes: 1,
       exportReasonRequired: true,
       privacyPolicyUrl: 'https://kilimani.co.ke/privacy',
+      logRetentionMonths: 12,
     });
 
     const orgAudit = await t.prisma.auditLog.findFirst({
@@ -362,6 +398,7 @@ describe('Gate privacy and settings (phase 27, slice 5, e2e)', () => {
       walkInGuardWaitMinutes: 1,
       exportReasonRequired: true,
       privacyPolicyUrl: 'https://kilimani.co.ke/privacy',
+      logRetentionMonths: 12,
     });
 
     // Test 8: With 1-minute wait, walk-in asked 50s ago shows ~10s left (±2) and gets 409 TOO_EARLY ("Wait 1 minute...")
@@ -435,6 +472,7 @@ describe('Gate privacy and settings (phase 27, slice 5, e2e)', () => {
         walkInGuardWaitMinutes: 3,
         exportReasonRequired: true,
         privacyPolicyUrl: 'https://sunrise.co.ke/privacy',
+        logRetentionMonths: 12,
       },
     });
 
@@ -503,7 +541,12 @@ describe('Gate privacy and settings (phase 27, slice 5, e2e)', () => {
 
     // Clear privacyPolicyUrl -> public pass returns null
     await patch('/organization', {
-      gate: { walkInGuardWaitMinutes: 3, exportReasonRequired: false, privacyPolicyUrl: null },
+      gate: {
+        walkInGuardWaitMinutes: 3,
+        exportReasonRequired: false,
+        privacyPolicyUrl: null,
+        logRetentionMonths: 12,
+      },
     });
     const pubCleared = check(
       await t.http().get(`/api/v1/public/visitor-passes/${token}`),
@@ -610,7 +653,12 @@ describe('Gate privacy and settings (phase 27, slice 5, e2e)', () => {
 
     // The create response counts down from the organisation's wait (1 minute here).
     await patch('/organization', {
-      gate: { walkInGuardWaitMinutes: 1, exportReasonRequired: false, privacyPolicyUrl: null },
+      gate: {
+        walkInGuardWaitMinutes: 1,
+        exportReasonRequired: false,
+        privacyPolicyUrl: null,
+        logRetentionMonths: 12,
+      },
     });
     const fresh = (
       await post(

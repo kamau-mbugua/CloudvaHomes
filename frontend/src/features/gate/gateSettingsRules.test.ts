@@ -2,17 +2,23 @@ import { describe, expect, it } from 'vitest';
 import { ApiError } from '../../lib/api/client';
 import {
   exportErrorMessage,
+  isRetentionShortened,
+  LOG_RETENTION_KEEP_ALL,
+  LOG_RETENTION_OPTIONS,
+  retentionShortenWarning,
+  retentionToSelectValue,
   validateExportReason,
   validateGateSettingsForm,
 } from './gateSettingsRules';
 
 describe('gateSettingsRules (frontend unit test 4)', () => {
-  it('validates gate settings form (minutes 1–15, https URL or blank)', () => {
+  it('validates gate settings form (minutes 1–15, https URL or blank, retention & keep-all round trip)', () => {
     expect(
       validateGateSettingsForm({
         walkInGuardWaitMinutes: '5',
         exportReasonRequired: true,
         privacyPolicyUrl: 'https://estate.co.ke/privacy',
+        logRetentionMonths: '24',
       }),
     ).toEqual({
       ok: true,
@@ -20,15 +26,19 @@ describe('gateSettingsRules (frontend unit test 4)', () => {
         walkInGuardWaitMinutes: 5,
         exportReasonRequired: true,
         privacyPolicyUrl: 'https://estate.co.ke/privacy',
+        logRetentionMonths: 24,
       },
     });
 
-    // Blank URL clears to null
+    // Blank URL clears to null; 'all' <-> null round trip for Keep everything
+    expect(retentionToSelectValue(null)).toBe(LOG_RETENTION_KEEP_ALL);
+    expect(retentionToSelectValue(12)).toBe('12');
     expect(
       validateGateSettingsForm({
         walkInGuardWaitMinutes: '3',
         exportReasonRequired: false,
         privacyPolicyUrl: '   ',
+        logRetentionMonths: retentionToSelectValue(null),
       }),
     ).toEqual({
       ok: true,
@@ -36,6 +46,7 @@ describe('gateSettingsRules (frontend unit test 4)', () => {
         walkInGuardWaitMinutes: 3,
         exportReasonRequired: false,
         privacyPolicyUrl: null,
+        logRetentionMonths: null,
       },
     });
 
@@ -45,6 +56,7 @@ describe('gateSettingsRules (frontend unit test 4)', () => {
         walkInGuardWaitMinutes: '0',
         exportReasonRequired: false,
         privacyPolicyUrl: '',
+        logRetentionMonths: '12',
       }).ok,
     ).toBe(false);
     expect(
@@ -52,6 +64,7 @@ describe('gateSettingsRules (frontend unit test 4)', () => {
         walkInGuardWaitMinutes: '16',
         exportReasonRequired: false,
         privacyPolicyUrl: '',
+        logRetentionMonths: '12',
       }).ok,
     ).toBe(false);
     expect(
@@ -59,6 +72,7 @@ describe('gateSettingsRules (frontend unit test 4)', () => {
         walkInGuardWaitMinutes: '2.5',
         exportReasonRequired: false,
         privacyPolicyUrl: '',
+        logRetentionMonths: '12',
       }).ok,
     ).toBe(false);
 
@@ -68,6 +82,7 @@ describe('gateSettingsRules (frontend unit test 4)', () => {
         walkInGuardWaitMinutes: '3',
         exportReasonRequired: false,
         privacyPolicyUrl: 'http://estate.co.ke/privacy',
+        logRetentionMonths: '12',
       }).ok,
     ).toBe(false);
     expect(
@@ -75,8 +90,45 @@ describe('gateSettingsRules (frontend unit test 4)', () => {
         walkInGuardWaitMinutes: '3',
         exportReasonRequired: false,
         privacyPolicyUrl: `https://estate.co.ke/${'a'.repeat(300)}`,
+        logRetentionMonths: '12',
       }).ok,
     ).toBe(false);
+
+    // Invalid retention choice fails
+    expect(
+      validateGateSettingsForm({
+        walkInGuardWaitMinutes: '3',
+        exportReasonRequired: false,
+        privacyPolicyUrl: '',
+        logRetentionMonths: '7',
+      }).ok,
+    ).toBe(false);
+  });
+
+  it('lists all retention options and warns only when shortening retention', () => {
+    expect(LOG_RETENTION_OPTIONS.map((o) => o.months)).toEqual([6, 12, 18, 24, 36, null]);
+
+    // 1. Saved keep everything -> any number warns
+    expect(isRetentionShortened(null, 12)).toBe(true);
+    expect(retentionShortenWarning(null, 12)).toBe(
+      'Records older than 12 months will be deleted tonight.',
+    );
+
+    // 2. Saved N -> keep everything does not warn
+    expect(isRetentionShortened(12, null)).toBe(false);
+    expect(retentionShortenWarning(12, null)).toBeNull();
+
+    // 3. Saved N -> smaller warns and names the new number
+    expect(isRetentionShortened(12, 6)).toBe(true);
+    expect(retentionShortenWarning(12, 6)).toBe(
+      'Records older than 6 months will be deleted tonight.',
+    );
+
+    // 4. Same or longer does not warn
+    expect(isRetentionShortened(12, 12)).toBe(false);
+    expect(isRetentionShortened(12, 24)).toBe(false);
+    expect(isRetentionShortened(null, null)).toBe(false);
+    expect(retentionShortenWarning(12, 24)).toBeNull();
   });
 
   it('validates export reason (blank/spaces, trimmed, required vs optional, max 200)', () => {

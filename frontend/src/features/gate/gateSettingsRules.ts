@@ -5,17 +5,70 @@ export const MIN_WALK_IN_GUARD_WAIT_MINUTES = 1;
 export const MAX_WALK_IN_GUARD_WAIT_MINUTES = 15;
 export const MAX_PRIVACY_POLICY_URL_LENGTH = 300;
 export const MAX_EXPORT_REASON_LENGTH = 200;
+export const LOG_RETENTION_KEEP_ALL = 'all';
+
+export const LOG_RETENTION_OPTIONS: readonly {
+  value: string;
+  label: string;
+  months: number | null;
+}[] = [
+  { value: '6', label: '6 months', months: 6 },
+  { value: '12', label: '12 months (default)', months: 12 },
+  { value: '18', label: '18 months', months: 18 },
+  { value: '24', label: '24 months', months: 24 },
+  { value: '36', label: '36 months', months: 36 },
+  { value: LOG_RETENTION_KEEP_ALL, label: 'Keep everything', months: null },
+];
+
+const ALLOWED_RETENTION_NUMBERS = new Set([6, 12, 18, 24, 36]);
 
 export const DEFAULT_GATE_SETTINGS: GateSettings = {
   walkInGuardWaitMinutes: 3,
   exportReasonRequired: false,
   privacyPolicyUrl: null,
+  logRetentionMonths: 12,
 };
+
+export function retentionToSelectValue(months: number | null): string {
+  return months === null ? LOG_RETENTION_KEEP_ALL : String(months);
+}
+
+export function parseRetentionSelectValue(
+  raw: string,
+): { ok: true; months: number | null } | { ok: false; error: string } {
+  const trimmed = raw.trim();
+  if (trimmed === LOG_RETENTION_KEEP_ALL) {
+    return { ok: true, months: null };
+  }
+  if (/^\d+$/.test(trimmed)) {
+    const n = Number(trimmed);
+    if (ALLOWED_RETENTION_NUMBERS.has(n)) {
+      return { ok: true, months: n };
+    }
+  }
+  return {
+    ok: false,
+    error: 'Choose 6, 12, 18, 24 or 36 months, or Keep everything.',
+  };
+}
+
+/** True when switching from `saved` to `next` shortens how long gate records are kept. */
+export function isRetentionShortened(saved: number | null, next: number | null): boolean {
+  if (next === null) return false;
+  if (saved === null) return true;
+  return next < saved;
+}
+
+export function retentionShortenWarning(saved: number | null, next: number | null): string | null {
+  if (!isRetentionShortened(saved, next) || next === null) return null;
+  return `Records older than ${next} months will be deleted tonight.`;
+}
 
 export function validateGateSettingsForm(input: {
   walkInGuardWaitMinutes: string;
   exportReasonRequired: boolean;
   privacyPolicyUrl: string;
+  logRetentionMonths: string;
 }): { ok: true; value: GateSettings } | { ok: false; error: string } {
   const rawMinutes = input.walkInGuardWaitMinutes.trim();
   if (!/^\d+$/.test(rawMinutes)) {
@@ -56,12 +109,18 @@ export function validateGateSettingsForm(input: {
     }
   }
 
+  const retentionCheck = parseRetentionSelectValue(input.logRetentionMonths);
+  if (!retentionCheck.ok) {
+    return retentionCheck;
+  }
+
   return {
     ok: true,
     value: {
       walkInGuardWaitMinutes: minutes,
       exportReasonRequired: Boolean(input.exportReasonRequired),
       privacyPolicyUrl,
+      logRetentionMonths: retentionCheck.months,
     },
   };
 }

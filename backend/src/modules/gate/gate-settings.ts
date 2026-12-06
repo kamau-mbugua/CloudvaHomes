@@ -4,17 +4,23 @@ import { DEFAULT_WALK_IN_GUARD_WAIT_MINUTES } from './walk-in.rules.js';
 export const MIN_WALK_IN_GUARD_WAIT_MINUTES = 1;
 export const MAX_WALK_IN_GUARD_WAIT_MINUTES = 15;
 export const MAX_PRIVACY_POLICY_URL_LENGTH = 300;
+export const ALLOWED_LOG_RETENTION_MONTHS = [6, 12, 18, 24, 36] as const;
+export const DEFAULT_LOG_RETENTION_MONTHS = 12;
+
+export type LogRetentionMonths = (typeof ALLOWED_LOG_RETENTION_MONTHS)[number];
 
 export interface GateSettings {
   walkInGuardWaitMinutes: number;
   exportReasonRequired: boolean;
   privacyPolicyUrl: string | null;
+  logRetentionMonths: number | null;
 }
 
 export const DEFAULT_GATE_SETTINGS: GateSettings = {
   walkInGuardWaitMinutes: DEFAULT_WALK_IN_GUARD_WAIT_MINUTES,
   exportReasonRequired: false,
   privacyPolicyUrl: null,
+  logRetentionMonths: DEFAULT_LOG_RETENTION_MONTHS,
 };
 
 function isValidWaitMinutes(v: unknown): v is number {
@@ -23,6 +29,14 @@ function isValidWaitMinutes(v: unknown): v is number {
     Number.isInteger(v) &&
     v >= MIN_WALK_IN_GUARD_WAIT_MINUTES &&
     v <= MAX_WALK_IN_GUARD_WAIT_MINUTES
+  );
+}
+
+function isValidLogRetentionMonths(v: unknown): v is LogRetentionMonths {
+  return (
+    typeof v === 'number' &&
+    Number.isInteger(v) &&
+    (ALLOWED_LOG_RETENTION_MONTHS as readonly number[]).includes(v)
   );
 }
 
@@ -61,14 +75,20 @@ export function readGateSettings(settings: unknown): GateSettings {
   const privacyPolicyUrl = isValidHttpsUrl(obj.privacyPolicyUrl)
     ? obj.privacyPolicyUrl.trim()
     : null;
+  const logRetentionMonths =
+    obj.logRetentionMonths === null
+      ? null
+      : isValidLogRetentionMonths(obj.logRetentionMonths)
+        ? obj.logRetentionMonths
+        : DEFAULT_LOG_RETENTION_MONTHS;
 
-  return { walkInGuardWaitMinutes, exportReasonRequired, privacyPolicyUrl };
+  return { walkInGuardWaitMinutes, exportReasonRequired, privacyPolicyUrl, logRetentionMonths };
 }
 
 /**
  * Validates a whole `gate` settings payload from `PATCH /organization`.
- * Wrong types are rejected (never coerced), and all three fields are required (`privacyPolicyUrl`
- * may be `null` to clear it).
+ * Wrong types are rejected (never coerced), and all four fields are required (`privacyPolicyUrl`
+ * and `logRetentionMonths` may be `null`).
  */
 export function validateGateSettings(
   input: unknown,
@@ -108,6 +128,18 @@ export function validateGateSettings(
     });
   }
 
+  let logRetentionMonths: number | null = DEFAULT_LOG_RETENTION_MONTHS;
+  if (obj.logRetentionMonths === null) {
+    logRetentionMonths = null;
+  } else if (isValidLogRetentionMonths(obj.logRetentionMonths)) {
+    logRetentionMonths = obj.logRetentionMonths;
+  } else {
+    errors.push({
+      field: 'gate.logRetentionMonths',
+      message: `Log retention must be ${ALLOWED_LOG_RETENTION_MONTHS.join(', ')} months, or null`,
+    });
+  }
+
   if (errors.length > 0) return { ok: false, errors };
   return {
     ok: true,
@@ -115,6 +147,7 @@ export function validateGateSettings(
       walkInGuardWaitMinutes: obj.walkInGuardWaitMinutes as number,
       exportReasonRequired: obj.exportReasonRequired as boolean,
       privacyPolicyUrl,
+      logRetentionMonths,
     },
   };
 }
@@ -124,5 +157,6 @@ export function storeGateSettings(value: GateSettings): Prisma.JsonObject {
     walkInGuardWaitMinutes: value.walkInGuardWaitMinutes,
     exportReasonRequired: value.exportReasonRequired,
     privacyPolicyUrl: value.privacyPolicyUrl,
+    logRetentionMonths: value.logRetentionMonths,
   };
 }

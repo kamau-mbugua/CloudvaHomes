@@ -1,4 +1,7 @@
 import { Module } from '@nestjs/common';
+import { JobsGuard, JobTokenVerifier } from '../jobs/job-auth.js';
+import { GateJobsController } from './gate-jobs.controller.js';
+import { GateLogPurgeService } from './gate-log-purge.service.js';
 import { GateReportsController } from './gate-reports.controller.js';
 import { GateReportsService } from './gate-reports.service.js';
 import {
@@ -23,8 +26,16 @@ import { WalkInsService } from './walk-ins.service.js';
     GateWalkInsController,
     StaffWalkInsController,
     GateReportsController,
+    GateJobsController,
   ],
-  providers: [GateService, WalkInsService, GateReportsService],
-  exports: [GateService, WalkInsService, GateReportsService],
+  providers: [
+    GateService,
+    WalkInsService,
+    GateReportsService,
+    GateLogPurgeService,
+    JobTokenVerifier,
+    JobsGuard,
+  ],
+  exports: [GateService, WalkInsService, GateReportsService, GateLogPurgeService],
 })
 export class GateModule {}

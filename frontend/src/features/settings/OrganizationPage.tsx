@@ -18,7 +18,14 @@ import { ApprovalsSection } from './ApprovalsSection';
 import { WebhooksSection } from './WebhooksSection';
 import { checkReminders, describeReminders, overdueDaysText, readReminders } from './reminders';
 import { LateFeesPanel } from './LateFeesPanel';
-import { DEFAULT_GATE_SETTINGS, validateGateSettingsForm } from '../gate/gateSettingsRules';
+import {
+  DEFAULT_GATE_SETTINGS,
+  LOG_RETENTION_OPTIONS,
+  parseRetentionSelectValue,
+  retentionShortenWarning,
+  retentionToSelectValue,
+  validateGateSettingsForm,
+} from '../gate/gateSettingsRules';
 import type { GateSettings } from '../gate/types';
 
 /**
@@ -707,16 +714,24 @@ function GateSettingsSection({ org, canEdit }: { org: Organization; canEdit: boo
   const queryClient = useQueryClient();
   const toast = useToast();
   const saved = org.gate ?? DEFAULT_GATE_SETTINGS;
+  const savedRetentionValue = retentionToSelectValue(saved.logRetentionMonths);
 
   const [waitMinutes, setWaitMinutes] = useState(String(saved.walkInGuardWaitMinutes));
   const [exportReasonRequired, setExportReasonRequired] = useState(saved.exportReasonRequired);
   const [privacyPolicyUrl, setPrivacyPolicyUrl] = useState(saved.privacyPolicyUrl ?? '');
+  const [logRetention, setLogRetention] = useState(savedRetentionValue);
   const [err, setErr] = useState<string | null>(null);
+
+  const parsedNextRetention = parseRetentionSelectValue(logRetention);
+  const shortenWarning = parsedNextRetention.ok
+    ? retentionShortenWarning(saved.logRetentionMonths, parsedNextRetention.months)
+    : null;
 
   const dirty =
     waitMinutes.trim() !== String(saved.walkInGuardWaitMinutes)
     || exportReasonRequired !== saved.exportReasonRequired
-    || privacyPolicyUrl.trim() !== (saved.privacyPolicyUrl ?? '');
+    || privacyPolicyUrl.trim() !== (saved.privacyPolicyUrl ?? '')
+    || logRetention !== savedRetentionValue;
 
   const save = useMutation({
     mutationFn: (body: GateSettings) =>
@@ -734,6 +749,7 @@ function GateSettingsSection({ org, canEdit }: { org: Organization; canEdit: boo
       walkInGuardWaitMinutes: waitMinutes,
       exportReasonRequired,
       privacyPolicyUrl,
+      logRetentionMonths: logRetention,
     });
     if (!check.ok) {
       setErr(check.error);
@@ -747,8 +763,9 @@ function GateSettingsSection({ org, canEdit }: { org: Organization; canEdit: boo
     <section className="fm__section" aria-label="Gate settings">
       <h2>Gate</h2>
       <p>
-        Configure how long guards wait before deciding a walk-in, whether CSV exports ask for a
-        reason, and an optional privacy policy link shown on visitor passes.
+        Configure how long guards wait before deciding a walk-in, how long gate records are kept,
+        whether CSV exports ask for a reason, and an optional privacy policy link shown on visitor
+        passes.
       </p>
       <div className="fm__grid">
         <div className="fld">
@@ -763,6 +780,24 @@ function GateSettingsSection({ org, canEdit }: { org: Organization; canEdit: boo
               setErr(null);
             }}
           />
+        </div>
+        <div className="fld">
+          <label htmlFor="gate-log-retention">Keep gate records for</label>
+          <select
+            id="gate-log-retention"
+            value={logRetention}
+            disabled={!canEdit || save.isPending}
+            onChange={(e) => {
+              setLogRetention(e.target.value);
+              setErr(null);
+            }}
+          >
+            {LOG_RETENTION_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
         </div>
         <div className="fld fld--wide">
           <label htmlFor="gate-privacy-url">Privacy policy URL (https://, optional)</label>
@@ -779,6 +814,11 @@ function GateSettingsSection({ org, canEdit }: { org: Organization; canEdit: boo
           />
         </div>
       </div>
+      {shortenWarning ? (
+        <p className="ad__sub" role="status" style={{ marginTop: '0.5rem', color: '#b45309' }}>
+          {shortenWarning}
+        </p>
+      ) : null}
       <label className="chk" style={{ marginTop: '0.5rem' }}>
         <input
           type="checkbox"
@@ -806,6 +846,7 @@ function GateSettingsSection({ org, canEdit }: { org: Organization; canEdit: boo
               setWaitMinutes(String(saved.walkInGuardWaitMinutes));
               setExportReasonRequired(saved.exportReasonRequired);
               setPrivacyPolicyUrl(saved.privacyPolicyUrl ?? '');
+              setLogRetention(savedRetentionValue);
               setErr(null);
             }}
           >

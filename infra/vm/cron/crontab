@@ -12,6 +12,7 @@
 30    1  *   *   *    /usr/local/bin/job.sh planned-maintenance
 35    1  *   *   *    /usr/local/bin/job.sh account-purge
 40    1  *   *   *    /usr/local/bin/job.sh applicant-purge
+50    1  *   *   *    /usr/local/bin/job.sh gate-log-purge
 0     2  1   *   *    /usr/local/bin/job.sh platform-invoices
 0     3  *   *   *    /usr/local/bin/job.sh platform-status
 0     9  *   *   *    /usr/local/bin/job.sh reminders

@@ -261,6 +261,15 @@ gcloud scheduler jobs create http hodi-account-purge --location "$REGION" \
   --oidc-service-account-email "$SCHED_SA" --oidc-token-audience "$API_URL" --attempt-deadline 10m
 ```
 
+Gate logs, walk-ins, passes and visitor notifications past each organisation's retention window are purged daily (idempotent):
+
+```bash
+gcloud scheduler jobs create http hodi-gate-log-purge --location "$REGION" \
+  --schedule "50 1 * * *" --time-zone "Africa/Nairobi" \
+  --uri "$API_URL/api/v1/internal/jobs/gate-log-purge" --http-method POST \
+  --oidc-service-account-email "$SCHED_SA" --oidc-token-audience "$API_URL" --attempt-deadline 10m
+```
+
 ## 12. Tenant reminders (phase 7)
 
 Organisations switch reminders on in their settings (off by default). The job sends at most one

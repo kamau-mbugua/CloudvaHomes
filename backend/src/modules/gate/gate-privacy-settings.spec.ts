@@ -44,6 +44,7 @@ describe('gate privacy and settings rules (slice 5 unit tests 1–3)', () => {
         walkInGuardWaitMinutes: 3,
         exportReasonRequired: true,
         privacyPolicyUrl: 'https://estate.co.ke/privacy',
+        logRetentionMonths: 12,
       });
 
       expect(
@@ -52,12 +53,14 @@ describe('gate privacy and settings rules (slice 5 unit tests 1–3)', () => {
             walkInGuardWaitMinutes: 10,
             exportReasonRequired: true,
             privacyPolicyUrl: 'https://estate.co.ke/privacy',
+            logRetentionMonths: 12,
           },
         }),
       ).toEqual({
         walkInGuardWaitMinutes: 10,
         exportReasonRequired: true,
         privacyPolicyUrl: 'https://estate.co.ke/privacy',
+        logRetentionMonths: 12,
       });
     });
 
@@ -67,6 +70,7 @@ describe('gate privacy and settings rules (slice 5 unit tests 1–3)', () => {
           walkInGuardWaitMinutes: 5,
           exportReasonRequired: true,
           privacyPolicyUrl: 'https://estate.co.ke/privacy',
+          logRetentionMonths: 12,
         }),
       ).toEqual({
         ok: true,
@@ -74,6 +78,7 @@ describe('gate privacy and settings rules (slice 5 unit tests 1–3)', () => {
           walkInGuardWaitMinutes: 5,
           exportReasonRequired: true,
           privacyPolicyUrl: 'https://estate.co.ke/privacy',
+          logRetentionMonths: 12,
         },
       });
 
@@ -82,6 +87,7 @@ describe('gate privacy and settings rules (slice 5 unit tests 1–3)', () => {
           walkInGuardWaitMinutes: 1,
           exportReasonRequired: false,
           privacyPolicyUrl: null,
+          logRetentionMonths: 12,
         }),
       ).toEqual({
         ok: true,
@@ -89,6 +95,7 @@ describe('gate privacy and settings rules (slice 5 unit tests 1–3)', () => {
           walkInGuardWaitMinutes: 1,
           exportReasonRequired: false,
           privacyPolicyUrl: null,
+          logRetentionMonths: 12,
         },
       });
 
@@ -96,6 +103,7 @@ describe('gate privacy and settings rules (slice 5 unit tests 1–3)', () => {
         walkInGuardWaitMinutes: '5',
         exportReasonRequired: 'true',
         privacyPolicyUrl: 'http://insecure.example.com',
+        logRetentionMonths: 12,
       });
       expect(bad.ok).toBe(false);
       if (!bad.ok) {

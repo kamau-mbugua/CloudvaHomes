@@ -44,6 +44,12 @@ export function GateReportsTab({ propertyId }: { propertyId: string }) {
     queryFn: () => api.get<DataEnvelope<Organization>>('/organization').then((r) => r.data),
   });
   const exportReasonRequired = orgQuery.data?.gate?.exportReasonRequired ?? false;
+  const retentionLine =
+    canViewSettings && orgQuery.data?.gate
+      ? orgQuery.data.gate.logRetentionMonths === null
+        ? 'Gate records are kept until you change this in Settings.'
+        : `Gate records are kept for ${orgQuery.data.gate.logRetentionMonths} months.`
+      : null;
   const [exportReason, setExportReason] = useState('');
 
   const propertiesQuery = useQuery({
@@ -223,6 +229,12 @@ export function GateReportsTab({ propertyId }: { propertyId: string }) {
 
   return (
     <div style={{ display: 'grid', gap: '1.5rem' }}>
+      {retentionLine ? (
+        <p className="ad__sub" style={{ margin: 0 }}>
+          {retentionLine}
+        </p>
+      ) : null}
+
       {/* Export reason (always shown; marked required when setting is on) */}
       <section className="ag__card" style={{ padding: '0.85rem 1rem', display: 'grid', gap: '0.35rem' }}>
         <label htmlFor="gate-export-reason" style={{ fontWeight: 600, fontSize: '0.9rem' }}>

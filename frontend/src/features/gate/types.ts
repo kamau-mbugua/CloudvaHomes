@@ -281,4 +281,5 @@ export interface GateSettings {
   walkInGuardWaitMinutes: number;
   exportReasonRequired: boolean;
   privacyPolicyUrl: string | null;
+  logRetentionMonths: number | null;
 }

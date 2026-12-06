@@ -163,6 +163,15 @@ export class GateSettingsDto {
   @IsString()
   @MaxLength(300)
   privacyPolicyUrl!: string | null;
+
+  @ApiProperty({
+    nullable: true,
+    enum: [6, 12, 18, 24, 36],
+    description: 'Months to keep gate logs (6, 12, 18, 24, 36), or null to keep everything',
+  })
+  @ValidateIf((o: GateSettingsDto) => o.logRetentionMonths !== null)
+  @IsIn([6, 12, 18, 24, 36])
+  logRetentionMonths!: number | null;
 }
 
 export class UpdateOrganizationDto {
