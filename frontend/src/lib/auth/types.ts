@@ -243,6 +243,8 @@ export interface Organization {
     hours: { URGENT: number; HIGH: number; MEDIUM: number; LOW: number };
     showToTenants: boolean;
   };
+  /** Phase 27, slice 5: gate walk-in wait, export reason requirement, and privacy policy URL. */
+  gate?: import('../../features/gate/types').GateSettings;
 }
 
 /** `Organization.reminders` (phase 7). */

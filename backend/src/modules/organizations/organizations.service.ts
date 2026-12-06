@@ -18,6 +18,11 @@ import {
   storeResponseTargets,
   validateResponseHours,
 } from '../maintenance/sla.js';
+import {
+  readGateSettings,
+  storeGateSettings,
+  validateGateSettings,
+} from '../gate/gate-settings.js';
 import { DEFAULT_RULES } from '../stays/rules/terms.js';
 import { InvitationsService } from '../users/invitations.service.js';
 import type { CreateOrganizationDto, UpdateOrganizationDto } from './organizations.dto.js';
@@ -45,6 +50,7 @@ function toOrg(o: Organization, depositRefundSecondApprover: boolean) {
     lateFees: readLateFees(o.settings),
     withholdingTax: readWithholdingTax(o.settings),
     responseTargets: readResponseTargets(o.settings),
+    gate: readGateSettings(o.settings),
     invoiceInstructions: docInstructions.invoiceInstructions,
     receiptInstructions: docInstructions.receiptInstructions,
     createdAt: o.createdAt,
@@ -144,6 +150,12 @@ export class OrganizationsService {
       const errs = validateResponseHours(dto.responseTargets.hours);
       if (errs.length > 0) throw AppError.validation(errs);
     }
+    let validatedGate: ReturnType<typeof readGateSettings> | undefined;
+    if (dto.gate !== undefined) {
+      const gateCheck = validateGateSettings(dto.gate);
+      if (!gateCheck.ok) throw AppError.validation(gateCheck.errors);
+      validatedGate = gateCheck.value;
+    }
     const data: Prisma.OrganizationUpdateInput = {
       ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
       ...(dto.phone !== undefined ? { phone: requirePhone(dto.phone, 'phone') } : {}),
@@ -169,6 +181,7 @@ export class OrganizationsService {
           dto.lateFees ||
           dto.withholdingTax ||
           dto.responseTargets ||
+          validatedGate ||
           dto.invoiceInstructions !== undefined ||
           dto.receiptInstructions !== undefined
         ) {
@@ -198,6 +211,9 @@ export class OrganizationsService {
               hours: dto.responseTargets.hours,
               showToTenants: dto.responseTargets.showToTenants,
             });
+          }
+          if (validatedGate) {
+            nextSettings.gate = storeGateSettings(validatedGate);
           }
           if (dto.invoiceInstructions !== undefined || dto.receiptInstructions !== undefined) {
             nextSettings.documentInstructions = {

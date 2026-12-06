@@ -421,6 +421,10 @@ function CreateVisitorPassSheet({
             />
           </Field>
 
+          <p className="ad__sub fm__field fm__field--wide" style={{ margin: 0 }}>
+            Your visitor&apos;s name and phone are shared with the gate and the estate office.
+          </p>
+
           <Field id="vp-from" label="Valid from">
             <input
               id="vp-from"

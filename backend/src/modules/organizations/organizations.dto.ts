@@ -15,6 +15,7 @@ import {
   Matches,
   MaxLength,
   MinLength,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 import { IsMinorAmount } from '../portfolio/money.dto.js';
@@ -139,6 +140,31 @@ export class ResponseTargetsDto {
   showToTenants!: boolean;
 }
 
+export class GateSettingsDto {
+  @ApiProperty({
+    minimum: 1,
+    maximum: 15,
+    description: 'Whole minutes a guard waits for a resident before deciding a walk-in (1–15)',
+  })
+  @IsInt()
+  @Min(1)
+  @Max(15)
+  walkInGuardWaitMinutes!: number;
+
+  @ApiProperty({ description: 'Require a reason when downloading gate report CSVs' })
+  @IsBoolean()
+  exportReasonRequired!: boolean;
+
+  @ApiProperty({
+    nullable: true,
+    description: 'Organisation privacy policy URL (https://..., max 300 chars) or null to clear',
+  })
+  @ValidateIf((o: GateSettingsDto) => o.privacyPolicyUrl !== null)
+  @IsString()
+  @MaxLength(300)
+  privacyPolicyUrl!: string | null;
+}
+
 export class UpdateOrganizationDto {
   @ApiPropertyOptional()
   @IsOptional()
@@ -222,6 +248,12 @@ export class UpdateOrganizationDto {
   @ValidateNested()
   @Type(() => ResponseTargetsDto)
   responseTargets?: ResponseTargetsDto;
+
+  @ApiPropertyOptional({ type: GateSettingsDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => GateSettingsDto)
+  gate?: GateSettingsDto;
 
   @ApiPropertyOptional({
     nullable: true,

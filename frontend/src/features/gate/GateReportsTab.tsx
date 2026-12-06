@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, errorMessage } from '../../lib/api/client';
 import type { DataEnvelope, PageEnvelope } from '../../lib/api/types';
+import type { Organization } from '../../lib/auth/types';
+import { useCan } from '../../lib/auth/useAuth';
 import { formatDateTime, formatDay, todayInNairobi } from '../../lib/dates';
 import { saveBlob } from '../../lib/files';
 import { useToast } from '../../lib/useToast';
@@ -18,6 +20,11 @@ import {
   validateGateReportRange,
   validateInsideAtInput,
 } from './gateReportsRules';
+import {
+  exportErrorMessage,
+  MAX_EXPORT_REASON_LENGTH,
+  validateExportReason,
+} from './gateSettingsRules';
 
 interface PropertyOption {
   id: string;
@@ -27,8 +34,17 @@ interface PropertyOption {
 
 export function GateReportsTab({ propertyId }: { propertyId: string }) {
   const toast = useToast();
+  const canViewSettings = useCan('settings:view');
   const today = todayInNairobi();
   const defaultRange = lastNDaysRange(today, 7);
+
+  const orgQuery = useQuery({
+    queryKey: ['organization'],
+    enabled: canViewSettings,
+    queryFn: () => api.get<DataEnvelope<Organization>>('/organization').then((r) => r.data),
+  });
+  const exportReasonRequired = orgQuery.data?.gate?.exportReasonRequired ?? false;
+  const [exportReason, setExportReason] = useState('');
 
   const propertiesQuery = useQuery({
     queryKey: ['gate-report-properties'],
@@ -78,6 +94,11 @@ export function GateReportsTab({ propertyId }: { propertyId: string }) {
       setInsideError(check.error);
       return;
     }
+    const reasonCheck = validateExportReason(exportReason, exportReasonRequired);
+    if (!reasonCheck.ok) {
+      setInsideError(reasonCheck.error);
+      return;
+    }
     setInsideError(null);
     setDownloadingInside(true);
     try {
@@ -85,6 +106,7 @@ export function GateReportsTab({ propertyId }: { propertyId: string }) {
         propertyId: effectiveInsidePropId,
         at: check.at,
         format: 'csv',
+        ...(reasonCheck.reason ? { reason: reasonCheck.reason } : {}),
       });
       saveBlob(
         blob,
@@ -92,7 +114,7 @@ export function GateReportsTab({ propertyId }: { propertyId: string }) {
         'text/csv',
       );
     } catch (err) {
-      const msg = errorMessage(err);
+      const msg = exportErrorMessage(err);
       setInsideError(msg);
       toast.failed(msg);
     } finally {
@@ -127,6 +149,11 @@ export function GateReportsTab({ propertyId }: { propertyId: string }) {
       setDailyError(check.error);
       return;
     }
+    const reasonCheck = validateExportReason(exportReason, exportReasonRequired);
+    if (!reasonCheck.ok) {
+      setDailyError(reasonCheck.error);
+      return;
+    }
     setDailyError(null);
     setDownloadingDaily(true);
     try {
@@ -135,6 +162,7 @@ export function GateReportsTab({ propertyId }: { propertyId: string }) {
         to: dailyTo,
         propertyId: propertyId || undefined,
         format: 'csv',
+        ...(reasonCheck.reason ? { reason: reasonCheck.reason } : {}),
       });
       saveBlob(
         blob,
@@ -142,7 +170,7 @@ export function GateReportsTab({ propertyId }: { propertyId: string }) {
         'text/csv',
       );
     } catch (err) {
-      const msg = errorMessage(err);
+      const msg = exportErrorMessage(err);
       setDailyError(msg);
       toast.failed(msg);
     } finally {
@@ -162,6 +190,11 @@ export function GateReportsTab({ propertyId }: { propertyId: string }) {
       setLogError(check.error);
       return;
     }
+    const reasonCheck = validateExportReason(exportReason, exportReasonRequired);
+    if (!reasonCheck.ok) {
+      setLogError(reasonCheck.error);
+      return;
+    }
     setLogError(null);
     setDownloadingLog(true);
     try {
@@ -169,6 +202,7 @@ export function GateReportsTab({ propertyId }: { propertyId: string }) {
         from: logFrom,
         to: logTo,
         propertyId: propertyId || undefined,
+        ...(reasonCheck.reason ? { reason: reasonCheck.reason } : {}),
       });
       saveBlob(
         blob,
@@ -176,7 +210,7 @@ export function GateReportsTab({ propertyId }: { propertyId: string }) {
         'text/csv',
       );
     } catch (err) {
-      const msg = errorMessage(err);
+      const msg = exportErrorMessage(err);
       setLogError(msg);
       toast.failed(msg);
     } finally {
@@ -189,6 +223,28 @@ export function GateReportsTab({ propertyId }: { propertyId: string }) {
 
   return (
     <div style={{ display: 'grid', gap: '1.5rem' }}>
+      {/* Export reason (always shown; marked required when setting is on) */}
+      <section className="ag__card" style={{ padding: '0.85rem 1rem', display: 'grid', gap: '0.35rem' }}>
+        <label htmlFor="gate-export-reason" style={{ fontWeight: 600, fontSize: '0.9rem' }}>
+          Reason for CSV export {exportReasonRequired ? '(required)' : '(optional)'}
+        </label>
+        <input
+          id="gate-export-reason"
+          type="text"
+          className="nx-input"
+          maxLength={MAX_EXPORT_REASON_LENGTH}
+          required={exportReasonRequired}
+          placeholder="e.g. Estate committee review or incident check"
+          value={exportReason}
+          onChange={(e) => {
+            setExportReason(e.target.value);
+            setInsideError(null);
+            setDailyError(null);
+            setLogError(null);
+          }}
+        />
+      </section>
+
       {/* Section A: Inside at */}
       <section className="ag__card" style={{ padding: '1rem', display: 'grid', gap: '0.75rem' }}>
         <div>

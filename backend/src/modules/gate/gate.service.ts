@@ -30,6 +30,7 @@ import type {
 import {
   formatMinute,
   formatRepeatSchedule,
+  formatStaffVisitorPhone,
   gateCodeContext,
   gateTokenContext,
   gateVerdict,
@@ -50,6 +51,8 @@ import {
   validateRepeatSchedule,
   visitorPassSmsText,
 } from './gate.rules.js';
+
+import { readGateSettings } from './gate-settings.js';
 
 const PASS_INCLUDE = {
   property: { select: { id: true, code: true, name: true, visitorPassesEnabled: true } },
@@ -200,6 +203,7 @@ export class GateService {
   private toStaffView(row: PassRow, today: string, entriesUsedToday = 0) {
     const state = passState(row, today);
     const isRepeating = row.kind === 'REPEATING';
+    const permissions = orgContext().permissions;
     return {
       id: row.id,
       kind: row.kind,
@@ -211,7 +215,7 @@ export class GateService {
         name: `${row.tenant.firstName} ${row.tenant.lastName}`.trim(),
       },
       visitorName: row.visitorName,
-      visitorPhone: row.visitorPhone,
+      visitorPhone: formatStaffVisitorPhone(row.visitorPhone, permissions),
       validFrom: formatDateOnly(row.validFrom),
       validTo: formatDateOnly(row.validTo),
       maxEntries: row.maxEntries,
@@ -553,6 +557,24 @@ export class GateService {
       createdByStaff: true,
     });
 
+    if (row.tenant.userId) {
+      // Staff can only make repeating passes (CreateStaffRepeatingPassDto), so there is always a schedule.
+      const schedule = formatRepeatSchedule(
+        row.repeatDays,
+        row.windowStartMinute!,
+        row.windowEndMinute!,
+      );
+      await this.notifications.notifyUser({
+        userId: row.tenant.userId,
+        orgId: row.orgId,
+        tenantId: row.tenant.id,
+        kind: 'VISITOR_PASS_BY_OFFICE',
+        title: 'The office made a visitor pass for you',
+        body: `${row.visitorName} · ${schedule}. You can cancel it in Visitors.`,
+        actionUrl: '/tenant/visitors',
+      });
+    }
+
     return { ...this.toStaffView(row, today, 0), smsSent };
   }
 
@@ -720,13 +742,14 @@ export class GateService {
       const [org, todayMap] = await Promise.all([
         this.db.organization.findUniqueOrThrow({
           where: { id: row.orgId },
-          select: { name: true },
+          select: { name: true, settings: true },
         }),
         row.kind === 'REPEATING'
           ? this.entriesTodayMap([row.id], today)
           : Promise.resolve(new Map<string, number>()),
       ]);
 
+      const gateSettings = readGateSettings(org.settings);
       const isRepeating = row.kind === 'REPEATING';
       const entriesUsedToday = isRepeating ? (todayMap.get(row.id) ?? 0) : null;
       const code = this.decryptCode(row);
@@ -750,6 +773,7 @@ export class GateService {
         code,
         qrContent: `${QR_PREFIX}${clean}`,
         organizationName: org.name,
+        privacyPolicyUrl: gateSettings.privacyPolicyUrl,
       };
     });
   }
@@ -1263,6 +1287,8 @@ export class GateService {
       this.db.gateEvent.count({ where }),
     ]);
 
+    const permissions = orgContext().permissions;
+
     return {
       data: rows.map((e) => {
         if (e.walkIn) {
@@ -1283,7 +1309,7 @@ export class GateService {
             visitorPassId: null,
             walkInId: e.walkIn.id,
             visitorName: e.walkIn.visitorName,
-            visitorPhone: e.walkIn.visitorPhone,
+            visitorPhone: formatStaffVisitorPhone(e.walkIn.visitorPhone, permissions),
             residentName: decider,
             recordedBy: {
               id: e.recordedBy.id,
@@ -1303,7 +1329,7 @@ export class GateService {
           visitorPassId: e.visitorPassId,
           walkInId: null,
           visitorName: e.visitorPass!.visitorName,
-          visitorPhone: e.visitorPass!.visitorPhone,
+          visitorPhone: formatStaffVisitorPhone(e.visitorPass!.visitorPhone, permissions),
           residentName:
             `${e.visitorPass!.tenant.firstName} ${e.visitorPass!.tenant.lastName}`.trim(),
           recordedBy: {

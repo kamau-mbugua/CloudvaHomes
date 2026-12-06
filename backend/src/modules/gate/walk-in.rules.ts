@@ -1,7 +1,7 @@
 export type WalkInStatusValue =
   'PENDING' | 'APPROVED' | 'REJECTED' | 'GUARD_ADMITTED' | 'GUARD_REFUSED';
 
-export const WALK_IN_GUARD_WAIT_MS = 3 * 60 * 1000; // 3 minutes
+export const DEFAULT_WALK_IN_GUARD_WAIT_MINUTES = 3;
 export const WALK_IN_ANSWER_WINDOW_MS = 30 * 60 * 1000; // 30 minutes
 export const MAX_PENDING_WALK_INS_PER_UNIT = 3;
 export const MAX_WALK_IN_RESIDENTS = 5;
@@ -30,25 +30,27 @@ export function isWalkInClosed(
 
 /**
  * Seconds remaining until the guard may decide on a PENDING walk-in.
- * Returns 0 when nobody was asked (`noticeCount === 0`) or 3 minutes have passed.
+ * Returns 0 when nobody was asked (`noticeCount === 0`) or `waitMinutes` have passed.
  */
 export function secondsUntilGuardCanDecide(
   input: { status: WalkInStatusValue; askedAt: Date; noticeCount: number },
   now = new Date(),
+  waitMinutes = DEFAULT_WALK_IN_GUARD_WAIT_MINUTES,
 ): number {
   if (input.status !== 'PENDING') return 0;
   if (input.noticeCount === 0) return 0;
   const elapsed = now.getTime() - input.askedAt.getTime();
-  const remaining = WALK_IN_GUARD_WAIT_MS - elapsed;
+  const remaining = waitMinutes * 60 * 1000 - elapsed;
   return remaining > 0 ? Math.ceil(remaining / 1000) : 0;
 }
 
 export function canGuardDecide(
   input: { status: WalkInStatusValue; askedAt: Date; noticeCount: number },
   now = new Date(),
+  waitMinutes = DEFAULT_WALK_IN_GUARD_WAIT_MINUTES,
 ): boolean {
   if (input.status !== 'PENDING') return false;
-  return secondsUntilGuardCanDecide(input, now) === 0;
+  return secondsUntilGuardCanDecide(input, now, waitMinutes) === 0;
 }
 
 export type WalkInDecisionChannel = 'PORTAL' | 'SMS_LINK' | 'GUARD' | null;

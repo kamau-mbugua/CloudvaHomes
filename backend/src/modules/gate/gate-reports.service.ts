@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { withoutOrgScope } from '../../common/context/request-context.js';
 import { AppError } from '../../common/errors/app-error.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 import { DB, type Db } from '../../prisma/prisma.module.js';
@@ -29,6 +30,7 @@ import {
   type GateReportSource,
   type InsideAtRowView,
 } from './gate-reports.rules.js';
+import { readGateSettings } from './gate-settings.js';
 import { nairobiDayBounds } from './gate.service.js';
 
 @Injectable()
@@ -50,17 +52,31 @@ export class GateReportsService {
     return property;
   }
 
+  private async resolveExportReason(rawReason?: string): Promise<string | null> {
+    const ctx = orgContext();
+    const trimmed = typeof rawReason === 'string' ? rawReason.trim() : '';
+    const org = await withoutOrgScope(() =>
+      this.db.organization.findUnique({ where: { id: ctx.orgId }, select: { settings: true } }),
+    );
+    const { exportReasonRequired } = readGateSettings(org?.settings);
+    if (exportReasonRequired && !trimmed) {
+      throw AppError.fieldInvalid('reason', 'Enter a reason for this export.');
+    }
+    return trimmed || null;
+  }
+
   private async recordExportAudit(
     report: 'inside_at' | 'daily' | 'log',
     filters: Record<string, string | null>,
     rowCount: number,
+    reason: string | null,
   ) {
     const ctx = orgContext();
     await this.audit.record({
       action: 'gate_report.export',
       entity: 'organization',
       entityId: ctx.orgId,
-      after: { report, ...filters, rowCount },
+      after: { report, ...filters, rowCount, ...(reason ? { reason } : {}) },
     });
   }
 
@@ -169,12 +185,14 @@ export class GateReportsService {
   }
 
   async insideAtCsv(q: GateInsideAtQueryDto) {
+    const reason = await this.resolveExportReason(q.reason);
     const result = await this.insideAt(q);
     const csv = insideAtToCsv(result.rows);
     await this.recordExportAudit(
       'inside_at',
       { propertyId: result.property.id, at: result.at },
       result.rows.length,
+      reason,
     );
     return {
       filename: insideAtFilename(result.atDay, result.property.code),
@@ -262,12 +280,14 @@ export class GateReportsService {
   }
 
   async dailyCsv(q: GateDailyReportQueryDto) {
+    const reason = await this.resolveExportReason(q.reason);
     const result = await this.daily(q);
     const csv = dailyReportToCsv(result.rows, result.totals);
     await this.recordExportAudit(
       'daily',
       { from: q.from, to: q.to, propertyId: q.propertyId ?? null },
       result.rows.length,
+      reason,
     );
     return {
       filename: dailyReportFilename(q.from, q.to, result.propertyCode),
@@ -286,6 +306,8 @@ export class GateReportsService {
       const prop = await this.requireScopedProperty(q.propertyId);
       propertyCode = prop.code;
     }
+
+    const reason = await this.resolveExportReason(q.reason);
 
     const rangeStart = nairobiDayBounds(q.from).start;
     const rangeEnd = nairobiDayBounds(q.to).end;
@@ -368,6 +390,7 @@ export class GateReportsService {
       'log',
       { from: q.from, to: q.to, propertyId: q.propertyId ?? null },
       rows.length,
+      reason,
     );
 
     return {

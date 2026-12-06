@@ -251,6 +251,12 @@ export class GateInsideAtQueryDto {
   @IsOptional()
   @IsIn(['json', 'csv'])
   format?: 'json' | 'csv';
+
+  @ApiPropertyOptional({ maxLength: 200, description: 'Reason for CSV export (stored in audit)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  reason?: string;
 }
 
 export class GateDailyReportQueryDto {
@@ -271,6 +277,12 @@ export class GateDailyReportQueryDto {
   @IsOptional()
   @IsIn(['json', 'csv'])
   format?: 'json' | 'csv';
+
+  @ApiPropertyOptional({ maxLength: 200, description: 'Reason for CSV export (stored in audit)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  reason?: string;
 }
 
 export class GateLogExportQueryDto {
@@ -286,4 +298,10 @@ export class GateLogExportQueryDto {
   @IsOptional()
   @IsUUID()
   propertyId?: string;
+
+  @ApiPropertyOptional({ maxLength: 200, description: 'Reason for CSV export (stored in audit)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  reason?: string;
 }

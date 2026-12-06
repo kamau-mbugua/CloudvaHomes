@@ -23,8 +23,9 @@ import type {
   GateEntryDto,
   ListWalkInsQueryDto,
 } from './gate.dto.js';
-import { normalizePlate } from './gate.rules.js';
+import { formatStaffVisitorPhone, normalizePlate } from './gate.rules.js';
 import { isCurrentResident, nairobiDayBounds } from './gate.service.js';
+import { readGateSettings } from './gate-settings.js';
 import {
   canGuardDecide,
   isResidentAnswerOpen,
@@ -34,7 +35,6 @@ import {
   MAX_WALK_IN_RESIDENTS,
   secondsUntilGuardCanDecide,
   WALK_IN_ANSWER_WINDOW_MS,
-  WALK_IN_GUARD_WAIT_MS,
   walkInDecisionChannel,
   walkInSmsText,
   walkInStatusLabel,
@@ -88,11 +88,19 @@ export class WalkInsService {
     return property;
   }
 
-  private toGateView(row: WalkInRow, now = new Date()) {
+  private async getGuardWaitMinutes(orgId: string): Promise<number> {
+    const org = await withoutOrgScope(() =>
+      this.db.organization.findUnique({ where: { id: orgId }, select: { settings: true } }),
+    );
+    return readGateSettings(org?.settings).walkInGuardWaitMinutes;
+  }
+
+  private toGateView(row: WalkInRow, now: Date, waitMinutes: number) {
     const noticeCount = row._count.notices;
     const secondsLeft = secondsUntilGuardCanDecide(
       { status: row.status, askedAt: row.askedAt, noticeCount },
       now,
+      waitMinutes,
     );
     const decidedBy =
       row.status === 'PENDING'
@@ -123,6 +131,7 @@ export class WalkInsService {
       canGuardDecide: canGuardDecide(
         { status: row.status, askedAt: row.askedAt, noticeCount },
         now,
+        waitMinutes,
       ),
       canEnter:
         (row.status === 'APPROVED' || row.status === 'GUARD_ADMITTED') && row.entryEventId === null,
@@ -157,6 +166,7 @@ export class WalkInsService {
   }
 
   private toStaffView(row: WalkInRow, now = new Date()) {
+    const permissions = orgContext().permissions;
     const channel = walkInDecisionChannel(row);
     const decidedByName = row.decidedByTenant
       ? `${row.decidedByTenant.firstName} ${row.decidedByTenant.lastName}`.trim()
@@ -168,7 +178,7 @@ export class WalkInsService {
       property: { id: row.property.id, code: row.property.code, name: row.property.name },
       unit: row.unit,
       visitorName: row.visitorName,
-      visitorPhone: row.visitorPhone,
+      visitorPhone: formatStaffVisitorPhone(row.visitorPhone, permissions),
       plate: row.plate,
       reason: row.reason,
       status: row.status,
@@ -427,7 +437,8 @@ export class WalkInsService {
       }
     }
 
-    return this.toGateView(walkIn, now);
+    const waitMinutes = await this.getGuardWaitMinutes(ctx.orgId);
+    return this.toGateView(walkIn, now, waitMinutes);
   }
 
   // ── C. Residents answer (portal + public SMS link) ──
@@ -639,19 +650,25 @@ export class WalkInsService {
   // ── D. Guard: list today's walk-ins, decide, and record entry ──
 
   async listForGate(propertyId: string) {
+    const ctx = orgContext();
     await this.requireGateProperty(propertyId);
     const { start, end } = nairobiDayBounds(todayInNairobi());
-    const rows = await this.db.walkIn.findMany({
-      where: {
-        propertyId,
-        createdAt: { gte: start, lt: end },
-      },
-      include: WALK_IN_INCLUDE,
-      orderBy: [{ createdAt: 'desc' }],
-      take: 200,
-    });
+    const [rows, waitMinutes] = await Promise.all([
+      this.db.walkIn.findMany({
+        where: {
+          propertyId,
+          createdAt: { gte: start, lt: end },
+          entryEventId: null,
+          status: { in: ['PENDING', 'APPROVED', 'GUARD_ADMITTED'] },
+        },
+        include: WALK_IN_INCLUDE,
+        orderBy: [{ createdAt: 'desc' }],
+        take: 200,
+      }),
+      this.getGuardWaitMinutes(ctx.orgId),
+    ]);
     const now = new Date();
-    return rows.map((r) => this.toGateView(r, now));
+    return rows.map((r) => this.toGateView(r, now, waitMinutes));
   }
 
   async guardDecide(walkInId: string, dto: DecideWalkInDto) {
@@ -664,8 +681,9 @@ export class WalkInsService {
       throw AppError.notFound('Walk-in');
     }
 
+    const waitMinutes = await this.getGuardWaitMinutes(ctx.orgId);
     const now = new Date();
-    const threeMinAgo = new Date(now.getTime() - WALK_IN_GUARD_WAIT_MS);
+    const waitCutoff = new Date(now.getTime() - waitMinutes * 60 * 1000);
     // Plan review #3: "empty unit" is settled once at create time (0 WalkInNotice rows).
     const noNotices = walkIn._count.notices === 0;
     const nextStatus = dto.admit ? 'GUARD_ADMITTED' : 'GUARD_REFUSED';
@@ -675,7 +693,7 @@ export class WalkInsService {
         where: {
           id: walkInId,
           status: 'PENDING',
-          ...(noNotices ? {} : { askedAt: { lte: threeMinAgo } }),
+          ...(noNotices ? {} : { askedAt: { lte: waitCutoff } }),
         },
         data: {
           status: nextStatus,
@@ -695,7 +713,7 @@ export class WalkInsService {
           throw AppError.conflict('This walk-in has already been decided.', fresh.status);
         }
         throw AppError.conflict(
-          'Wait 3 minutes for the resident to answer before deciding.',
+          `Wait ${waitMinutes} ${waitMinutes === 1 ? 'minute' : 'minutes'} for the resident to answer before deciding.`,
           'TOO_EARLY',
         );
       }
@@ -743,7 +761,7 @@ export class WalkInsService {
       }
     }
 
-    return this.toGateView(updated, now);
+    return this.toGateView(updated, now, waitMinutes);
   }
 
   async recordEntry(walkInId: string, dto: GateEntryDto) {

@@ -77,6 +77,7 @@ export type PublicVisitorPass =
       code: string;
       qrContent: string;
       organizationName: string;
+      privacyPolicyUrl: string | null;
     };
 
 export interface GateCheckPass {
@@ -274,4 +275,10 @@ export interface GateDailyReportResponse {
   to: string;
   rows: GateDailyReportRow[];
   totals: GateDailyCounts;
+}
+
+export interface GateSettings {
+  walkInGuardWaitMinutes: number;
+  exportReasonRequired: boolean;
+  privacyPolicyUrl: string | null;
 }

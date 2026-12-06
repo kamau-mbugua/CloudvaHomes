@@ -18,6 +18,8 @@ import { ApprovalsSection } from './ApprovalsSection';
 import { WebhooksSection } from './WebhooksSection';
 import { checkReminders, describeReminders, overdueDaysText, readReminders } from './reminders';
 import { LateFeesPanel } from './LateFeesPanel';
+import { DEFAULT_GATE_SETTINGS, validateGateSettingsForm } from '../gate/gateSettingsRules';
+import type { GateSettings } from '../gate/types';
 
 /**
  * Settings → Organisation: the active organisation's name and contacts, plus — for landlords
@@ -366,6 +368,7 @@ function OrganizationForm({ org }: { org: Organization }) {
             <ApprovalsSection org={org} canEdit={canEdit} />
             <ResponseTargetsSection org={org} canEdit={canEdit} />
             {org.kind !== 'HOST' ? <WithholdingTaxSection org={org} canEdit={canEdit} /> : null}
+            {org.kind !== 'HOST' ? <GateSettingsSection org={org} canEdit={canEdit} /> : null}
             <StaffTwoFactorSection org={org} canEdit={canEdit} />
             <ApiKeysSection isOwner={isOwner} />
             <WebhooksSection isOwner={isOwner} />
@@ -691,6 +694,130 @@ function ResponseTargetsSection({ org, canEdit }: { org: Organization; canEdit: 
             onClick={submit}
           >
             {save.isPending ? 'Saving…' : 'Save response targets'}
+          </button>
+        </div>
+      ) : null}
+      {!canEdit ? <p className="ad__muted">Your role can see this setting but not change it.</p> : null}
+    </section>
+  );
+}
+
+/** Phase 27, slice 5: gate walk-in guard wait, export reason requirement, and privacy policy URL. */
+function GateSettingsSection({ org, canEdit }: { org: Organization; canEdit: boolean }) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const saved = org.gate ?? DEFAULT_GATE_SETTINGS;
+
+  const [waitMinutes, setWaitMinutes] = useState(String(saved.walkInGuardWaitMinutes));
+  const [exportReasonRequired, setExportReasonRequired] = useState(saved.exportReasonRequired);
+  const [privacyPolicyUrl, setPrivacyPolicyUrl] = useState(saved.privacyPolicyUrl ?? '');
+  const [err, setErr] = useState<string | null>(null);
+
+  const dirty =
+    waitMinutes.trim() !== String(saved.walkInGuardWaitMinutes)
+    || exportReasonRequired !== saved.exportReasonRequired
+    || privacyPolicyUrl.trim() !== (saved.privacyPolicyUrl ?? '');
+
+  const save = useMutation({
+    mutationFn: (body: GateSettings) =>
+      api.patch<DataEnvelope<Organization>>('/organization', { gate: body }),
+    onSuccess: async () => {
+      setErr(null);
+      toast.saved('Gate settings updated.');
+      await queryClient.invalidateQueries({ queryKey: keys.organization });
+    },
+    onError: (error) => toast.failed(settingsErrorMessage(error)),
+  });
+
+  const submit = () => {
+    const check = validateGateSettingsForm({
+      walkInGuardWaitMinutes: waitMinutes,
+      exportReasonRequired,
+      privacyPolicyUrl,
+    });
+    if (!check.ok) {
+      setErr(check.error);
+      return;
+    }
+    setErr(null);
+    save.mutate(check.value);
+  };
+
+  return (
+    <section className="fm__section" aria-label="Gate settings">
+      <h2>Gate</h2>
+      <p>
+        Configure how long guards wait before deciding a walk-in, whether CSV exports ask for a
+        reason, and an optional privacy policy link shown on visitor passes.
+      </p>
+      <div className="fm__grid">
+        <div className="fld">
+          <label htmlFor="gate-wait-mins">Walk-in guard wait (minutes, 1–15)</label>
+          <input
+            id="gate-wait-mins"
+            inputMode="numeric"
+            value={waitMinutes}
+            disabled={!canEdit || save.isPending}
+            onChange={(e) => {
+              setWaitMinutes(e.target.value);
+              setErr(null);
+            }}
+          />
+        </div>
+        <div className="fld fld--wide">
+          <label htmlFor="gate-privacy-url">Privacy policy URL (https://, optional)</label>
+          <input
+            id="gate-privacy-url"
+            type="url"
+            placeholder="https://example.co.ke/privacy"
+            value={privacyPolicyUrl}
+            disabled={!canEdit || save.isPending}
+            onChange={(e) => {
+              setPrivacyPolicyUrl(e.target.value);
+              setErr(null);
+            }}
+          />
+        </div>
+      </div>
+      <label className="chk" style={{ marginTop: '0.5rem' }}>
+        <input
+          type="checkbox"
+          checked={exportReasonRequired}
+          disabled={!canEdit || save.isPending}
+          onChange={(e) => {
+            setExportReasonRequired(e.target.checked);
+            setErr(null);
+          }}
+        />
+        <span>Require a reason before downloading gate report CSVs</span>
+      </label>
+      {err ? (
+        <p className="ad__error" role="alert">
+          {err}
+        </p>
+      ) : null}
+      {canEdit && dirty ? (
+        <div className="ad__rowbtns" style={{ marginTop: '0.75rem' }}>
+          <button
+            type="button"
+            className="nx-btn nx-btn--sm"
+            disabled={save.isPending}
+            onClick={() => {
+              setWaitMinutes(String(saved.walkInGuardWaitMinutes));
+              setExportReasonRequired(saved.exportReasonRequired);
+              setPrivacyPolicyUrl(saved.privacyPolicyUrl ?? '');
+              setErr(null);
+            }}
+          >
+            Discard
+          </button>
+          <button
+            type="button"
+            className="nx-btn nx-btn--sm nx-btn--primary"
+            disabled={save.isPending}
+            onClick={submit}
+          >
+            {save.isPending ? 'Saving…' : 'Save gate settings'}
           </button>
         </div>
       ) : null}

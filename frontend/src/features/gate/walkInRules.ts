@@ -74,7 +74,7 @@ export function walkInCardState(input: {
       }
       return {
         tone: 'pending',
-        heading: 'No answer after 3 minutes',
+        heading: 'No answer from resident',
         detail: 'You can decide now: let them in or turn them away.',
       };
   }

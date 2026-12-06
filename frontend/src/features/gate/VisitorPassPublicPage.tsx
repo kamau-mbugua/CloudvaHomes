@@ -128,6 +128,22 @@ export function VisitorPassPublicPage() {
           <p className="ad__muted" style={{ margin: 0, fontSize: '0.85rem', textAlign: 'center' }}>
             Show this pass and your ID to the guard at the gate. Issued via {pass.organizationName}.
           </p>
+          <p className="ad__muted" style={{ margin: 0, fontSize: '0.78rem', textAlign: 'center' }}>
+            {pass.organizationName} uses your name and phone number only to manage entry at{' '}
+            {pass.propertyName}.
+            {pass.privacyPolicyUrl ? (
+              <>
+                {' '}
+                <a
+                  href={pass.privacyPolicyUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Privacy policy
+                </a>
+              </>
+            ) : null}
+          </p>
         </div>
       ) : null}
     </main>

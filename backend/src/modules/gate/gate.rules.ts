@@ -289,11 +289,25 @@ export function gateTokenContext(orgId: string): string {
   return `visitor-pass:token:${orgId}`;
 }
 
-/** Masks a phone number to its last 3 digits for the gate screen. */
+/** Masks a phone number to its last 3 digits for the gate screen and masked staff views. */
 export function maskVisitorPhone(phone: string): string {
   const clean = phone.trim();
   if (clean.length <= 3) return clean;
   return `••••${clean.slice(-3)}`;
+}
+
+/** True when a staff caller may see full visitor phone numbers in staff lists. */
+export function canSeeFullVisitorPhone(permissions: ReadonlySet<string>): boolean {
+  return permissions.has('gate:manage') || permissions.has('reports:view');
+}
+
+/** Formats a visitor's phone for staff lists: full with `gate:manage` or `reports:view`, else masked. */
+export function formatStaffVisitorPhone(
+  phone: string | null,
+  permissions: ReadonlySet<string>,
+): string | null {
+  if (!phone) return null;
+  return canSeeFullVisitorPhone(permissions) ? phone : maskVisitorPhone(phone);
 }
 
 /** Strips optional `KODIHQ-PASS:` prefix from a scanned QR value. */
