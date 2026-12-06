@@ -898,7 +898,18 @@ the Guard role and assigned gates or properties).
   property, and download either report or the gate log (up to 92 days and 50,000 rows) as
   CSV. Every download is recorded. Nothing is deleted yet: deleting logs after 12 months
   waits for Legal.
+- [x] Gate privacy and settings. *Done 2026-12-06 (slice 5):* guards and caretakers see
+  visitors' phones masked to the last three digits (owners, managers and anyone who can see
+  reports see them whole), and the gate screen drops walk-ins already turned away. The
+  visitor's pass page says who uses their details and why, with an optional link to the
+  estate's own privacy policy, and a resident is told when the office sets up a pass for them.
+  A Gate section in the organisation's settings holds how long the guard waits before deciding
+  a walk-in (3 minutes by default, 1–15) and whether CSV downloads need a reason, which is
+  then recorded with the download. Built with defaults Legal can change later (owner's
+  decision, 2026-12-06).
+- [ ] Keeping and deleting the gate log (12 months by default, a setting).
 - [ ] Arrears rule (phase 16).
+- [ ] Visitor photos (off by default).
 
 ---
 
