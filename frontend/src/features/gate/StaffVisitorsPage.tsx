@@ -1,26 +1,36 @@
 import { useState } from 'react';
+import type { FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, errorMessage } from '../../lib/api/client';
-import type { PageEnvelope } from '../../lib/api/types';
+import type { DataEnvelope, PageEnvelope } from '../../lib/api/types';
 import { useCan } from '../../lib/auth/useAuth';
 import { formatDateTime, formatDay, todayInNairobi } from '../../lib/dates';
 import { useToast } from '../../lib/useToast';
 import { EmptyState } from '../../components/EmptyState';
 import { TableSkeleton } from '../../components/Loading';
+import { Sheet } from '../../components/Sheet';
 import { PropertySelect } from '../billing/ui';
-import type { StaffGateEvent, StaffVisitorPass, StaffWalkInItem } from './types';
-import { passStateMeta } from './rules';
+import { Field } from '../portfolio/ui';
+import type {
+  StaffGateEvent,
+  StaffVisitorPass,
+  StaffWalkInItem,
+  UnitResidentOption,
+} from './types';
+import { passStateMeta, validateResidentPassForm, WEEKDAY_OPTIONS } from './rules';
 
 export function StaffVisitorsPage() {
   const qc = useQueryClient();
   const toast = useToast();
   const canRecord = useCan('gate:record');
+  const canManage = useCan('gate:manage');
 
   const [tab, setTab] = useState<'passes' | 'walkins' | 'log'>('passes');
   const [propertyId, setPropertyId] = useState('');
   const [status, setStatus] = useState('');
   const [date, setDate] = useState(todayInNairobi());
+  const [creatingRepeating, setCreatingRepeating] = useState(false);
 
   const passesQuery = useQuery({
     queryKey: ['staff-visitor-passes', propertyId, status],
@@ -97,11 +107,22 @@ export function StaffVisitorsPage() {
             Gate log
           </button>
         </div>
-        {canRecord ? (
-          <Link to="/gate" className="nx-btn nx-btn--primary">
-            Open gate screen
-          </Link>
-        ) : null}
+        <div className="ad__rowbtns">
+          {canManage ? (
+            <button
+              type="button"
+              className="nx-btn"
+              onClick={() => setCreatingRepeating(true)}
+            >
+              New repeating pass
+            </button>
+          ) : null}
+          {canRecord ? (
+            <Link to="/gate" className="nx-btn nx-btn--primary">
+              Open gate screen
+            </Link>
+          ) : null}
+        </div>
       </div>
 
       <div className="pf__bar">
@@ -237,12 +258,21 @@ export function StaffVisitorsPage() {
                         </td>
                         <td>{p.resident.name}</td>
                         <td>
-                          {p.validFrom === p.validTo
-                            ? formatDay(p.validFrom)
-                            : `${formatDay(p.validFrom)} – ${formatDay(p.validTo)}`}
+                          {p.kind === 'REPEATING' && p.repeat ? (
+                            <>
+                              <strong>{p.repeat.label}</strong>
+                              <span className="ad__sub">until {formatDay(p.validTo)}</span>
+                            </>
+                          ) : p.validFrom === p.validTo ? (
+                            formatDay(p.validFrom)
+                          ) : (
+                            `${formatDay(p.validFrom)} – ${formatDay(p.validTo)}`
+                          )}
                         </td>
                         <td className="num">
-                          {p.entriesUsed} / {p.maxEntries}
+                          {p.kind === 'REPEATING'
+                            ? `${p.entriesUsedToday ?? 0} of ${p.maxEntries} today`
+                            : `${p.entriesUsed} / ${p.maxEntries}`}
                         </td>
                         <td>
                           <span className={meta.badgeClass}>{meta.label}</span>
@@ -397,6 +427,376 @@ export function StaffVisitorsPage() {
           ) : null}
         </>
       )}
+
+      {creatingRepeating ? (
+        <CreateStaffRepeatingPassSheet
+          initialPropertyId={propertyId}
+          onClose={() => setCreatingRepeating(false)}
+          onCreated={() => void qc.invalidateQueries({ queryKey: ['staff-visitor-passes'] })}
+        />
+      ) : null}
     </div>
+  );
+}
+
+interface GatePropertyOption {
+  id: string;
+  name: string;
+  visitorPassesEnabled?: boolean;
+}
+
+interface PropertyUnitOption {
+  id: string;
+  number: string;
+}
+
+function CreateStaffRepeatingPassSheet({
+  initialPropertyId,
+  onClose,
+  onCreated,
+}: {
+  initialPropertyId: string;
+  onClose: () => void;
+  onCreated: () => void;
+}) {
+  const toast = useToast();
+  const today = todayInNairobi();
+
+  const [selectedPropertyId, setSelectedPropertyId] = useState(initialPropertyId);
+  const [unitId, setUnitId] = useState('');
+  const [tenantId, setTenantId] = useState('');
+  const [visitorName, setVisitorName] = useState('');
+  const [visitorPhone, setVisitorPhone] = useState('');
+  const [validFrom, setValidFrom] = useState(today);
+  const [validTo, setValidTo] = useState(today);
+  const [maxEntries, setMaxEntries] = useState('1');
+  const [repeatDays, setRepeatDays] = useState<number[]>([1, 2, 3, 4, 5]);
+  const [repeatFrom, setRepeatFrom] = useState('07:00');
+  const [repeatTo, setRepeatTo] = useState('18:00');
+  const [endAtMidnight, setEndAtMidnight] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const propertiesQuery = useQuery({
+    queryKey: ['gate-enabled-properties'],
+    queryFn: () =>
+      api.get<PageEnvelope<GatePropertyOption>>('/properties', { pageSize: 100 }).then((r) =>
+        r.data.filter((p) => p.visitorPassesEnabled),
+      ),
+  });
+
+  const unitsQuery = useQuery({
+    queryKey: ['staff-repeat-units', selectedPropertyId],
+    enabled: Boolean(selectedPropertyId),
+    queryFn: () =>
+      api
+        .get<PageEnvelope<PropertyUnitOption>>('/units', {
+          propertyId: selectedPropertyId,
+          pageSize: 200,
+        })
+        .then((r) => r.data),
+  });
+
+  const residentsQuery = useQuery({
+    queryKey: ['gate-unit-residents', unitId],
+    enabled: Boolean(unitId),
+    queryFn: () =>
+      api
+        .get<DataEnvelope<UnitResidentOption[]>>(
+          `/gate/units/${encodeURIComponent(unitId)}/residents`,
+        )
+        .then((r) => r.data),
+  });
+
+  const toggleDay = (day: number) => {
+    setRepeatDays((prev) =>
+      prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day].sort((a, b) => a - b),
+    );
+  };
+
+  const repeatPayload = {
+    days: repeatDays,
+    from: repeatFrom,
+    to: endAtMidnight ? '24:00' : repeatTo,
+  };
+
+  const create = useMutation({
+    mutationFn: () =>
+      api
+        .post<DataEnvelope<StaffVisitorPass>>('/visitor-passes', {
+          unitId,
+          tenantId,
+          visitorName: visitorName.trim(),
+          visitorPhone: visitorPhone.trim(),
+          validFrom,
+          validTo,
+          maxEntries: Number(maxEntries),
+          repeat: repeatPayload,
+        })
+        .then((r) => r.data),
+    onSuccess: (res) => {
+      onCreated();
+      toast.saved(
+        res.smsSent
+          ? `Repeating pass created and texted to ${res.visitorName}.`
+          : `Repeating pass created for ${res.visitorName}. SMS could not be sent.`,
+      );
+      onClose();
+    },
+  });
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!selectedPropertyId) {
+      setFormError('Select a property.');
+      return;
+    }
+    if (!unitId) {
+      setFormError('Select a unit.');
+      return;
+    }
+    if (!tenantId) {
+      setFormError('Select a resident of the unit.');
+      return;
+    }
+    const check = validateResidentPassForm(
+      {
+        visitorName,
+        visitorPhone,
+        validFrom,
+        validTo,
+        maxEntries: Number(maxEntries),
+        unitId,
+        requiresUnitSelection: true,
+        repeat: repeatPayload,
+      },
+      today,
+    );
+    if (!check.ok) {
+      setFormError(check.error);
+      return;
+    }
+    setFormError(null);
+    create.mutate();
+  };
+
+  const properties = propertiesQuery.data ?? [];
+  const units = unitsQuery.data ?? [];
+  const residents = residentsQuery.data ?? [];
+
+  return (
+    <Sheet title="New repeating pass" onClose={onClose}>
+      <form className="fm" onSubmit={submit}>
+        <div className="fm__grid">
+          <Field id="srp-prop" label="Property" wide>
+            <select
+              id="srp-prop"
+              className="nx-select"
+              value={selectedPropertyId}
+              onChange={(e) => {
+                setSelectedPropertyId(e.target.value);
+                setUnitId('');
+                setTenantId('');
+              }}
+              required
+            >
+              <option value="">Select property…</option>
+              {properties.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+
+          <Field id="srp-unit" label="Unit">
+            <select
+              id="srp-unit"
+              className="nx-select"
+              value={unitId}
+              disabled={!selectedPropertyId}
+              onChange={(e) => {
+                setUnitId(e.target.value);
+                setTenantId('');
+              }}
+              required
+            >
+              <option value="">Select unit…</option>
+              {units.map((u) => (
+                <option key={u.id} value={u.id}>
+                  Unit {u.number}
+                </option>
+              ))}
+            </select>
+          </Field>
+
+          <Field id="srp-resident" label="Resident">
+            <select
+              id="srp-resident"
+              className="nx-select"
+              value={tenantId}
+              disabled={!unitId || residentsQuery.isPending}
+              onChange={(e) => setTenantId(e.target.value)}
+              required
+            >
+              <option value="">
+                {!unitId
+                  ? 'Select unit first…'
+                  : residentsQuery.isPending
+                    ? 'Loading residents…'
+                    : residents.length === 0
+                      ? 'No current residents'
+                      : 'Select resident…'}
+              </option>
+              {residents.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.fullName}
+                </option>
+              ))}
+            </select>
+          </Field>
+
+          <Field id="srp-name" label="Visitor name" wide>
+            <input
+              id="srp-name"
+              className="nx-input"
+              type="text"
+              placeholder="e.g. Grace Wanjiku"
+              value={visitorName}
+              onChange={(e) => setVisitorName(e.target.value)}
+              required
+            />
+          </Field>
+
+          <Field id="srp-phone" label="Visitor phone" wide>
+            <input
+              id="srp-phone"
+              className="nx-input"
+              type="tel"
+              placeholder="0712 345 678"
+              value={visitorPhone}
+              onChange={(e) => setVisitorPhone(e.target.value)}
+              required
+            />
+          </Field>
+
+          <Field id="srp-from" label="Valid from">
+            <input
+              id="srp-from"
+              className="nx-input"
+              type="date"
+              value={validFrom}
+              onChange={(e) => {
+                setValidFrom(e.target.value);
+                if (e.target.value > validTo) setValidTo(e.target.value);
+              }}
+              required
+            />
+          </Field>
+
+          <Field id="srp-to" label="End date (up to 90 days)">
+            <input
+              id="srp-to"
+              className="nx-input"
+              type="date"
+              value={validTo}
+              onChange={(e) => setValidTo(e.target.value)}
+              required
+            />
+          </Field>
+
+          <Field id="srp-entries" label="Entries per day (1–10)">
+            <input
+              id="srp-entries"
+              className="nx-input num"
+              type="number"
+              min={1}
+              max={10}
+              value={maxEntries}
+              onChange={(e) => setMaxEntries(e.target.value)}
+              required
+            />
+          </Field>
+
+          <div className="fm__field fm__field--wide">
+            <span className="fm__label">Days of the week</span>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', marginTop: '0.25rem' }}>
+              {WEEKDAY_OPTIONS.map((opt) => {
+                const active = repeatDays.includes(opt.day);
+                return (
+                  <button
+                    key={opt.day}
+                    type="button"
+                    className={`nx-btn nx-btn--sm ${active ? 'nx-btn--primary' : ''}`}
+                    aria-pressed={active}
+                    onClick={() => toggleDay(opt.day)}
+                  >
+                    {opt.short}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <Field id="srp-rep-from" label="From time">
+            <input
+              id="srp-rep-from"
+              className="nx-input"
+              type="time"
+              value={repeatFrom}
+              onChange={(e) => setRepeatFrom(e.target.value)}
+              required
+            />
+          </Field>
+
+          <Field id="srp-rep-to" label="To time">
+            <input
+              id="srp-rep-to"
+              className="nx-input"
+              type="time"
+              value={repeatTo}
+              disabled={endAtMidnight}
+              onChange={(e) => setRepeatTo(e.target.value)}
+              required={!endAtMidnight}
+            />
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.4rem',
+                marginTop: '0.35rem',
+                fontSize: '0.85rem',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={endAtMidnight}
+                onChange={(e) => setEndAtMidnight(e.target.checked)}
+              />
+              <span>Midnight (24:00)</span>
+            </label>
+          </Field>
+        </div>
+
+        {formError ? (
+          <p className="ad__error" role="alert">
+            {formError}
+          </p>
+        ) : null}
+        {create.isError ? (
+          <p className="ad__error" role="alert">
+            {errorMessage(create.error)}
+          </p>
+        ) : null}
+
+        <div className="sh__foot">
+          <button type="button" className="nx-btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="nx-btn nx-btn--primary" disabled={create.isPending}>
+            {create.isPending ? 'Creating…' : 'Create & send SMS'}
+          </button>
+        </div>
+      </form>
+    </Sheet>
   );
 }

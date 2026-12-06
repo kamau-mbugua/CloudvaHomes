@@ -19,27 +19,35 @@ import { NotificationsService } from '../notifications/notifications.service.js'
 import { rateKeyFor, ShortLinksService } from '../notifications/short-links.service.js';
 import { propertyScope } from '../portfolio/property-scope.js';
 import type {
+  CreateStaffRepeatingPassDto,
   CreateVisitorPassDto,
   GateCheckDto,
   GateEntryDto,
   ListGateEventsQueryDto,
   ListVisitorPassesQueryDto,
+  RepeatScheduleDto,
 } from './gate.dto.js';
 import {
+  formatMinute,
+  formatRepeatSchedule,
   gateCodeContext,
   gateTokenContext,
   gateVerdict,
   generateGateCode,
   maskVisitorPhone,
   MAX_LIVE_PASSES_PER_UNIT,
+  MAX_LIVE_REPEATING_PASSES_PER_UNIT,
   MAX_PASS_RESENDS,
   MAX_RESIDENT_PASSES_PER_DAY,
+  nairobiNowParts,
   normalizePlate,
   parseQrToken,
   passState,
   QR_PREFIX,
+  repeatingGateVerdict,
   validateMaxEntries,
   validatePassDates,
+  validateRepeatSchedule,
   visitorPassSmsText,
 } from './gate.rules.js';
 
@@ -91,10 +99,15 @@ export class GateService {
     return `${this.env.APP_URL.replace(/\/$/, '')}/v/${token}`;
   }
 
-  private async shortPassUrl(orgId: string, token: string): Promise<string> {
+  private async shortPassUrl(
+    orgId: string,
+    token: string,
+    kind: 'ONE_OFF' | 'REPEATING',
+  ): Promise<string> {
     const full = this.passUrl(token);
+    const days = kind === 'REPEATING' ? 130 : 45;
     try {
-      return await this.shortLinks.shorten(full, { kind: 'visitor_pass', orgId, days: 45 });
+      return await this.shortLinks.shorten(full, { kind: 'visitor_pass', orgId, days });
     } catch {
       return full;
     }
@@ -108,13 +121,60 @@ export class GateService {
     return this.cipher.decrypt(row.tokenEnc, gateTokenContext(row.orgId));
   }
 
-  private toResidentView(row: PassRow, today: string) {
+  private repeatView(row: {
+    kind: 'ONE_OFF' | 'REPEATING';
+    repeatDays: number[];
+    windowStartMinute: number | null;
+    windowEndMinute: number | null;
+  }) {
+    if (
+      row.kind !== 'REPEATING' ||
+      row.windowStartMinute === null ||
+      row.windowEndMinute === null
+    ) {
+      return null;
+    }
+    return {
+      days: row.repeatDays,
+      from: formatMinute(row.windowStartMinute),
+      to: formatMinute(row.windowEndMinute),
+      label: formatRepeatSchedule(row.repeatDays, row.windowStartMinute, row.windowEndMinute),
+    };
+  }
+
+  private async entriesTodayMap(
+    passIds: string[],
+    today: string,
+    client: Db | Tx = this.db,
+  ): Promise<Map<string, number>> {
+    if (passIds.length === 0) return new Map();
+    const { start, end } = nairobiDayBounds(today);
+    const grouped = await client.gateEvent.groupBy({
+      by: ['visitorPassId'],
+      where: {
+        visitorPassId: { in: passIds },
+        kind: 'ENTRY',
+        at: { gte: start, lt: end },
+      },
+      _count: { _all: true },
+    });
+    const map = new Map<string, number>();
+    for (const g of grouped) {
+      if (g.visitorPassId) map.set(g.visitorPassId, g._count._all);
+    }
+    return map;
+  }
+
+  private toResidentView(row: PassRow, today: string, entriesUsedToday = 0) {
     const code = this.decryptCode(row);
     const token = this.decryptToken(row);
     const state = passState(row, today);
     const canManage = row.status === 'ACTIVE' && state !== 'EXPIRED';
+    const isRepeating = row.kind === 'REPEATING';
     return {
       id: row.id,
+      kind: row.kind,
+      repeat: this.repeatView(row),
       property: { id: row.property.id, name: row.property.name },
       unit: row.unit,
       visitorName: row.visitorName,
@@ -123,7 +183,8 @@ export class GateService {
       validTo: formatDateOnly(row.validTo),
       maxEntries: row.maxEntries,
       entriesUsed: row.entriesUsed,
-      entriesLeft: Math.max(0, row.maxEntries - row.entriesUsed),
+      entriesUsedToday: isRepeating ? entriesUsedToday : null,
+      entriesLeft: Math.max(0, row.maxEntries - (isRepeating ? entriesUsedToday : row.entriesUsed)),
       resendCount: row.resendCount,
       status: row.status,
       state,
@@ -136,10 +197,13 @@ export class GateService {
     };
   }
 
-  private toStaffView(row: PassRow, today: string) {
+  private toStaffView(row: PassRow, today: string, entriesUsedToday = 0) {
     const state = passState(row, today);
+    const isRepeating = row.kind === 'REPEATING';
     return {
       id: row.id,
+      kind: row.kind,
+      repeat: this.repeatView(row),
       property: { id: row.property.id, code: row.property.code, name: row.property.name },
       unit: row.unit,
       resident: {
@@ -152,7 +216,8 @@ export class GateService {
       validTo: formatDateOnly(row.validTo),
       maxEntries: row.maxEntries,
       entriesUsed: row.entriesUsed,
-      entriesLeft: Math.max(0, row.maxEntries - row.entriesUsed),
+      entriesUsedToday: isRepeating ? entriesUsedToday : null,
+      entriesLeft: Math.max(0, row.maxEntries - (isRepeating ? entriesUsedToday : row.entriesUsed)),
       status: row.status,
       state,
       canCancel: row.status === 'ACTIVE' && state !== 'EXPIRED',
@@ -161,7 +226,7 @@ export class GateService {
     };
   }
 
-  // ── B. Resident operations (called inside TenantPortalService.as()) ──
+  // ── B. Resident & staff pass creation (shared create path) ──
 
   async listForResident(tenantId: string, q: PaginationQueryDto) {
     const today = todayInNairobi();
@@ -175,33 +240,194 @@ export class GateService {
       }),
       this.db.visitorPass.count({ where }),
     ]);
+    const repeatingIds = rows.filter((r) => r.kind === 'REPEATING').map((r) => r.id);
+    const todayMap = await this.entriesTodayMap(repeatingIds, today);
     return {
-      data: rows.map((r) => this.toResidentView(r, today)),
+      data: rows.map((r) => this.toResidentView(r, today, todayMap.get(r.id) ?? 0)),
       meta: pageMeta(total, q),
     };
   }
 
-  async createForResident(tenantId: string, dto: CreateVisitorPassDto) {
+  private async createPassInternal(input: {
+    unit: { id: string; property: { id: string; name: string } };
+    tenantId: string;
+    visitorName: string;
+    visitorPhone: string;
+    validFrom: string;
+    validTo: string;
+    maxEntries?: number;
+    repeat?: RepeatScheduleDto;
+    enforceResidentDailyCap: boolean;
+    createdByStaff: boolean;
+  }): Promise<{ row: PassRow; smsSent: boolean; today: string }> {
     const ctx = orgContext();
     const today = todayInNairobi();
+    const kind: 'ONE_OFF' | 'REPEATING' = input.repeat ? 'REPEATING' : 'ONE_OFF';
 
-    const dateErr = validatePassDates(dto.validFrom, dto.validTo, today);
+    let repeatDays: number[] = [];
+    let windowStartMinute: number | null = null;
+    let windowEndMinute: number | null = null;
+    if (input.repeat) {
+      const repErr = validateRepeatSchedule(input.repeat);
+      if (!repErr.ok) throw AppError.fieldInvalid(repErr.field, repErr.message);
+      repeatDays = repErr.days;
+      windowStartMinute = repErr.windowStartMinute;
+      windowEndMinute = repErr.windowEndMinute;
+    }
+
+    const dateErr = validatePassDates(input.validFrom, input.validTo, today, kind);
     if (dateErr) throw AppError.fieldInvalid(dateErr.field, dateErr.message);
 
-    const maxEntries = dto.maxEntries ?? 1;
+    const maxEntries = input.maxEntries ?? 1;
     const entriesErr = validateMaxEntries(maxEntries);
     if (entriesErr) throw AppError.fieldInvalid(entriesErr.field, entriesErr.message);
 
-    const visitorPhone = normalizePhone(dto.visitorPhone);
+    const visitorPhone = normalizePhone(input.visitorPhone);
     if (!visitorPhone) {
       throw AppError.fieldInvalid('visitorPhone', 'Enter a valid Kenyan phone number');
     }
 
-    const visitorName = dto.visitorName.trim();
+    const visitorName = input.visitorName.trim();
     if (visitorName.length < 2 || visitorName.length > 80) {
       throw AppError.fieldInvalid('visitorName', 'Visitor name must be 2–80 characters');
     }
 
+    // Resident daily cap: 10 new passes per resident per Nairobi day (staff-created passes excluded).
+    if (input.enforceResidentDailyCap) {
+      const { start: dayStart, end: dayEnd } = nairobiDayBounds(today);
+      const todayCount = await this.db.visitorPass.count({
+        where: {
+          tenantId: input.tenantId,
+          createdById: ctx.userId,
+          createdAt: { gte: dayStart, lt: dayEnd },
+        },
+      });
+      if (todayCount >= MAX_RESIDENT_PASSES_PER_DAY) {
+        const retryAfter = Math.max(1, Math.ceil((dayEnd.getTime() - Date.now()) / 1000));
+        throw AppError.rateLimited(retryAfter);
+      }
+    }
+
+    const token = randomToken();
+    const tokenHash = sha256(token);
+    const tokenEnc = this.cipher.encrypt(token, gateTokenContext(ctx.orgId));
+
+    let created: PassRow | null = null;
+    let code = '';
+    for (let attempt = 0; attempt < 5; attempt++) {
+      code = generateGateCode();
+      const codeCtx = gateCodeContext(ctx.orgId, input.unit.property.id);
+      const codeHash = this.cipher.blindIndex(code, codeCtx);
+      const codeEnc = this.cipher.encrypt(code, codeCtx);
+
+      try {
+        created = await this.db.$transaction(async (tx) => {
+          // Lock the unit row so concurrent creates cannot bypass the 10-repeating / 30-live caps.
+          await tx.$queryRaw<{ id: string }[]>`
+            SELECT "id"
+              FROM "units"
+             WHERE "id" = ${input.unit.id}::uuid
+               AND "orgId" = ${ctx.orgId}::uuid
+               FOR UPDATE`;
+
+          const activeUnitPasses = await tx.visitorPass.findMany({
+            where: {
+              unitId: input.unit.id,
+              status: 'ACTIVE',
+              validTo: { gte: parseDateOnly(today) },
+            },
+            select: { kind: true, entriesUsed: true, maxEntries: true },
+          });
+
+          if (kind === 'REPEATING') {
+            const liveRepeating = activeUnitPasses.filter((p) => p.kind === 'REPEATING').length;
+            if (liveRepeating >= MAX_LIVE_REPEATING_PASSES_PER_UNIT) {
+              throw new AppError(
+                422,
+                'TOO_MANY_REPEATING',
+                `A unit can have at most ${MAX_LIVE_REPEATING_PASSES_PER_UNIT} active repeating passes at a time.`,
+              );
+            }
+          }
+
+          const liveTotal = activeUnitPasses.filter(
+            (p) => p.kind === 'REPEATING' || p.entriesUsed < p.maxEntries,
+          ).length;
+          if (liveTotal >= MAX_LIVE_PASSES_PER_UNIT) {
+            throw new AppError(
+              422,
+              'PASS_LIMIT_REACHED',
+              `A unit can have at most ${MAX_LIVE_PASSES_PER_UNIT} active visitor passes at a time.`,
+            );
+          }
+
+          const row = await tx.visitorPass.create({
+            data: {
+              orgId: ctx.orgId,
+              propertyId: input.unit.property.id,
+              unitId: input.unit.id,
+              tenantId: input.tenantId,
+              createdById: ctx.userId,
+              visitorName,
+              visitorPhone,
+              kind,
+              repeatDays,
+              windowStartMinute,
+              windowEndMinute,
+              validFrom: parseDateOnly(input.validFrom),
+              validTo: parseDateOnly(input.validTo),
+              maxEntries,
+              codeHash,
+              codeEnc,
+              tokenHash,
+              tokenEnc,
+            },
+            include: PASS_INCLUDE,
+          });
+          await this.audit.record(
+            {
+              action: 'visitor_pass.create',
+              entity: 'visitor_pass',
+              entityId: row.id,
+              after: {
+                propertyId: row.propertyId,
+                unitId: row.unitId,
+                tenantId: row.tenantId,
+                kind: row.kind,
+                repeatDays: row.repeatDays,
+                windowStartMinute: row.windowStartMinute,
+                windowEndMinute: row.windowEndMinute,
+                validFrom: input.validFrom,
+                validTo: input.validTo,
+                maxEntries: row.maxEntries,
+                createdByStaff: input.createdByStaff,
+              },
+            },
+            tx,
+          );
+          return row;
+        });
+        break;
+      } catch (e) {
+        if (violatesUnique(e, 'codeHash') || violatesUnique(e, 'propertyId')) {
+          continue;
+        }
+        throw e;
+      }
+    }
+
+    if (!created) {
+      throw AppError.conflict(
+        'Could not generate a unique gate code. Please try again.',
+        'CODE_COLLISION',
+      );
+    }
+
+    const smsSent = await this.sendPassSmsSafely(created, code, token);
+    return { row: created, smsSent, today };
+  }
+
+  async createForResident(tenantId: string, dto: CreateVisitorPassDto) {
     // Resolve resident's live tenancies (OCCUPANCY or OWNERSHIP, ACTIVE or NOTICE)
     const tenancies = await this.db.tenancy.findMany({
       where: {
@@ -246,115 +472,88 @@ export class GateService {
       );
     }
 
-    // Limits: 10 new passes per resident per Nairobi day (429), 30 live passes per unit (422)
-    const { start: dayStart, end: dayEnd } = nairobiDayBounds(today);
-    const [todayCount, liveUnitCount] = await Promise.all([
-      this.db.visitorPass.count({
-        where: { tenantId, createdAt: { gte: dayStart, lt: dayEnd } },
-      }),
-      this.db.visitorPass.count({
-        where: {
-          unitId: chosenUnit.id,
-          status: 'ACTIVE',
-          validTo: { gte: parseDateOnly(today) },
-        },
-      }),
-    ]);
+    const { row, smsSent, today } = await this.createPassInternal({
+      unit: chosenUnit,
+      tenantId,
+      visitorName: dto.visitorName,
+      visitorPhone: dto.visitorPhone,
+      validFrom: dto.validFrom,
+      validTo: dto.validTo,
+      maxEntries: dto.maxEntries,
+      repeat: dto.repeat,
+      enforceResidentDailyCap: true,
+      createdByStaff: false,
+    });
 
-    if (todayCount >= MAX_RESIDENT_PASSES_PER_DAY) {
-      const retryAfter = Math.max(1, Math.ceil((dayEnd.getTime() - Date.now()) / 1000));
-      throw AppError.rateLimited(retryAfter);
+    return { ...this.toResidentView(row, today, 0), smsSent };
+  }
+
+  async listUnitResidentsForStaff(unitId: string) {
+    const unit = await this.db.unit.findFirst({
+      where: { id: unitId, property: propertyScope() },
+      select: {
+        id: true,
+        property: { select: { id: true, visitorPassesEnabled: true } },
+      },
+    });
+    if (!unit || !unit.property.visitorPassesEnabled) {
+      throw AppError.notFound('Unit');
     }
 
-    // Refine live count by excluding used-up passes
-    if (liveUnitCount >= MAX_LIVE_PASSES_PER_UNIT) {
-      const activeUnitPasses = await this.db.visitorPass.findMany({
-        where: {
-          unitId: chosenUnit.id,
-          status: 'ACTIVE',
-          validTo: { gte: parseDateOnly(today) },
-        },
-        select: { entriesUsed: true, maxEntries: true },
-      });
-      const stillLive = activeUnitPasses.filter((p) => p.entriesUsed < p.maxEntries).length;
-      if (stillLive >= MAX_LIVE_PASSES_PER_UNIT) {
-        throw new AppError(
-          422,
-          'PASS_LIMIT_REACHED',
-          `A unit can have at most ${MAX_LIVE_PASSES_PER_UNIT} active visitor passes at a time.`,
-        );
+    const tenancies = await this.db.tenancy.findMany({
+      where: {
+        unitId: unit.id,
+        kind: { in: ['OCCUPANCY', 'OWNERSHIP'] },
+        status: { in: ['ACTIVE', 'NOTICE'] },
+      },
+      select: {
+        tenant: { select: { id: true, firstName: true, lastName: true } },
+      },
+    });
+
+    const byId = new Map<string, string>();
+    for (const t of tenancies) {
+      if (!byId.has(t.tenant.id)) {
+        byId.set(t.tenant.id, `${t.tenant.firstName} ${t.tenant.lastName}`.trim());
       }
     }
 
-    const token = randomToken();
-    const tokenHash = sha256(token);
-    const tokenEnc = this.cipher.encrypt(token, gateTokenContext(ctx.orgId));
+    return [...byId.entries()]
+      .map(([id, fullName]) => ({ id, fullName }))
+      .sort((a, b) => a.fullName.localeCompare(b.fullName));
+  }
 
-    let created: PassRow | null = null;
-    let code = '';
-    for (let attempt = 0; attempt < 5; attempt++) {
-      code = generateGateCode();
-      const codeCtx = gateCodeContext(ctx.orgId, chosenUnit.property.id);
-      const codeHash = this.cipher.blindIndex(code, codeCtx);
-      const codeEnc = this.cipher.encrypt(code, codeCtx);
-
-      try {
-        created = await this.db.$transaction(async (tx) => {
-          const row = await tx.visitorPass.create({
-            data: {
-              orgId: ctx.orgId,
-              propertyId: chosenUnit.property.id,
-              unitId: chosenUnit.id,
-              tenantId,
-              createdById: ctx.userId,
-              visitorName,
-              visitorPhone,
-              validFrom: parseDateOnly(dto.validFrom),
-              validTo: parseDateOnly(dto.validTo),
-              maxEntries,
-              codeHash,
-              codeEnc,
-              tokenHash,
-              tokenEnc,
-            },
-            include: PASS_INCLUDE,
-          });
-          await this.audit.record(
-            {
-              action: 'visitor_pass.create',
-              entity: 'visitor_pass',
-              entityId: row.id,
-              after: {
-                propertyId: row.propertyId,
-                unitId: row.unitId,
-                tenantId: row.tenantId,
-                validFrom: dto.validFrom,
-                validTo: dto.validTo,
-                maxEntries: row.maxEntries,
-              },
-            },
-            tx,
-          );
-          return row;
-        });
-        break;
-      } catch (e) {
-        if (violatesUnique(e, 'codeHash') || violatesUnique(e, 'propertyId')) {
-          continue;
-        }
-        throw e;
-      }
+  async createForStaff(dto: CreateStaffRepeatingPassDto) {
+    const unit = await this.db.unit.findFirst({
+      where: { id: dto.unitId, property: propertyScope() },
+      select: {
+        id: true,
+        number: true,
+        property: { select: { id: true, name: true, visitorPassesEnabled: true } },
+      },
+    });
+    if (!unit || !unit.property.visitorPassesEnabled) {
+      throw AppError.notFound('Unit');
     }
 
-    if (!created) {
-      throw AppError.conflict(
-        'Could not generate a unique gate code. Please try again.',
-        'CODE_COLLISION',
-      );
+    if (!(await isCurrentResident(this.db, dto.tenantId, unit.id))) {
+      throw AppError.fieldInvalid('tenantId', 'Select a current resident of this unit');
     }
 
-    const smsSent = await this.sendPassSmsSafely(created, code, token);
-    return { ...this.toResidentView(created, today), smsSent };
+    const { row, smsSent, today } = await this.createPassInternal({
+      unit,
+      tenantId: dto.tenantId,
+      visitorName: dto.visitorName,
+      visitorPhone: dto.visitorPhone,
+      validFrom: dto.validFrom,
+      validTo: dto.validTo,
+      maxEntries: dto.maxEntries,
+      repeat: dto.repeat,
+      enforceResidentDailyCap: false,
+      createdByStaff: true,
+    });
+
+    return { ...this.toStaffView(row, today, 0), smsSent };
   }
 
   async cancelForResident(tenantId: string, passId: string) {
@@ -391,7 +590,11 @@ export class GateService {
       return tx.visitorPass.findUniqueOrThrow({ where: { id: passId }, include: PASS_INCLUDE });
     });
 
-    return this.toResidentView(updated, today);
+    const todayCount =
+      updated.kind === 'REPEATING'
+        ? ((await this.entriesTodayMap([updated.id], today)).get(updated.id) ?? 0)
+        : 0;
+    return this.toResidentView(updated, today, todayCount);
   }
 
   async resendForResident(tenantId: string, passId: string) {
@@ -433,7 +636,11 @@ export class GateService {
       where: { id: passId },
       include: PASS_INCLUDE,
     });
-    return { ...this.toResidentView(updated, today), smsSent };
+    const todayCount =
+      updated.kind === 'REPEATING'
+        ? ((await this.entriesTodayMap([updated.id], today)).get(updated.id) ?? 0)
+        : 0;
+    return { ...this.toResidentView(updated, today, todayCount), smsSent };
   }
 
   private async sendPassSmsSafely(row: PassRow, code: string, token: string): Promise<boolean> {
@@ -444,7 +651,7 @@ export class GateService {
           select: { name: true },
         }),
       );
-      const link = await this.shortPassUrl(row.orgId, token);
+      const link = await this.shortPassUrl(row.orgId, token, row.kind);
       const text = visitorPassSmsText({
         residentFirstName: row.tenant.firstName,
         propertyName: row.property.name,
@@ -453,6 +660,14 @@ export class GateService {
         code,
         link,
         organizationName: org.name,
+        repeat:
+          row.kind === 'REPEATING' && row.windowStartMinute !== null && row.windowEndMinute !== null
+            ? {
+                days: row.repeatDays,
+                windowStartMinute: row.windowStartMinute,
+                windowEndMinute: row.windowEndMinute,
+              }
+            : null,
       });
       await this.notifications.sendVisitorPass(row.orgId, row.visitorPhone, text);
       return true;
@@ -502,22 +717,35 @@ export class GateService {
         };
       }
 
-      const org = await this.db.organization.findUniqueOrThrow({
-        where: { id: row.orgId },
-        select: { name: true },
-      });
+      const [org, todayMap] = await Promise.all([
+        this.db.organization.findUniqueOrThrow({
+          where: { id: row.orgId },
+          select: { name: true },
+        }),
+        row.kind === 'REPEATING'
+          ? this.entriesTodayMap([row.id], today)
+          : Promise.resolve(new Map<string, number>()),
+      ]);
 
+      const isRepeating = row.kind === 'REPEATING';
+      const entriesUsedToday = isRepeating ? (todayMap.get(row.id) ?? 0) : null;
       const code = this.decryptCode(row);
       return {
         valid: true as const,
+        kind: row.kind,
+        repeat: this.repeatView(row),
         state,
         propertyName: row.property.name,
         unitNumber: row.unit.number,
         visitorName: row.visitorName,
         validFrom: formatDateOnly(row.validFrom),
         validTo: formatDateOnly(row.validTo),
-        entriesLeft: Math.max(0, row.maxEntries - row.entriesUsed),
+        entriesLeft: Math.max(
+          0,
+          row.maxEntries - (isRepeating ? (entriesUsedToday ?? 0) : row.entriesUsed),
+        ),
         entriesUsed: row.entriesUsed,
+        entriesUsedToday,
         maxEntries: row.maxEntries,
         code,
         qrContent: `${QR_PREFIX}${clean}`,
@@ -596,8 +824,26 @@ export class GateService {
       return { verdict: 'NOT_FOUND' as const, pass: null };
     }
 
-    const today = todayInNairobi();
-    const baseVerdict = gateVerdict(pass, today);
+    const now = new Date();
+    const { today } = nairobiNowParts(now);
+    const isRepeating = pass.kind === 'REPEATING';
+    const entriesUsedToday = isRepeating
+      ? ((await this.entriesTodayMap([pass.id], today)).get(pass.id) ?? 0)
+      : null;
+
+    const baseVerdict = isRepeating
+      ? repeatingGateVerdict(
+          {
+            ...pass,
+            repeatDays: pass.repeatDays,
+            windowStartMinute: pass.windowStartMinute!,
+            windowEndMinute: pass.windowEndMinute!,
+          },
+          now,
+          entriesUsedToday ?? 0,
+        )
+      : gateVerdict(pass, today);
+
     const verdict =
       baseVerdict === 'VALID' && !(await isCurrentResident(this.db, pass.tenantId, pass.unitId))
         ? ('RESIDENT_LEFT' as const)
@@ -606,6 +852,8 @@ export class GateService {
       verdict,
       pass: {
         id: pass.id,
+        kind: pass.kind,
+        repeat: this.repeatView(pass),
         visitorName: pass.visitorName,
         visitorPhoneMasked: maskVisitorPhone(pass.visitorPhone),
         unitNumber: pass.unit.number,
@@ -613,8 +861,12 @@ export class GateService {
         validFrom: formatDateOnly(pass.validFrom),
         validTo: formatDateOnly(pass.validTo),
         entriesUsed: pass.entriesUsed,
+        entriesUsedToday,
         maxEntries: pass.maxEntries,
-        entriesLeft: Math.max(0, pass.maxEntries - pass.entriesUsed),
+        entriesLeft: Math.max(
+          0,
+          pass.maxEntries - (isRepeating ? (entriesUsedToday ?? 0) : pass.entriesUsed),
+        ),
       },
     };
   }
@@ -634,76 +886,168 @@ export class GateService {
       throw AppError.notFound('Visitor pass');
     }
 
-    const today = todayInNairobi();
     const now = new Date();
+    const { today } = nairobiNowParts(now);
 
-    const event = await this.db.$transaction(async (tx) => {
-      // Check current residency inside the entry transaction (RESIDENT_LEFT only replaces VALID).
-      const current = await tx.visitorPass.findUnique({ where: { id: passId } });
-      if (!current) throw AppError.notFound('Visitor pass');
-      const preVerdict = gateVerdict(current, today);
-      if (
-        preVerdict === 'VALID' &&
-        !(await isCurrentResident(tx, current.tenantId, current.unitId))
-      ) {
-        throw AppError.conflict(
-          'The resident who made this pass no longer lives here.',
-          'RESIDENT_LEFT',
-        );
-      }
+    const event =
+      scoped.kind === 'REPEATING'
+        ? await this.db.$transaction(async (tx) => {
+            // Lock the pass row so concurrent guards checking the last entry of the day serialise.
+            const locked = await tx.$queryRaw<{ id: string }[]>`
+              SELECT "id"
+                FROM "visitor_passes"
+               WHERE "id" = ${passId}::uuid
+                 AND "orgId" = ${ctx.orgId}::uuid
+                 AND "propertyId" = ${scoped.propertyId}::uuid
+                 FOR UPDATE`;
+            if (locked.length === 0) throw AppError.notFound('Visitor pass');
 
-      // Raw conditioned UPDATE carries orgId explicitly (raw SQL bypasses org-scope extension).
-      const updatedRows = await tx.$queryRaw<
-        { id: string; entriesUsed: number; maxEntries: number }[]
-      >`
-        UPDATE "visitor_passes"
-           SET "entriesUsed" = "entriesUsed" + 1,
-               "updatedAt" = NOW()
-         WHERE "id" = ${passId}::uuid
-           AND "orgId" = ${ctx.orgId}::uuid
-           AND "propertyId" = ${scoped.propertyId}::uuid
-           AND "status" = 'ACTIVE'
-           AND "validFrom" <= ${today}::date
-           AND "validTo" >= ${today}::date
-           AND "entriesUsed" < "maxEntries"
-        RETURNING "id", "entriesUsed", "maxEntries"`;
+            const fresh = await tx.visitorPass.findUnique({ where: { id: passId } });
+            if (!fresh) throw AppError.notFound('Visitor pass');
 
-      if (updatedRows.length === 0) {
-        const fresh = await tx.visitorPass.findUnique({ where: { id: passId } });
-        if (!fresh) throw AppError.notFound('Visitor pass');
-        const verdict = gateVerdict(fresh, today);
-        throw AppError.conflict('This visitor pass cannot be used for entry.', verdict);
-      }
+            const { start: dayStart, end: dayEnd } = nairobiDayBounds(today);
+            const entriesToday = await tx.gateEvent.count({
+              where: {
+                visitorPassId: passId,
+                kind: 'ENTRY',
+                at: { gte: dayStart, lt: dayEnd },
+              },
+            });
 
-      const createdEvent = await tx.gateEvent.create({
-        data: {
-          orgId: ctx.orgId,
-          propertyId: scoped.propertyId,
-          visitorPassId: passId,
-          kind: 'ENTRY',
-          plate: plateCheck.plate,
-          recordedById: ctx.userId,
-          at: now,
-        },
-      });
+            const baseVerdict = repeatingGateVerdict(
+              {
+                ...fresh,
+                repeatDays: fresh.repeatDays,
+                windowStartMinute: fresh.windowStartMinute!,
+                windowEndMinute: fresh.windowEndMinute!,
+              },
+              now,
+              entriesToday,
+            );
+            if (
+              baseVerdict === 'VALID' &&
+              !(await isCurrentResident(tx, fresh.tenantId, fresh.unitId))
+            ) {
+              throw AppError.conflict(
+                'The resident who made this pass no longer lives here.',
+                'RESIDENT_LEFT',
+              );
+            }
+            if (baseVerdict !== 'VALID') {
+              throw AppError.conflict('This visitor pass cannot be used for entry.', baseVerdict);
+            }
 
-      await this.audit.record(
-        {
-          action: 'gate_event.entry',
-          entity: 'gate_event',
-          entityId: createdEvent.id,
-          after: {
-            visitorPassId: passId,
-            propertyId: scoped.propertyId,
-            plate: plateCheck.plate,
-            entriesUsed: updatedRows[0]!.entriesUsed,
-          },
-        },
-        tx,
-      );
+            const updated = await tx.visitorPass.update({
+              where: { id: passId },
+              data: { entriesUsed: { increment: 1 } },
+              select: { entriesUsed: true },
+            });
 
-      return { event: createdEvent, entriesUsed: updatedRows[0]!.entriesUsed };
-    });
+            const createdEvent = await tx.gateEvent.create({
+              data: {
+                orgId: ctx.orgId,
+                propertyId: scoped.propertyId,
+                visitorPassId: passId,
+                kind: 'ENTRY',
+                plate: plateCheck.plate,
+                recordedById: ctx.userId,
+                at: now,
+              },
+            });
+
+            await this.audit.record(
+              {
+                action: 'gate_event.entry',
+                entity: 'gate_event',
+                entityId: createdEvent.id,
+                after: {
+                  visitorPassId: passId,
+                  propertyId: scoped.propertyId,
+                  plate: plateCheck.plate,
+                  entriesUsed: updated.entriesUsed,
+                  entriesUsedToday: entriesToday + 1,
+                },
+              },
+              tx,
+            );
+
+            return {
+              event: createdEvent,
+              entriesUsed: updated.entriesUsed,
+              entriesUsedToday: entriesToday + 1,
+            };
+          })
+        : await this.db.$transaction(async (tx) => {
+            // Check current residency inside the entry transaction (RESIDENT_LEFT only replaces VALID).
+            const current = await tx.visitorPass.findUnique({ where: { id: passId } });
+            if (!current) throw AppError.notFound('Visitor pass');
+            const preVerdict = gateVerdict(current, today);
+            if (
+              preVerdict === 'VALID' &&
+              !(await isCurrentResident(tx, current.tenantId, current.unitId))
+            ) {
+              throw AppError.conflict(
+                'The resident who made this pass no longer lives here.',
+                'RESIDENT_LEFT',
+              );
+            }
+
+            // Raw conditioned UPDATE carries orgId explicitly (raw SQL bypasses org-scope extension).
+            const updatedRows = await tx.$queryRaw<
+              { id: string; entriesUsed: number; maxEntries: number }[]
+            >`
+              UPDATE "visitor_passes"
+                 SET "entriesUsed" = "entriesUsed" + 1,
+                     "updatedAt" = NOW()
+               WHERE "id" = ${passId}::uuid
+                 AND "orgId" = ${ctx.orgId}::uuid
+                 AND "propertyId" = ${scoped.propertyId}::uuid
+                 AND "status" = 'ACTIVE'
+                 AND "validFrom" <= ${today}::date
+                 AND "validTo" >= ${today}::date
+                 AND "entriesUsed" < "maxEntries"
+              RETURNING "id", "entriesUsed", "maxEntries"`;
+
+            if (updatedRows.length === 0) {
+              const fresh = await tx.visitorPass.findUnique({ where: { id: passId } });
+              if (!fresh) throw AppError.notFound('Visitor pass');
+              const verdict = gateVerdict(fresh, today);
+              throw AppError.conflict('This visitor pass cannot be used for entry.', verdict);
+            }
+
+            const createdEvent = await tx.gateEvent.create({
+              data: {
+                orgId: ctx.orgId,
+                propertyId: scoped.propertyId,
+                visitorPassId: passId,
+                kind: 'ENTRY',
+                plate: plateCheck.plate,
+                recordedById: ctx.userId,
+                at: now,
+              },
+            });
+
+            await this.audit.record(
+              {
+                action: 'gate_event.entry',
+                entity: 'gate_event',
+                entityId: createdEvent.id,
+                after: {
+                  visitorPassId: passId,
+                  propertyId: scoped.propertyId,
+                  plate: plateCheck.plate,
+                  entriesUsed: updatedRows[0]!.entriesUsed,
+                },
+              },
+              tx,
+            );
+
+            return {
+              event: createdEvent,
+              entriesUsed: updatedRows[0]!.entriesUsed,
+              entriesUsedToday: null as number | null,
+            };
+          });
 
     if (scoped.tenant.userId) {
       await this.notifications.notifyUser({
@@ -725,6 +1069,7 @@ export class GateService {
       plate: event.event.plate,
       at: event.event.at,
       entriesUsed: event.entriesUsed,
+      entriesUsedToday: event.entriesUsedToday,
       maxEntries: scoped.maxEntries,
     };
   }
@@ -871,8 +1216,10 @@ export class GateService {
       }),
       this.db.visitorPass.count({ where }),
     ]);
+    const repeatingIds = rows.filter((r) => r.kind === 'REPEATING').map((r) => r.id);
+    const todayMap = await this.entriesTodayMap(repeatingIds, today);
     return {
-      data: rows.map((r) => this.toStaffView(r, today)),
+      data: rows.map((r) => this.toStaffView(r, today, todayMap.get(r.id) ?? 0)),
       meta: pageMeta(total, q),
     };
   }
@@ -1003,6 +1350,10 @@ export class GateService {
       return tx.visitorPass.findUniqueOrThrow({ where: { id: passId }, include: PASS_INCLUDE });
     });
 
-    return this.toStaffView(updated, today);
+    const todayCount =
+      updated.kind === 'REPEATING'
+        ? ((await this.entriesTodayMap([updated.id], today)).get(updated.id) ?? 0)
+        : 0;
+    return this.toStaffView(updated, today, todayCount);
   }
 }

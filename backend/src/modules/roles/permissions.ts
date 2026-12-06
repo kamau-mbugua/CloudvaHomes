@@ -51,6 +51,7 @@ const APPLICANT_PERMISSIONS = [
 const GATE_PERMISSIONS = [
   { key: 'gate:view', label: 'See visitor passes and the gate log' },
   { key: 'gate:record', label: 'Check visitors in and out at the gate' },
+  { key: 'gate:manage', label: 'Set up repeating passes for units' },
 ];
 
 const STAYS_KEY_SET = new Set(STAYS_PERMISSIONS.map((p) => p.key));

@@ -10,7 +10,7 @@ import { EmptyState } from '../../components/EmptyState';
 import { CardSkeleton } from '../../components/Loading';
 import { Sheet } from '../../components/Sheet';
 import { Field } from '../portfolio/ui';
-import { passStateMeta, validateResidentPassForm } from '../gate/rules';
+import { passStateMeta, validateResidentPassForm, WEEKDAY_OPTIONS } from '../gate/rules';
 import type { ResidentVisitorPass, ResidentWalkInItem } from '../gate/types';
 import { isAtGateNow, walkInAnswerWording } from '../gate/walkInRules';
 import { useScopedAccounts } from './tenantContext';
@@ -225,10 +225,14 @@ function ResidentPassesSection({ account, heading }: { account: TenantOf; headin
                 </div>
 
                 <div className="ad__sub">
-                  {p.validFrom === p.validTo
-                    ? formatDay(p.validFrom)
-                    : `${formatDay(p.validFrom)} – ${formatDay(p.validTo)}`}{' '}
-                  · Entries {p.entriesUsed} / {p.maxEntries} · Code <strong className="code">{p.code}</strong>
+                  {p.kind === 'REPEATING' && p.repeat
+                    ? `${p.repeat.label} · until ${formatDay(p.validTo)} · ${p.entriesUsedToday ?? 0} of ${p.maxEntries} today`
+                    : `${
+                        p.validFrom === p.validTo
+                          ? formatDay(p.validFrom)
+                          : `${formatDay(p.validFrom)} – ${formatDay(p.validTo)}`
+                      } · Entries ${p.entriesUsed} / ${p.maxEntries}`}{' '}
+                  · Code <strong className="code">{p.code}</strong>
                 </div>
 
                 <div className="ad__rowbtns" style={{ flexWrap: 'wrap' }}>
@@ -303,7 +307,22 @@ function CreateVisitorPassSheet({
   const [validFrom, setValidFrom] = useState(today);
   const [validTo, setValidTo] = useState(today);
   const [maxEntries, setMaxEntries] = useState('1');
+  const [isRepeating, setIsRepeating] = useState(false);
+  const [repeatDays, setRepeatDays] = useState<number[]>([1, 2, 3, 4, 5]);
+  const [repeatFrom, setRepeatFrom] = useState('07:00');
+  const [repeatTo, setRepeatTo] = useState('18:00');
+  const [endAtMidnight, setEndAtMidnight] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  const toggleDay = (day: number) => {
+    setRepeatDays((prev) =>
+      prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day].sort((a, b) => a - b),
+    );
+  };
+
+  const repeatPayload = isRepeating
+    ? { days: repeatDays, from: repeatFrom, to: endAtMidnight ? '24:00' : repeatTo }
+    : undefined;
 
   const create = useMutation({
     mutationFn: () =>
@@ -317,6 +336,7 @@ function CreateVisitorPassSheet({
             validFrom,
             validTo,
             maxEntries: Number(maxEntries),
+            ...(repeatPayload ? { repeat: repeatPayload } : {}),
           },
         )
         .then((r) => r.data),
@@ -342,6 +362,7 @@ function CreateVisitorPassSheet({
         maxEntries: Number(maxEntries),
         unitId,
         requiresUnitSelection: eligibleUnits.length > 1,
+        repeat: repeatPayload ?? null,
       },
       today,
     );
@@ -414,7 +435,7 @@ function CreateVisitorPassSheet({
             />
           </Field>
 
-          <Field id="vp-to" label="Valid to">
+          <Field id="vp-to" label={isRepeating ? 'End date (up to 90 days)' : 'Valid to'}>
             <input
               id="vp-to"
               className="nx-input"
@@ -425,7 +446,10 @@ function CreateVisitorPassSheet({
             />
           </Field>
 
-          <Field id="vp-entries" label="Allowed entries (1–10)">
+          <Field
+            id="vp-entries"
+            label={isRepeating ? 'Entries per day (1–10)' : 'Allowed entries (1–10)'}
+          >
             <input
               id="vp-entries"
               className="nx-input num"
@@ -437,6 +461,80 @@ function CreateVisitorPassSheet({
               required
             />
           </Field>
+
+          <div className="fm__field fm__field--wide">
+            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={isRepeating}
+                onChange={(e) => setIsRepeating(e.target.checked)}
+              />
+              <span>Repeats on certain days</span>
+            </label>
+          </div>
+
+          {isRepeating ? (
+            <>
+              <div className="fm__field fm__field--wide">
+                <span className="fm__label">Days of the week</span>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', marginTop: '0.25rem' }}>
+                  {WEEKDAY_OPTIONS.map((opt) => {
+                    const active = repeatDays.includes(opt.day);
+                    return (
+                      <button
+                        key={opt.day}
+                        type="button"
+                        className={`nx-btn nx-btn--sm ${active ? 'nx-btn--primary' : ''}`}
+                        aria-pressed={active}
+                        onClick={() => toggleDay(opt.day)}
+                      >
+                        {opt.short}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <Field id="vp-rep-from" label="From time">
+                <input
+                  id="vp-rep-from"
+                  className="nx-input"
+                  type="time"
+                  value={repeatFrom}
+                  onChange={(e) => setRepeatFrom(e.target.value)}
+                  required
+                />
+              </Field>
+
+              <Field id="vp-rep-to" label="To time">
+                <input
+                  id="vp-rep-to"
+                  className="nx-input"
+                  type="time"
+                  value={repeatTo}
+                  disabled={endAtMidnight}
+                  onChange={(e) => setRepeatTo(e.target.value)}
+                  required={!endAtMidnight}
+                />
+                <label
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.4rem',
+                    marginTop: '0.35rem',
+                    fontSize: '0.85rem',
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={endAtMidnight}
+                    onChange={(e) => setEndAtMidnight(e.target.checked)}
+                  />
+                  <span>Midnight (24:00)</span>
+                </label>
+              </Field>
+            </>
+          ) : null}
         </div>
 
         {formError ? (

@@ -3,6 +3,7 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { ok } from '../../common/http/response.js';
 import { Public, RequireOrg, RequirePermission } from '../auth/decorators.js';
 import {
+  CreateStaffRepeatingPassDto,
   GateCheckDto,
   GateEntryDto,
   GateInsideQueryDto,
@@ -56,6 +57,12 @@ export class GateController {
   async inside(@Query() q: GateInsideQueryDto) {
     return ok(await this.gate.inside(q.propertyId));
   }
+
+  @Get('units/:unitId/residents')
+  @RequirePermission('gate:manage')
+  async unitResidents(@Param('unitId', ParseUUIDPipe) unitId: string) {
+    return ok(await this.gate.listUnitResidentsForStaff(unitId));
+  }
 }
 
 @ApiTags('Gate (staff)')
@@ -69,6 +76,12 @@ export class StaffVisitorsController {
   @RequirePermission('gate:view')
   listPasses(@Query() q: ListVisitorPassesQueryDto) {
     return this.gate.listPassesForStaff(q);
+  }
+
+  @Post('visitor-passes')
+  @RequirePermission('gate:manage')
+  async createRepeatingPass(@Body() dto: CreateStaffRepeatingPassDto) {
+    return ok(await this.gate.createForStaff(dto));
   }
 
   @Get('gate-events')

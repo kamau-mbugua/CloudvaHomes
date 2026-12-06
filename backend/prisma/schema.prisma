@@ -3463,35 +3463,44 @@ enum VisitorPassStatus {
   CANCELLED
 }
 
+enum VisitorPassKind {
+  ONE_OFF
+  REPEATING
+}
+
 enum GateEventKind {
   ENTRY
   EXIT
 }
 
-/// A pre-registered visitor pass created by a resident for a gated property.
+/// A pre-registered visitor pass created by a resident (or staff for a resident) for a gated property.
 model VisitorPass {
-  id            String            @id @default(uuid(7)) @db.Uuid
-  orgId         String            @db.Uuid
-  propertyId    String            @db.Uuid
-  unitId        String            @db.Uuid
-  tenantId      String            @db.Uuid
-  createdById   String?           @db.Uuid
-  visitorName   String
-  visitorPhone  String
-  validFrom     DateTime          @db.Date
-  validTo       DateTime          @db.Date
-  maxEntries    Int               @default(1)
-  entriesUsed   Int               @default(0)
-  resendCount   Int               @default(0)
-  codeHash      String
-  codeEnc       Bytes
-  tokenHash     String            @unique
-  tokenEnc      Bytes
-  status        VisitorPassStatus @default(ACTIVE)
-  cancelledAt   DateTime?
-  cancelledById String?           @db.Uuid
-  createdAt     DateTime          @default(now())
-  updatedAt     DateTime          @updatedAt
+  id                String            @id @default(uuid(7)) @db.Uuid
+  orgId             String            @db.Uuid
+  propertyId        String            @db.Uuid
+  unitId            String            @db.Uuid
+  tenantId          String            @db.Uuid
+  createdById       String?           @db.Uuid
+  visitorName       String
+  visitorPhone      String
+  kind              VisitorPassKind   @default(ONE_OFF)
+  repeatDays        Int[]             @default([])
+  windowStartMinute Int?
+  windowEndMinute   Int?
+  validFrom         DateTime          @db.Date
+  validTo           DateTime          @db.Date
+  maxEntries        Int               @default(1)
+  entriesUsed       Int               @default(0)
+  resendCount       Int               @default(0)
+  codeHash          String
+  codeEnc           Bytes
+  tokenHash         String            @unique
+  tokenEnc          Bytes
+  status            VisitorPassStatus @default(ACTIVE)
+  cancelledAt       DateTime?
+  cancelledById     String?           @db.Uuid
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
 
   property    Property    @relation(fields: [propertyId], references: [id], onDelete: Restrict)
   unit        Unit        @relation(fields: [unitId], references: [id], onDelete: Restrict)

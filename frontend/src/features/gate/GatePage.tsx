@@ -212,7 +212,9 @@ export function GatePage() {
     checkMutation.mutate({ propertyId, qrToken: token });
   };
 
-  const card = checkResult ? gateResultCard(checkResult.verdict) : null;
+  const card = checkResult
+    ? gateResultCard(checkResult.verdict, checkResult.pass?.repeat?.label)
+    : null;
   const inside = insideQuery.data ?? [];
 
   return (
@@ -529,17 +531,21 @@ export function GatePage() {
                     </dd>
                   </div>
                   <div>
-                    <dt>Valid dates</dt>
+                    <dt>{checkResult.pass.kind === 'REPEATING' ? 'Schedule' : 'Valid dates'}</dt>
                     <dd>
-                      {checkResult.pass.validFrom === checkResult.pass.validTo
-                        ? formatDay(checkResult.pass.validFrom)
-                        : `${formatDay(checkResult.pass.validFrom)} – ${formatDay(checkResult.pass.validTo)}`}
+                      {checkResult.pass.kind === 'REPEATING' && checkResult.pass.repeat
+                        ? `${checkResult.pass.repeat.label} · until ${formatDay(checkResult.pass.validTo)}`
+                        : checkResult.pass.validFrom === checkResult.pass.validTo
+                          ? formatDay(checkResult.pass.validFrom)
+                          : `${formatDay(checkResult.pass.validFrom)} – ${formatDay(checkResult.pass.validTo)}`}
                     </dd>
                   </div>
                   <div>
-                    <dt>Entries</dt>
+                    <dt>{checkResult.pass.kind === 'REPEATING' ? 'Entries today' : 'Entries'}</dt>
                     <dd>
-                      {checkResult.pass.entriesUsed} of {checkResult.pass.maxEntries} used
+                      {checkResult.pass.kind === 'REPEATING'
+                        ? `${checkResult.pass.entriesUsedToday ?? 0} of ${checkResult.pass.maxEntries} today`
+                        : `${checkResult.pass.entriesUsed} of ${checkResult.pass.maxEntries} used`}
                     </dd>
                   </div>
                 </dl>

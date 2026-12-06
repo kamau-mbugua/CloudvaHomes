@@ -1,8 +1,11 @@
+export type VisitorPassKind = 'ONE_OFF' | 'REPEATING';
 export type VisitorPassState = 'UPCOMING' | 'VALID' | 'USED_UP' | 'EXPIRED' | 'CANCELLED';
 export type GateVerdict =
   | 'VALID'
   | 'NOT_YET'
   | 'EXPIRED'
+  | 'NOT_TODAY'
+  | 'OUTSIDE_HOURS'
   | 'USED_UP'
   | 'CANCELLED'
   | 'RESIDENT_LEFT'
@@ -14,8 +17,22 @@ export type WalkInStatus =
   | 'GUARD_ADMITTED'
   | 'GUARD_REFUSED';
 
+export interface RepeatScheduleView {
+  days: number[];
+  from: string;
+  to: string;
+  label: string;
+}
+
+export interface UnitResidentOption {
+  id: string;
+  fullName: string;
+}
+
 export interface ResidentVisitorPass {
   id: string;
+  kind: VisitorPassKind;
+  repeat: RepeatScheduleView | null;
   property: { id: string; name: string };
   unit: { id: string; number: string };
   visitorName: string;
@@ -24,6 +41,7 @@ export interface ResidentVisitorPass {
   validTo: string;
   maxEntries: number;
   entriesUsed: number;
+  entriesUsedToday: number | null;
   entriesLeft: number;
   resendCount: number;
   status: 'ACTIVE' | 'CANCELLED';
@@ -44,6 +62,8 @@ export type PublicVisitorPass =
     }
   | {
       valid: true;
+      kind: VisitorPassKind;
+      repeat: RepeatScheduleView | null;
       state: VisitorPassState;
       propertyName: string;
       unitNumber: string;
@@ -52,6 +72,7 @@ export type PublicVisitorPass =
       validTo: string;
       entriesLeft: number;
       entriesUsed: number;
+      entriesUsedToday: number | null;
       maxEntries: number;
       code: string;
       qrContent: string;
@@ -60,6 +81,8 @@ export type PublicVisitorPass =
 
 export interface GateCheckPass {
   id: string;
+  kind: VisitorPassKind;
+  repeat: RepeatScheduleView | null;
   visitorName: string;
   visitorPhoneMasked: string;
   unitNumber: string;
@@ -67,6 +90,7 @@ export interface GateCheckPass {
   validFrom: string;
   validTo: string;
   entriesUsed: number;
+  entriesUsedToday: number | null;
   maxEntries: number;
   entriesLeft: number;
 }
@@ -90,6 +114,8 @@ export interface GateInsideItem {
 
 export interface StaffVisitorPass {
   id: string;
+  kind: VisitorPassKind;
+  repeat: RepeatScheduleView | null;
   property: { id: string; code: string; name: string };
   unit: { id: string; number: string };
   resident: { id: string; name: string };
@@ -99,12 +125,14 @@ export interface StaffVisitorPass {
   validTo: string;
   maxEntries: number;
   entriesUsed: number;
+  entriesUsedToday: number | null;
   entriesLeft: number;
   status: 'ACTIVE' | 'CANCELLED';
   state: VisitorPassState;
   canCancel: boolean;
   cancelledAt: string | null;
   createdAt: string;
+  smsSent?: boolean;
 }
 
 export interface StaffGateEvent {

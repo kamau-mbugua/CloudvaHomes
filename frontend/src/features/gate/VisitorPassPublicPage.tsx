@@ -106,17 +106,21 @@ export function VisitorPassPublicPage() {
               <dd>{pass.visitorName}</dd>
             </div>
             <div>
-              <dt>Valid dates</dt>
+              <dt>{pass.kind === 'REPEATING' ? 'Schedule' : 'Valid dates'}</dt>
               <dd>
-                {pass.validFrom === pass.validTo
-                  ? formatDay(pass.validFrom)
-                  : `${formatDay(pass.validFrom)} – ${formatDay(pass.validTo)}`}
+                {pass.kind === 'REPEATING' && pass.repeat
+                  ? `${pass.repeat.label} · until ${formatDay(pass.validTo)}`
+                  : pass.validFrom === pass.validTo
+                    ? formatDay(pass.validFrom)
+                    : `${formatDay(pass.validFrom)} – ${formatDay(pass.validTo)}`}
               </dd>
             </div>
             <div>
-              <dt>Entries left</dt>
+              <dt>{pass.kind === 'REPEATING' ? 'Entries today' : 'Entries left'}</dt>
               <dd>
-                {pass.entriesLeft} of {pass.maxEntries}
+                {pass.kind === 'REPEATING'
+                  ? `${pass.entriesUsedToday ?? 0} of ${pass.maxEntries} today`
+                  : `${pass.entriesLeft} of ${pass.maxEntries}`}
               </dd>
             </div>
           </dl>
