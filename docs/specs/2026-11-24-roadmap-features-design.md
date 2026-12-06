@@ -892,7 +892,12 @@ the Guard role and assigned gates or properties).
   and owners can set one up for one of a unit's residents (a new "set up repeating passes"
   permission). The guard sees "not today" or "outside hours" with the schedule, and entries
   are counted per day, so two guards can't let in one too many.
-- [ ] Logs, reports and CSV export.
+- [x] Logs, reports and CSV export. *Done 2026-12-06 (slice 4):* owners and managers see who
+  was inside a property at any moment (visitors who came in within the 24 hours before and
+  hadn't left, plus a count of older entries never marked out), daily visitor counts per
+  property, and download either report or the gate log (up to 92 days and 50,000 rows) as
+  CSV. Every download is recorded. Nothing is deleted yet: deleting logs after 12 months
+  waits for Legal.
 - [ ] Arrears rule (phase 16).
 
 ---
