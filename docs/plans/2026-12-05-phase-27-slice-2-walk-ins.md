@@ -326,6 +326,11 @@ that failed first:
    the resident's last 20 walk-ins, so a visitor from weeks ago sat under "At the gate now".
    It now shows only walk-ins still open to an answer or asked today in Nairobi
    (`isAtGateNow` in `walkInRules.ts`, with tests including the midnight edge).
+3. **A new resident could read the previous residents' visitors** (commit security review,
+   2026-12-06). `GET tenant/accounts/:id/walk-ins` returned every walk-in ever recorded for the
+   caller's units, with names, phones, plates and reasons. It now returns only walk-ins from
+   the Nairobi day the caller's own tenancy on that unit started. Added to test 10 in
+   `walk-ins.e2e-spec.ts`. Answer links were already safe: each belongs to one asked resident.
 
 **Mutation check.** 38 mutants on `walk-ins.service.ts`, the section G code in
 `gate.service.ts`, and `walk-in.rules.ts`. 29 were killed by Antigravity's tests. Two were not

@@ -887,7 +887,11 @@ the Guard role and assigned gates or properties).
   minutes, or straight away for an empty unit, the guard decides, and the log records who
   decided. Walk-ins enter once, on the day, and show in "Inside now" and the gate log. Also
   fixed in slice 2: a pass stops working once the resident who made it no longer lives there.
-- [ ] Repeating passes for deliveries and staff.
+- [x] Repeating passes for deliveries and staff. *Done 2026-12-06 (slice 3):* a resident
+  sets the days of the week, an hours window and an end date up to 90 days ahead; managers
+  and owners can set one up for one of a unit's residents (a new "set up repeating passes"
+  permission). The guard sees "not today" or "outside hours" with the schedule, and entries
+  are counted per day, so two guards can't let in one too many.
 - [ ] Logs, reports and CSV export.
 - [ ] Arrears rule (phase 16).
 
