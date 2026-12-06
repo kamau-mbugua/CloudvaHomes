@@ -783,6 +783,22 @@ describe('Walk-in visitors and slice 1 residency fix (phase 27, slice 2, e2e)', 
     expect(actions.has('gate_event.entry')).toBe(true);
     expect(actions.has('gate_event.exit')).toBe(true);
 
+    // A resident sees only walk-ins from their own tenancy on, never a previous resident's
+    // visitors: ownerA "moved in" today, and wBeforeLeave was recorded three days ago
+    await t.prisma.tenancy.update({
+      where: { id: ownerA.tenancyId },
+      data: { startDate: new Date(`${today}T00:00:00.000Z`) },
+    });
+    await t.prisma.walkIn.update({
+      where: { id: wBeforeLeave.id },
+      data: { createdAt: new Date(Date.now() - 3 * 86_400_000) },
+    });
+    const ownerWalkIns = (
+      await get(`/tenant/accounts/${ownerA.tenant.id}/walk-ins`, 200, ownerA.session)
+    ).data as any[];
+    expect(ownerWalkIns.some((w) => w.id === wBeforeLeave.id)).toBe(false);
+    expect(ownerWalkIns.some((w) => w.id === wAfterLeave.id)).toBe(true);
+
     // With passes switched off on the property, decide and entry are 404
     await t.prisma.property.update({
       where: { id: propA.id },

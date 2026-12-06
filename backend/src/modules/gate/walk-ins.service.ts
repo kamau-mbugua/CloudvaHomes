@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { currentContext, withoutOrgScope } from '../../common/context/request-context.js';
 import { FieldCipher } from '../../common/crypto/field-cipher.js';
+import { formatDateOnly } from '../../common/dates/date-only.js';
 import { AppError } from '../../common/errors/app-error.js';
 import { type PaginationQueryDto, pageMeta, toSkipTake } from '../../common/http/pagination.js';
 import { RateLimitService } from '../../common/rate-limit/rate-limit.service.js';
@@ -432,21 +433,27 @@ export class WalkInsService {
   // ── C. Residents answer (portal + public SMS link) ──
 
   async listForResident(tenantId: string, q: PaginationQueryDto) {
-    // Only show walk-ins for units where the resident currently lives (Plan review #5).
+    // Only walk-ins for units where the resident currently lives (Plan review #5), and only
+    // from the Nairobi day their tenancy started, so a new resident never sees the visitors
+    // of whoever lived there before.
     const liveTenancies = await this.db.tenancy.findMany({
       where: {
         tenantId,
         kind: { in: ['OCCUPANCY', 'OWNERSHIP'] },
         status: { in: ['ACTIVE', 'NOTICE'] },
       },
-      select: { unitId: true },
+      select: { unitId: true, startDate: true },
     });
-    const unitIds = [...new Set(liveTenancies.map((t) => t.unitId))];
-    if (unitIds.length === 0) {
+    if (liveTenancies.length === 0) {
       return { data: [], meta: pageMeta(0, q) };
     }
 
-    const where: Prisma.WalkInWhereInput = { unitId: { in: unitIds } };
+    const where: Prisma.WalkInWhereInput = {
+      OR: liveTenancies.map((t) => ({
+        unitId: t.unitId,
+        createdAt: { gte: nairobiDayBounds(formatDateOnly(t.startDate)).start },
+      })),
+    };
     const [rows, total] = await Promise.all([
       this.db.walkIn.findMany({
         where,
