@@ -229,3 +229,49 @@ export interface StaffWalkInItem {
   recordedBy: { id: string; name: string };
   createdAt: string;
 }
+
+export type GateReportSource = 'ONE_OFF_PASS' | 'REPEATING_PASS' | 'WALK_IN';
+
+export interface GateInsideAtRow {
+  entryId: string;
+  enteredAt: string;
+  leftAt: string | null;
+  visitorName: string;
+  visitorPhone: string | null;
+  plate: string | null;
+  unitNumber: string;
+  source: GateReportSource;
+  residentName: string;
+  recordedByName: string;
+}
+
+export interface GateInsideAtResponse {
+  property: { id: string; code: string; name: string };
+  at: string;
+  rows: GateInsideAtRow[];
+  notMarkedOutOlder: number;
+}
+
+export interface GateDailyCounts {
+  entriesTotal: number;
+  entriesOneOff: number;
+  entriesRepeating: number;
+  entriesWalkIn: number;
+  exits: number;
+  walkInsRecorded: number;
+  walkInsRefused: number;
+}
+
+export interface GateDailyReportRow extends GateDailyCounts {
+  date: string;
+  propertyId: string;
+  propertyCode: string;
+  propertyName: string;
+}
+
+export interface GateDailyReportResponse {
+  from: string;
+  to: string;
+  rows: GateDailyReportRow[];
+  totals: GateDailyCounts;
+}

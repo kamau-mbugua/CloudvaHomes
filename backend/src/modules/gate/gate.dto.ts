@@ -237,3 +237,53 @@ export class ListWalkInsQueryDto extends PaginationQueryDto {
   @IsDateOnly()
   date?: string;
 }
+
+export class GateInsideAtQueryDto {
+  @ApiProperty()
+  @IsUUID()
+  propertyId!: string;
+
+  @ApiProperty({ description: 'ISO-8601 date-time with timezone offset or Z (not in future)' })
+  @IsString()
+  at!: string;
+
+  @ApiPropertyOptional({ enum: ['json', 'csv'] })
+  @IsOptional()
+  @IsIn(['json', 'csv'])
+  format?: 'json' | 'csv';
+}
+
+export class GateDailyReportQueryDto {
+  @ApiProperty({ description: 'YYYY-MM-DD (Africa/Nairobi)' })
+  @IsDateOnly()
+  from!: string;
+
+  @ApiProperty({ description: 'YYYY-MM-DD (Africa/Nairobi)' })
+  @IsDateOnly()
+  to!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  propertyId?: string;
+
+  @ApiPropertyOptional({ enum: ['json', 'csv'] })
+  @IsOptional()
+  @IsIn(['json', 'csv'])
+  format?: 'json' | 'csv';
+}
+
+export class GateLogExportQueryDto {
+  @ApiProperty({ description: 'YYYY-MM-DD (Africa/Nairobi)' })
+  @IsDateOnly()
+  from!: string;
+
+  @ApiProperty({ description: 'YYYY-MM-DD (Africa/Nairobi)' })
+  @IsDateOnly()
+  to!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  propertyId?: string;
+}

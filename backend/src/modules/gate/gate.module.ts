@@ -1,4 +1,6 @@
 import { Module } from '@nestjs/common';
+import { GateReportsController } from './gate-reports.controller.js';
+import { GateReportsService } from './gate-reports.service.js';
 import {
   GateController,
   PublicVisitorPassesController,
@@ -20,8 +22,9 @@ import { WalkInsService } from './walk-ins.service.js';
     PublicWalkInsController,
     GateWalkInsController,
     StaffWalkInsController,
+    GateReportsController,
   ],
-  providers: [GateService, WalkInsService],
-  exports: [GateService, WalkInsService],
+  providers: [GateService, WalkInsService, GateReportsService],
+  exports: [GateService, WalkInsService, GateReportsService],
 })
 export class GateModule {}

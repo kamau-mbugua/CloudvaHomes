@@ -19,14 +19,16 @@ import type {
   UnitResidentOption,
 } from './types';
 import { passStateMeta, validateResidentPassForm, WEEKDAY_OPTIONS } from './rules';
+import { GateReportsTab } from './GateReportsTab';
 
 export function StaffVisitorsPage() {
   const qc = useQueryClient();
   const toast = useToast();
   const canRecord = useCan('gate:record');
   const canManage = useCan('gate:manage');
+  const canReports = useCan('reports:view');
 
-  const [tab, setTab] = useState<'passes' | 'walkins' | 'log'>('passes');
+  const [tab, setTab] = useState<'passes' | 'walkins' | 'log' | 'reports'>('passes');
   const [propertyId, setPropertyId] = useState('');
   const [status, setStatus] = useState('');
   const [date, setDate] = useState(todayInNairobi());
@@ -106,6 +108,15 @@ export function StaffVisitorsPage() {
           >
             Gate log
           </button>
+          {canReports ? (
+            <button
+              type="button"
+              className={`nx-btn nx-btn--sm ${tab === 'reports' ? 'nx-btn--primary' : ''}`}
+              onClick={() => setTab('reports')}
+            >
+              Reports
+            </button>
+          ) : null}
         </div>
         <div className="ad__rowbtns">
           {canManage ? (
@@ -138,72 +149,7 @@ export function StaffVisitorsPage() {
             <option value="ACTIVE">Active</option>
             <option value="CANCELLED">Cancelled</option>
           </select>
-        ) : tab === 'walkins' ? (
-        <>
-          {walkInsQuery.isPending ? <TableSkeleton /> : null}
-          {walkInsQuery.isError ? (
-            <p className="ad__error" role="alert">
-              {errorMessage(walkInsQuery.error)}
-            </p>
-          ) : null}
-          {!walkInsQuery.isPending && !walkInsQuery.isError && walkIns.length === 0 ? (
-            <EmptyState
-              title="No walk-in visitors for this day"
-              detail="Walk-in visitors recorded by guards at the gate will appear here."
-            />
-          ) : null}
-          {walkIns.length > 0 ? (
-            <div className="ad__tablewrap">
-              <table className="ad__table">
-                <thead>
-                  <tr>
-                    <th>Time</th>
-                    <th>Visitor</th>
-                    <th>Property & unit</th>
-                    <th>Plate & reason</th>
-                    <th>Decision</th>
-                    <th>Recorded by</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {walkIns.map((w) => (
-                    <tr key={w.id}>
-                      <td>{formatDateTime(w.askedAt)}</td>
-                      <td>
-                        <strong>{w.visitorName}</strong>
-                        {w.visitorPhone ? <span className="ad__sub">{w.visitorPhone}</span> : null}
-                      </td>
-                      <td>
-                        <strong>
-                          {w.property.name} · Unit {w.unit.number}
-                        </strong>
-                      </td>
-                      <td>
-                        {w.plate ?? <span className="ad__muted">—</span>}
-                        {w.reason ? <span className="ad__sub">{w.reason}</span> : null}
-                      </td>
-                      <td>
-                        <strong>{w.statusLabel}</strong>
-                        {w.decisionChannel ? (
-                          <span className="ad__sub">
-                            {w.decisionChannel === 'PORTAL'
-                              ? 'Portal'
-                              : w.decisionChannel === 'SMS_LINK'
-                                ? 'SMS link'
-                                : 'Guard'}
-                            {w.decidedByName ? ` · ${w.decidedByName}` : ''}
-                          </span>
-                        ) : null}
-                      </td>
-                      <td>{w.recordedBy.name}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : null}
-        </>
-      ) : (
+        ) : tab === 'reports' ? null : (
           <input
             type="date"
             className="nx-input"
@@ -214,7 +160,9 @@ export function StaffVisitorsPage() {
         )}
       </div>
 
-      {tab === 'passes' ? (
+      {tab === 'reports' && canReports ? (
+        <GateReportsTab propertyId={propertyId} />
+      ) : tab === 'passes' ? (
         <>
           {passesQuery.isPending ? <TableSkeleton /> : null}
           {passesQuery.isError ? (
