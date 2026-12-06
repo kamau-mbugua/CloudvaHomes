@@ -907,7 +907,17 @@ the Guard role and assigned gates or properties).
   a walk-in (3 minutes by default, 1–15) and whether CSV downloads need a reason, which is
   then recorded with the download. Built with defaults Legal can change later (owner's
   decision, 2026-12-06).
-- [ ] Keeping and deleting the gate log (12 months by default, a setting).
+- [x] Keeping and deleting the gate log. *Done 2026-12-06 (slice 6):* every night at 01:50
+  Nairobi time, gate events, walk-ins, passes and the gate notifications that name visitors
+  are deleted once they are older than the organisation's setting:
+  - 12 months by default; 6, 18, 24 or 36 months; or keep everything;
+  - a visit still open at the cutoff, or a pass used since, is kept whole;
+  - each organisation that loses records gets one audit row with counts only.
+
+  The settings page warns before the period is shortened, and the gate reports say how long
+  records are kept. Nothing is deleted before December 2027 at the default. Audit rows that
+  keep walk-ins' car plates, and SMS logs that keep visitors' phones, need a platform-wide
+  answer from Legal.
 - [ ] Arrears rule (phase 16).
 - [ ] Visitor photos (off by default).
 
