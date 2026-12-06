@@ -9,7 +9,7 @@ import { ENV } from '../../config/config.module.js';
 import type { Env } from '../../config/env.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 import { violatesUnique } from '../../prisma/errors.js';
-import { DB, type Db } from '../../prisma/prisma.module.js';
+import { DB, type Db, type Tx } from '../../prisma/prisma.module.js';
 import { AuditService } from '../audit/audit.service.js';
 import { randomToken, sha256 } from '../auth/crypto.js';
 import { orgContext } from '../auth/decorators.js';
@@ -52,10 +52,27 @@ const PASS_INCLUDE = {
 type PassRow = Prisma.VisitorPassGetPayload<{ include: typeof PASS_INCLUDE }>;
 
 /** Start & end UTC timestamps for a YYYY-MM-DD day in Africa/Nairobi (UTC+3). */
-function nairobiDayBounds(day: string): { start: Date; end: Date } {
+export function nairobiDayBounds(day: string): { start: Date; end: Date } {
   const start = new Date(`${day}T00:00:00+03:00`);
   const end = new Date(start.getTime() + 86_400_000);
   return { start, end };
+}
+
+/** True when `tenantId` currently holds an ACTIVE or NOTICE occupancy/ownership on `unitId`. */
+export async function isCurrentResident(
+  client: Db | Tx,
+  tenantId: string,
+  unitId: string,
+): Promise<boolean> {
+  const count = await client.tenancy.count({
+    where: {
+      tenantId,
+      unitId,
+      kind: { in: ['OCCUPANCY', 'OWNERSHIP'] },
+      status: { in: ['ACTIVE', 'NOTICE'] },
+    },
+  });
+  return count > 0;
 }
 
 @Injectable()
@@ -390,6 +407,13 @@ export class GateService {
       throw AppError.conflict('This pass is no longer active.', state);
     }
 
+    if (!(await isCurrentResident(this.db, row.tenantId, row.unitId))) {
+      throw AppError.conflict(
+        'The resident who made this pass no longer lives here.',
+        'RESIDENT_LEFT',
+      );
+    }
+
     const { count } = await this.db.visitorPass.updateMany({
       where: { id: passId, tenantId, status: 'ACTIVE', resendCount: { lt: MAX_PASS_RESENDS } },
       data: { resendCount: { increment: 1 } },
@@ -466,6 +490,12 @@ export class GateService {
       const today = todayInNairobi();
       const state = passState(row, today);
       if (state === 'CANCELLED' || state === 'EXPIRED') {
+        return {
+          valid: false as const,
+          message: 'This pass is no longer valid',
+        };
+      }
+      if (!(await isCurrentResident(this.db, row.tenantId, row.unitId))) {
         return {
           valid: false as const,
           message: 'This pass is no longer valid',
@@ -567,7 +597,11 @@ export class GateService {
     }
 
     const today = todayInNairobi();
-    const verdict = gateVerdict(pass, today);
+    const baseVerdict = gateVerdict(pass, today);
+    const verdict =
+      baseVerdict === 'VALID' && !(await isCurrentResident(this.db, pass.tenantId, pass.unitId))
+        ? ('RESIDENT_LEFT' as const)
+        : baseVerdict;
     return {
       verdict,
       pass: {
@@ -604,6 +638,20 @@ export class GateService {
     const now = new Date();
 
     const event = await this.db.$transaction(async (tx) => {
+      // Check current residency inside the entry transaction (RESIDENT_LEFT only replaces VALID).
+      const current = await tx.visitorPass.findUnique({ where: { id: passId } });
+      if (!current) throw AppError.notFound('Visitor pass');
+      const preVerdict = gateVerdict(current, today);
+      if (
+        preVerdict === 'VALID' &&
+        !(await isCurrentResident(tx, current.tenantId, current.unitId))
+      ) {
+        throw AppError.conflict(
+          'The resident who made this pass no longer lives here.',
+          'RESIDENT_LEFT',
+        );
+      }
+
       // Raw conditioned UPDATE carries orgId explicitly (raw SQL bypasses org-scope extension).
       const updatedRows = await tx.$queryRaw<
         { id: string; entriesUsed: number; maxEntries: number }[]
@@ -690,15 +738,10 @@ export class GateService {
         property: propertyScope(),
       },
       include: {
-        visitorPass: {
-          select: {
-            id: true,
-            property: { select: { id: true, visitorPassesEnabled: true } },
-          },
-        },
+        property: { select: { id: true, visitorPassesEnabled: true } },
       },
     });
-    if (!entry || !entry.visitorPass.property.visitorPassesEnabled) {
+    if (!entry || !entry.property.visitorPassesEnabled) {
       throw AppError.notFound('Gate entry');
     }
 
@@ -710,6 +753,7 @@ export class GateService {
             orgId: ctx.orgId,
             propertyId: entry.propertyId,
             visitorPassId: entry.visitorPassId,
+            walkInId: entry.walkInId,
             kind: 'EXIT',
             entryEventId: entry.id,
             plate: entry.plate,
@@ -725,6 +769,7 @@ export class GateService {
             after: {
               entryEventId: entry.id,
               visitorPassId: entry.visitorPassId,
+              walkInId: entry.walkInId,
               propertyId: entry.propertyId,
             },
           },
@@ -737,6 +782,7 @@ export class GateService {
         id: exitEvent.id,
         entryEventId: entry.id,
         visitorPassId: exitEvent.visitorPassId,
+        walkInId: exitEvent.walkInId,
         propertyId: exitEvent.propertyId,
         kind: 'EXIT' as const,
         at: exitEvent.at,
@@ -766,20 +812,45 @@ export class GateService {
             tenant: { select: { firstName: true } },
           },
         },
+        walkIn: {
+          select: {
+            id: true,
+            visitorName: true,
+            unit: { select: { number: true } },
+            decidedByTenant: { select: { firstName: true } },
+          },
+        },
       },
       orderBy: [{ at: 'desc' }],
       take: 200,
     });
 
-    return rows.map((e) => ({
-      entryId: e.id,
-      visitorPassId: e.visitorPassId,
-      visitorName: e.visitorPass.visitorName,
-      unitNumber: e.visitorPass.unit.number,
-      residentFirstName: e.visitorPass.tenant.firstName,
-      plate: e.plate,
-      enteredAt: e.at,
-    }));
+    return rows.map((e) => {
+      if (e.walkIn) {
+        return {
+          entryId: e.id,
+          source: 'WALK_IN' as const,
+          visitorPassId: null,
+          walkInId: e.walkIn.id,
+          visitorName: e.walkIn.visitorName,
+          unitNumber: e.walkIn.unit.number,
+          residentFirstName: e.walkIn.decidedByTenant?.firstName ?? null,
+          plate: e.plate,
+          enteredAt: e.at,
+        };
+      }
+      return {
+        entryId: e.id,
+        source: 'PASS' as const,
+        visitorPassId: e.visitorPassId,
+        walkInId: null,
+        visitorName: e.visitorPass!.visitorName,
+        unitNumber: e.visitorPass!.unit.number,
+        residentFirstName: e.visitorPass!.tenant.firstName,
+        plate: e.plate,
+        enteredAt: e.at,
+      };
+    });
   }
 
   // ── E. Staff views & cancel ──
@@ -827,6 +898,16 @@ export class GateService {
               tenant: { select: { id: true, firstName: true, lastName: true } },
             },
           },
+          walkIn: {
+            select: {
+              id: true,
+              visitorName: true,
+              visitorPhone: true,
+              status: true,
+              unit: { select: { id: true, number: true } },
+              decidedByTenant: { select: { id: true, firstName: true, lastName: true } },
+            },
+          },
           recordedBy: { select: { id: true, firstName: true, lastName: true } },
         },
         orderBy: [{ at: 'desc' }],
@@ -836,23 +917,54 @@ export class GateService {
     ]);
 
     return {
-      data: rows.map((e) => ({
-        id: e.id,
-        kind: e.kind,
-        entryEventId: e.entryEventId,
-        plate: e.plate,
-        at: e.at,
-        property: e.property,
-        unit: e.visitorPass.unit,
-        visitorPassId: e.visitorPassId,
-        visitorName: e.visitorPass.visitorName,
-        visitorPhone: e.visitorPass.visitorPhone,
-        residentName: `${e.visitorPass.tenant.firstName} ${e.visitorPass.tenant.lastName}`.trim(),
-        recordedBy: {
-          id: e.recordedBy.id,
-          name: `${e.recordedBy.firstName} ${e.recordedBy.lastName}`.trim(),
-        },
-      })),
+      data: rows.map((e) => {
+        if (e.walkIn) {
+          const decider = e.walkIn.decidedByTenant
+            ? `${e.walkIn.decidedByTenant.firstName} ${e.walkIn.decidedByTenant.lastName}`.trim()
+            : e.walkIn.status === 'GUARD_ADMITTED'
+              ? 'Guard'
+              : null;
+          return {
+            id: e.id,
+            source: 'WALK_IN' as const,
+            kind: e.kind,
+            entryEventId: e.entryEventId,
+            plate: e.plate,
+            at: e.at,
+            property: e.property,
+            unit: e.walkIn.unit,
+            visitorPassId: null,
+            walkInId: e.walkIn.id,
+            visitorName: e.walkIn.visitorName,
+            visitorPhone: e.walkIn.visitorPhone,
+            residentName: decider,
+            recordedBy: {
+              id: e.recordedBy.id,
+              name: `${e.recordedBy.firstName} ${e.recordedBy.lastName}`.trim(),
+            },
+          };
+        }
+        return {
+          id: e.id,
+          source: 'PASS' as const,
+          kind: e.kind,
+          entryEventId: e.entryEventId,
+          plate: e.plate,
+          at: e.at,
+          property: e.property,
+          unit: e.visitorPass!.unit,
+          visitorPassId: e.visitorPassId,
+          walkInId: null,
+          visitorName: e.visitorPass!.visitorName,
+          visitorPhone: e.visitorPass!.visitorPhone,
+          residentName:
+            `${e.visitorPass!.tenant.firstName} ${e.visitorPass!.tenant.lastName}`.trim(),
+          recordedBy: {
+            id: e.recordedBy.id,
+            name: `${e.recordedBy.firstName} ${e.recordedBy.lastName}`.trim(),
+          },
+        };
+      }),
       meta: pageMeta(total, q),
     };
   }

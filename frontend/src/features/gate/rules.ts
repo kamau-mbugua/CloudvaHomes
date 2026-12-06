@@ -54,6 +54,12 @@ export function gateResultCard(verdict: GateVerdict): {
         heading: 'Pass cancelled',
         detail: 'This pass was cancelled and cannot be used.',
       };
+    case 'RESIDENT_LEFT':
+      return {
+        tone: 'invalid',
+        heading: 'Resident moved out',
+        detail: 'The resident who made this pass no longer lives here.',
+      };
     case 'NOT_FOUND':
       return {
         tone: 'invalid',

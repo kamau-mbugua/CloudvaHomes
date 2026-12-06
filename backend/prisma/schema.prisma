@@ -86,6 +86,8 @@ model User {
   createdVisitorPasses    VisitorPass[]     @relation("CreatedVisitorPasses")
   cancelledVisitorPasses  VisitorPass[]     @relation("CancelledVisitorPasses")
   recordedGateEvents      GateEvent[]       @relation("RecordedGateEvents")
+  recordedWalkIns         WalkIn[]          @relation("RecordedWalkIns")
+  decidedWalkIns          WalkIn[]          @relation("DecidedWalkIns")
 
   @@map("users")
 }
@@ -429,6 +431,7 @@ model Property {
   estateDocuments     EstateDocument[]
   visitorPasses       VisitorPass[]
   gateEvents          GateEvent[]
+  walkIns             WalkIn[]
 
   @@unique([orgId, code])
   @@index([orgId, name])
@@ -530,6 +533,7 @@ model Unit {
   chargeUnitAmounts   ChargeUnitAmount[]
   levyCharges         LevyCharge[]
   visitorPasses       VisitorPass[]
+  walkIns             WalkIn[]
 
   @@unique([propertyId, number])
   @@index([orgId, propertyId])
@@ -589,6 +593,8 @@ model Tenant {
   maintenanceRequests MaintenanceRequest[]
   signatures          Signature[]
   visitorPasses       VisitorPass[]
+  decidedWalkIns      WalkIn[]       @relation("TenantDecidedWalkIns")
+  walkInNotices       WalkInNotice[]
 
   @@unique([orgId, code])
   @@unique([orgId, phone])
@@ -3506,20 +3512,87 @@ model GateEvent {
   id            String        @id @default(uuid(7)) @db.Uuid
   orgId         String        @db.Uuid
   propertyId    String        @db.Uuid
-  visitorPassId String        @db.Uuid
+  visitorPassId String?       @db.Uuid
+  walkInId      String?       @db.Uuid
   kind          GateEventKind
   entryEventId  String?       @unique @db.Uuid
   plate         String?
   recordedById  String        @db.Uuid
   at            DateTime      @default(now())
 
-  property    Property    @relation(fields: [propertyId], references: [id], onDelete: Restrict)
-  visitorPass VisitorPass @relation(fields: [visitorPassId], references: [id], onDelete: Restrict)
-  entryEvent  GateEvent?  @relation("GateEntryExit", fields: [entryEventId], references: [id], onDelete: Restrict)
-  exitEvent   GateEvent?  @relation("GateEntryExit")
-  recordedBy  User        @relation("RecordedGateEvents", fields: [recordedById], references: [id], onDelete: Restrict)
+  property     Property     @relation(fields: [propertyId], references: [id], onDelete: Restrict)
+  visitorPass  VisitorPass? @relation(fields: [visitorPassId], references: [id], onDelete: Restrict)
+  walkIn       WalkIn?      @relation("WalkInGateEvents", fields: [walkInId], references: [id], onDelete: Restrict)
+  walkInEntry  WalkIn?      @relation("WalkInEntryEvent")
+  entryEvent   GateEvent?   @relation("GateEntryExit", fields: [entryEventId], references: [id], onDelete: Restrict)
+  exitEvent    GateEvent?   @relation("GateEntryExit")
+  recordedBy   User         @relation("RecordedGateEvents", fields: [recordedById], references: [id], onDelete: Restrict)
 
   @@index([orgId, propertyId, at])
   @@index([orgId, visitorPassId, at])
+  @@index([orgId, walkInId, at])
   @@map("gate_events")
+}
+
+// ───────────────────────────── Walk-in visitors (phase 27, slice 2) ─────────────────────────────
+
+enum WalkInStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  GUARD_ADMITTED
+  GUARD_REFUSED
+}
+
+/// A visitor who arrived at the gate without a pre-registered pass.
+model WalkIn {
+  id                String       @id @default(uuid(7)) @db.Uuid
+  orgId             String       @db.Uuid
+  propertyId        String       @db.Uuid
+  unitId            String       @db.Uuid
+  recordedById      String       @db.Uuid
+  visitorName       String
+  visitorPhone      String?
+  plate             String?
+  reason            String?
+  status            WalkInStatus @default(PENDING)
+  decidedByTenantId String?      @db.Uuid
+  decidedByUserId   String?      @db.Uuid
+  decidedAt         DateTime?
+  askedAt           DateTime     @default(now())
+  entryEventId      String?      @unique @db.Uuid
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+
+  property        Property       @relation(fields: [propertyId], references: [id], onDelete: Restrict)
+  unit            Unit           @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  recordedBy      User           @relation("RecordedWalkIns", fields: [recordedById], references: [id], onDelete: Restrict)
+  decidedByTenant Tenant?        @relation("TenantDecidedWalkIns", fields: [decidedByTenantId], references: [id], onDelete: SetNull)
+  decidedByUser   User?          @relation("DecidedWalkIns", fields: [decidedByUserId], references: [id], onDelete: SetNull)
+  entryEvent      GateEvent?     @relation("WalkInEntryEvent", fields: [entryEventId], references: [id], onDelete: SetNull)
+  gateEvents      GateEvent[]    @relation("WalkInGateEvents")
+  notices         WalkInNotice[]
+
+  @@index([orgId, propertyId, createdAt])
+  @@index([orgId, unitId, status])
+  @@map("walk_ins")
+}
+
+/// One notice per resident asked for a walk-in; its token powers the no-sign-in answer link.
+model WalkInNotice {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  orgId     String   @db.Uuid
+  walkInId  String   @db.Uuid
+  tenantId  String   @db.Uuid
+  tokenHash String   @unique
+  tokenEnc  Bytes
+  smsSent   Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  walkIn WalkIn @relation(fields: [walkInId], references: [id], onDelete: Cascade)
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([walkInId, tenantId])
+  @@index([walkInId])
+  @@map("walk_in_notices")
 }

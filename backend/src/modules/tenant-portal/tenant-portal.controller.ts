@@ -545,6 +545,29 @@ export class TenantPortalController {
   ) {
     return ok(await this.portal.resendVisitorPass(id, passId));
   }
+
+  @Get(':id/walk-ins')
+  walkIns(@Param('id', ParseUUIDPipe) id: string, @Query() q: PaginationQueryDto) {
+    return this.portal.walkInsList(id, q);
+  }
+
+  @Post(':id/walk-ins/:walkInId/approve')
+  @HttpCode(200)
+  async approveWalkIn(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('walkInId', ParseUUIDPipe) walkInId: string,
+  ) {
+    return ok(await this.portal.approveWalkIn(id, walkInId));
+  }
+
+  @Post(':id/walk-ins/:walkInId/reject')
+  @HttpCode(200)
+  async rejectWalkIn(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('walkInId', ParseUUIDPipe) walkInId: string,
+  ) {
+    return ok(await this.portal.rejectWalkIn(id, walkInId));
+  }
 }
 
 /** Anyone holding a certificate's code can check it (phase 23). */

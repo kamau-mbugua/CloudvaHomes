@@ -25,6 +25,7 @@ import { FundLedgerService } from '../funds/fund-ledger.service.js';
 import { FundsService } from '../funds/funds.service.js';
 import type { CreateVisitorPassDto } from '../gate/gate.dto.js';
 import { GateService } from '../gate/gate.service.js';
+import { WalkInsService } from '../gate/walk-ins.service.js';
 import { assertFundStatementWindow, toOwnerFundStatement } from '../funds/owner-fund-statement.js';
 import type {
   CreateTenantMaintenanceRequestDto,
@@ -70,6 +71,7 @@ export class TenantPortalService {
     private readonly tenantAccounts: TenantAccountsService,
     private readonly maintenance: MaintenanceService,
     private readonly gate: GateService,
+    private readonly walkIns: WalkInsService,
     private readonly uploads: UploadsService,
     private readonly inspectionRecords: InspectionsService,
     private readonly certificates: PaymentCertificatesService,
@@ -647,6 +649,18 @@ export class TenantPortalService {
 
   resendVisitorPass(tenantId: string, passId: string) {
     return this.as(tenantId, () => this.gate.resendForResident(tenantId, passId));
+  }
+
+  walkInsList(tenantId: string, q: PaginationQueryDto) {
+    return this.as(tenantId, () => this.walkIns.listForResident(tenantId, q));
+  }
+
+  approveWalkIn(tenantId: string, walkInId: string) {
+    return this.as(tenantId, () => this.walkIns.answerForResident(tenantId, walkInId, true));
+  }
+
+  rejectWalkIn(tenantId: string, walkInId: string) {
+    return this.as(tenantId, () => this.walkIns.answerForResident(tenantId, walkInId, false));
   }
 
   uploadMaintenancePhoto(tenantId: string, file?: { buffer: Buffer; size: number }) {

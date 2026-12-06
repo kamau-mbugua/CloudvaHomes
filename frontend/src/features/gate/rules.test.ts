@@ -23,6 +23,10 @@ describe('visitor pass frontend helpers', () => {
       expect(card.tone).toBe('invalid');
       expect(card.heading.length).toBeGreaterThan(0);
     }
+    expect(gateResultCard('RESIDENT_LEFT')).toMatchObject({
+      tone: 'invalid',
+      detail: 'The resident who made this pass no longer lives here.',
+    });
   });
 
   it('validates resident pass form date window, 7-day span, and entries 1–10', () => {

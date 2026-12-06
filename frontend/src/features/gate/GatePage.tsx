@@ -9,8 +9,9 @@ import { useSession } from '../../lib/auth/useAuth';
 import { formatDateTime, formatDay } from '../../lib/dates';
 import { useToast } from '../../lib/useToast';
 import { EmptyState } from '../../components/EmptyState';
-import type { GateCheckResult, GateInsideItem } from './types';
+import type { GateCheckResult, GateInsideItem, GateUnitOption, GateWalkInItem } from './types';
 import { extractQrToken, gateResultCard, isGuardOnlyPermissions } from './rules';
+import { walkInCardState } from './walkInRules';
 
 const STORAGE_KEY = 'kodihq.gate.propertyId';
 
@@ -71,10 +72,17 @@ export function GatePage() {
     }
   };
 
+  const [mode, setMode] = useState<'pass' | 'walkin'>('pass');
   const [code, setCode] = useState('');
   const [plate, setPlate] = useState('');
   const [scanning, setScanning] = useState(false);
   const [checkResult, setCheckResult] = useState<GateCheckResult | null>(null);
+
+  const [walkInUnitId, setWalkInUnitId] = useState('');
+  const [walkInName, setWalkInName] = useState('');
+  const [walkInPhone, setWalkInPhone] = useState('');
+  const [walkInPlate, setWalkInPlate] = useState('');
+  const [walkInReason, setWalkInReason] = useState('');
 
   const insideQuery = useQuery({
     queryKey: ['gate-inside', propertyId],
@@ -83,6 +91,76 @@ export function GatePage() {
       api
         .get<DataEnvelope<GateInsideItem[]>>('/gate/inside', { propertyId })
         .then((r) => r.data),
+  });
+
+  const unitsQuery = useQuery({
+    queryKey: ['gate-units', propertyId],
+    enabled: Boolean(propertyId) && mode === 'walkin',
+    queryFn: () =>
+      api
+        .get<DataEnvelope<GateUnitOption[]>>('/gate/units', { propertyId })
+        .then((r) => r.data),
+  });
+
+  const walkInsQuery = useQuery({
+    queryKey: ['gate-walk-ins', propertyId],
+    enabled: Boolean(propertyId),
+    refetchInterval: (q) => {
+      const list = q.state.data ?? [];
+      return list.some((w) => w.status === 'PENDING' && !w.entryEventId) ? 5000 : false;
+    },
+    queryFn: () =>
+      api
+        .get<DataEnvelope<GateWalkInItem[]>>('/gate/walk-ins', { propertyId })
+        .then((r) => r.data),
+  });
+
+  const createWalkIn = useMutation({
+    mutationFn: () =>
+      api
+        .post<DataEnvelope<GateWalkInItem>>('/gate/walk-ins', {
+          propertyId,
+          unitId: walkInUnitId,
+          visitorName: walkInName.trim(),
+          visitorPhone: walkInPhone.trim() || undefined,
+          plate: walkInPlate.trim() || undefined,
+          reason: walkInReason.trim() || undefined,
+        })
+        .then((r) => r.data),
+    onSuccess: (created) => {
+      void qc.invalidateQueries({ queryKey: ['gate-walk-ins', propertyId] });
+      toast.saved(
+        created.noticesSent > 0
+          ? `Resident asked about ${created.visitorName}.`
+          : `Walk-in recorded for empty Unit ${created.unit.number}. You can decide now.`,
+      );
+      setWalkInName('');
+      setWalkInPhone('');
+      setWalkInPlate('');
+      setWalkInReason('');
+    },
+    onError: (err) => toast.failed(errorMessage(err)),
+  });
+
+  const decideWalkIn = useMutation({
+    mutationFn: ({ id, admit }: { id: string; admit: boolean }) =>
+      api.post(`/gate/walk-ins/${encodeURIComponent(id)}/decide`, { admit }),
+    onSuccess: (_res, vars) => {
+      void qc.invalidateQueries({ queryKey: ['gate-walk-ins', propertyId] });
+      toast.saved(vars.admit ? 'Walk-in admitted by guard.' : 'Walk-in turned away.');
+    },
+    onError: (err) => toast.failed(errorMessage(err)),
+  });
+
+  const walkInEntry = useMutation({
+    mutationFn: (id: string) =>
+      api.post(`/gate/walk-ins/${encodeURIComponent(id)}/entry`, {}),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['gate-walk-ins', propertyId] });
+      void qc.invalidateQueries({ queryKey: ['gate-inside', propertyId] });
+      toast.saved('Walk-in visitor checked in.');
+    },
+    onError: (err) => toast.failed(errorMessage(err)),
   });
 
   const checkMutation = useMutation({
@@ -200,6 +278,24 @@ export function GatePage() {
             </div>
           )}
 
+          <div className="ad__rowbtns" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+            <button
+              type="button"
+              className={`nx-btn ${mode === 'pass' ? 'nx-btn--primary' : ''}`}
+              onClick={() => setMode('pass')}
+            >
+              Pass / QR
+            </button>
+            <button
+              type="button"
+              className={`nx-btn ${mode === 'walkin' ? 'nx-btn--primary' : ''}`}
+              onClick={() => setMode('walkin')}
+            >
+              Walk-in
+            </button>
+          </div>
+
+          {mode === 'pass' ? (
           <div className="ag__card" style={{ padding: '1rem', display: 'grid', gap: '0.75rem' }}>
             <form onSubmit={onSubmitCode} style={{ display: 'grid', gap: '0.5rem' }}>
               <label htmlFor="gate-code" style={{ fontWeight: 600 }}>
@@ -247,6 +343,149 @@ export function GatePage() {
               ) : null}
             </div>
           </div>
+          ) : (
+            <div style={{ display: 'grid', gap: '0.85rem' }}>
+              <form
+                className="ag__card"
+                style={{ padding: '1rem', display: 'grid', gap: '0.6rem' }}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!walkInUnitId || walkInName.trim().length < 2) return;
+                  createWalkIn.mutate();
+                }}
+              >
+                <strong>Record walk-in visitor</strong>
+                <select
+                  className="nx-select"
+                  aria-label="Unit"
+                  value={walkInUnitId}
+                  onChange={(e) => setWalkInUnitId(e.target.value)}
+                  required
+                >
+                  <option value="">Select unit…</option>
+                  {(unitsQuery.data ?? []).map((u) => (
+                    <option key={u.id} value={u.id}>
+                      Unit {u.number}{u.hasResidents ? '' : ' (vacant)'}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  className="nx-input"
+                  type="text"
+                  placeholder="Visitor full name"
+                  value={walkInName}
+                  onChange={(e) => setWalkInName(e.target.value)}
+                  minLength={2}
+                  maxLength={80}
+                  required
+                />
+                <input
+                  className="nx-input"
+                  type="tel"
+                  placeholder="Phone (optional)"
+                  value={walkInPhone}
+                  onChange={(e) => setWalkInPhone(e.target.value)}
+                />
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+                  <input
+                    className="nx-input"
+                    type="text"
+                    maxLength={15}
+                    placeholder="Car plate (optional)"
+                    value={walkInPlate}
+                    onChange={(e) => setWalkInPlate(e.target.value)}
+                  />
+                  <input
+                    className="nx-input"
+                    type="text"
+                    maxLength={80}
+                    placeholder="Reason (e.g. delivery)"
+                    value={walkInReason}
+                    onChange={(e) => setWalkInReason(e.target.value)}
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="nx-btn nx-btn--primary"
+                  disabled={createWalkIn.isPending || !walkInUnitId || walkInName.trim().length < 2}
+                >
+                  {createWalkIn.isPending ? 'Asking resident…' : 'Ask resident'}
+                </button>
+              </form>
+
+              {(walkInsQuery.data ?? []).filter((w) => !w.entryEventId).map((w) => {
+                const presentation = walkInCardState({
+                  status: w.status,
+                  decidedBy: w.decidedBy,
+                  noticesSent: w.noticesSent,
+                  secondsUntilGuardCanDecide: w.secondsUntilGuardCanDecide,
+                  entryEventId: w.entryEventId,
+                });
+                const borderColor =
+                  presentation.tone === 'approved'
+                    ? '#16a34a'
+                    : presentation.tone === 'rejected'
+                      ? '#dc2626'
+                      : '#d97706';
+                return (
+                  <div
+                    key={w.id}
+                    className="ag__card"
+                    style={{
+                      padding: '0.9rem',
+                      borderWidth: 2,
+                      borderStyle: 'solid',
+                      borderColor,
+                      display: 'grid',
+                      gap: '0.45rem',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                      <strong>
+                        {w.visitorName} · Unit {w.unit.number}
+                      </strong>
+                      <span className="ad__badge ad__badge--neutral">{presentation.heading}</span>
+                    </div>
+                    <div className="ad__sub">
+                      {presentation.detail}
+                      {w.reason ? ` · ${w.reason}` : ''}
+                      {w.plate ? ` · ${w.plate}` : ''}
+                    </div>
+                    {w.canGuardDecide ? (
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+                        <button
+                          type="button"
+                          className="nx-btn nx-btn--primary nx-btn--sm"
+                          disabled={decideWalkIn.isPending}
+                          onClick={() => decideWalkIn.mutate({ id: w.id, admit: true })}
+                        >
+                          Let in
+                        </button>
+                        <button
+                          type="button"
+                          className="nx-btn nx-btn--sm"
+                          disabled={decideWalkIn.isPending}
+                          onClick={() => decideWalkIn.mutate({ id: w.id, admit: false })}
+                        >
+                          Turn away
+                        </button>
+                      </div>
+                    ) : null}
+                    {w.canEnter ? (
+                      <button
+                        type="button"
+                        className="nx-btn nx-btn--primary nx-btn--sm"
+                        disabled={walkInEntry.isPending}
+                        onClick={() => walkInEntry.mutate(w.id)}
+                      >
+                        {walkInEntry.isPending ? 'Recording…' : 'Let in'}
+                      </button>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
           {checkResult && card ? (
             <div
@@ -362,8 +601,14 @@ export function GatePage() {
                   >
                     <div>
                       <strong>{item.visitorName}</strong>
+                      {item.source === 'WALK_IN' ? (
+                        <span className="ad__badge ad__badge--neutral" style={{ marginLeft: 6 }}>
+                          Walk-in
+                        </span>
+                      ) : null}
                       <div className="ad__sub">
-                        Unit {item.unitNumber} · {item.residentFirstName}
+                        Unit {item.unitNumber}
+                        {item.residentFirstName ? ` · ${item.residentFirstName}` : ''}
                         {item.plate ? ` · ${item.plate}` : ''} · {formatDateTime(item.enteredAt)}
                       </div>
                     </div>

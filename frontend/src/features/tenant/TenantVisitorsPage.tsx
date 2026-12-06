@@ -4,14 +4,15 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, errorMessage } from '../../lib/api/client';
 import type { DataEnvelope, PageEnvelope } from '../../lib/api/types';
 import type { TenantOf } from '../../lib/auth/types';
-import { formatDay, todayInNairobi } from '../../lib/dates';
+import { formatDateTime, formatDay, todayInNairobi } from '../../lib/dates';
 import { useToast } from '../../lib/useToast';
 import { EmptyState } from '../../components/EmptyState';
 import { CardSkeleton } from '../../components/Loading';
 import { Sheet } from '../../components/Sheet';
 import { Field } from '../portfolio/ui';
 import { passStateMeta, validateResidentPassForm } from '../gate/rules';
-import type { ResidentVisitorPass } from '../gate/types';
+import type { ResidentVisitorPass, ResidentWalkInItem } from '../gate/types';
+import { isAtGateNow, walkInAnswerWording } from '../gate/walkInRules';
 import { useScopedAccounts } from './tenantContext';
 
 export function TenantVisitorsPage() {
@@ -48,6 +49,7 @@ function ResidentPassesSection({ account, heading }: { account: TenantOf; headin
   const [creating, setCreating] = useState(false);
 
   const key = ['tenant-visitor-passes', account.tenantId] as const;
+  const walkInKey = ['tenant-walk-ins', account.tenantId] as const;
   const list = useQuery({
     queryKey: key,
     queryFn: () =>
@@ -55,6 +57,36 @@ function ResidentPassesSection({ account, heading }: { account: TenantOf; headin
         `/tenant/accounts/${encodeURIComponent(account.tenantId)}/visitor-passes`,
         { pageSize: 50 },
       ),
+  });
+
+  const walkInsQuery = useQuery({
+    queryKey: walkInKey,
+    refetchInterval: 10_000,
+    queryFn: () =>
+      api.get<PageEnvelope<ResidentWalkInItem>>(
+        `/tenant/accounts/${encodeURIComponent(account.tenantId)}/walk-ins`,
+        { pageSize: 20 },
+      ),
+  });
+
+  const answerWalkIn = useMutation({
+    mutationFn: ({ id, decision }: { id: string; decision: 'approve' | 'reject' }) =>
+      api.post(
+        `/tenant/accounts/${encodeURIComponent(account.tenantId)}/walk-ins/${encodeURIComponent(id)}/${decision}`,
+        {},
+      ),
+    onSuccess: (_res, vars) => {
+      void qc.invalidateQueries({ queryKey: walkInKey });
+      toast.saved(
+        vars.decision === 'approve'
+          ? 'Approved — the guard has been notified.'
+          : 'Turned away — the guard has been notified.',
+      );
+    },
+    onError: (err) => {
+      void qc.invalidateQueries({ queryKey: walkInKey });
+      toast.failed(errorMessage(err));
+    },
   });
 
   const cancel = useMutation({
@@ -95,9 +127,64 @@ function ResidentPassesSection({ account, heading }: { account: TenantOf; headin
   };
 
   const rows = list.data?.data ?? [];
+  const walkInsToday = todayInNairobi();
+  const walkIns = (walkInsQuery.data?.data ?? []).filter((w) => isAtGateNow(w, walkInsToday));
 
   return (
     <section className="tps__section" aria-label={heading ? account.organization.name : undefined}>
+      {walkIns.length > 0 ? (
+        <div style={{ marginBottom: '1rem', display: 'grid', gap: '0.6rem' }}>
+          <h3 style={{ margin: 0, fontSize: '1rem' }}>At the gate now</h3>
+          {walkIns.map((w) => {
+            const wording = walkInAnswerWording({
+              status: w.status,
+              closed: w.closed,
+              statusLabel: w.statusLabel,
+            });
+            return (
+              <div
+                key={w.id}
+                className="ag__card"
+                style={{ padding: '0.85rem', display: 'grid', gap: '0.45rem' }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                  <strong>{w.visitorName}</strong>
+                  <span className="ad__sub">{formatDateTime(w.askedAt)}</span>
+                </div>
+                <div className="ad__sub">
+                  {w.property.name} · Unit {w.unit.number}
+                  {w.plate ? ` · ${w.plate}` : ''}
+                  {w.reason ? ` · ${w.reason}` : ''}
+                </div>
+                <div className="ad__sub" style={{ fontWeight: 600 }}>
+                  {wording.message}
+                </div>
+                {wording.canAnswer ? (
+                  <div className="ad__rowbtns">
+                    <button
+                      type="button"
+                      className="nx-btn nx-btn--primary nx-btn--sm"
+                      disabled={answerWalkIn.isPending}
+                      onClick={() => answerWalkIn.mutate({ id: w.id, decision: 'approve' })}
+                    >
+                      Let in
+                    </button>
+                    <button
+                      type="button"
+                      className="nx-btn nx-btn--sm"
+                      disabled={answerWalkIn.isPending}
+                      onClick={() => answerWalkIn.mutate({ id: w.id, decision: 'reject' })}
+                    >
+                      Turn away
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: '0.6rem' }}>
         {heading ? <h2 className="ad__h2" style={{ margin: 0 }}>{account.organization.name}</h2> : <span />}
         <button type="button" className="nx-btn nx-btn--primary" onClick={() => setCreating(true)}>

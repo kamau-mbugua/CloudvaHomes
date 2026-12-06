@@ -1,5 +1,18 @@
 export type VisitorPassState = 'UPCOMING' | 'VALID' | 'USED_UP' | 'EXPIRED' | 'CANCELLED';
-export type GateVerdict = 'VALID' | 'NOT_YET' | 'EXPIRED' | 'USED_UP' | 'CANCELLED' | 'NOT_FOUND';
+export type GateVerdict =
+  | 'VALID'
+  | 'NOT_YET'
+  | 'EXPIRED'
+  | 'USED_UP'
+  | 'CANCELLED'
+  | 'RESIDENT_LEFT'
+  | 'NOT_FOUND';
+export type WalkInStatus =
+  | 'PENDING'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'GUARD_ADMITTED'
+  | 'GUARD_REFUSED';
 
 export interface ResidentVisitorPass {
   id: string;
@@ -65,10 +78,12 @@ export interface GateCheckResult {
 
 export interface GateInsideItem {
   entryId: string;
-  visitorPassId: string;
+  source: 'PASS' | 'WALK_IN';
+  visitorPassId: string | null;
+  walkInId: string | null;
   visitorName: string;
   unitNumber: string;
-  residentFirstName: string;
+  residentFirstName: string | null;
   plate: string | null;
   enteredAt: string;
 }
@@ -94,15 +109,95 @@ export interface StaffVisitorPass {
 
 export interface StaffGateEvent {
   id: string;
+  source: 'PASS' | 'WALK_IN';
   kind: 'ENTRY' | 'EXIT';
   entryEventId: string | null;
   plate: string | null;
   at: string;
   property: { id: string; code: string; name: string };
   unit: { id: string; number: string };
-  visitorPassId: string;
+  visitorPassId: string | null;
+  walkInId: string | null;
   visitorName: string;
-  visitorPhone: string;
-  residentName: string;
+  visitorPhone: string | null;
+  residentName: string | null;
   recordedBy: { id: string; name: string };
+}
+
+export interface GateUnitOption {
+  id: string;
+  number: string;
+  hasResidents: boolean;
+}
+
+export interface GateWalkInItem {
+  id: string;
+  propertyId: string;
+  unit: { id: string; number: string };
+  visitorName: string;
+  plate: string | null;
+  reason: string | null;
+  status: WalkInStatus;
+  statusLabel: string;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  askedAt: string;
+  entryEventId: string | null;
+  noticesSent: number;
+  secondsUntilGuardCanDecide: number;
+  canGuardDecide: boolean;
+  canEnter: boolean;
+  createdAt: string;
+}
+
+export interface ResidentWalkInItem {
+  id: string;
+  property: { id: string; name: string };
+  unit: { id: string; number: string };
+  visitorName: string;
+  visitorPhone: string | null;
+  plate: string | null;
+  reason: string | null;
+  status: WalkInStatus;
+  closed: boolean;
+  canAnswer: boolean;
+  statusLabel: string;
+  decidedAt: string | null;
+  askedAt: string;
+  createdAt: string;
+}
+
+export interface PublicWalkInView {
+  id: string;
+  propertyName: string;
+  unitNumber: string;
+  visitorName: string;
+  plate: string | null;
+  reason: string | null;
+  status: WalkInStatus;
+  closed: boolean;
+  canAnswer: boolean;
+  statusLabel: string;
+  decidedAt: string | null;
+  askedAt: string;
+}
+
+export interface StaffWalkInItem {
+  id: string;
+  property: { id: string; code: string; name: string };
+  unit: { id: string; number: string };
+  visitorName: string;
+  visitorPhone: string | null;
+  plate: string | null;
+  reason: string | null;
+  status: WalkInStatus;
+  closed: boolean;
+  statusLabel: string;
+  decisionChannel: 'PORTAL' | 'SMS_LINK' | 'GUARD' | null;
+  decidedByName: string | null;
+  decidedAt: string | null;
+  askedAt: string;
+  entryEventId: string | null;
+  recordedBy: { id: string; name: string };
+  createdAt: string;
 }

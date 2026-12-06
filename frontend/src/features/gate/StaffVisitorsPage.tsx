@@ -9,7 +9,7 @@ import { useToast } from '../../lib/useToast';
 import { EmptyState } from '../../components/EmptyState';
 import { TableSkeleton } from '../../components/Loading';
 import { PropertySelect } from '../billing/ui';
-import type { StaffGateEvent, StaffVisitorPass } from './types';
+import type { StaffGateEvent, StaffVisitorPass, StaffWalkInItem } from './types';
 import { passStateMeta } from './rules';
 
 export function StaffVisitorsPage() {
@@ -17,7 +17,7 @@ export function StaffVisitorsPage() {
   const toast = useToast();
   const canRecord = useCan('gate:record');
 
-  const [tab, setTab] = useState<'passes' | 'log'>('passes');
+  const [tab, setTab] = useState<'passes' | 'walkins' | 'log'>('passes');
   const [propertyId, setPropertyId] = useState('');
   const [status, setStatus] = useState('');
   const [date, setDate] = useState(todayInNairobi());
@@ -31,6 +31,18 @@ export function StaffVisitorsPage() {
         propertyId: propertyId || undefined,
         status: status || undefined,
         pageSize: 50,
+      }),
+  });
+
+  const walkInsQuery = useQuery({
+    queryKey: ['staff-walk-ins', propertyId, date],
+    enabled: tab === 'walkins',
+    placeholderData: keepPreviousData,
+    queryFn: () =>
+      api.get<PageEnvelope<StaffWalkInItem>>('/walk-ins', {
+        propertyId: propertyId || undefined,
+        date: date || undefined,
+        pageSize: 100,
       }),
   });
 
@@ -56,6 +68,7 @@ export function StaffVisitorsPage() {
   });
 
   const passes = passesQuery.data?.data ?? [];
+  const walkIns = walkInsQuery.data?.data ?? [];
   const events = eventsQuery.data?.data ?? [];
 
   return (
@@ -68,6 +81,13 @@ export function StaffVisitorsPage() {
             onClick={() => setTab('passes')}
           >
             Passes
+          </button>
+          <button
+            type="button"
+            className={`nx-btn nx-btn--sm ${tab === 'walkins' ? 'nx-btn--primary' : ''}`}
+            onClick={() => setTab('walkins')}
+          >
+            Walk-ins
           </button>
           <button
             type="button"
@@ -97,7 +117,72 @@ export function StaffVisitorsPage() {
             <option value="ACTIVE">Active</option>
             <option value="CANCELLED">Cancelled</option>
           </select>
-        ) : (
+        ) : tab === 'walkins' ? (
+        <>
+          {walkInsQuery.isPending ? <TableSkeleton /> : null}
+          {walkInsQuery.isError ? (
+            <p className="ad__error" role="alert">
+              {errorMessage(walkInsQuery.error)}
+            </p>
+          ) : null}
+          {!walkInsQuery.isPending && !walkInsQuery.isError && walkIns.length === 0 ? (
+            <EmptyState
+              title="No walk-in visitors for this day"
+              detail="Walk-in visitors recorded by guards at the gate will appear here."
+            />
+          ) : null}
+          {walkIns.length > 0 ? (
+            <div className="ad__tablewrap">
+              <table className="ad__table">
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>Visitor</th>
+                    <th>Property & unit</th>
+                    <th>Plate & reason</th>
+                    <th>Decision</th>
+                    <th>Recorded by</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {walkIns.map((w) => (
+                    <tr key={w.id}>
+                      <td>{formatDateTime(w.askedAt)}</td>
+                      <td>
+                        <strong>{w.visitorName}</strong>
+                        {w.visitorPhone ? <span className="ad__sub">{w.visitorPhone}</span> : null}
+                      </td>
+                      <td>
+                        <strong>
+                          {w.property.name} · Unit {w.unit.number}
+                        </strong>
+                      </td>
+                      <td>
+                        {w.plate ?? <span className="ad__muted">—</span>}
+                        {w.reason ? <span className="ad__sub">{w.reason}</span> : null}
+                      </td>
+                      <td>
+                        <strong>{w.statusLabel}</strong>
+                        {w.decisionChannel ? (
+                          <span className="ad__sub">
+                            {w.decisionChannel === 'PORTAL'
+                              ? 'Portal'
+                              : w.decisionChannel === 'SMS_LINK'
+                                ? 'SMS link'
+                                : 'Guard'}
+                            {w.decidedByName ? ` · ${w.decidedByName}` : ''}
+                          </span>
+                        ) : null}
+                      </td>
+                      <td>{w.recordedBy.name}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+        </>
+      ) : (
           <input
             type="date"
             className="nx-input"
@@ -182,6 +267,71 @@ export function StaffVisitorsPage() {
             </div>
           ) : null}
         </>
+      ) : tab === 'walkins' ? (
+        <>
+          {walkInsQuery.isPending ? <TableSkeleton /> : null}
+          {walkInsQuery.isError ? (
+            <p className="ad__error" role="alert">
+              {errorMessage(walkInsQuery.error)}
+            </p>
+          ) : null}
+          {!walkInsQuery.isPending && !walkInsQuery.isError && walkIns.length === 0 ? (
+            <EmptyState
+              title="No walk-in visitors for this day"
+              detail="Walk-in visitors recorded by guards at the gate will appear here."
+            />
+          ) : null}
+          {walkIns.length > 0 ? (
+            <div className="ad__tablewrap">
+              <table className="ad__table">
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>Visitor</th>
+                    <th>Property & unit</th>
+                    <th>Plate & reason</th>
+                    <th>Decision</th>
+                    <th>Recorded by</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {walkIns.map((w) => (
+                    <tr key={w.id}>
+                      <td>{formatDateTime(w.askedAt)}</td>
+                      <td>
+                        <strong>{w.visitorName}</strong>
+                        {w.visitorPhone ? <span className="ad__sub">{w.visitorPhone}</span> : null}
+                      </td>
+                      <td>
+                        <strong>
+                          {w.property.name} · Unit {w.unit.number}
+                        </strong>
+                      </td>
+                      <td>
+                        {w.plate ?? <span className="ad__muted">—</span>}
+                        {w.reason ? <span className="ad__sub">{w.reason}</span> : null}
+                      </td>
+                      <td>
+                        <strong>{w.statusLabel}</strong>
+                        {w.decisionChannel ? (
+                          <span className="ad__sub">
+                            {w.decisionChannel === 'PORTAL'
+                              ? 'Portal'
+                              : w.decisionChannel === 'SMS_LINK'
+                                ? 'SMS link'
+                                : 'Guard'}
+                            {w.decidedByName ? ` · ${w.decidedByName}` : ''}
+                          </span>
+                        ) : null}
+                      </td>
+                      <td>{w.recordedBy.name}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+        </>
       ) : (
         <>
           {eventsQuery.isPending ? <TableSkeleton /> : null}
@@ -221,16 +371,21 @@ export function StaffVisitorsPage() {
                         >
                           {ev.kind === 'ENTRY' ? 'Entry' : 'Exit'}
                         </span>
+                        {ev.source === 'WALK_IN' ? (
+                          <span className="ad__badge ad__badge--warn" style={{ marginLeft: 6 }}>
+                            Walk-in
+                          </span>
+                        ) : null}
                       </td>
                       <td>
                         <strong>{ev.visitorName}</strong>
-                        <span className="ad__sub">{ev.visitorPhone}</span>
+                        {ev.visitorPhone ? <span className="ad__sub">{ev.visitorPhone}</span> : null}
                       </td>
                       <td>
                         <strong>
                           {ev.property.name} · Unit {ev.unit.number}
                         </strong>
-                        <span className="ad__sub">{ev.residentName}</span>
+                        {ev.residentName ? <span className="ad__sub">{ev.residentName}</span> : null}
                       </td>
                       <td>{ev.plate ?? <span className="ad__muted">—</span>}</td>
                       <td>{ev.recordedBy.name}</td>

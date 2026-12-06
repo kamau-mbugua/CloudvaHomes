@@ -2,7 +2,8 @@ import { randomInt } from 'node:crypto';
 import { formatDateOnly } from '../../common/dates/date-only.js';
 
 export type VisitorPassState = 'UPCOMING' | 'VALID' | 'USED_UP' | 'EXPIRED' | 'CANCELLED';
-export type GateVerdict = 'VALID' | 'NOT_YET' | 'EXPIRED' | 'USED_UP' | 'CANCELLED' | 'NOT_FOUND';
+export type GateVerdict =
+  'VALID' | 'NOT_YET' | 'EXPIRED' | 'USED_UP' | 'CANCELLED' | 'RESIDENT_LEFT' | 'NOT_FOUND';
 
 export const MAX_PASS_ADVANCE_DAYS = 30;
 export const MAX_PASS_SPAN_DAYS = 7;

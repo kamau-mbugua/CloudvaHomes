@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  IsBoolean,
   IsIn,
   IsInt,
   IsOptional,
@@ -101,6 +102,63 @@ export class ListVisitorPassesQueryDto extends PaginationQueryDto {
 }
 
 export class ListGateEventsQueryDto extends PaginationQueryDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  propertyId?: string;
+
+  @ApiPropertyOptional({ description: 'YYYY-MM-DD (Africa/Nairobi)' })
+  @IsOptional()
+  @IsDateOnly()
+  date?: string;
+}
+
+export class CreateWalkInDto {
+  @ApiProperty()
+  @IsUUID()
+  propertyId!: string;
+
+  @ApiProperty()
+  @IsUUID()
+  unitId!: string;
+
+  @ApiProperty()
+  @IsString()
+  @MinLength(2)
+  @MaxLength(80)
+  visitorName!: string;
+
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(24)
+  visitorPhone?: string | null;
+
+  @ApiPropertyOptional({ nullable: true, description: 'Optional vehicle plate (max 15 chars)' })
+  @IsOptional()
+  @IsString()
+  plate?: string | null;
+
+  @ApiPropertyOptional({ nullable: true, description: 'Optional reason (max 80 chars)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  reason?: string | null;
+}
+
+export class DecideWalkInDto {
+  @ApiProperty({ description: 'true to admit, false to refuse' })
+  @IsBoolean()
+  admit!: boolean;
+}
+
+export class GatePropertyQueryDto {
+  @ApiProperty()
+  @IsUUID()
+  propertyId!: string;
+}
+
+export class ListWalkInsQueryDto extends PaginationQueryDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsUUID()

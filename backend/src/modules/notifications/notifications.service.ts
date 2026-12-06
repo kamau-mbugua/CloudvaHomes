@@ -513,6 +513,11 @@ export class NotificationsService {
     await this.dispatchSms({ kind: 'org', orgId, type: 'visitor_pass' }, phone, text);
   }
 
+  /** Phase 27, slice 2: asks a resident to approve or reject a walk-in visitor at the gate. */
+  async sendWalkInNotice(orgId: string, phone: string, text: string): Promise<void> {
+    await this.dispatchSms({ kind: 'org', orgId, type: 'walk_in_notice' }, phone, text);
+  }
+
   /**
    * Phase 18, slice 3: tells a landlord (e-mail + SMS from the agency's units) when a repair
    * needs their approval in the owner portal, or when the agency recorded their answer.
