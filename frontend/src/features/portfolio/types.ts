@@ -103,6 +103,7 @@ export interface Unit {
     startDate: string;
     endDate: string | null;
     hasSignedLease?: boolean;
+    leaseESigned?: boolean;
     tenant: TenantRef;
   } | null;
   /** Phase 16: the unit's current owner on estate/sectional properties; never counts as occupancy. */
@@ -177,6 +178,7 @@ export interface Tenancy {
   depositHeld: number;
   moveOutReason: string | null;
   hasSignedLease?: boolean;
+  leaseESigned?: boolean;
   leaseTemplate?: { id: string; name: string } | null;
   finalBillInvoiceId?: string | null;
   finalBillInvoiceNumber?: string | null;

@@ -5,6 +5,7 @@ import { ok } from '../../../common/http/response.js';
 import { Public, RequirePermission } from '../../auth/decorators.js';
 import { sendFile } from '../../files/uploads.controller.js';
 import {
+  CountersignLeaseRequestDto,
   CreateSignatureRequestDto,
   DeclineLeaseRequestDto,
   SignLeaseRequestDto,
@@ -41,6 +42,29 @@ export class StaffLeaseSigningController {
     return sendFile(res, upload, data);
   }
 
+  @Get(':rid/final-pdf')
+  @RequirePermission('tenancies:view')
+  @ApiProduces('application/pdf')
+  async finalPdf(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('rid', ParseUUIDPipe) rid: string,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const { upload, data } = await this.signing.staffFinalPdf(id, rid);
+    return sendFile(res, upload, data);
+  }
+
+  @Post(':rid/countersign')
+  @HttpCode(200)
+  @RequirePermission('tenancies:update')
+  async countersign(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('rid', ParseUUIDPipe) rid: string,
+    @Body() dto: CountersignLeaseRequestDto,
+  ) {
+    return ok(await this.signing.countersign(id, rid, dto));
+  }
+
   @Post(':rid/resend')
   @HttpCode(200)
   @RequirePermission('tenancies:update')
@@ -71,6 +95,13 @@ export class PublicLeaseSigningController {
   @ApiProduces('application/pdf')
   async pdf(@Param('token') token: string, @Res({ passthrough: true }) res: Response) {
     const { upload, data } = await this.signing.publicPdf(token);
+    return sendFile(res, upload, data);
+  }
+
+  @Get(':token/final-pdf')
+  @ApiProduces('application/pdf')
+  async finalPdf(@Param('token') token: string, @Res({ passthrough: true }) res: Response) {
+    const { upload, data } = await this.signing.publicFinalPdf(token);
     return sendFile(res, upload, data);
   }
 

@@ -40,6 +40,8 @@ export const SMS_TYPE_LABEL: Record<string, string> = {
   waitlist_joined: 'Waitlist confirmation',
   waitlist_match: 'Waitlist match',
   lease_signing: 'Lease signing link',
+  lease_signed: 'Signed lease ready',
+  lease_signing_cancelled: 'Lease signing cancelled',
 };
 
 /** Types KodiHQ sends about people's accounts, then organisations' own (filter order). */
@@ -79,6 +81,8 @@ export const ORG_TYPES = [
   'waitlist_joined',
   'waitlist_match',
   'lease_signing',
+  'lease_signed',
+  'lease_signing_cancelled',
 ];
 
 export function smsTypeLabel(type: string): string {

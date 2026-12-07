@@ -11,7 +11,7 @@ import { DB, type Db } from '../../../prisma/prisma.module.js';
 import { PrismaService } from '../../../prisma/prisma.service.js';
 import { AuditService } from '../../audit/audit.service.js';
 import { randomToken, sha256 } from '../../auth/crypto.js';
-import { orgContext } from '../../auth/decorators.js';
+import { orgContext, requireStepUp } from '../../auth/decorators.js';
 import { OTP_TTL_MINUTES, OtpService } from '../../auth/otp.service.js';
 import { UploadsService } from '../../files/uploads.service.js';
 import { NotificationsService } from '../../notifications/notifications.service.js';
@@ -28,9 +28,11 @@ import { signatureDrawingContext } from '../inspections/inspections.service.js';
 import { normalizeSignaturePng } from '../inspections/signature-image.js';
 import { tenancyScope } from '../property-scope.js';
 import { ownershipTenancyError } from '../units/units.service.js';
+import { buildFinalLeasePdf, FrozenLeaseHashMismatchError } from './lease-final-pdf.js';
 import { renderLeasePdf } from './lease-pdf.js';
 import { readLeaseSettings } from './lease-settings.js';
 import type {
+  CountersignLeaseRequestDto,
   CreateSignatureRequestDto,
   DeclineLeaseRequestDto,
   SignLeaseRequestDto,
@@ -41,6 +43,8 @@ import {
   LEASE_SIGN_DECLINE_REASON_MAX,
   LEASE_SIGN_EXPIRY_DAYS,
   LEASE_SIGN_SHORT_LINK_DAYS,
+  leaseSignedSmsText,
+  leaseSigningCancelledSmsText,
   leaseSigningLinkSmsText,
   leaseSigningTokenContext,
   leaseSignTarget,
@@ -104,12 +108,17 @@ export class LeaseSigningService {
     return phone;
   }
 
-  private async sendLinkSmsSafely(orgId: string, phone: string, text: string): Promise<boolean> {
+  private async sendOrgSmsSafely(
+    orgId: string,
+    type: 'lease_signing' | 'lease_signed' | 'lease_signing_cancelled',
+    phone: string,
+    text: string,
+  ): Promise<boolean> {
     try {
-      await this.notifications.sendSms({ kind: 'org', orgId, type: 'lease_signing' }, phone, text);
+      await this.notifications.sendSms({ kind: 'org', orgId, type }, phone, text);
       return true;
     } catch (err) {
-      this.logger.warn({ err, orgId }, 'Could not send lease signing SMS');
+      this.logger.warn({ err, orgId, type }, 'Could not send lease signing SMS');
       return false;
     }
   }
@@ -203,6 +212,28 @@ export class LeaseSigningService {
       );
     }
 
+    // 6. Block if already e-signed (COMPLETED) or awaiting counter-signature (SIGNED)
+    const completedExisting = await this.db.signatureRequest.findFirst({
+      where: { tenancyId: tenancy.id, kind: dto.kind, status: 'COMPLETED' },
+      select: { id: true },
+    });
+    if (completedExisting) {
+      throw AppError.conflict(
+        'This tenancy already has a completed e-signed lease.',
+        'LEASE_ALREADY_E_SIGNED',
+      );
+    }
+    const awaitingCountersign = await this.db.signatureRequest.findFirst({
+      where: { tenancyId: tenancy.id, kind: dto.kind, status: 'SIGNED' },
+      select: { id: true },
+    });
+    if (awaitingCountersign) {
+      throw AppError.conflict(
+        'A signed lease is waiting for counter-signature. Counter-sign or cancel it first.',
+        'SIGNATURE_REQUEST_AWAITING_COUNTERSIGN',
+      );
+    }
+
     // Render and freeze the PDF from slice 1's template resolution
     const pdfInput = await this.tenancies.forLeasePdf(tenancy.id);
     const pdfBytes = await renderLeasePdf(pdfInput);
@@ -267,7 +298,7 @@ export class LeaseSigningService {
       url: shortUrl,
       expiresDay: formatDateOnly(expiresAt),
     });
-    const smsSent = await this.sendLinkSmsSafely(ctx.orgId, phone, smsText);
+    const smsSent = await this.sendOrgSmsSafely(ctx.orgId, 'lease_signing', phone, smsText);
 
     if (tenancy.tenant.userId) {
       try {
@@ -298,6 +329,9 @@ export class LeaseSigningService {
       sentAt: created.sentAt,
       viewedAt: created.viewedAt,
       signedAt: created.signedAt,
+      countersignedAt: null,
+      countersignedBy: null,
+      hasFinal: false,
       declinedAt: created.declinedAt,
       declineReason: created.declineReason,
       cancelledAt: created.cancelledAt,
@@ -314,7 +348,14 @@ export class LeaseSigningService {
   async listForTenancy(tenancyId: string) {
     const tenancy = await this.db.tenancy.findFirst({
       where: { AND: [{ id: tenancyId }, tenancyScope()] },
-      include: { tenant: { select: { phone: true } } },
+      include: {
+        tenant: { select: { phone: true } },
+        unit: {
+          select: {
+            property: { select: { landlord: { select: { name: true } } } },
+          },
+        },
+      },
     });
     if (!tenancy) throw AppError.notFound('Tenancy');
     if (tenancy.kind === 'OWNERSHIP') throw ownershipTenancyError();
@@ -336,10 +377,16 @@ export class LeaseSigningService {
     });
     if (rows.length === 0) return [];
 
-    const senderIds = [...new Set(rows.map((r) => r.sentById))];
-    const [senders, sigs] = await Promise.all([
+    const userIds = [
+      ...new Set(
+        rows.flatMap((r) =>
+          r.countersignedById ? [r.sentById, r.countersignedById] : [r.sentById],
+        ),
+      ),
+    ];
+    const [users, sigs] = await Promise.all([
       this.prisma.user.findMany({
-        where: { id: { in: senderIds } },
+        where: { id: { in: userIds } },
         select: { id: true, firstName: true, lastName: true },
       }),
       this.db.signature.findMany({
@@ -352,11 +399,12 @@ export class LeaseSigningService {
       }),
     ]);
 
-    const senderMap = new Map(
-      senders.map((u) => [u.id, { id: u.id, name: `${u.firstName} ${u.lastName}`.trim() }]),
+    const userMap = new Map(
+      users.map((u) => [u.id, { id: u.id, name: `${u.firstName} ${u.lastName}`.trim() }]),
     );
     const sigMap = new Map(sigs.map((s) => [s.subjectId, s]));
     const fallbackSentTo = tenancy.tenant.phone ? maskPhoneForSignature(tenancy.tenant.phone) : '';
+    const landlordName = tenancy.unit.property.landlord?.name ?? null;
 
     return rows.map((r) => {
       const sig = sigMap.get(r.id);
@@ -369,11 +417,17 @@ export class LeaseSigningService {
         sentAt: r.sentAt,
         viewedAt: r.viewedAt,
         signedAt: r.signedAt,
+        countersignedAt: r.countersignedAt,
+        countersignedBy: r.countersignedById
+          ? (userMap.get(r.countersignedById) ?? { id: r.countersignedById, name: '' })
+          : null,
+        hasFinal: Boolean(r.finalUploadId),
+        landlordName,
         declinedAt: r.declinedAt,
         declineReason: r.declineReason,
         cancelledAt: r.cancelledAt,
         expiresAt: r.expiresAt,
-        sentBy: senderMap.get(r.sentById) ?? { id: r.sentById, name: '' },
+        sentBy: userMap.get(r.sentById) ?? { id: r.sentById, name: '' },
         sentTo: sig?.sentTo ?? fallbackSentTo,
         signature: sig ? { typedName: sig.typedName, signedAt: sig.signedAt } : null,
       };
@@ -387,6 +441,17 @@ export class LeaseSigningService {
     });
     if (!req) throw AppError.notFound('Signature request');
     return this.uploads.signatureRequestPdfContent(req.orgId, req.documentUploadId);
+  }
+
+  async staffFinalPdf(tenancyId: string, requestId: string) {
+    const req = await this.db.signatureRequest.findFirst({
+      where: { id: requestId, tenancyId, tenancy: tenancyScope() },
+      select: { id: true, orgId: true, status: true, finalUploadId: true },
+    });
+    if (!req || req.status !== 'COMPLETED' || !req.finalUploadId) {
+      throw AppError.notFound('Signed lease document');
+    }
+    return this.uploads.signatureRequestPdfContent(req.orgId, req.finalUploadId);
   }
 
   async resend(tenancyId: string, requestId: string) {
@@ -440,7 +505,7 @@ export class LeaseSigningService {
       url: shortUrl,
       expiresDay: formatDateOnly(req.expiresAt),
     });
-    const smsSent = await this.sendLinkSmsSafely(ctx.orgId, phone, smsText);
+    const smsSent = await this.sendOrgSmsSafely(ctx.orgId, 'lease_signing', phone, smsText);
 
     await this.audit.record({
       action: 'lease_signing.resent',
@@ -456,7 +521,14 @@ export class LeaseSigningService {
     const ctx = orgContext();
     const req = await this.db.signatureRequest.findFirst({
       where: { id: requestId, tenancyId, tenancy: tenancyScope() },
-      select: { id: true, tenancyId: true, status: true, expiresAt: true },
+      include: {
+        tenancy: {
+          include: {
+            tenant: { select: { id: true, phone: true, userId: true } },
+            unit: { select: { number: true, property: { select: { name: true } } } },
+          },
+        },
+      },
     });
     if (!req) throw AppError.notFound('Signature request');
 
@@ -464,8 +536,7 @@ export class LeaseSigningService {
     const { count } = await this.db.signatureRequest.updateMany({
       where: {
         id: req.id,
-        status: { in: ['SENT', 'VIEWED'] },
-        expiresAt: { gt: now },
+        OR: [{ status: { in: ['SENT', 'VIEWED'] }, expiresAt: { gt: now } }, { status: 'SIGNED' }],
       },
       data: {
         status: 'CANCELLED',
@@ -479,20 +550,370 @@ export class LeaseSigningService {
         data: { status: 'EXPIRED' },
       });
       throw AppError.conflict(
-        'Only an open signature request can be cancelled.',
+        'Only an open or awaiting counter-signature request can be cancelled.',
         'SIGNATURE_REQUEST_CLOSED',
       );
     }
+
+    // Re-read after the update so we know whether the tenant had signed even in a sign-then-cancel race
+    const updated = await this.db.signatureRequest.findUnique({
+      where: { id: req.id },
+      select: { signedAt: true },
+    });
+    const wasSigned = Boolean(updated?.signedAt);
 
     await this.audit.record({
       action: 'lease_signing.cancelled',
       entity: 'signature_request',
       entityId: req.id,
-      before: { status: req.status },
-      after: { status: 'CANCELLED', cancelledAt: now },
+      before: { status: wasSigned ? 'SIGNED' : req.status },
+      after: { status: 'CANCELLED', cancelledAt: now, wasSigned },
     });
 
+    if (wasSigned) {
+      const org = await this.db.organization.findUniqueOrThrow({
+        where: { id: ctx.orgId },
+        select: { name: true },
+      });
+      const phone = req.tenancy.tenant.phone?.trim();
+      if (phone) {
+        await this.sendOrgSmsSafely(
+          ctx.orgId,
+          'lease_signing_cancelled',
+          phone,
+          leaseSigningCancelledSmsText({
+            orgName: org.name,
+            unitNumber: req.tenancy.unit.number,
+          }),
+        );
+      }
+      if (req.tenancy.tenant.userId) {
+        try {
+          await this.notifications.notifyUser({
+            userId: req.tenancy.tenant.userId,
+            orgId: ctx.orgId,
+            kind: 'LEASE_SIGNING_CANCELLED',
+            title: 'Signed lease cancelled',
+            body: `${org.name} cancelled the lease you signed for Unit ${req.tenancy.unit.number} (${req.tenancy.unit.property.name}). Contact them for details.`,
+            actionUrl: '/tenant',
+          });
+        } catch (err) {
+          this.logger.warn({ err, requestId: req.id }, 'Could not notify tenant of cancellation');
+        }
+      }
+    }
+
     return { id: req.id, status: 'CANCELLED' as const, cancelledAt: now };
+  }
+
+  async countersign(tenancyId: string, requestId: string, dto: CountersignLeaseRequestDto) {
+    const ctx = orgContext();
+
+    // 1. Request belongs to tenancy, in scope (404 otherwise)
+    const req = await this.db.signatureRequest.findFirst({
+      where: { id: requestId, tenancyId, tenancy: tenancyScope() },
+      include: {
+        tenancy: {
+          include: {
+            tenant: {
+              select: {
+                id: true,
+                firstName: true,
+                lastName: true,
+                phone: true,
+                userId: true,
+              },
+            },
+            unit: {
+              select: {
+                number: true,
+                property: {
+                  select: {
+                    name: true,
+                    landlord: { select: { name: true } },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+    if (!req) throw AppError.notFound('Signature request');
+
+    // 2. Step-up code confirmed (403 STEP_UP_REQUIRED)
+    requireStepUp();
+
+    // 3. Status must be SIGNED (409 SIGNATURE_REQUEST_NOT_SIGNED)
+    if (req.status !== 'SIGNED') {
+      throw AppError.conflict(
+        'Only a lease signed by the tenant can be counter-signed.',
+        'SIGNATURE_REQUEST_NOT_SIGNED',
+      );
+    }
+
+    // 4. Tenancy is current (ACTIVE or NOTICE, OCCUPANCY)
+    if (
+      req.tenancy.kind !== 'OCCUPANCY' ||
+      (req.tenancy.status !== 'ACTIVE' && req.tenancy.status !== 'NOTICE')
+    ) {
+      throw AppError.conflict(
+        'Only an active or on-notice tenancy can be counter-signed.',
+        'TENANCY_NOT_CURRENT',
+      );
+    }
+
+    // 5. Consent and typed name (422)
+    if (dto.consent !== true) {
+      throw AppError.fieldInvalid('consent', 'Tick the consent box before counter-signing.');
+    }
+    const typedName = dto.typedName.trim();
+    if (typedName.length < 2 || typedName.length > 100) {
+      throw AppError.fieldInvalid('typedName', 'Enter your full name (2–100 characters).');
+    }
+
+    // 6. Optional drawn signature (422)
+    let countersignDrawingPng: Buffer | null = null;
+    let countersignDrawingEnc: Uint8Array<ArrayBuffer> | null = null;
+    if (dto.drawnSignature !== undefined && dto.drawnSignature !== '') {
+      const rawSig = dto.drawnSignature.trim().replace(/^data:image\/png;base64,/, '');
+      const decoded = decodeSignaturePng(rawSig);
+      if ('error' in decoded) {
+        throw AppError.fieldInvalid('drawnSignature', decoded.error);
+      }
+      const normalized = await normalizeSignaturePng(decoded);
+      if (!normalized) {
+        throw AppError.fieldInvalid(
+          'drawnSignature',
+          `Must be a PNG image of at most ${MAX_SIGNATURE_WIDTH}×${MAX_SIGNATURE_HEIGHT} pixels.`,
+        );
+      }
+      countersignDrawingPng = normalized;
+      countersignDrawingEnc = this.cipher.encrypt(
+        normalized.toString('base64'),
+        signatureDrawingContext(ctx.orgId),
+      );
+    }
+
+    const countersignedAt = new Date();
+    const reqCtx = currentContext();
+    const ip = reqCtx?.ip ?? null;
+    const userAgent = reqCtx?.userAgent ?? null;
+
+    // Load frozen PDF, tenant Signature, resend audit entries, org & users
+    const [frozenFile, tenantSig, resendAudits, org] = await Promise.all([
+      this.uploads.signatureRequestPdfContent(req.orgId, req.documentUploadId),
+      this.db.signature.findFirst({
+        where: { subjectType: 'LEASE', subjectId: req.id, supersededAt: null },
+      }),
+      this.db.auditLog.findMany({
+        where: {
+          entity: 'signature_request',
+          entityId: req.id,
+          action: 'lease_signing.resent',
+        },
+        select: { createdAt: true, actorId: true },
+        orderBy: { createdAt: 'asc' },
+      }),
+      this.db.organization.findUniqueOrThrow({
+        where: { id: ctx.orgId },
+        select: { name: true },
+      }),
+    ]);
+
+    if (!tenantSig) {
+      throw AppError.conflict(
+        'The tenant signature record could not be found.',
+        'SIGNATURE_REQUEST_NOT_SIGNED',
+      );
+    }
+
+    const actorIds = [
+      ...new Set(
+        [req.sentById, ctx.userId, ...resendAudits.map((a) => a.actorId)].filter(
+          (id): id is string => Boolean(id),
+        ),
+      ),
+    ];
+    const actors = await this.prisma.user.findMany({
+      where: { id: { in: actorIds } },
+      select: { id: true, firstName: true, lastName: true },
+    });
+    const actorName = (id: string | null) => {
+      if (!id) return null;
+      const u = actors.find((a) => a.id === id);
+      return u ? `${u.firstName} ${u.lastName}`.trim() : null;
+    };
+    const staffFullName = actorName(ctx.userId) || typedName;
+    const sentByName = actorName(req.sentById) || 'Staff';
+
+    const tenantDrawingPng = tenantSig.drawnSignatureEnc
+      ? Buffer.from(
+          this.cipher.decrypt(tenantSig.drawnSignatureEnc, signatureDrawingContext(req.orgId)),
+          'base64',
+        )
+      : null;
+
+    let finalPdfBytes: Buffer;
+    try {
+      finalPdfBytes = await buildFinalLeasePdf({
+        requestId: req.id,
+        frozenPdfBytes: frozenFile.data,
+        documentSha256: req.documentSha256,
+        organizationName: org.name,
+        landlordName: req.tenancy.unit.property.landlord?.name ?? null,
+        propertyName: req.tenancy.unit.property.name,
+        unitNumber: req.tenancy.unit.number,
+        sentAt: req.sentAt,
+        sentByName,
+        viewedAt: req.viewedAt,
+        resends: resendAudits.map((a) => ({ at: a.createdAt, byName: actorName(a.actorId) })),
+        consentText: LEASE_SIGN_CONSENT_TEXT,
+        tenantSignature: {
+          typedName: tenantSig.typedName,
+          sentTo: tenantSig.sentTo,
+          signedAt: tenantSig.signedAt,
+          phoneOnFileSince: tenantSig.phoneOnFileSince,
+          ip: tenantSig.ip,
+          userAgent: tenantSig.userAgent,
+          drawnSignaturePng: tenantDrawingPng,
+        },
+        countersign: {
+          typedName,
+          staffFullName,
+          signedAt: countersignedAt,
+          ip,
+          userAgent,
+          drawnSignaturePng: countersignDrawingPng,
+        },
+      });
+    } catch (err) {
+      if (err instanceof FrozenLeaseHashMismatchError) {
+        this.logger.error(
+          { err, requestId: req.id },
+          'Frozen lease PDF hash mismatch during counter-signing',
+        );
+        throw new AppError(
+          500,
+          'LEASE_INTEGRITY_ERROR',
+          'Could not verify the signed lease document.',
+        );
+      }
+      throw err;
+    }
+
+    const stored = await this.uploads.storeGenerated(
+      'LEASE_DOCUMENT',
+      'application/pdf',
+      finalPdfBytes,
+    );
+
+    await this.db.$transaction(async (tx) => {
+      const claimed = await tx.signatureRequest.updateMany({
+        where: { id: req.id, status: 'SIGNED' },
+        data: {
+          status: 'COMPLETED',
+          countersignedAt,
+          countersignedById: ctx.userId,
+          countersignTypedName: typedName,
+          countersignDrawingEnc,
+          countersignIp: ip,
+          countersignUserAgent: userAgent,
+          finalUploadId: stored.id,
+          finalSha256: stored.sha256,
+        },
+      });
+      if (claimed.count === 0) {
+        throw AppError.conflict(
+          'This lease is no longer awaiting counter-signature.',
+          'SIGNATURE_REQUEST_NOT_SIGNED',
+        );
+      }
+
+      await this.uploads.attach(tx, stored.id, 'LEASE_DOCUMENT', 'finalDocument');
+
+      const curTenancy = await tx.tenancy.findUniqueOrThrow({
+        where: { id: req.tenancyId },
+        select: { leaseUploadId: true },
+      });
+      const updatedTenancy = await tx.tenancy.updateMany({
+        where: { id: req.tenancyId, leaseUploadId: curTenancy.leaseUploadId },
+        data: { leaseUploadId: stored.id },
+      });
+      if (updatedTenancy.count === 0) {
+        throw AppError.conflict(
+          'The tenancy lease document changed while counter-signing. Try again.',
+          'TENANCY_CHANGED',
+        );
+      }
+      if (curTenancy.leaseUploadId && curTenancy.leaseUploadId !== stored.id) {
+        await tx.upload.updateMany({
+          where: { id: curTenancy.leaseUploadId },
+          data: { attachedAt: null },
+        });
+      }
+
+      await this.audit.record(
+        {
+          action: 'lease_signing.countersigned',
+          entity: 'signature_request',
+          entityId: req.id,
+          before: { leaseUploadId: curTenancy.leaseUploadId },
+          after: {
+            tenancyId: req.tenancyId,
+            leaseUploadId: stored.id,
+            finalUploadId: stored.id,
+            finalSha256: stored.sha256,
+            countersignedById: ctx.userId,
+            countersignTypedName: typedName,
+            countersignedAt,
+          },
+        },
+        tx,
+      );
+    });
+
+    const token = this.cipher.decrypt(req.tokenEnc, leaseSigningTokenContext(ctx.orgId));
+    const shortUrl = await this.shortSignUrl(ctx.orgId, token);
+    const phone = req.tenancy.tenant.phone?.trim();
+    const smsSent = phone
+      ? await this.sendOrgSmsSafely(
+          ctx.orgId,
+          'lease_signed',
+          phone,
+          leaseSignedSmsText({
+            orgName: org.name,
+            unitNumber: req.tenancy.unit.number,
+            url: shortUrl,
+          }),
+        )
+      : false;
+
+    if (req.tenancy.tenant.userId) {
+      try {
+        await this.notifications.notifyUser({
+          userId: req.tenancy.tenant.userId,
+          orgId: ctx.orgId,
+          kind: 'LEASE_SIGNED_FINAL',
+          title: 'Your lease is signed by both sides',
+          body: `${org.name} counter-signed your lease for Unit ${req.tenancy.unit.number} (${req.tenancy.unit.property.name}). You can now download the final signed copy.`,
+          actionUrl: `/l/${token}`,
+        });
+      } catch (err) {
+        this.logger.warn({ err, requestId: req.id }, 'Could not notify tenant of final lease');
+      }
+    }
+
+    return {
+      id: req.id,
+      status: 'COMPLETED' as const,
+      countersignedAt,
+      countersignedBy: { id: ctx.userId, name: staffFullName },
+      finalUploadId: stored.id,
+      finalSha256: stored.sha256,
+      hasFinal: true,
+      smsSent,
+    };
   }
 
   // ── C. Public tenant link routes (no sign-in) ──
@@ -644,6 +1065,8 @@ export class LeaseSigningService {
       tenantFirstName: req.tenancy.tenant.firstName,
       status: req.status,
       expiresAt: req.expiresAt,
+      countersignedAt: req.countersignedAt,
+      hasFinal: req.status === 'COMPLETED' && Boolean(req.finalUploadId),
       maskedPhone: req.tenancy.tenant.phone ? maskPhoneForSignature(req.tenancy.tenant.phone) : '',
       documentSha256: req.documentSha256,
       consentText: LEASE_SIGN_CONSENT_TEXT,
@@ -656,6 +1079,14 @@ export class LeaseSigningService {
       throw AppError.notFound('Document');
     }
     return this.uploads.signatureRequestPdfContent(req.orgId, req.documentUploadId);
+  }
+
+  async publicFinalPdf(token: string) {
+    const req = await this.lookupByToken(token);
+    if (req.status !== 'COMPLETED' || !req.finalUploadId) {
+      throw AppError.notFound('Signed lease document');
+    }
+    return this.uploads.signatureRequestPdfContent(req.orgId, req.finalUploadId);
   }
 
   async sendPublicCode(token: string) {

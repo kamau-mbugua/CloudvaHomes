@@ -28,6 +28,7 @@ import { optional } from '../portfolio/forms';
 import { useForm } from '../portfolio/hooks';
 import { Field } from '../portfolio/ui';
 import { uploadErrorMessage, uploadFile } from '../uploads/api';
+import { SignaturePad } from '../leases/SignaturePad';
 
 /**
  * The actions for one tenancy: at most two buttons for the next step (give notice, move
@@ -47,6 +48,7 @@ type TenancyLike = Pick<
   | 'startDate'
   | 'endDate'
   | 'hasSignedLease'
+  | 'leaseESigned'
   | 'leaseTemplate'
   | 'leaseEndDate'
   | 'rentChanges'
@@ -248,6 +250,7 @@ export function TenancyActions({ tenancy, size = 'sm' }: { tenancy: TenancyLike;
           canUpdate={canUpdate}
           canEditSettings={canEditSettings}
           onClose={() => setDialog(null)}
+          onDone={refresh}
         />
       ) : null}
     </>
@@ -258,11 +261,15 @@ interface StaffSignatureRequestItem {
   id: string;
   tenancyId: string;
   kind: 'LEASE';
-  status: 'SENT' | 'VIEWED' | 'SIGNED' | 'DECLINED' | 'EXPIRED' | 'CANCELLED';
+  status: 'SENT' | 'VIEWED' | 'SIGNED' | 'COMPLETED' | 'DECLINED' | 'EXPIRED' | 'CANCELLED';
   documentSha256: string;
   sentAt: string;
   viewedAt: string | null;
   signedAt: string | null;
+  countersignedAt?: string | null;
+  countersignedBy?: { id: string; name: string } | null;
+  hasFinal?: boolean;
+  landlordName?: string | null;
   declinedAt: string | null;
   declineReason: string | null;
   cancelledAt: string | null;
@@ -279,18 +286,23 @@ function LeaseSigningDialog({
   canUpdate,
   canEditSettings,
   onClose,
+  onDone,
 }: {
   tenancy: TenancyLike;
   who: string;
   canUpdate: boolean;
   canEditSettings: boolean;
   onClose: () => void;
+  onDone: () => Promise<unknown>;
 }) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const reqKey = ['tenancy-signature-requests', tenancy.id] as const;
   const [busyPdfId, setBusyPdfId] = useState<string | null>(null);
+  const [busyFinalId, setBusyFinalId] = useState<string | null>(null);
   const [previewing, setPreviewing] = useState(false);
+  const [countersignReq, setCountersignReq] = useState<StaffSignatureRequestItem | null>(null);
+  const [cancelSignedReq, setCancelSignedReq] = useState<StaffSignatureRequestItem | null>(null);
 
   const orgQuery = useQuery({
     queryKey: ['organization'],
@@ -319,6 +331,9 @@ function LeaseSigningDialog({
       : 'KodiHQ built-in clauses';
   const requests = requestsQuery.data ?? [];
   const hasOpen = requests.some((r) => r.status === 'SENT' || r.status === 'VIEWED');
+  const hasSigned = requests.some((r) => r.status === 'SIGNED');
+  const hasCompleted = requests.some((r) => r.status === 'COMPLETED');
+  const cannotSend = hasOpen || hasSigned || hasCompleted;
 
   const send = useMutation({
     mutationFn: () =>
@@ -359,6 +374,7 @@ function LeaseSigningDialog({
       api.post(`/tenancies/${tenancy.id}/signature-requests/${rid}/cancel`, {}),
     onSuccess: async () => {
       toast.saved('Signature request cancelled.');
+      setCancelSignedReq(null);
       await queryClient.invalidateQueries({ queryKey: reqKey });
     },
     onError: (err) => toast.failed(portfolioErrorMessage(err)),
@@ -374,6 +390,19 @@ function LeaseSigningDialog({
       toast.failed(portfolioErrorMessage(err));
     } finally {
       setBusyPdfId(null);
+    }
+  };
+
+  const downloadFinalPdf = async (rid: string) => {
+    setBusyFinalId(rid);
+    try {
+      const blob = await api.blob(`/tenancies/${tenancy.id}/signature-requests/${rid}/final-pdf`);
+      const unitLabel = tenancy.unit?.number ? `-${tenancy.unit.number}` : '';
+      saveBlob(blob, `Signed-Lease${unitLabel}.pdf`, 'application/pdf');
+    } catch (err) {
+      toast.failed(portfolioErrorMessage(err));
+    } finally {
+      setBusyFinalId(null);
     }
   };
 
@@ -425,14 +454,18 @@ function LeaseSigningDialog({
                 <button
                   type="button"
                   className="nx-btn nx-btn--sm nx-btn--primary"
-                  disabled={send.isPending || hasOpen}
+                  disabled={send.isPending || cannotSend}
                   onClick={() => send.mutate()}
                 >
                   {send.isPending
                     ? 'Sending…'
-                    : hasOpen
-                      ? 'Open request exists'
-                      : 'Send lease for signing'}
+                    : hasCompleted
+                      ? 'Lease e-signed'
+                      : hasSigned
+                        ? 'Awaiting counter-signature'
+                        : hasOpen
+                          ? 'Open request exists'
+                          : 'Send lease for signing'}
                 </button>
               ) : null}
             </div>
@@ -471,6 +504,12 @@ function LeaseSigningDialog({
                     {formatDateTime(r.signature.signedAt)}
                   </div>
                 ) : null}
+                {r.countersignedAt ? (
+                  <div className="ad__sub">
+                    Counter-signed by <strong>{r.countersignedBy?.name || 'Staff'}</strong> on{' '}
+                    {formatDateTime(r.countersignedAt)}
+                  </div>
+                ) : null}
                 {r.declinedAt ? (
                   <div className="ad__sub">
                     Declined {formatDateTime(r.declinedAt)}
@@ -486,6 +525,35 @@ function LeaseSigningDialog({
                   >
                     {busyPdfId === r.id ? 'Opening…' : 'View sent PDF'}
                   </button>
+                  {r.status === 'COMPLETED' && r.hasFinal ? (
+                    <button
+                      type="button"
+                      className="nx-btn nx-btn--sm nx-btn--primary"
+                      disabled={busyFinalId === r.id}
+                      onClick={() => void downloadFinalPdf(r.id)}
+                    >
+                      {busyFinalId === r.id ? 'Downloading…' : 'Download signed lease'}
+                    </button>
+                  ) : null}
+                  {canUpdate && r.status === 'SIGNED' ? (
+                    <>
+                      <button
+                        type="button"
+                        className="nx-btn nx-btn--sm nx-btn--primary"
+                        onClick={() => setCountersignReq(r)}
+                      >
+                        Counter-sign
+                      </button>
+                      <button
+                        type="button"
+                        className="nx-btn nx-btn--sm"
+                        disabled={cancel.isPending}
+                        onClick={() => setCancelSignedReq(r)}
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  ) : null}
                   {canUpdate && isOpen ? (
                     <>
                       <button
@@ -518,6 +586,197 @@ function LeaseSigningDialog({
           </button>
         </div>
       </div>
+
+      {countersignReq ? (
+        <CountersignLeaseDialog
+          tenancy={tenancy}
+          request={countersignReq}
+          behalfOf={countersignReq.landlordName || orgQuery.data?.name || 'the landlord'}
+          onOpenFrozenPdf={() => void openStoredPdf(countersignReq.id)}
+          openingFrozenPdf={busyPdfId === countersignReq.id}
+          onClose={() => setCountersignReq(null)}
+          onDone={async () => {
+            await queryClient.invalidateQueries({ queryKey: reqKey });
+            await onDone();
+            setCountersignReq(null);
+          }}
+        />
+      ) : null}
+
+      {cancelSignedReq ? (
+        <ConfirmDialog
+          verb="Cancel"
+          what={`the signed lease for ${who}`}
+          consequence="The tenant has already signed this lease. They will be texted and notified that it was cancelled, and their signature stays on record as evidence."
+          busy={cancel.isPending}
+          onClose={() => setCancelSignedReq(null)}
+          onConfirm={() => cancel.mutate(cancelSignedReq.id)}
+        />
+      ) : null}
+    </Sheet>
+  );
+}
+
+function CountersignLeaseDialog({
+  tenancy,
+  request,
+  behalfOf,
+  onOpenFrozenPdf,
+  openingFrozenPdf,
+  onClose,
+  onDone,
+}: {
+  tenancy: TenancyLike;
+  request: StaffSignatureRequestItem;
+  behalfOf: string;
+  onOpenFrozenPdf: () => void;
+  openingFrozenPdf: boolean;
+  onClose: () => void;
+  onDone: () => Promise<unknown>;
+}) {
+  const toast = useToast();
+  const [consent, setConsent] = useState(false);
+  const [typedName, setTypedName] = useState('');
+  const [drawnSignature, setDrawnSignature] = useState<string | undefined>(undefined);
+  const [padError, setPadError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const countersign = useMutation({
+    mutationFn: () =>
+      api
+        .post<DataEnvelope<{ id: string; status: 'COMPLETED'; smsSent: boolean }>>(
+          `/tenancies/${tenancy.id}/signature-requests/${request.id}/countersign`,
+          {
+            consent,
+            typedName: typedName.trim(),
+            drawnSignature,
+          },
+        )
+        .then((r) => r.data),
+    onSuccess: async (res) => {
+      toast.saved(
+        res.smsSent
+          ? 'Lease counter-signed. The final signed lease is locked and the tenant has been texted.'
+          : 'Lease counter-signed and locked, but the SMS to the tenant could not be sent.',
+      );
+      await onDone();
+    },
+    onError: (err) => {
+      setError(portfolioErrorMessage(err));
+    },
+  });
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!consent) {
+      setError('Tick the consent box before counter-signing.');
+      return;
+    }
+    const cleanName = typedName.trim();
+    if (cleanName.length < 2 || cleanName.length > 100) {
+      setError('Enter your full name (2–100 characters).');
+      return;
+    }
+    setError(null);
+    countersign.mutate();
+  };
+
+  return (
+    <Sheet
+      title="Counter-sign lease"
+      busy={countersign.isPending}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="nx-btn" onClick={onClose} disabled={countersign.isPending}>
+            Cancel
+          </button>
+          <button
+            type="submit"
+            form="countersign-lease-form"
+            className="nx-btn nx-btn--primary"
+            disabled={countersign.isPending || !consent || typedName.trim().length < 2}
+          >
+            {countersign.isPending ? 'Counter-signing…' : 'Counter-sign lease'}
+          </button>
+        </>
+      }
+    >
+      <form id="countersign-lease-form" className="pf__dialogform" onSubmit={submit} noValidate>
+        {request.signature ? (
+          <div className="ag__card" style={{ padding: '0.75rem', display: 'grid', gap: '0.35rem' }}>
+            <div>
+              Tenant signed as <strong>{request.signature.typedName}</strong>
+            </div>
+            <div className="ad__sub">Signed {formatDateTime(request.signature.signedAt)}</div>
+            <div>
+              <button
+                type="button"
+                className="nx-btn nx-btn--sm"
+                disabled={openingFrozenPdf}
+                onClick={onOpenFrozenPdf}
+              >
+                {openingFrozenPdf ? 'Opening…' : 'Open the lease they signed'}
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        <label className="chk">
+          <input
+            type="checkbox"
+            checked={consent}
+            onChange={(e) => {
+              setConsent(e.target.checked);
+              setError(null);
+            }}
+          />
+          <span>
+            I sign this lease for {behalfOf}, and I understand this has the same effect as signing
+            on paper
+          </span>
+        </label>
+
+        <Field id="countersign-name" label="Your full name">
+          <input
+            id="countersign-name"
+            type="text"
+            maxLength={100}
+            value={typedName}
+            placeholder="Enter your full name"
+            onChange={(e) => {
+              setTypedName(e.target.value);
+              setError(null);
+            }}
+          />
+        </Field>
+
+        <div style={{ display: 'grid', gap: '0.35rem' }}>
+          <span className="ad__sub">Optional drawn signature</span>
+          <SignaturePad
+            disabled={countersign.isPending}
+            onChange={(png, err) => {
+              setDrawnSignature(png);
+              setPadError(err);
+            }}
+          />
+          {padError ? (
+            <p className="nx-sheet__error" role="alert">
+              {padError}
+            </p>
+          ) : null}
+        </div>
+
+        <p className="ad__sub" style={{ margin: 0 }}>
+          You will be asked for a one-time confirmation code to complete counter-signing.
+        </p>
+
+        {error ? (
+          <p className="nx-sheet__error" role="alert">
+            {error}
+          </p>
+        ) : null}
+      </form>
     </Sheet>
   );
 }
@@ -820,6 +1079,8 @@ function SignedLeaseDialog({
     attach.mutate(file);
   };
 
+  const isLockedESigned = Boolean(tenancy.leaseESigned);
+
   return (
     <Sheet
       title={`Signed lease — ${who}`}
@@ -830,7 +1091,7 @@ function SignedLeaseDialog({
           <button type="button" className="nx-btn" onClick={onClose} disabled={attach.isPending}>
             Close
           </button>
-          {canUpdate ? (
+          {canUpdate && !isLockedESigned ? (
             <button
               type="submit"
               form="signed-lease-form"
@@ -848,10 +1109,22 @@ function SignedLeaseDialog({
       }
     >
       <form id="signed-lease-form" className="pf__dialogform" onSubmit={submit} noValidate>
-        <p className="ad__muted">
-          Store the executed lease scan (PDF or photo up to 10 MB). Once attached, both staff and
-          the tenant can download it from their portal.
-        </p>
+        {isLockedESigned ? (
+          <div className="ag__card" style={{ padding: '0.75rem', display: 'grid', gap: '0.35rem' }}>
+            <div>
+              <span className="ad__badge ad__badge--ok">E-signed lease — locked</span>
+            </div>
+            <p className="ad__muted" style={{ margin: 0 }}>
+              This lease was electronically signed by both sides and cannot be replaced with an
+              uploaded file.
+            </p>
+          </div>
+        ) : (
+          <p className="ad__muted">
+            Store the executed lease scan (PDF or photo up to 10 MB). Once attached, both staff and
+            the tenant can download it from their portal.
+          </p>
+        )}
         {tenancy.hasSignedLease ? (
           <div>
             <button
@@ -864,7 +1137,7 @@ function SignedLeaseDialog({
             </button>
           </div>
         ) : null}
-        {canUpdate ? (
+        {canUpdate && !isLockedESigned ? (
           <Field id="lease-file" label={tenancy.hasSignedLease ? 'Upload replacement file' : 'Signed lease file (PDF or photo)'}>
             <input
               id="lease-file"

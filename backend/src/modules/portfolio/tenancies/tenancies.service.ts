@@ -64,6 +64,10 @@ const INCLUDE = {
   finalBillInvoice: { select: { id: true, number: true } },
   applicant: { select: { id: true } },
   leaseTemplate: { select: { id: true, name: true } },
+  signatureRequests: {
+    where: { status: 'COMPLETED' },
+    select: { finalUploadId: true },
+  },
 } satisfies Prisma.TenancyInclude;
 
 type TenancyRow = Prisma.TenancyGetPayload<{ include: typeof INCLUDE }>;
@@ -97,6 +101,9 @@ function toTenancy(t: TenancyRow) {
     depositHeld: t.depositHeld,
     moveOutReason: t.moveOutReason,
     hasSignedLease: Boolean(t.leaseUploadId),
+    leaseESigned: Boolean(
+      t.leaseUploadId && t.signatureRequests.some((r) => r.finalUploadId === t.leaseUploadId),
+    ),
     leaseTemplate: t.leaseTemplate ? { id: t.leaseTemplate.id, name: t.leaseTemplate.name } : null,
     finalBillInvoiceId: t.finalBillInvoiceId,
     finalBillInvoiceNumber: t.finalBillInvoice?.number ?? null,
@@ -1273,6 +1280,46 @@ export class TenanciesService {
     if (before.kind === 'OWNERSHIP') throw ownershipTenancyError();
     const uploads = this.uploads;
     return this.db.$transaction(async (tx) => {
+      if (before.leaseUploadId) {
+        const locked = await tx.signatureRequest.findFirst({
+          where: { finalUploadId: before.leaseUploadId },
+          select: { id: true },
+        });
+        if (locked) {
+          throw AppError.conflict(
+            'This tenancy has an e-signed lease document that cannot be replaced.',
+            'LEASE_E_SIGNED',
+          );
+        }
+      }
+
+      const claimed = await tx.tenancy.updateMany({
+        where: { id, leaseUploadId: before.leaseUploadId },
+        data: { leaseUploadId: dto.uploadId },
+      });
+      if (claimed.count === 0) {
+        const current = await tx.tenancy.findUnique({
+          where: { id },
+          select: { leaseUploadId: true },
+        });
+        if (current?.leaseUploadId) {
+          const lockedNow = await tx.signatureRequest.findFirst({
+            where: { finalUploadId: current.leaseUploadId },
+            select: { id: true },
+          });
+          if (lockedNow) {
+            throw AppError.conflict(
+              'This tenancy has an e-signed lease document that cannot be replaced.',
+              'LEASE_E_SIGNED',
+            );
+          }
+        }
+        throw AppError.conflict(
+          'This tenancy changed while uploading the lease document. Try again.',
+          'TENANCY_CHANGED',
+        );
+      }
+
       await uploads.attach(tx, dto.uploadId, 'LEASE_DOCUMENT', 'uploadId');
       if (before.leaseUploadId && before.leaseUploadId !== dto.uploadId) {
         await tx.upload.updateMany({
@@ -1280,9 +1327,9 @@ export class TenanciesService {
           data: { attachedAt: null },
         });
       }
-      const after = await tx.tenancy.update({
+
+      const after = await tx.tenancy.findUniqueOrThrow({
         where: { id },
-        data: { leaseUploadId: dto.uploadId },
         include: INCLUDE,
       });
       await this.audit.record(

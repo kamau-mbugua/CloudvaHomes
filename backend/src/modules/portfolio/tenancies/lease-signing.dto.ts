@@ -41,3 +41,18 @@ export class DeclineLeaseRequestDto {
   @MaxLength(500)
   reason?: string;
 }
+
+export class CountersignLeaseRequestDto {
+  @ApiProperty({ description: 'Must be true to confirm counter-signing consent' })
+  @IsBoolean()
+  consent!: boolean;
+
+  @ApiProperty({ description: 'Staff typed full name (2–100 characters)' })
+  @IsString()
+  typedName!: string;
+
+  @ApiPropertyOptional({ description: 'Optional drawn signature as base64 PNG or data URL' })
+  @IsOptional()
+  @IsString()
+  drawnSignature?: string;
+}

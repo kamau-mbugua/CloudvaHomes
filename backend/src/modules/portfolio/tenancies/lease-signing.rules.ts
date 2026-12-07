@@ -44,3 +44,18 @@ export function leaseSigningLinkSmsText(input: {
     `Review and sign by ${input.expiresDay}: ${input.url}`
   );
 }
+
+export function leaseSignedSmsText(input: {
+  orgName: string;
+  unitNumber: string;
+  url: string;
+}): string {
+  return `${input.orgName} has signed your lease for Unit ${input.unitNumber}. Download the signed copy: ${input.url}`;
+}
+
+export function leaseSigningCancelledSmsText(input: {
+  orgName: string;
+  unitNumber: string;
+}): string {
+  return `${input.orgName} cancelled the lease you signed for Unit ${input.unitNumber}. Contact them for details.`;
+}

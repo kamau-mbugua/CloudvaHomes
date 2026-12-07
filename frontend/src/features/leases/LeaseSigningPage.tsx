@@ -14,8 +14,10 @@ interface PublicLeaseSigningView {
   propertyName: string;
   unitNumber: string;
   tenantFirstName: string;
-  status: 'SENT' | 'VIEWED' | 'SIGNED' | 'DECLINED' | 'EXPIRED' | 'CANCELLED';
+  status: 'SENT' | 'VIEWED' | 'SIGNED' | 'COMPLETED' | 'DECLINED' | 'EXPIRED' | 'CANCELLED';
   expiresAt: string;
+  countersignedAt?: string | null;
+  hasFinal?: boolean;
   maskedPhone: string;
   documentSha256: string;
   consentText: string;
@@ -25,6 +27,7 @@ const STATUS_LABEL: Record<PublicLeaseSigningView['status'], string> = {
   SENT: 'Ready to sign',
   VIEWED: 'Ready to sign',
   SIGNED: 'Signed',
+  COMPLETED: 'Signed by both sides',
   DECLINED: 'Declined',
   EXPIRED: 'Expired',
   CANCELLED: 'Cancelled',
@@ -50,6 +53,7 @@ export function LeaseSigningPage() {
   const [showDecline, setShowDecline] = useState(false);
   const [declineReason, setDeclineReason] = useState('');
   const [openingPdf, setOpeningPdf] = useState(false);
+  const [openingFinalPdf, setOpeningFinalPdf] = useState(false);
 
   const query = useQuery({
     queryKey: key,
@@ -125,6 +129,19 @@ export function LeaseSigningPage() {
     }
   };
 
+  const openFinalPdf = async () => {
+    setOpeningFinalPdf(true);
+    try {
+      const blob = await api.blob(`/public/lease-signing/${encodeURIComponent(token)}/final-pdf`);
+      const unit = query.data?.unitNumber ? `-${query.data.unitNumber}` : '';
+      saveBlob(blob, `Signed-Lease${unit}.pdf`, 'application/pdf');
+    } catch (err) {
+      toast.failed(errorMessage(err));
+    } finally {
+      setOpeningFinalPdf(false);
+    }
+  };
+
   const req = query.data;
   const isOpen = req ? req.status === 'SENT' || req.status === 'VIEWED' : false;
 
@@ -159,7 +176,7 @@ export function LeaseSigningPage() {
             </div>
             <span
               className={`ad__badge ${
-                req.status === 'SIGNED'
+                req.status === 'SIGNED' || req.status === 'COMPLETED'
                   ? 'ad__badge--ok'
                   : isOpen
                     ? 'ad__badge--warn'
@@ -174,16 +191,29 @@ export function LeaseSigningPage() {
             Hello {req.tenantFirstName}.{' '}
             {isOpen
               ? `Please review your lease PDF and sign by ${formatDateTime(req.expiresAt)}.`
-              : req.status === 'SIGNED'
-                ? 'You have signed this lease. It is now waiting for the landlord or agent.'
-                : req.status === 'DECLINED'
-                  ? 'You declined this lease.'
-                  : req.status === 'EXPIRED'
-                    ? 'This signing link has expired. Ask the office to send a new one.'
-                    : 'This signing request was cancelled.'}
+              : req.status === 'COMPLETED'
+                ? 'Signed by both sides. You can download your final signed lease below.'
+                : req.status === 'SIGNED'
+                  ? `Waiting for ${req.organizationName} to sign.`
+                  : req.status === 'DECLINED'
+                    ? 'You declined this lease.'
+                    : req.status === 'EXPIRED'
+                      ? 'This signing link has expired. Ask the office to send a new one.'
+                      : 'This signing request was cancelled.'}
           </p>
 
-          {req.status !== 'CANCELLED' ? (
+          {req.status === 'COMPLETED' && req.hasFinal ? (
+            <button
+              type="button"
+              className="nx-btn nx-btn--primary"
+              disabled={openingFinalPdf}
+              onClick={() => void openFinalPdf()}
+            >
+              {openingFinalPdf ? 'Downloading signed lease…' : 'Download the signed lease'}
+            </button>
+          ) : null}
+
+          {req.status !== 'CANCELLED' && req.status !== 'COMPLETED' ? (
             <button
               type="button"
               className="nx-btn"

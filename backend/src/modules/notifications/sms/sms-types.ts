@@ -57,7 +57,9 @@ export type OrgSmsType =
   | 'landlord_repair_approval'
   | 'visitor_pass'
   | 'walk_in_notice'
-  | 'lease_signing';
+  | 'lease_signing'
+  | 'lease_signed'
+  | 'lease_signing_cancelled';
 
 export type OrgSmsSpec = { kind: 'org'; orgId: string; type: OrgSmsType };
 export type SmsSpec = { kind: 'platform'; type: PlatformSmsType } | OrgSmsSpec;
