@@ -929,7 +929,16 @@ the Guard role and assigned gates or properties).
 
   The resident sees a neutral message the organisation can change; the guard and the visitor
   see nothing. Legal to review the rule and the default wording.
-- [ ] Visitor photos (off by default).
+- [x] Visitor photos (off by default). *Done 2026-12-07 (slice 8):* when an organisation
+  switches them on in its Gate settings, the guard can take one photo of a walk-in, or skip
+  it, after showing the visitor a short notice:
+  - the resident sees it only while they can still answer; staff who can see the gate log
+    for that property see it until it's deleted;
+  - it never goes out by SMS, push, export, report or audit row;
+  - it is deleted every night once older than the setting (30 days by default; 7, 14, 60
+    or 90), even if the organisation keeps the gate log for ever or has switched photos off.
+
+  Legal to confirm the legal basis, the 30-day default and the notice wording.
 
 ---
 
