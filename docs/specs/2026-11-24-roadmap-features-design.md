@@ -366,7 +366,19 @@ just a new `leaseEndDate`.
     audit-trail page. It becomes the tenancy's lease document, locked against uploads and
     new sends. The tenant is texted a link to download it, and the portal serves it.
   - A signed lease waiting for counter-signature can be cancelled, and the tenant is told.
-- [ ] Renewal offers and reminders.
+- [x] Renewal offers and reminders. *Done 2026-12-07 (slice 4):*
+  - From 60 days before a lease ends, staff offer a new end date and, optionally, a new rent
+    from a chosen month, another template and a message. The tenant gets a text with a link
+    that needs no sign-in, and the portal shows the offer.
+  - The tenant can:
+    - **accept:** by signing the renewal through slices 2 and 3 where e-signing is on, or with
+      a code to their phone where it's off;
+    - **decline:** with a way into giving notice;
+    - **ask to talk:** staff are told, and the offer stays open.
+  - The new end date, rent change and template apply only once the renewal is final, and are
+    checked again at that moment. Renewals over two years can't be offered.
+  - Unanswered offers are reminded 30 and 14 days before the lease ends, and expire on the
+    lease end date. A direct renewal is blocked while an offer is open.
 - [ ] Addenda.
 
 ---
