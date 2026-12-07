@@ -338,7 +338,16 @@ just a new `leaseEndDate`.
 `Signature` (signer, method, evidence), and `RenewalOffer`.
 
 ### Progress (2026-11-25)
-- [ ] Lease templates with merge fields.
+- [x] Lease templates with merge fields. *Done 2026-12-07 (slice 1):* owners write the
+  organisation's own lease clauses as templates, with 12 merge fields:
+  - the tenant, their account reference, the unit, the property, the landlord and the
+    organisation;
+  - the rent, the deposit and the billing day;
+  - the start and lease end dates, and the notice period.
+
+  One template can be the default, and staff can choose another for a tenancy and preview it.
+  Staff and the tenant always get the same clauses: the tenancy's template, then the default,
+  then the built-in clauses, which are unchanged. Templates are archived, never deleted.
 - [ ] Signing by SMS OTP, with evidence and a locked final PDF (Legal to confirm first).
   The evidence model (`Signature`) and OTP signing exist for inspections (phase 19); leases not yet.
 - [ ] Renewal offers and reminders.
