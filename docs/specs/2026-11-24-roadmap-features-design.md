@@ -379,7 +379,17 @@ just a new `leaseEndDate`.
     checked again at that moment. Renewals over two years can't be offered.
   - Unanswered offers are reminded 30 and 14 days before the lease ends, and expire on the
     lease end date. A direct renewal is blocked while an offer is open.
-- [ ] Addenda.
+- [x] Addenda. *Done 2026-12-07 (slice 5):*
+  - Where e-signing is on, staff write an addendum to a running lease: a title, numbered
+    clauses that can use the lease merge fields, and optionally the date it takes effect.
+    They preview the PDF, then send it.
+  - It is signed exactly as a lease is: the tenant signs from a link with a code, and staff
+    counter-sign with a step-up code.
+  - **Where signed addenda are kept:** on the tenancy and in the tenant's portal, each
+    downloadable. The lease document itself is never replaced.
+  - **Limits:** one addendum can be in progress at a time, but there's no limit on how many
+    are signed over a lease.
+  - Addenda don't change billing, and there is no two-year check on them (Legal to confirm).
 
 ---
 
