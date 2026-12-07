@@ -23,6 +23,11 @@ import {
   storeGateSettings,
   validateGateSettings,
 } from '../gate/gate-settings.js';
+import {
+  readLeaseSettings,
+  storeLeaseSettings,
+  validateLeaseSettings,
+} from '../portfolio/tenancies/lease-settings.js';
 import { DEFAULT_RULES } from '../stays/rules/terms.js';
 import { InvitationsService } from '../users/invitations.service.js';
 import type { CreateOrganizationDto, UpdateOrganizationDto } from './organizations.dto.js';
@@ -51,6 +56,7 @@ function toOrg(o: Organization, depositRefundSecondApprover: boolean) {
     withholdingTax: readWithholdingTax(o.settings),
     responseTargets: readResponseTargets(o.settings),
     gate: readGateSettings(o.settings),
+    leases: readLeaseSettings(o.settings),
     invoiceInstructions: docInstructions.invoiceInstructions,
     receiptInstructions: docInstructions.receiptInstructions,
     createdAt: o.createdAt,
@@ -156,6 +162,12 @@ export class OrganizationsService {
       if (!gateCheck.ok) throw AppError.validation(gateCheck.errors);
       validatedGate = gateCheck.value;
     }
+    let validatedLeases: ReturnType<typeof readLeaseSettings> | undefined;
+    if (dto.leases !== undefined) {
+      const leaseCheck = validateLeaseSettings(dto.leases);
+      if (!leaseCheck.ok) throw AppError.validation(leaseCheck.errors);
+      validatedLeases = leaseCheck.value;
+    }
     const data: Prisma.OrganizationUpdateInput = {
       ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
       ...(dto.phone !== undefined ? { phone: requirePhone(dto.phone, 'phone') } : {}),
@@ -173,6 +185,9 @@ export class OrganizationsService {
             where: { orgId_kind: { orgId, kind: 'DEPOSIT_REFUND' } },
           }),
         ]);
+        if (validatedLeases && before.kind === 'HOST') {
+          throw AppError.conflict("Short-stay hosts don't have tenancies", 'HOST_ORG_NO_TENANCIES');
+        }
         const prevSettings = (before.settings as Prisma.JsonObject | null) ?? {};
         const prevDocInstructions = readOrgDocumentInstructions(before.settings);
         let nextSettings: Prisma.JsonObject | undefined;
@@ -182,6 +197,7 @@ export class OrganizationsService {
           dto.withholdingTax ||
           dto.responseTargets ||
           validatedGate ||
+          validatedLeases ||
           dto.invoiceInstructions !== undefined ||
           dto.receiptInstructions !== undefined
         ) {
@@ -214,6 +230,9 @@ export class OrganizationsService {
           }
           if (validatedGate) {
             nextSettings.gate = storeGateSettings(validatedGate);
+          }
+          if (validatedLeases) {
+            nextSettings.leases = storeLeaseSettings(validatedLeases);
           }
           if (dto.invoiceInstructions !== undefined || dto.receiptInstructions !== undefined) {
             nextSettings.documentInstructions = {

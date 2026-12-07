@@ -217,6 +217,17 @@ export class UploadsService {
     });
   }
 
+  /** Serves an attached frozen lease PDF belonging to `orgId` after verifying request access. */
+  async signatureRequestPdfContent(orgId: string, uploadId: string) {
+    return withoutOrgScope(async () => {
+      const u = await this.prisma.upload.findFirst({
+        where: { id: uploadId, orgId, purpose: 'LEASE_DOCUMENT', attachedAt: { not: null } },
+      });
+      if (!u) throw AppError.notFound('Document');
+      return { upload: u, data: await this.storage.get(u.key) };
+    });
+  }
+
   /**
    * Marks an upload as used by a record, in the record's transaction. It must be this
    * organisation's, of the right purpose, and not attached to anything yet.

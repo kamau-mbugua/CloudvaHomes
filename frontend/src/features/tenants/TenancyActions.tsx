@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api/client';
 import type { DataEnvelope } from '../../lib/api/types';
+import type { Organization } from '../../lib/auth/types';
+import { formatDateTime, formatDay, isDay, todayInNairobi } from '../../lib/dates';
 import type { LeaseTemplate } from '../settings/leaseTemplateRules';
 import { useCan } from '../../lib/auth/useAuth';
-import { formatDay, isDay, todayInNairobi } from '../../lib/dates';
 import { saveBlob } from '../../lib/files';
 import { useToast } from '../../lib/useToast';
 import { ConfirmDialog } from '../../components/ConfirmDelete';
@@ -70,7 +72,8 @@ export function TenancyActions({ tenancy, size = 'sm' }: { tenancy: TenancyLike;
   const canDelete = useCan('tenancies:delete');
   const canInvoice = useCan('invoices:create');
   const canSeeInvoices = useCan('invoices:view');
-  const [dialog, setDialog] = useState<'notice' | 'noticePeriod' | 'moveOut' | 'finalBill' | 'unitStatement' | 'moveInInvoice' | 'signedLease' | 'leaseTemplate' | 'withdraw' | 'waive' | 'delete' | 'renew' | 'rentChange' | 'inspectIn' | 'inspectOut' | null>(null);
+  const canEditSettings = useCan('settings:update');
+  const [dialog, setDialog] = useState<'notice' | 'noticePeriod' | 'moveOut' | 'finalBill' | 'unitStatement' | 'moveInInvoice' | 'signedLease' | 'leaseTemplate' | 'leaseSigning' | 'withdraw' | 'waive' | 'delete' | 'renew' | 'rentChange' | 'inspectIn' | 'inspectOut' | null>(null);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
 
   const who = personName(tenancy.tenant);
@@ -164,7 +167,10 @@ export function TenancyActions({ tenancy, size = 'sm' }: { tenancy: TenancyLike;
         items={[
           ...layout.menu.map((a) => ({ ...ACTIONS[a], disabled: ACTIONS[a].disabled || busy })),
           ...(tenancy.kind !== 'OWNERSHIP' && (canView || canUpdate)
-            ? [{ label: 'Lease template', onSelect: () => setDialog('leaseTemplate'), disabled: busy }]
+            ? [
+                { label: 'Lease template', onSelect: () => setDialog('leaseTemplate'), disabled: busy },
+                { label: 'Send lease for signing', onSelect: () => setDialog('leaseSigning'), disabled: busy },
+              ]
             : []),
         ]}
         ariaLabel={`More actions for ${who}${tenancy.unit ? `’s tenancy in ${tenancy.unit.number}` : ''}`}
@@ -235,7 +241,284 @@ export function TenancyActions({ tenancy, size = 'sm' }: { tenancy: TenancyLike;
           onDone={refresh}
         />
       ) : null}
+      {dialog === 'leaseSigning' ? (
+        <LeaseSigningDialog
+          tenancy={tenancy}
+          who={who}
+          canUpdate={canUpdate}
+          canEditSettings={canEditSettings}
+          onClose={() => setDialog(null)}
+        />
+      ) : null}
     </>
+  );
+}
+
+interface StaffSignatureRequestItem {
+  id: string;
+  tenancyId: string;
+  kind: 'LEASE';
+  status: 'SENT' | 'VIEWED' | 'SIGNED' | 'DECLINED' | 'EXPIRED' | 'CANCELLED';
+  documentSha256: string;
+  sentAt: string;
+  viewedAt: string | null;
+  signedAt: string | null;
+  declinedAt: string | null;
+  declineReason: string | null;
+  cancelledAt: string | null;
+  expiresAt: string;
+  sentBy: { id: string; name: string };
+  sentTo: string;
+  signature: { typedName: string; signedAt: string } | null;
+  smsSent?: boolean;
+}
+
+function LeaseSigningDialog({
+  tenancy,
+  who,
+  canUpdate,
+  canEditSettings,
+  onClose,
+}: {
+  tenancy: TenancyLike;
+  who: string;
+  canUpdate: boolean;
+  canEditSettings: boolean;
+  onClose: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const reqKey = ['tenancy-signature-requests', tenancy.id] as const;
+  const [busyPdfId, setBusyPdfId] = useState<string | null>(null);
+  const [previewing, setPreviewing] = useState(false);
+
+  const orgQuery = useQuery({
+    queryKey: ['organization'],
+    queryFn: () => api.get<DataEnvelope<Organization>>('/organization').then((r) => r.data),
+  });
+  const templatesQuery = useQuery({
+    queryKey: ['lease-templates', { includeArchived: false }],
+    queryFn: () => api.get<DataEnvelope<LeaseTemplate[]>>('/lease-templates').then((r) => r.data),
+  });
+  const requestsQuery = useQuery({
+    queryKey: reqKey,
+    queryFn: () =>
+      api
+        .get<DataEnvelope<StaffSignatureRequestItem[]>>(
+          `/tenancies/${tenancy.id}/signature-requests`,
+        )
+        .then((r) => r.data),
+  });
+
+  const eSignEnabled = orgQuery.data?.leases?.eSignEnabled ?? false;
+  const defaultTemplate = (templatesQuery.data ?? []).find((t) => t.isDefault) ?? null;
+  const effectiveTemplateLabel = tenancy.leaseTemplate
+    ? tenancy.leaseTemplate.name
+    : defaultTemplate
+      ? `${defaultTemplate.name} (organisation default)`
+      : 'KodiHQ built-in clauses';
+  const requests = requestsQuery.data ?? [];
+  const hasOpen = requests.some((r) => r.status === 'SENT' || r.status === 'VIEWED');
+
+  const send = useMutation({
+    mutationFn: () =>
+      api
+        .post<DataEnvelope<StaffSignatureRequestItem>>(
+          `/tenancies/${tenancy.id}/signature-requests`,
+          { kind: 'LEASE' },
+        )
+        .then((r) => r.data),
+    onSuccess: async (created) => {
+      toast.saved(
+        created.smsSent === false
+          ? 'Lease signing request created, but SMS could not be sent.'
+          : `Lease sent to ${who} for signing.`,
+      );
+      await queryClient.invalidateQueries({ queryKey: reqKey });
+    },
+    onError: (err) => toast.failed(portfolioErrorMessage(err)),
+  });
+
+  const resend = useMutation({
+    mutationFn: (rid: string) =>
+      api.post<DataEnvelope<{ id: string; smsSent: boolean }>>(
+        `/tenancies/${tenancy.id}/signature-requests/${rid}/resend`,
+        {},
+      ),
+    onSuccess: async (res) => {
+      toast.saved(
+        res.data.smsSent ? 'Signing link resent by SMS.' : 'Could not send SMS. Try again later.',
+      );
+      await queryClient.invalidateQueries({ queryKey: reqKey });
+    },
+    onError: (err) => toast.failed(portfolioErrorMessage(err)),
+  });
+
+  const cancel = useMutation({
+    mutationFn: (rid: string) =>
+      api.post(`/tenancies/${tenancy.id}/signature-requests/${rid}/cancel`, {}),
+    onSuccess: async () => {
+      toast.saved('Signature request cancelled.');
+      await queryClient.invalidateQueries({ queryKey: reqKey });
+    },
+    onError: (err) => toast.failed(portfolioErrorMessage(err)),
+  });
+
+  const openStoredPdf = async (rid: string) => {
+    setBusyPdfId(rid);
+    try {
+      const blob = await api.blob(`/tenancies/${tenancy.id}/signature-requests/${rid}/pdf`);
+      const unitLabel = tenancy.unit?.number ? `-${tenancy.unit.number}` : '';
+      saveBlob(blob, `Lease${unitLabel}-sent.pdf`, 'application/pdf');
+    } catch (err) {
+      toast.failed(portfolioErrorMessage(err));
+    } finally {
+      setBusyPdfId(null);
+    }
+  };
+
+  const previewCurrentPdf = async () => {
+    setPreviewing(true);
+    try {
+      const blob = await api.blob(`/tenancies/${tenancy.id}/lease/pdf`);
+      const unitLabel = tenancy.unit?.number ? `-${tenancy.unit.number}` : '';
+      saveBlob(blob, `Lease${unitLabel}-preview.pdf`, 'application/pdf');
+    } catch (err) {
+      toast.failed(portfolioErrorMessage(err));
+    } finally {
+      setPreviewing(false);
+    }
+  };
+
+  return (
+    <Sheet title={`Lease signing — ${who}`} onClose={onClose}>
+      <div style={{ display: 'grid', gap: '0.9rem' }}>
+        {!orgQuery.isPending && !eSignEnabled ? (
+          <div className="ag__card" style={{ padding: '0.85rem', display: 'grid', gap: '0.4rem' }}>
+            <strong>Electronic lease signing is switched off</strong>
+            <p className="ad__sub" style={{ margin: 0 }}>
+              An owner needs to switch it on before leases can be sent for electronic signing.
+            </p>
+            {canEditSettings ? (
+              <div>
+                <Link to="/app/settings/organization" className="nx-btn nx-btn--sm" onClick={onClose}>
+                  Open Settings → Leases
+                </Link>
+              </div>
+            ) : null}
+          </div>
+        ) : (
+          <div className="ag__card" style={{ padding: '0.85rem', display: 'grid', gap: '0.55rem' }}>
+            <div className="ad__sub">
+              Template to be used: <strong>{effectiveTemplateLabel}</strong>
+            </div>
+            <div className="ad__rowbtns">
+              <button
+                type="button"
+                className="nx-btn nx-btn--sm"
+                disabled={previewing}
+                onClick={() => void previewCurrentPdf()}
+              >
+                {previewing ? 'Preparing preview…' : 'Preview lease PDF'}
+              </button>
+              {canUpdate ? (
+                <button
+                  type="button"
+                  className="nx-btn nx-btn--sm nx-btn--primary"
+                  disabled={send.isPending || hasOpen}
+                  onClick={() => send.mutate()}
+                >
+                  {send.isPending
+                    ? 'Sending…'
+                    : hasOpen
+                      ? 'Open request exists'
+                      : 'Send lease for signing'}
+                </button>
+              ) : null}
+            </div>
+          </div>
+        )}
+
+        <div style={{ display: 'grid', gap: '0.5rem' }}>
+          <strong>Signing requests</strong>
+          {requestsQuery.isPending ? <p className="ad__sub">Loading…</p> : null}
+          {!requestsQuery.isPending && requests.length === 0 ? (
+            <p className="ad__muted" style={{ margin: 0 }}>
+              No signing requests sent for this tenancy yet.
+            </p>
+          ) : null}
+          {requests.map((r) => {
+            const isOpen = r.status === 'SENT' || r.status === 'VIEWED';
+            return (
+              <div
+                key={r.id}
+                className="ag__card"
+                style={{ padding: '0.75rem', display: 'grid', gap: '0.35rem' }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                  <strong>{r.status}</strong>
+                  <span className="ad__sub">Sent {formatDateTime(r.sentAt)}</span>
+                </div>
+                <div className="ad__sub">
+                  Sent by {r.sentBy.name || 'Staff'} to {r.sentTo} · Expires {formatDateTime(r.expiresAt)}
+                </div>
+                {r.viewedAt ? (
+                  <div className="ad__sub">Opened {formatDateTime(r.viewedAt)}</div>
+                ) : null}
+                {r.signature ? (
+                  <div className="ad__sub">
+                    Signed by <strong>{r.signature.typedName}</strong> on{' '}
+                    {formatDateTime(r.signature.signedAt)}
+                  </div>
+                ) : null}
+                {r.declinedAt ? (
+                  <div className="ad__sub">
+                    Declined {formatDateTime(r.declinedAt)}
+                    {r.declineReason ? ` — "${r.declineReason}"` : ''}
+                  </div>
+                ) : null}
+                <div className="ad__rowbtns" style={{ marginTop: '0.25rem' }}>
+                  <button
+                    type="button"
+                    className="nx-btn nx-btn--sm"
+                    disabled={busyPdfId === r.id}
+                    onClick={() => void openStoredPdf(r.id)}
+                  >
+                    {busyPdfId === r.id ? 'Opening…' : 'View sent PDF'}
+                  </button>
+                  {canUpdate && isOpen ? (
+                    <>
+                      <button
+                        type="button"
+                        className="nx-btn nx-btn--sm"
+                        disabled={resend.isPending}
+                        onClick={() => resend.mutate(r.id)}
+                      >
+                        Resend SMS
+                      </button>
+                      <button
+                        type="button"
+                        className="nx-btn nx-btn--sm"
+                        disabled={cancel.isPending}
+                        onClick={() => cancel.mutate(r.id)}
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  ) : null}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="sh__foot">
+          <button type="button" className="nx-btn" onClick={onClose}>
+            Close
+          </button>
+        </div>
+      </div>
+    </Sheet>
   );
 }
 

@@ -218,6 +218,21 @@ export class NotificationsService {
     this.push = createPushSender(env);
   }
 
+  async sendLeaseSignCode(
+    phone: string,
+    unitNumber: string,
+    code: string,
+    minutes: number,
+  ): Promise<void> {
+    const smsText =
+      `Your KodiHQ code to sign the lease for unit ${unitNumber} is ${code}. ` +
+      `Don't share it. It expires in ${minutes} minutes.`;
+    await this.dispatchSms({ kind: 'platform', type: 'lease_sign' }, phone, smsText, {
+      value: code,
+      label: 'Code',
+    });
+  }
+
   async sendCode(
     to: Recipient,
     purpose: 'login' | 'reset' | 'step-up' | 'admin-2fa' | 'inspection-sign',

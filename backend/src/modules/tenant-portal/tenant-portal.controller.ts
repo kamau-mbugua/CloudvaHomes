@@ -578,6 +578,11 @@ export class TenantPortalController {
     const { upload, data } = await this.portal.walkInPhoto(id, walkInId);
     return sendFile(res, upload, data);
   }
+
+  @Get(':id/signature-requests')
+  async signatureRequests(@Param('id', ParseUUIDPipe) id: string) {
+    return ok(await this.portal.openSignatureRequests(id));
+  }
 }
 
 /** Anyone holding a certificate's code can check it (phase 23). */

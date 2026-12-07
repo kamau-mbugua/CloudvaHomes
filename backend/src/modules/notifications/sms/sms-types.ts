@@ -25,6 +25,7 @@ export type PlatformSmsType =
   | 'security_alert'
   | 'admin_2fa'
   | 'inspection_sign'
+  | 'lease_sign'
   | 'invitation'
   | 'operator_welcome'
   | 'owner_portal_access'
@@ -55,7 +56,8 @@ export type OrgSmsType =
   | 'waitlist_match'
   | 'landlord_repair_approval'
   | 'visitor_pass'
-  | 'walk_in_notice';
+  | 'walk_in_notice'
+  | 'lease_signing';
 
 export type OrgSmsSpec = { kind: 'org'; orgId: string; type: OrgSmsType };
 export type SmsSpec = { kind: 'platform'; type: PlatformSmsType } | OrgSmsSpec;

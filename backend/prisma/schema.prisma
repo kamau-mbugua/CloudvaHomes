@@ -289,6 +289,7 @@ enum OtpPurpose {
   GUEST_BOOKING
   INSPECTION_SIGN
   RENTAL_ENQUIRY
+  LEASE_SIGN
 }
 
 /// One-time recovery codes for an authenticator app (phase 26). Stored hashed with JWT_SECRET.
@@ -650,6 +651,7 @@ model Tenancy {
   rentChanges       RentChange[]
   inspections       Inspection[]
   signatures        Signature[]
+  signatureRequests SignatureRequest[]
   depositSettlement DepositSettlement?
   applicant         Applicant?
 
@@ -734,10 +736,56 @@ enum InspectionKind {
 
 enum SignatureSubject {
   INSPECTION
+  LEASE
 }
 
 enum SignatureMethod {
   SMS_OTP
+}
+
+enum SignatureRequestKind {
+  LEASE
+}
+
+enum SignatureRequestStatus {
+  SENT
+  VIEWED
+  SIGNED
+  DECLINED
+  EXPIRED
+  CANCELLED
+}
+
+/// Phase 17, slice 2: a frozen lease sent to a tenant for e-signing via SMS code.
+/// At most one open (SENT/VIEWED) request per tenancy & kind (`signature_requests_tenancy_open_idx`).
+model SignatureRequest {
+  id               String                 @id @default(uuid(7)) @db.Uuid
+  orgId            String                 @db.Uuid
+  tenancyId        String                 @db.Uuid
+  kind             SignatureRequestKind
+  status           SignatureRequestStatus @default(SENT)
+  documentUploadId String                 @unique @db.Uuid
+  documentSha256   String
+  tokenHash        String                 @unique
+  tokenEnc         Bytes
+  sentById         String                 @db.Uuid
+  sentAt           DateTime               @default(now())
+  viewedAt         DateTime?
+  signedAt         DateTime?
+  declinedAt       DateTime?
+  declineReason    String?
+  cancelledAt      DateTime?
+  cancelledById    String?                @db.Uuid
+  expiresAt        DateTime
+  createdAt        DateTime               @default(now())
+  updatedAt        DateTime               @updatedAt
+
+  tenancy        Tenancy @relation(fields: [tenancyId], references: [id], onDelete: Cascade)
+  documentUpload Upload  @relation(fields: [documentUploadId], references: [id], onDelete: Restrict)
+
+  @@index([orgId, tenancyId, createdAt])
+  @@index([orgId, status, expiresAt])
+  @@map("signature_requests")
 }
 
 /// Evidence of a tenant e-signature (phase 19 inspections; reused by phase 17 leases).
@@ -759,7 +807,7 @@ model Signature {
   contentSha256     String
   documentUploadId  String           @unique @db.Uuid
   documentSha256    String
-  witnessedById     String           @db.Uuid
+  witnessedById     String?          @db.Uuid
   ip                String?
   userAgent         String?
   signedAt          DateTime         @default(now())
@@ -768,7 +816,7 @@ model Signature {
   tenancy        Tenancy @relation(fields: [tenancyId], references: [id], onDelete: Cascade)
   signerTenant   Tenant  @relation(fields: [signerTenantId], references: [id], onDelete: Restrict)
   documentUpload Upload  @relation(fields: [documentUploadId], references: [id], onDelete: Restrict)
-  witnessedBy    User    @relation("WitnessedSignatures", fields: [witnessedById], references: [id], onDelete: Restrict)
+  witnessedBy    User?   @relation("WitnessedSignatures", fields: [witnessedById], references: [id], onDelete: Restrict)
 
   // + partial unique index (raw migration): at most one current (supersededAt IS NULL) signature per subject
   @@index([orgId, subjectType, subjectId])
@@ -1381,6 +1429,7 @@ model Upload {
   createdAt    DateTime      @default(now())
 
   signature         Signature?
+  signatureRequest  SignatureRequest?
   vacancyPhoto      VacancyPhoto?
   applicantDocument ApplicantDocument?
   estateDocument    EstateDocument?

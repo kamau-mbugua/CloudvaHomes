@@ -134,7 +134,9 @@ export class InspectionsService {
         signedAt: r.signedAt,
         sentTo: r.sentTo,
         hasDrawing: r.drawnSignatureEnc !== null,
-        witnessedBy: `${r.witnessedBy.firstName} ${r.witnessedBy.lastName}`.trim(),
+        witnessedBy: r.witnessedBy
+          ? `${r.witnessedBy.firstName} ${r.witnessedBy.lastName}`.trim()
+          : '',
       });
     }
     return out;

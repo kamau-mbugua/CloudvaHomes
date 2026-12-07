@@ -37,6 +37,7 @@ import { AccountsService } from '../payments/accounts.service.js';
 import { PaymentsService } from '../payments/payments.service.js';
 import { EstateDocumentsService } from '../portfolio/estate-documents/estate-documents.service.js';
 import { partyName } from '../portfolio/party-name.js';
+import { LeaseSigningService } from '../portfolio/tenancies/lease-signing.service.js';
 import { TenanciesService } from '../portfolio/tenancies/tenancies.service.js';
 import { TenantsService } from '../portfolio/tenants/tenants.service.js';
 import { OWNING } from '../portfolio/units/units.service.js';
@@ -64,6 +65,7 @@ export class TenantPortalService {
     private readonly prisma: PrismaService,
     private readonly tenants: TenantsService,
     private readonly tenancies: TenanciesService,
+    private readonly leaseSigning: LeaseSigningService,
     private readonly invoices: InvoicesService,
     private readonly payments: PaymentsService,
     private readonly accounts: AccountsService,
@@ -665,6 +667,10 @@ export class TenantPortalService {
 
   walkInPhoto(tenantId: string, walkInId: string) {
     return this.as(tenantId, () => this.walkIns.getResidentWalkInPhoto(tenantId, walkInId));
+  }
+
+  openSignatureRequests(tenantId: string) {
+    return this.as(tenantId, () => this.leaseSigning.listOpenForTenant(tenantId));
   }
 
   uploadMaintenancePhoto(tenantId: string, file?: { buffer: Buffer; size: number }) {

@@ -28,6 +28,7 @@ const LENGTHS: Record<ShortLinkKind, number[]> = {
   waitlist: [12, 13, 14, 15, 16],
   visitor_pass: [12, 13, 14, 15, 16],
   walk_in: [12, 13, 14, 15, 16],
+  lease_signing: [12, 13, 14, 15, 16],
   map: [8, 9, 10, 11, 12],
   vacancy: [8, 9, 10, 11, 12],
 };
@@ -66,7 +67,8 @@ export type ShortLinkKind =
   | 'application'
   | 'waitlist'
   | 'visitor_pass'
-  | 'walk_in';
+  | 'walk_in'
+  | 'lease_signing';
 
 const sha256 = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex');
 

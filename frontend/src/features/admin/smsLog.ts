@@ -13,6 +13,7 @@ export const SMS_TYPE_LABEL: Record<string, string> = {
   security_alert: 'New sign-in alert',
   admin_2fa: 'Admin sign-in code',
   inspection_sign: 'Inspection signing code',
+  lease_sign: 'Lease signing code',
   invitation: 'Invitation',
   operator_welcome: 'Operator welcome',
   owner_portal_access: 'Owner portal access',
@@ -38,6 +39,7 @@ export const SMS_TYPE_LABEL: Record<string, string> = {
   application_invite: 'Application link',
   waitlist_joined: 'Waitlist confirmation',
   waitlist_match: 'Waitlist match',
+  lease_signing: 'Lease signing link',
 };
 
 /** Types KodiHQ sends about people's accounts, then organisations' own (filter order). */
@@ -48,6 +50,7 @@ export const PLATFORM_TYPES = [
   'security_alert',
   'admin_2fa',
   'inspection_sign',
+  'lease_sign',
   'invitation',
   'operator_welcome',
   'owner_portal_access',
@@ -75,6 +78,7 @@ export const ORG_TYPES = [
   'application_invite',
   'waitlist_joined',
   'waitlist_match',
+  'lease_signing',
 ];
 
 export function smsTypeLabel(type: string): string {

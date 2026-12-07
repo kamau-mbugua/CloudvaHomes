@@ -202,6 +202,12 @@ export class GateSettingsDto {
   visitorPhotoDays!: number;
 }
 
+export class LeaseSettingsDto {
+  @ApiProperty({ description: 'Let tenants sign leases electronically (default false)' })
+  @IsBoolean()
+  eSignEnabled!: boolean;
+}
+
 export class UpdateOrganizationDto {
   @ApiPropertyOptional()
   @IsOptional()
@@ -291,6 +297,12 @@ export class UpdateOrganizationDto {
   @ValidateNested()
   @Type(() => GateSettingsDto)
   gate?: GateSettingsDto;
+
+  @ApiPropertyOptional({ type: LeaseSettingsDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => LeaseSettingsDto)
+  leases?: LeaseSettingsDto;
 
   @ApiPropertyOptional({
     nullable: true,

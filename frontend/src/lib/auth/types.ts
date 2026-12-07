@@ -245,6 +245,8 @@ export interface Organization {
   };
   /** Phase 27, slice 5: gate walk-in wait, export reason requirement, and privacy policy URL. */
   gate?: import('../../features/gate/types').GateSettings;
+  /** Phase 17, slice 2: electronic lease signing setting. */
+  leases?: import('../../features/settings/leaseSettingsRules').LeaseSettings;
 }
 
 /** `Organization.reminders` (phase 7). */

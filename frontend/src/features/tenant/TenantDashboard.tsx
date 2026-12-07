@@ -64,6 +64,29 @@ export function TenantDashboard() {
           .then((b) => unwrap<{ kind: string; tenantAcknowledgedAt: string | null }[]>(b).map((i) => ({ ...i, tenancyId: t.id }))),
       })),
   });
+  const leaseSigningQueries = useQueries({
+    queries: ids.map((id) => ({
+      queryKey: [...keys.account(id), 'signature-requests'],
+      queryFn: () =>
+        api
+          .get<unknown>(`/tenant/accounts/${encodeURIComponent(id)}/signature-requests`)
+          .then((b) =>
+            unwrap<
+              {
+                id: string;
+                tenancyId: string;
+                unitNumber: string;
+                propertyName: string;
+                expiresAt: string;
+                signPath: string;
+              }[]
+            >(b),
+          ),
+    })),
+  });
+  const openLeaseSignings = leaseSigningQueries
+    .flatMap((q) => q.data ?? [])
+    .filter((r) => !tenancyId || r.tenancyId === tenancyId);
 
   const rows = toPayByLandlord(o, scope);
   const total = heroTotal(rows);
@@ -89,6 +112,34 @@ export function TenantDashboard() {
 
   return (
     <div className="ow__stack td">
+      {openLeaseSignings.length > 0 ? (
+        <section aria-label="Lease to sign" style={{ display: 'grid', gap: '0.5rem' }}>
+          {openLeaseSignings.map((r) => (
+            <div
+              key={r.id}
+              className="ag__card"
+              style={{
+                padding: '0.9rem 1rem',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 12,
+                flexWrap: 'wrap',
+              }}
+            >
+              <div>
+                <strong>You have a lease to sign</strong>
+                <div className="ad__sub">
+                  Unit {r.unitNumber} · {r.propertyName} · Sign by {formatDay(r.expiresAt.slice(0, 10))}
+                </div>
+              </div>
+              <Link to={r.signPath} className="nx-btn nx-btn--sm nx-btn--primary">
+                Review &amp; sign
+              </Link>
+            </div>
+          ))}
+        </section>
+      ) : null}
       <section className={`tp__due ${total > 0 ? 'tp__due--owed' : ''}`} aria-label="To pay">
         <span className="tp__duelabel">{total > 0 ? 'To pay' : 'Nothing to pay'}</span>
         <strong className="tp__dueamt num">{formatKES(total)}</strong>

@@ -15,6 +15,11 @@ import { keys, settingsErrorMessage } from './api';
 import { ApiKeysSection } from './ApiKeysSection';
 import { isActiveOrgOwner } from './apiKeysRules';
 import { ApprovalsSection } from './ApprovalsSection';
+import {
+  LEASE_E_SIGN_HINT,
+  readLeaseSettings,
+  validateLeaseSettingsForm,
+} from './leaseSettingsRules';
 import { LeaseTemplatesSection } from './LeaseTemplatesSection';
 import { WebhooksSection } from './WebhooksSection';
 import { checkReminders, describeReminders, overdueDaysText, readReminders } from './reminders';
@@ -378,6 +383,7 @@ function OrganizationForm({ org }: { org: Organization }) {
             <ApprovalsSection org={org} canEdit={canEdit} />
             <ResponseTargetsSection org={org} canEdit={canEdit} />
             {org.kind !== 'HOST' ? <WithholdingTaxSection org={org} canEdit={canEdit} /> : null}
+            {org.kind !== 'HOST' ? <LeaseSettingsSection org={org} canEdit={canEdit} /> : null}
             {org.kind !== 'HOST' ? <LeaseTemplatesSection canEdit={canEdit} /> : null}
             {org.kind !== 'HOST' ? <GateSettingsSection org={org} canEdit={canEdit} /> : null}
             <StaffTwoFactorSection org={org} canEdit={canEdit} />
@@ -709,6 +715,92 @@ function ResponseTargetsSection({ org, canEdit }: { org: Organization; canEdit: 
         </div>
       ) : null}
       {!canEdit ? <p className="ad__muted">Your role can see this setting but not change it.</p> : null}
+    </section>
+  );
+}
+
+/** Phase 17, slice 2: electronic lease signing toggle. */
+function LeaseSettingsSection({ org, canEdit }: { org: Organization; canEdit: boolean }) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const saved = readLeaseSettings(org.leases);
+  const [eSignEnabled, setESignEnabled] = useState(saved.eSignEnabled);
+  const [err, setErr] = useState<string | null>(null);
+
+  const dirty = eSignEnabled !== saved.eSignEnabled;
+
+  const save = useMutation({
+    mutationFn: (body: { eSignEnabled: boolean }) =>
+      api.patch<DataEnvelope<Organization>>('/organization', { leases: body }),
+    onSuccess: async () => {
+      setErr(null);
+      toast.saved('Lease settings updated.');
+      await queryClient.invalidateQueries({ queryKey: keys.organization });
+    },
+    onError: (error) => toast.failed(settingsErrorMessage(error)),
+  });
+
+  const submit = () => {
+    const check = validateLeaseSettingsForm({ eSignEnabled });
+    if (!check.ok) {
+      setErr(check.error);
+      return;
+    }
+    setErr(null);
+    save.mutate(check.value);
+  };
+
+  return (
+    <section className="fm__section" aria-label="Leases settings">
+      <h2>Leases</h2>
+      <label className="chk">
+        <input
+          type="checkbox"
+          checked={eSignEnabled}
+          disabled={!canEdit || save.isPending}
+          onChange={(e) => {
+            setESignEnabled(e.target.checked);
+            setErr(null);
+          }}
+        />
+        <span>Let tenants sign leases electronically</span>
+      </label>
+      <p className="ad__sub" style={{ margin: '0.25rem 0 0' }}>
+        {LEASE_E_SIGN_HINT}
+      </p>
+      {err ? (
+        <p className="ad__error" role="alert">
+          {err}
+        </p>
+      ) : null}
+      {canEdit && dirty ? (
+        <div className="ad__rowbtns" style={{ marginTop: '0.75rem' }}>
+          <button
+            type="button"
+            className="nx-btn nx-btn--sm"
+            disabled={save.isPending}
+            onClick={() => {
+              setESignEnabled(saved.eSignEnabled);
+              setErr(null);
+            }}
+          >
+            Discard
+          </button>
+          <button
+            type="button"
+            className="nx-btn nx-btn--sm nx-btn--primary"
+            disabled={save.isPending}
+            onClick={submit}
+          >
+            {save.isPending ? 'Saving…' : 'Save lease settings'}
+          </button>
+        </div>
+      ) : null}
+      {!canEdit ? (
+        <p className="ad__muted" style={{ marginTop: '0.5rem' }}>
+          Your role can see this setting but not change it.
+        </p>
+      ) : null}
     </section>
   );
 }
