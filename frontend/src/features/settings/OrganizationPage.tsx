@@ -26,6 +26,7 @@ import {
   retentionShortenWarning,
   retentionToSelectValue,
   validateGateSettingsForm,
+  VISITOR_PHOTO_DAY_OPTIONS,
 } from '../gate/gateSettingsRules';
 import type { GateSettings } from '../gate/types';
 
@@ -725,6 +726,8 @@ function GateSettingsSection({ org, canEdit }: { org: Organization; canEdit: boo
     saved.arrearsPausesNewPasses,
   );
   const [pausedPassesMessage, setPausedPassesMessage] = useState(saved.pausedPassesMessage ?? '');
+  const [visitorPhotos, setVisitorPhotos] = useState(saved.visitorPhotos);
+  const [visitorPhotoDays, setVisitorPhotoDays] = useState(String(saved.visitorPhotoDays));
   const [err, setErr] = useState<string | null>(null);
 
   const parsedNextRetention = parseRetentionSelectValue(logRetention);
@@ -738,7 +741,9 @@ function GateSettingsSection({ org, canEdit }: { org: Organization; canEdit: boo
     || privacyPolicyUrl.trim() !== (saved.privacyPolicyUrl ?? '')
     || logRetention !== savedRetentionValue
     || arrearsPausesNewPasses !== saved.arrearsPausesNewPasses
-    || pausedPassesMessage.trim() !== (saved.pausedPassesMessage ?? '');
+    || pausedPassesMessage.trim() !== (saved.pausedPassesMessage ?? '')
+    || visitorPhotos !== saved.visitorPhotos
+    || visitorPhotoDays !== String(saved.visitorPhotoDays);
 
   const save = useMutation({
     mutationFn: (body: GateSettings) =>
@@ -759,6 +764,8 @@ function GateSettingsSection({ org, canEdit }: { org: Organization; canEdit: boo
       logRetentionMonths: logRetention,
       arrearsPausesNewPasses,
       pausedPassesMessage,
+      visitorPhotos,
+      visitorPhotoDays,
     });
     if (!check.ok) {
       setErr(check.error);
@@ -871,6 +878,40 @@ function GateSettingsSection({ org, canEdit }: { org: Organization; canEdit: boo
         />
         <span className="ad__sub">Leave blank to use the default message (max 200 characters).</span>
       </div>
+      <label className="chk" style={{ marginTop: '0.75rem' }}>
+        <input
+          type="checkbox"
+          checked={visitorPhotos}
+          disabled={!canEdit || save.isPending}
+          onChange={(e) => {
+            setVisitorPhotos(e.target.checked);
+            setErr(null);
+          }}
+        />
+        <span>Let guards take a photo of walk-in visitors</span>
+      </label>
+      <p className="ad__sub" style={{ margin: '0.25rem 0 0.5rem' }}>
+        Optional for each visitor. Shown only to the resident deciding and to staff who can see the
+        gate log.
+      </p>
+      <div className="fld" style={{ maxWidth: 240 }}>
+        <label htmlFor="gate-visitor-photo-days">Delete photos after</label>
+        <select
+          id="gate-visitor-photo-days"
+          value={visitorPhotoDays}
+          disabled={!canEdit || save.isPending}
+          onChange={(e) => {
+            setVisitorPhotoDays(e.target.value);
+            setErr(null);
+          }}
+        >
+          {VISITOR_PHOTO_DAY_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
+      </div>
       {err ? (
         <p className="ad__error" role="alert">
           {err}
@@ -889,6 +930,8 @@ function GateSettingsSection({ org, canEdit }: { org: Organization; canEdit: boo
               setLogRetention(savedRetentionValue);
               setArrearsPausesNewPasses(saved.arrearsPausesNewPasses);
               setPausedPassesMessage(saved.pausedPassesMessage ?? '');
+              setVisitorPhotos(saved.visitorPhotos);
+              setVisitorPhotoDays(String(saved.visitorPhotoDays));
               setErr(null);
             }}
           >

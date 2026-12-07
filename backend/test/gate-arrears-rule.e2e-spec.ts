@@ -192,6 +192,8 @@ describe('Gate arrears rule (e2e, slice 7)', () => {
           logRetentionMonths: 12,
           arrearsPausesNewPasses: false,
           pausedPassesMessage: null,
+          visitorPhotos: false,
+          visitorPhotoDays: 30,
           ...overrides,
         },
       })
@@ -577,6 +579,8 @@ describe('Gate arrears rule (e2e, slice 7)', () => {
       exportReasonRequired: false,
       privacyPolicyUrl: null,
       logRetentionMonths: 12,
+      visitorPhotos: false,
+      visitorPhotoDays: 30,
     };
     const badPayloads = [
       { ...base, arrearsPausesNewPasses: 'true', pausedPassesMessage: null },

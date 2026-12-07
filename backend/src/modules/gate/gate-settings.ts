@@ -9,8 +9,11 @@ export const DEFAULT_PAUSED_PASSES_MESSAGE =
   "You can't create new visitor passes for this unit at the moment. Please contact the management office. Your visitors can still be let in at the gate.";
 export const ALLOWED_LOG_RETENTION_MONTHS = [6, 12, 18, 24, 36] as const;
 export const DEFAULT_LOG_RETENTION_MONTHS = 12;
+export const ALLOWED_VISITOR_PHOTO_DAYS = [7, 14, 30, 60, 90] as const;
+export const DEFAULT_VISITOR_PHOTO_DAYS = 30;
 
 export type LogRetentionMonths = (typeof ALLOWED_LOG_RETENTION_MONTHS)[number];
+export type VisitorPhotoDays = (typeof ALLOWED_VISITOR_PHOTO_DAYS)[number];
 
 export interface GateSettings {
   walkInGuardWaitMinutes: number;
@@ -19,6 +22,8 @@ export interface GateSettings {
   logRetentionMonths: number | null;
   arrearsPausesNewPasses: boolean;
   pausedPassesMessage: string | null;
+  visitorPhotos: boolean;
+  visitorPhotoDays: number;
 }
 
 export const DEFAULT_GATE_SETTINGS: GateSettings = {
@@ -28,6 +33,8 @@ export const DEFAULT_GATE_SETTINGS: GateSettings = {
   logRetentionMonths: DEFAULT_LOG_RETENTION_MONTHS,
   arrearsPausesNewPasses: false,
   pausedPassesMessage: null,
+  visitorPhotos: false,
+  visitorPhotoDays: DEFAULT_VISITOR_PHOTO_DAYS,
 };
 
 function isValidWaitMinutes(v: unknown): v is number {
@@ -44,6 +51,14 @@ function isValidLogRetentionMonths(v: unknown): v is LogRetentionMonths {
     typeof v === 'number' &&
     Number.isInteger(v) &&
     (ALLOWED_LOG_RETENTION_MONTHS as readonly number[]).includes(v)
+  );
+}
+
+function isValidVisitorPhotoDays(v: unknown): v is VisitorPhotoDays {
+  return (
+    typeof v === 'number' &&
+    Number.isInteger(v) &&
+    (ALLOWED_VISITOR_PHOTO_DAYS as readonly number[]).includes(v)
   );
 }
 
@@ -99,6 +114,13 @@ export function readGateSettings(settings: unknown): GateSettings {
       pausedPassesMessage = trimmed;
     }
   }
+  const visitorPhotos =
+    typeof obj.visitorPhotos === 'boolean'
+      ? obj.visitorPhotos
+      : DEFAULT_GATE_SETTINGS.visitorPhotos;
+  const visitorPhotoDays = isValidVisitorPhotoDays(obj.visitorPhotoDays)
+    ? obj.visitorPhotoDays
+    : DEFAULT_VISITOR_PHOTO_DAYS;
 
   return {
     walkInGuardWaitMinutes,
@@ -107,12 +129,14 @@ export function readGateSettings(settings: unknown): GateSettings {
     logRetentionMonths,
     arrearsPausesNewPasses,
     pausedPassesMessage,
+    visitorPhotos,
+    visitorPhotoDays,
   };
 }
 
 /**
  * Validates a whole `gate` settings payload from `PATCH /organization`.
- * Wrong types are rejected (never coerced), and all six fields are required (`privacyPolicyUrl`,
+ * Wrong types are rejected (never coerced), and all eight fields are required (`privacyPolicyUrl`,
  * `logRetentionMonths`, and `pausedPassesMessage` may be `null`).
  */
 export function validateGateSettings(
@@ -192,6 +216,20 @@ export function validateGateSettings(
     });
   }
 
+  if (typeof obj.visitorPhotos !== 'boolean') {
+    errors.push({
+      field: 'gate.visitorPhotos',
+      message: 'Visitor photos must be true or false',
+    });
+  }
+
+  if (!isValidVisitorPhotoDays(obj.visitorPhotoDays)) {
+    errors.push({
+      field: 'gate.visitorPhotoDays',
+      message: `Visitor photo retention must be ${ALLOWED_VISITOR_PHOTO_DAYS.join(', ')} days`,
+    });
+  }
+
   if (errors.length > 0) return { ok: false, errors };
   return {
     ok: true,
@@ -202,6 +240,8 @@ export function validateGateSettings(
       logRetentionMonths,
       arrearsPausesNewPasses: obj.arrearsPausesNewPasses as boolean,
       pausedPassesMessage,
+      visitorPhotos: obj.visitorPhotos as boolean,
+      visitorPhotoDays: obj.visitorPhotoDays as number,
     },
   };
 }
@@ -214,5 +254,7 @@ export function storeGateSettings(value: GateSettings): Prisma.JsonObject {
     logRetentionMonths: value.logRetentionMonths,
     arrearsPausesNewPasses: value.arrearsPausesNewPasses,
     pausedPassesMessage: value.pausedPassesMessage,
+    visitorPhotos: value.visitorPhotos,
+    visitorPhotoDays: value.visitorPhotoDays,
   };
 }

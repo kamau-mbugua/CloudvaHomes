@@ -22,3 +22,12 @@ export function gateLogCutoff(
   const cutoff = nairobiDayBounds(cutoffDay).start;
   return { cutoffDay, cutoff };
 }
+
+/**
+ * Computes the cutoff instant for deleting walk-in visitor photos older than `days` days.
+ * A photo with `createdAt < cutoff` is deleted; one with `createdAt >= cutoff` (including
+ * exactly `days` days old) is kept.
+ */
+export function visitorPhotoCutoff(now: Date, days: number): Date {
+  return new Date(now.getTime() - days * 86_400_000);
+}

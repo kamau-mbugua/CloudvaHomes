@@ -47,6 +47,8 @@ describe('gate privacy and settings rules (slice 5 unit tests 1–3)', () => {
         logRetentionMonths: 12,
         arrearsPausesNewPasses: false,
         pausedPassesMessage: null,
+        visitorPhotos: false,
+        visitorPhotoDays: 30,
       });
 
       expect(
@@ -58,6 +60,8 @@ describe('gate privacy and settings rules (slice 5 unit tests 1–3)', () => {
             logRetentionMonths: 12,
             arrearsPausesNewPasses: false,
             pausedPassesMessage: null,
+            visitorPhotos: false,
+            visitorPhotoDays: 30,
           },
         }),
       ).toEqual({
@@ -67,6 +71,8 @@ describe('gate privacy and settings rules (slice 5 unit tests 1–3)', () => {
         logRetentionMonths: 12,
         arrearsPausesNewPasses: false,
         pausedPassesMessage: null,
+        visitorPhotos: false,
+        visitorPhotoDays: 30,
       });
     });
 
@@ -79,6 +85,8 @@ describe('gate privacy and settings rules (slice 5 unit tests 1–3)', () => {
           logRetentionMonths: 12,
           arrearsPausesNewPasses: false,
           pausedPassesMessage: null,
+          visitorPhotos: false,
+          visitorPhotoDays: 30,
         }),
       ).toEqual({
         ok: true,
@@ -89,6 +97,8 @@ describe('gate privacy and settings rules (slice 5 unit tests 1–3)', () => {
           logRetentionMonths: 12,
           arrearsPausesNewPasses: false,
           pausedPassesMessage: null,
+          visitorPhotos: false,
+          visitorPhotoDays: 30,
         },
       });
 
@@ -100,6 +110,8 @@ describe('gate privacy and settings rules (slice 5 unit tests 1–3)', () => {
           logRetentionMonths: 12,
           arrearsPausesNewPasses: false,
           pausedPassesMessage: null,
+          visitorPhotos: false,
+          visitorPhotoDays: 30,
         }),
       ).toEqual({
         ok: true,
@@ -110,6 +122,8 @@ describe('gate privacy and settings rules (slice 5 unit tests 1–3)', () => {
           logRetentionMonths: 12,
           arrearsPausesNewPasses: false,
           pausedPassesMessage: null,
+          visitorPhotos: false,
+          visitorPhotoDays: 30,
         },
       });
 
@@ -120,6 +134,8 @@ describe('gate privacy and settings rules (slice 5 unit tests 1–3)', () => {
         logRetentionMonths: 12,
         arrearsPausesNewPasses: false,
         pausedPassesMessage: null,
+        visitorPhotos: false,
+        visitorPhotoDays: 30,
       });
       expect(bad.ok).toBe(false);
       if (!bad.ok) {

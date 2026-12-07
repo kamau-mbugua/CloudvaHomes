@@ -663,6 +663,10 @@ export class TenantPortalService {
     return this.as(tenantId, () => this.walkIns.answerForResident(tenantId, walkInId, false));
   }
 
+  walkInPhoto(tenantId: string, walkInId: string) {
+    return this.as(tenantId, () => this.walkIns.getResidentWalkInPhoto(tenantId, walkInId));
+  }
+
   uploadMaintenancePhoto(tenantId: string, file?: { buffer: Buffer; size: number }) {
     return this.as(tenantId, async () => {
       const active = await this.db.tenancy.count({

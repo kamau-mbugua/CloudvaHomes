@@ -14,6 +14,7 @@ import { randomToken, sha256 } from '../auth/crypto.js';
 import { orgContext } from '../auth/decorators.js';
 import { normalizePhone } from '../auth/identifiers.js';
 import { todayInNairobi } from '../billing/billing-math.js';
+import { UploadsService } from '../files/uploads.service.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { rateKeyFor, ShortLinksService } from '../notifications/short-links.service.js';
 import { propertyScope } from '../portfolio/property-scope.js';
@@ -61,6 +62,7 @@ export class WalkInsService {
     private readonly rateLimit: RateLimitService,
     private readonly notifications: NotificationsService,
     private readonly shortLinks: ShortLinksService,
+    private readonly uploads: UploadsService,
     @Inject(ENV) private readonly env: Env,
   ) {}
 
@@ -88,11 +90,15 @@ export class WalkInsService {
     return property;
   }
 
-  private async getGuardWaitMinutes(orgId: string): Promise<number> {
+  private async getGateSettings(orgId: string) {
     const org = await withoutOrgScope(() =>
       this.db.organization.findUnique({ where: { id: orgId }, select: { settings: true } }),
     );
-    return readGateSettings(org?.settings).walkInGuardWaitMinutes;
+    return readGateSettings(org?.settings);
+  }
+
+  private async getGuardWaitMinutes(orgId: string): Promise<number> {
+    return (await this.getGateSettings(orgId)).walkInGuardWaitMinutes;
   }
 
   private toGateView(row: WalkInRow, now: Date, waitMinutes: number) {
@@ -135,6 +141,8 @@ export class WalkInsService {
       ),
       canEnter:
         (row.status === 'APPROVED' || row.status === 'GUARD_ADMITTED') && row.entryEventId === null,
+      hasPhoto: Boolean(row.photoUploadId),
+      photoUploadId: row.photoUploadId,
       createdAt: row.createdAt,
     };
   }
@@ -153,6 +161,7 @@ export class WalkInsService {
       status: row.status,
       closed,
       canAnswer,
+      hasPhoto: canAnswer && Boolean(row.photoUploadId),
       statusLabel: walkInStatusLabel({
         status: row.status,
         askedAt: row.askedAt,
@@ -194,6 +203,8 @@ export class WalkInsService {
       decidedAt: row.decidedAt,
       askedAt: row.askedAt,
       entryEventId: row.entryEventId,
+      hasPhoto: Boolean(row.photoUploadId),
+      photoUploadId: row.photoUploadId,
       recordedBy: {
         id: row.recordedBy.id,
         name: `${row.recordedBy.firstName} ${row.recordedBy.lastName}`.trim(),
@@ -266,6 +277,17 @@ export class WalkInsService {
       reason = trimmed || null;
     }
 
+    const photoUploadId = dto.photoUploadId ?? null;
+    if (photoUploadId) {
+      const gateSettings = await this.getGateSettings(ctx.orgId);
+      if (!gateSettings.visitorPhotos) {
+        throw AppError.conflict(
+          'Visitor photos are switched off for this organisation.',
+          'VISITOR_PHOTOS_OFF',
+        );
+      }
+    }
+
     const unit = await this.db.unit.findFirst({
       where: { id: dto.unitId, propertyId: property.id },
       select: { id: true, number: true },
@@ -329,6 +351,10 @@ export class WalkInsService {
         }
       }
 
+      if (photoUploadId) {
+        await this.uploads.attach(tx, photoUploadId, 'WALK_IN_PHOTO', 'photoUploadId');
+      }
+
       const created = await tx.walkIn.create({
         data: {
           orgId: ctx.orgId,
@@ -339,6 +365,7 @@ export class WalkInsService {
           visitorPhone,
           plate: plateCheck.plate,
           reason,
+          photoUploadId,
           status: 'PENDING',
           askedAt: now,
         },
@@ -504,6 +531,28 @@ export class WalkInsService {
     return this.toResidentView(updated);
   }
 
+  async getResidentWalkInPhoto(tenantId: string, walkInId: string) {
+    const walkIn = await this.db.walkIn.findFirst({
+      where: { id: walkInId },
+      select: {
+        id: true,
+        orgId: true,
+        unitId: true,
+        status: true,
+        askedAt: true,
+        photoUploadId: true,
+      },
+    });
+    if (!walkIn || !walkIn.photoUploadId) throw AppError.notFound('Photo');
+    if (!(await isCurrentResident(this.db, tenantId, walkIn.unitId))) {
+      throw AppError.notFound('Photo');
+    }
+    if (!isResidentAnswerOpen(walkIn.status, walkIn.askedAt, new Date())) {
+      throw AppError.notFound('Photo');
+    }
+    return this.uploads.walkInPhotoContent(walkIn.orgId, walkIn.photoUploadId);
+  }
+
   private async lookupPublicNotice(token: string) {
     const clean = token?.trim() ?? '';
     const hash = sha256(clean);
@@ -538,7 +587,7 @@ export class WalkInsService {
   private toPublicView(row: WalkInRow, now = new Date()) {
     const closed = isWalkInClosed(row.status, row.askedAt, now);
     const canAnswer = isResidentAnswerOpen(row.status, row.askedAt, now);
-    // Never includes visitorPhone.
+    // Never includes visitorPhone or photoUploadId.
     return {
       id: row.id,
       propertyName: row.property.name,
@@ -549,6 +598,7 @@ export class WalkInsService {
       status: row.status,
       closed,
       canAnswer,
+      hasPhoto: canAnswer && Boolean(row.photoUploadId),
       statusLabel: walkInStatusLabel({
         status: row.status,
         askedAt: row.askedAt,
@@ -563,6 +613,15 @@ export class WalkInsService {
   async getPublicWalkIn(token: string) {
     const notice = await this.lookupPublicNotice(token);
     return this.toPublicView(notice.walkIn);
+  }
+
+  async getPublicWalkInPhoto(token: string) {
+    const notice = await this.lookupPublicNotice(token);
+    const walkIn = notice.walkIn;
+    if (!walkIn.photoUploadId || !isResidentAnswerOpen(walkIn.status, walkIn.askedAt, new Date())) {
+      throw AppError.notFound('Photo');
+    }
+    return this.uploads.walkInPhotoContent(walkIn.orgId, walkIn.photoUploadId);
   }
 
   async answerPublicWalkIn(token: string, approve: boolean) {
@@ -653,7 +712,7 @@ export class WalkInsService {
     const ctx = orgContext();
     await this.requireGateProperty(propertyId);
     const { start, end } = nairobiDayBounds(todayInNairobi());
-    const [rows, waitMinutes] = await Promise.all([
+    const [rows, gateSettings] = await Promise.all([
       this.db.walkIn.findMany({
         where: {
           propertyId,
@@ -665,10 +724,16 @@ export class WalkInsService {
         orderBy: [{ createdAt: 'desc' }],
         take: 200,
       }),
-      this.getGuardWaitMinutes(ctx.orgId),
+      this.getGateSettings(ctx.orgId),
     ]);
     const now = new Date();
-    return rows.map((r) => this.toGateView(r, now, waitMinutes));
+    return {
+      data: rows.map((r) => this.toGateView(r, now, gateSettings.walkInGuardWaitMinutes)),
+      meta: {
+        visitorPhotos: gateSettings.visitorPhotos,
+        visitorPhotoDays: gateSettings.visitorPhotoDays,
+      },
+    };
   }
 
   async guardDecide(walkInId: string, dto: DecideWalkInDto) {

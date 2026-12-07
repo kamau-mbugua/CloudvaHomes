@@ -176,7 +176,17 @@ export interface GateWalkInItem {
   secondsUntilGuardCanDecide: number;
   canGuardDecide: boolean;
   canEnter: boolean;
+  hasPhoto: boolean;
+  photoUploadId: string | null;
   createdAt: string;
+}
+
+export interface GateWalkInsResponse {
+  data: GateWalkInItem[];
+  meta: {
+    visitorPhotos: boolean;
+    visitorPhotoDays: number;
+  };
 }
 
 export interface ResidentWalkInItem {
@@ -190,6 +200,7 @@ export interface ResidentWalkInItem {
   status: WalkInStatus;
   closed: boolean;
   canAnswer: boolean;
+  hasPhoto: boolean;
   statusLabel: string;
   decidedAt: string | null;
   askedAt: string;
@@ -206,6 +217,7 @@ export interface PublicWalkInView {
   status: WalkInStatus;
   closed: boolean;
   canAnswer: boolean;
+  hasPhoto: boolean;
   statusLabel: string;
   decidedAt: string | null;
   askedAt: string;
@@ -227,6 +239,8 @@ export interface StaffWalkInItem {
   decidedAt: string | null;
   askedAt: string;
   entryEventId: string | null;
+  hasPhoto: boolean;
+  photoUploadId: string | null;
   recordedBy: { id: string; name: string };
   createdAt: string;
 }
@@ -284,4 +298,6 @@ export interface GateSettings {
   logRetentionMonths: number | null;
   arrearsPausesNewPasses: boolean;
   pausedPassesMessage: string | null;
+  visitorPhotos: boolean;
+  visitorPhotoDays: number;
 }

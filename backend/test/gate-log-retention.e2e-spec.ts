@@ -489,6 +489,8 @@ describe('Gate log retention and nightly purge (phase 27, slice 6, e2e)', () => 
           logRetentionMonths: 24,
           arrearsPausesNewPasses: false,
           pausedPassesMessage: null,
+          visitorPhotos: false,
+          visitorPhotoDays: 30,
         },
       })
     ).data;
@@ -503,6 +505,8 @@ describe('Gate log retention and nightly purge (phase 27, slice 6, e2e)', () => 
           logRetentionMonths: null,
           arrearsPausesNewPasses: false,
           pausedPassesMessage: null,
+          visitorPhotos: false,
+          visitorPhotoDays: 30,
         },
       })
     ).data;
@@ -517,6 +521,8 @@ describe('Gate log retention and nightly purge (phase 27, slice 6, e2e)', () => 
         logRetentionMonths: 7,
         arrearsPausesNewPasses: false,
         pausedPassesMessage: null,
+        visitorPhotos: false,
+        visitorPhotoDays: 30,
       },
       {
         walkInGuardWaitMinutes: 3,
@@ -525,6 +531,8 @@ describe('Gate log retention and nightly purge (phase 27, slice 6, e2e)', () => 
         logRetentionMonths: '12',
         arrearsPausesNewPasses: false,
         pausedPassesMessage: null,
+        visitorPhotos: false,
+        visitorPhotoDays: 30,
       },
       {
         walkInGuardWaitMinutes: 3,
@@ -532,6 +540,8 @@ describe('Gate log retention and nightly purge (phase 27, slice 6, e2e)', () => 
         privacyPolicyUrl: null,
         arrearsPausesNewPasses: false,
         pausedPassesMessage: null,
+        visitorPhotos: false,
+        visitorPhotoDays: 30,
       },
     ]) {
       await patch('/organization', { gate: bad }, 422, owner);
@@ -575,6 +585,8 @@ describe('Gate log retention and nightly purge (phase 27, slice 6, e2e)', () => 
           logRetentionMonths: 6,
           arrearsPausesNewPasses: false,
           pausedPassesMessage: null,
+          visitorPhotos: false,
+          visitorPhotoDays: 30,
         },
       },
       200,

@@ -291,6 +291,8 @@ describe('Gate privacy and settings (phase 27, slice 5, e2e)', () => {
       logRetentionMonths: 12,
       arrearsPausesNewPasses: false,
       pausedPassesMessage: null,
+      visitorPhotos: false,
+      visitorPhotoDays: 30,
     });
 
     // Manager without settings:update gets 403
@@ -304,6 +306,8 @@ describe('Gate privacy and settings (phase 27, slice 5, e2e)', () => {
           logRetentionMonths: 12,
           arrearsPausesNewPasses: false,
           pausedPassesMessage: null,
+          visitorPhotos: false,
+          visitorPhotoDays: 30,
         },
       },
       403,
@@ -319,6 +323,8 @@ describe('Gate privacy and settings (phase 27, slice 5, e2e)', () => {
         logRetentionMonths: 12,
         arrearsPausesNewPasses: false,
         pausedPassesMessage: null,
+        visitorPhotos: false,
+        visitorPhotoDays: 30,
       },
       {
         walkInGuardWaitMinutes: 16,
@@ -327,6 +333,8 @@ describe('Gate privacy and settings (phase 27, slice 5, e2e)', () => {
         logRetentionMonths: 12,
         arrearsPausesNewPasses: false,
         pausedPassesMessage: null,
+        visitorPhotos: false,
+        visitorPhotoDays: 30,
       },
       {
         walkInGuardWaitMinutes: 2.5,
@@ -335,6 +343,8 @@ describe('Gate privacy and settings (phase 27, slice 5, e2e)', () => {
         logRetentionMonths: 12,
         arrearsPausesNewPasses: false,
         pausedPassesMessage: null,
+        visitorPhotos: false,
+        visitorPhotoDays: 30,
       },
       {
         walkInGuardWaitMinutes: '5',
@@ -343,6 +353,8 @@ describe('Gate privacy and settings (phase 27, slice 5, e2e)', () => {
         logRetentionMonths: 12,
         arrearsPausesNewPasses: false,
         pausedPassesMessage: null,
+        visitorPhotos: false,
+        visitorPhotoDays: 30,
       },
       {
         walkInGuardWaitMinutes: 3,
@@ -351,6 +363,8 @@ describe('Gate privacy and settings (phase 27, slice 5, e2e)', () => {
         logRetentionMonths: 12,
         arrearsPausesNewPasses: false,
         pausedPassesMessage: null,
+        visitorPhotos: false,
+        visitorPhotoDays: 30,
       },
       {
         walkInGuardWaitMinutes: 3,
@@ -359,6 +373,8 @@ describe('Gate privacy and settings (phase 27, slice 5, e2e)', () => {
         logRetentionMonths: 12,
         arrearsPausesNewPasses: false,
         pausedPassesMessage: null,
+        visitorPhotos: false,
+        visitorPhotoDays: 30,
       },
       {
         walkInGuardWaitMinutes: 3,
@@ -366,6 +382,8 @@ describe('Gate privacy and settings (phase 27, slice 5, e2e)', () => {
         logRetentionMonths: 12,
         arrearsPausesNewPasses: false,
         pausedPassesMessage: null,
+        visitorPhotos: false,
+        visitorPhotoDays: 30,
       }, // missing privacyPolicyUrl
     ];
     for (const gate of badPayloads) {
@@ -404,6 +422,8 @@ describe('Gate privacy and settings (phase 27, slice 5, e2e)', () => {
           logRetentionMonths: 12,
           arrearsPausesNewPasses: false,
           pausedPassesMessage: null,
+          visitorPhotos: false,
+          visitorPhotoDays: 30,
         },
       })
     ).data;
@@ -414,6 +434,8 @@ describe('Gate privacy and settings (phase 27, slice 5, e2e)', () => {
       logRetentionMonths: 12,
       arrearsPausesNewPasses: false,
       pausedPassesMessage: null,
+      visitorPhotos: false,
+      visitorPhotoDays: 30,
     });
 
     const orgAudit = await t.prisma.auditLog.findFirst({
@@ -427,6 +449,8 @@ describe('Gate privacy and settings (phase 27, slice 5, e2e)', () => {
       logRetentionMonths: 12,
       arrearsPausesNewPasses: false,
       pausedPassesMessage: null,
+      visitorPhotos: false,
+      visitorPhotoDays: 30,
     });
 
     // Test 8: With 1-minute wait, walk-in asked 50s ago shows ~10s left (±2) and gets 409 TOO_EARLY ("Wait 1 minute...")
@@ -503,6 +527,8 @@ describe('Gate privacy and settings (phase 27, slice 5, e2e)', () => {
         logRetentionMonths: 12,
         arrearsPausesNewPasses: false,
         pausedPassesMessage: null,
+        visitorPhotos: false,
+        visitorPhotoDays: 30,
       },
     });
 
@@ -578,6 +604,8 @@ describe('Gate privacy and settings (phase 27, slice 5, e2e)', () => {
         logRetentionMonths: 12,
         arrearsPausesNewPasses: false,
         pausedPassesMessage: null,
+        visitorPhotos: false,
+        visitorPhotoDays: 30,
       },
     });
     const pubCleared = check(
@@ -692,6 +720,8 @@ describe('Gate privacy and settings (phase 27, slice 5, e2e)', () => {
         logRetentionMonths: 12,
         arrearsPausesNewPasses: false,
         pausedPassesMessage: null,
+        visitorPhotos: false,
+        visitorPhotoDays: 30,
       },
     });
     const fresh = (

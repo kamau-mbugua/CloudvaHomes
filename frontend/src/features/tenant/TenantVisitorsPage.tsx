@@ -9,6 +9,7 @@ import { useToast } from '../../lib/useToast';
 import { EmptyState } from '../../components/EmptyState';
 import { CardSkeleton } from '../../components/Loading';
 import { Sheet } from '../../components/Sheet';
+import { PrivateFilePreview } from '../uploads/ui';
 import { Field } from '../portfolio/ui';
 import { passStateMeta, validateResidentPassForm, WEEKDAY_OPTIONS } from '../gate/rules';
 import type { ResidentVisitorPass, ResidentWalkInItem } from '../gate/types';
@@ -159,6 +160,12 @@ function ResidentPassesSection({ account, heading }: { account: TenantOf; headin
                 <div className="ad__sub" style={{ fontWeight: 600 }}>
                   {wording.message}
                 </div>
+                {wording.canAnswer && w.hasPhoto ? (
+                  <PrivateFilePreview
+                    path={`/tenant/accounts/${encodeURIComponent(account.tenantId)}/walk-ins/${encodeURIComponent(w.id)}/photo`}
+                    alt={`Photo of ${w.visitorName}`}
+                  />
+                ) : null}
                 {wording.canAnswer ? (
                   <div className="ad__rowbtns">
                     <button

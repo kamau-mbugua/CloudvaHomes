@@ -1,16 +1,18 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { withoutOrgScope } from '../../common/context/request-context.js';
 import { parseDateOnly } from '../../common/dates/date-only.js';
+import { ObjectStorage } from '../../common/storage/object-storage.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
-import { GATE_LOG_NOTICE_KINDS, gateLogCutoff } from './gate-log-retention.js';
+import { GATE_LOG_NOTICE_KINDS, gateLogCutoff, visitorPhotoCutoff } from './gate-log-retention.js';
 import { readGateSettings } from './gate-settings.js';
 
 const PURGE_BATCH_SIZE = 1000;
 
 export interface GateLogPurgeOrgResult {
   orgId: string;
-  cutoffDay: string;
+  cutoffDay: string | null;
+  photos: number;
   exitEvents: number;
   entryEvents: number;
   walkIns: number;
@@ -25,6 +27,7 @@ export class GateLogPurgeService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly storage: ObjectStorage,
   ) {}
 
   private async deleteInBatches(
@@ -81,13 +84,13 @@ export class GateLogPurgeService {
       });
 
       for (const org of orgs) {
-        const { logRetentionMonths } = readGateSettings(org.settings);
-        if (logRetentionMonths === null) continue;
-
-        const { cutoffDay, cutoff } = gateLogCutoff(now, logRetentionMonths);
-        const cutoffDateOnly = parseDateOnly(cutoffDay);
+        const { logRetentionMonths, visitorPhotoDays } = readGateSettings(org.settings);
+        const logBounds =
+          logRetentionMonths === null ? null : gateLogCutoff(now, logRetentionMonths);
+        const cutoffDay = logBounds ? logBounds.cutoffDay : null;
 
         const counts = {
+          photos: 0,
           exitEvents: 0,
           entryEvents: 0,
           walkIns: 0,
@@ -95,83 +98,140 @@ export class GateLogPurgeService {
           notifications: 0,
         };
 
+        // 0. Expired walk-in visitor photos — always runs, even when logRetentionMonths is null
+        //    and even after visitorPhotos has been switched off. Runs before deleting old walk-ins
+        //    so a walk-in is never removed with its stored photo left behind.
         try {
-          // 1. EXIT events before cutoff (removes Restrict refs to ENTRY events).
-          counts.exitEvents = await this.deleteInBatches(
-            () =>
-              this.prisma.gateEvent.findMany({
-                where: { orgId: org.id, kind: 'EXIT', at: { lt: cutoff } },
-                select: { id: true },
-                take: PURGE_BATCH_SIZE,
-              }),
-            (ids) => this.prisma.gateEvent.deleteMany({ where: { id: { in: ids } } }),
-          );
+          const photoCutoff = visitorPhotoCutoff(now, visitorPhotoDays);
+          const failedWalkInIds: string[] = [];
+          for (;;) {
+            const batch = await this.prisma.walkIn.findMany({
+              where: {
+                orgId: org.id,
+                photoUploadId: { not: null },
+                createdAt: { lt: photoCutoff },
+                ...(failedWalkInIds.length > 0 ? { id: { notIn: failedWalkInIds } } : {}),
+              },
+              select: {
+                id: true,
+                photoUpload: { select: { id: true, key: true } },
+              },
+              take: PURGE_BATCH_SIZE,
+            });
+            if (batch.length === 0) break;
 
-          // 2. ENTRY events before cutoff with no EXIT left (WalkIn.entryEventId is SetNull).
-          counts.entryEvents = await this.deleteInBatches(
-            () =>
-              this.prisma.gateEvent.findMany({
-                where: {
-                  orgId: org.id,
-                  kind: 'ENTRY',
-                  at: { lt: cutoff },
-                  exitEvent: { is: null },
-                },
-                select: { id: true },
-                take: PURGE_BATCH_SIZE,
-              }),
-            (ids) => this.prisma.gateEvent.deleteMany({ where: { id: { in: ids } } }),
-          );
-
-          // 3. Walk-ins created before cutoff with no gate events left (notices cascade).
-          counts.walkIns = await this.deleteInBatches(
-            () =>
-              this.prisma.walkIn.findMany({
-                where: {
-                  orgId: org.id,
-                  createdAt: { lt: cutoff },
-                  gateEvents: { none: {} },
-                },
-                select: { id: true },
-                take: PURGE_BATCH_SIZE,
-              }),
-            (ids) => this.prisma.walkIn.deleteMany({ where: { id: { in: ids } } }),
-          );
-
-          // 4. Passes (including cancelled) whose validTo is before cutoffDay with no gate events left.
-          counts.passes = await this.deleteInBatches(
-            () =>
-              this.prisma.visitorPass.findMany({
-                where: {
-                  orgId: org.id,
-                  validTo: { lt: cutoffDateOnly },
-                  gateEvents: { none: {} },
-                },
-                select: { id: true },
-                take: PURGE_BATCH_SIZE,
-              }),
-            (ids) => this.prisma.visitorPass.deleteMany({ where: { id: { in: ids } } }),
-          );
-
-          // 5. Gate notifications of the four visitor-naming kinds created before cutoff.
-          counts.notifications = await this.deleteInBatches(
-            () =>
-              this.prisma.userNotification.findMany({
-                where: {
-                  orgId: org.id,
-                  kind: { in: [...GATE_LOG_NOTICE_KINDS] },
-                  createdAt: { lt: cutoff },
-                },
-                select: { id: true },
-                take: PURGE_BATCH_SIZE,
-              }),
-            (ids) => this.prisma.userNotification.deleteMany({ where: { id: { in: ids } } }),
-          );
+            for (const row of batch) {
+              if (!row.photoUpload) continue;
+              try {
+                await this.storage.delete(row.photoUpload.key);
+              } catch (err) {
+                failedWalkInIds.push(row.id);
+                this.logger.error(
+                  { err, orgId: org.id, walkInId: row.id },
+                  'Failed to delete walk-in photo from storage; leaving for next run',
+                );
+                continue;
+              }
+              await this.prisma.$transaction(async (tx) => {
+                await tx.walkIn.update({
+                  where: { id: row.id },
+                  data: { photoUploadId: null },
+                });
+                await tx.upload.deleteMany({ where: { id: row.photoUpload!.id } });
+              });
+              counts.photos += 1;
+            }
+            if (batch.length < PURGE_BATCH_SIZE) break;
+          }
         } catch (err) {
-          this.logger.error({ err, orgId: org.id }, 'Gate log purge failed for organisation');
+          this.logger.error({ err, orgId: org.id }, 'Walk-in photo purge failed for organisation');
+        }
+
+        if (logBounds) {
+          const { cutoff } = logBounds;
+          const cutoffDateOnly = parseDateOnly(logBounds.cutoffDay);
+
+          try {
+            // 1. EXIT events before cutoff (removes Restrict refs to ENTRY events).
+            counts.exitEvents = await this.deleteInBatches(
+              () =>
+                this.prisma.gateEvent.findMany({
+                  where: { orgId: org.id, kind: 'EXIT', at: { lt: cutoff } },
+                  select: { id: true },
+                  take: PURGE_BATCH_SIZE,
+                }),
+              (ids) => this.prisma.gateEvent.deleteMany({ where: { id: { in: ids } } }),
+            );
+
+            // 2. ENTRY events before cutoff with no EXIT left (WalkIn.entryEventId is SetNull).
+            counts.entryEvents = await this.deleteInBatches(
+              () =>
+                this.prisma.gateEvent.findMany({
+                  where: {
+                    orgId: org.id,
+                    kind: 'ENTRY',
+                    at: { lt: cutoff },
+                    exitEvent: { is: null },
+                  },
+                  select: { id: true },
+                  take: PURGE_BATCH_SIZE,
+                }),
+              (ids) => this.prisma.gateEvent.deleteMany({ where: { id: { in: ids } } }),
+            );
+
+            // 3. Walk-ins created before cutoff with no gate events and no photo left (notices
+            //    cascade). A photo whose file couldn't be deleted keeps its walk-in until it is.
+            counts.walkIns = await this.deleteInBatches(
+              () =>
+                this.prisma.walkIn.findMany({
+                  where: {
+                    orgId: org.id,
+                    photoUploadId: null,
+                    createdAt: { lt: cutoff },
+                    gateEvents: { none: {} },
+                  },
+                  select: { id: true },
+                  take: PURGE_BATCH_SIZE,
+                }),
+              (ids) => this.prisma.walkIn.deleteMany({ where: { id: { in: ids } } }),
+            );
+
+            // 4. Passes (including cancelled) whose validTo is before cutoffDay with no gate events left.
+            counts.passes = await this.deleteInBatches(
+              () =>
+                this.prisma.visitorPass.findMany({
+                  where: {
+                    orgId: org.id,
+                    validTo: { lt: cutoffDateOnly },
+                    gateEvents: { none: {} },
+                  },
+                  select: { id: true },
+                  take: PURGE_BATCH_SIZE,
+                }),
+              (ids) => this.prisma.visitorPass.deleteMany({ where: { id: { in: ids } } }),
+            );
+
+            // 5. Gate notifications of the four visitor-naming kinds created before cutoff.
+            counts.notifications = await this.deleteInBatches(
+              () =>
+                this.prisma.userNotification.findMany({
+                  where: {
+                    orgId: org.id,
+                    kind: { in: [...GATE_LOG_NOTICE_KINDS] },
+                    createdAt: { lt: cutoff },
+                  },
+                  select: { id: true },
+                  take: PURGE_BATCH_SIZE,
+                }),
+              (ids) => this.prisma.userNotification.deleteMany({ where: { id: { in: ids } } }),
+            );
+          } catch (err) {
+            this.logger.error({ err, orgId: org.id }, 'Gate log purge failed for organisation');
+          }
         }
 
         const totalDeleted =
+          counts.photos +
           counts.exitEvents +
           counts.entryEvents +
           counts.walkIns +

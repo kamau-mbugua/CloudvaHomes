@@ -9,6 +9,7 @@ import { formatDateTime, formatDay, todayInNairobi } from '../../lib/dates';
 import { useToast } from '../../lib/useToast';
 import { EmptyState } from '../../components/EmptyState';
 import { TableSkeleton } from '../../components/Loading';
+import { PrivateFilePreview } from '../uploads/ui';
 import { Sheet } from '../../components/Sheet';
 import { PropertySelect } from '../billing/ui';
 import { Field } from '../portfolio/ui';
@@ -279,6 +280,14 @@ export function StaffVisitorsPage() {
                       <td>
                         <strong>{w.visitorName}</strong>
                         {w.visitorPhone ? <span className="ad__sub">{w.visitorPhone}</span> : null}
+                        {w.hasPhoto && w.photoUploadId ? (
+                          <div style={{ marginTop: '0.35rem', maxWidth: 96 }}>
+                            <PrivateFilePreview
+                              path={`/uploads/${encodeURIComponent(w.photoUploadId)}/content`}
+                              alt={`Photo of ${w.visitorName}`}
+                            />
+                          </div>
+                        ) : null}
                       </td>
                       <td>
                         <strong>

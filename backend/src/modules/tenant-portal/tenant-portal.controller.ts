@@ -568,6 +568,16 @@ export class TenantPortalController {
   ) {
     return ok(await this.portal.rejectWalkIn(id, walkInId));
   }
+
+  @Get(':id/walk-ins/:walkInId/photo')
+  async walkInPhoto(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('walkInId', ParseUUIDPipe) walkInId: string,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const { upload, data } = await this.portal.walkInPhoto(id, walkInId);
+    return sendFile(res, upload, data);
+  }
 }
 
 /** Anyone holding a certificate's code can check it (phase 23). */

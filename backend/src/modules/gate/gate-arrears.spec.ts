@@ -48,6 +48,8 @@ describe('gate arrears rule (slice 7 unit tests 1–3)', () => {
       exportReasonRequired: false,
       privacyPolicyUrl: null,
       logRetentionMonths: 12,
+      visitorPhotos: false,
+      visitorPhotoDays: 30,
     };
 
     it('accepts null, turns whitespace-only into null, and trims valid messages', () => {

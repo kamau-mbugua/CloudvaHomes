@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { FilesModule } from '../files/files.module.js';
 import { JobsGuard, JobTokenVerifier } from '../jobs/job-auth.js';
 import { GateJobsController } from './gate-jobs.controller.js';
 import { GateLogPurgeService } from './gate-log-purge.service.js';
@@ -18,6 +19,7 @@ import {
 import { WalkInsService } from './walk-ins.service.js';
 
 @Module({
+  imports: [FilesModule],
   controllers: [
     PublicVisitorPassesController,
     GateController,

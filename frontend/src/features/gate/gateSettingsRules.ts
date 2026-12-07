@@ -25,6 +25,20 @@ export const LOG_RETENTION_OPTIONS: readonly {
 
 const ALLOWED_RETENTION_NUMBERS = new Set([6, 12, 18, 24, 36]);
 
+export const DEFAULT_VISITOR_PHOTO_DAYS = 30;
+export const VISITOR_PHOTO_DAY_OPTIONS: readonly { value: string; label: string; days: number }[] = [
+  { value: '7', label: '7 days', days: 7 },
+  { value: '14', label: '14 days', days: 14 },
+  { value: '30', label: '30 days (default)', days: 30 },
+  { value: '60', label: '60 days', days: 60 },
+  { value: '90', label: '90 days', days: 90 },
+];
+const ALLOWED_VISITOR_PHOTO_DAYS = new Set([7, 14, 30, 60, 90]);
+
+export function visitorPhotoNoticeText(days: number): string {
+  return `The guard may take a photo of you. It is shown only to the resident you're visiting and the estate's staff, and deleted after ${days} days. You can ask not to have a photo taken.`;
+}
+
 export const DEFAULT_GATE_SETTINGS: GateSettings = {
   walkInGuardWaitMinutes: 3,
   exportReasonRequired: false,
@@ -32,6 +46,8 @@ export const DEFAULT_GATE_SETTINGS: GateSettings = {
   logRetentionMonths: 12,
   arrearsPausesNewPasses: false,
   pausedPassesMessage: null,
+  visitorPhotos: false,
+  visitorPhotoDays: DEFAULT_VISITOR_PHOTO_DAYS,
 };
 
 export function retentionToSelectValue(months: number | null): string {
@@ -76,6 +92,8 @@ export function validateGateSettingsForm(input: {
   logRetentionMonths: string;
   arrearsPausesNewPasses: boolean;
   pausedPassesMessage: string;
+  visitorPhotos: boolean;
+  visitorPhotoDays: string;
 }): { ok: true; value: GateSettings } | { ok: false; error: string } {
   const rawMinutes = input.walkInGuardWaitMinutes.trim();
   if (!/^\d+$/.test(rawMinutes)) {
@@ -129,6 +147,15 @@ export function validateGateSettingsForm(input: {
     };
   }
 
+  const rawPhotoDays = input.visitorPhotoDays.trim();
+  const photoDays = /^\d+$/.test(rawPhotoDays) ? Number(rawPhotoDays) : NaN;
+  if (!ALLOWED_VISITOR_PHOTO_DAYS.has(photoDays)) {
+    return {
+      ok: false,
+      error: 'Choose 7, 14, 30, 60 or 90 days for visitor photos.',
+    };
+  }
+
   return {
     ok: true,
     value: {
@@ -138,6 +165,8 @@ export function validateGateSettingsForm(input: {
       logRetentionMonths: retentionCheck.months,
       arrearsPausesNewPasses: Boolean(input.arrearsPausesNewPasses),
       pausedPassesMessage: trimmedPausedMessage || null,
+      visitorPhotos: Boolean(input.visitorPhotos),
+      visitorPhotoDays: photoDays,
     },
   };
 }

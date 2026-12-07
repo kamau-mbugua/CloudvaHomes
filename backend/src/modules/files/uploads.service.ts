@@ -7,12 +7,18 @@ import type { Upload, UploadPurpose } from '../../generated/prisma/client.js';
 import { DB, type Db, type Tx } from '../../prisma/prisma.module.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { orgContext } from '../auth/decorators.js';
+import { readGateSettings } from '../gate/gate-settings.js';
 import { propertyScope, unitScope } from '../portfolio/property-scope.js';
 import { makePhotoVariant, type PhotoWidth, photoVariantKey } from './photo-variants.js';
 
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 export const MAX_PHOTO_UPLOAD_BYTES = 5 * 1024 * 1024;
-const IMAGE_ONLY_PURPOSES = new Set<UploadPurpose>(['LISTING_PHOTO', 'SITE_LOGO', 'VACANCY_PHOTO']);
+const IMAGE_ONLY_PURPOSES = new Set<UploadPurpose>([
+  'LISTING_PHOTO',
+  'SITE_LOGO',
+  'VACANCY_PHOTO',
+  'WALK_IN_PHOTO',
+]);
 
 /** Who may upload / read each kind of file (any one of the permissions). */
 const UPLOAD_PERMS: Record<UploadPurpose, string[]> = {
@@ -27,6 +33,7 @@ const UPLOAD_PERMS: Record<UploadPurpose, string[]> = {
   VACANCY_PHOTO: ['vacancies:update'],
   APPLICANT_DOCUMENT: ['applicants:update'],
   ESTATE_DOCUMENT: ['properties:update'],
+  WALK_IN_PHOTO: ['gate:record'],
 };
 
 export function toUpload(u: Upload) {
@@ -53,6 +60,18 @@ export class UploadsService {
   async create(purpose: UploadPurpose, file: { buffer: Buffer; size: number } | undefined) {
     const ctx = orgContext();
     if (!UPLOAD_PERMS[purpose].some((p) => ctx.permissions.has(p))) throw AppError.forbidden();
+    if (purpose === 'WALK_IN_PHOTO') {
+      const org = await this.db.organization.findUnique({
+        where: { id: ctx.orgId },
+        select: { settings: true },
+      });
+      if (!readGateSettings(org?.settings).visitorPhotos) {
+        throw AppError.conflict(
+          'Visitor photos are switched off for this organisation.',
+          'VISITOR_PHOTOS_OFF',
+        );
+      }
+    }
     if (!file?.size) throw AppError.fieldInvalid('file', 'Choose a file');
     if (IMAGE_ONLY_PURPOSES.has(purpose) && file.size > MAX_PHOTO_UPLOAD_BYTES) {
       throw AppError.fieldInvalid('file', 'Photos must be 5 MB or smaller');
@@ -187,6 +206,17 @@ export class UploadsService {
     });
   }
 
+  /** Serves an attached walk-in photo belonging to `orgId` after the caller verified walk-in access. */
+  async walkInPhotoContent(orgId: string, uploadId: string) {
+    return withoutOrgScope(async () => {
+      const u = await this.prisma.upload.findFirst({
+        where: { id: uploadId, orgId, purpose: 'WALK_IN_PHOTO', attachedAt: { not: null } },
+      });
+      if (!u) throw AppError.notFound('Photo');
+      return { upload: u, data: await this.storage.get(u.key) };
+    });
+  }
+
   /**
    * Marks an upload as used by a record, in the record's transaction. It must be this
    * organisation's, of the right purpose, and not attached to anything yet.
@@ -273,10 +303,10 @@ export class UploadsService {
     return this.variantOf(upload, data, width);
   }
 
-  /** A smaller WebP copy of a photo the caller may read (listing photos and logos only). */
+  /** A smaller WebP copy of a photo the caller may read (listing photos and logos only; never walk-in photos). */
   async contentVariant(id: string, width: PhotoWidth) {
     const { upload, data } = await this.content(id);
-    if (!IMAGE_ONLY_PURPOSES.has(upload.purpose)) {
+    if (!IMAGE_ONLY_PURPOSES.has(upload.purpose) || upload.purpose === 'WALK_IN_PHOTO') {
       return { data, contentType: upload.contentType, resized: false };
     }
     return this.variantOf(upload, data, width);
@@ -365,6 +395,12 @@ export class UploadsService {
       if (!perms.has('site:view')) return false;
       return !!(await this.db.hostSite.count({
         where: { logoUploadId: u.id },
+      }));
+    }
+    if (u.purpose === 'WALK_IN_PHOTO') {
+      if (!perms.has('gate:view') && !perms.has('gate:record')) return false;
+      return !!(await this.db.walkIn.count({
+        where: { photoUploadId: u.id, property: propertyScope() },
       }));
     }
     if (!perms.has('meters:view')) return false;

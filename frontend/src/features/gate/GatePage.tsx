@@ -9,7 +9,17 @@ import { useSession } from '../../lib/auth/useAuth';
 import { formatDateTime, formatDay } from '../../lib/dates';
 import { useToast } from '../../lib/useToast';
 import { EmptyState } from '../../components/EmptyState';
-import type { GateCheckResult, GateInsideItem, GateUnitOption, GateWalkInItem } from './types';
+import { PHOTO_TYPES, checkUploadFile } from '../../lib/files';
+import { uploadFile, useLocalFileUrl } from '../uploads/api';
+import { PrivateFilePreview } from '../uploads/ui';
+import { DEFAULT_VISITOR_PHOTO_DAYS, visitorPhotoNoticeText } from './gateSettingsRules';
+import type {
+  GateCheckResult,
+  GateInsideItem,
+  GateUnitOption,
+  GateWalkInItem,
+  GateWalkInsResponse,
+} from './types';
 import { extractQrToken, gateResultCard, isGuardOnlyPermissions } from './rules';
 import { walkInCardState } from './walkInRules';
 
@@ -83,6 +93,9 @@ export function GatePage() {
   const [walkInPhone, setWalkInPhone] = useState('');
   const [walkInPlate, setWalkInPlate] = useState('');
   const [walkInReason, setWalkInReason] = useState('');
+  const [walkInPhotoFile, setWalkInPhotoFile] = useState<File | null>(null);
+  const walkInPhotoInputRef = useRef<HTMLInputElement>(null);
+  const walkInPhotoPreviewUrl = useLocalFileUrl(walkInPhotoFile);
 
   const insideQuery = useQuery({
     queryKey: ['gate-inside', propertyId],
@@ -106,18 +119,25 @@ export function GatePage() {
     queryKey: ['gate-walk-ins', propertyId],
     enabled: Boolean(propertyId),
     refetchInterval: (q) => {
-      const list = q.state.data ?? [];
+      const list = q.state.data?.data ?? [];
       return list.some((w) => w.status === 'PENDING' && !w.entryEventId) ? 5000 : false;
     },
     queryFn: () =>
-      api
-        .get<DataEnvelope<GateWalkInItem[]>>('/gate/walk-ins', { propertyId })
-        .then((r) => r.data),
+      api.get<GateWalkInsResponse>('/gate/walk-ins', { propertyId }),
   });
 
+  const walkInList = walkInsQuery.data?.data ?? [];
+  const visitorPhotosEnabled = walkInsQuery.data?.meta?.visitorPhotos ?? false;
+  const visitorPhotoDays = walkInsQuery.data?.meta?.visitorPhotoDays ?? DEFAULT_VISITOR_PHOTO_DAYS;
+
   const createWalkIn = useMutation({
-    mutationFn: () =>
-      api
+    mutationFn: async () => {
+      let photoUploadId: string | undefined;
+      if (visitorPhotosEnabled && walkInPhotoFile) {
+        const uploaded = await uploadFile('WALK_IN_PHOTO', walkInPhotoFile);
+        photoUploadId = uploaded.id;
+      }
+      return api
         .post<DataEnvelope<GateWalkInItem>>('/gate/walk-ins', {
           propertyId,
           unitId: walkInUnitId,
@@ -125,8 +145,10 @@ export function GatePage() {
           visitorPhone: walkInPhone.trim() || undefined,
           plate: walkInPlate.trim() || undefined,
           reason: walkInReason.trim() || undefined,
+          photoUploadId,
         })
-        .then((r) => r.data),
+        .then((r) => r.data);
+    },
     onSuccess: (created) => {
       void qc.invalidateQueries({ queryKey: ['gate-walk-ins', propertyId] });
       toast.saved(
@@ -138,6 +160,7 @@ export function GatePage() {
       setWalkInPhone('');
       setWalkInPlate('');
       setWalkInReason('');
+      setWalkInPhotoFile(null);
     },
     onError: (err) => toast.failed(errorMessage(err)),
   });
@@ -406,6 +429,81 @@ export function GatePage() {
                     onChange={(e) => setWalkInReason(e.target.value)}
                   />
                 </div>
+                {visitorPhotosEnabled ? (
+                  <div style={{ display: 'grid', gap: '0.45rem' }}>
+                    <p
+                      className="ad__sub"
+                      style={{
+                        margin: 0,
+                        padding: '0.55rem 0.7rem',
+                        borderRadius: 6,
+                        background: 'var(--bg-subtle, #f8fafc)',
+                        border: '1px solid var(--nx-border, #e2e8f0)',
+                      }}
+                    >
+                      {visitorPhotoNoticeText(visitorPhotoDays)}
+                    </p>
+                    <input
+                      ref={walkInPhotoInputRef}
+                      type="file"
+                      className="nx-sr"
+                      accept="image/*"
+                      capture="environment"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file) return;
+                        const check = checkUploadFile(file, PHOTO_TYPES);
+                        if (!check.ok) {
+                          toast.failed(check.error);
+                          return;
+                        }
+                        setWalkInPhotoFile(file);
+                      }}
+                    />
+                    {walkInPhotoPreviewUrl ? (
+                      <div style={{ display: 'grid', gap: '0.4rem' }}>
+                        <img
+                          src={walkInPhotoPreviewUrl}
+                          alt="Visitor preview"
+                          style={{
+                            maxWidth: '100%',
+                            maxHeight: 200,
+                            objectFit: 'cover',
+                            borderRadius: 6,
+                          }}
+                        />
+                        <div className="ad__rowbtns">
+                          <button
+                            type="button"
+                            className="nx-btn nx-btn--sm"
+                            disabled={createWalkIn.isPending}
+                            onClick={() => walkInPhotoInputRef.current?.click()}
+                          >
+                            Retake
+                          </button>
+                          <button
+                            type="button"
+                            className="nx-btn nx-btn--sm"
+                            disabled={createWalkIn.isPending}
+                            onClick={() => setWalkInPhotoFile(null)}
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        className="nx-btn"
+                        disabled={createWalkIn.isPending}
+                        onClick={() => walkInPhotoInputRef.current?.click()}
+                      >
+                        Take photo (optional)
+                      </button>
+                    )}
+                  </div>
+                ) : null}
                 <button
                   type="submit"
                   className="nx-btn nx-btn--primary"
@@ -415,7 +513,7 @@ export function GatePage() {
                 </button>
               </form>
 
-              {(walkInsQuery.data ?? []).filter((w) => !w.entryEventId).map((w) => {
+              {walkInList.filter((w) => !w.entryEventId).map((w) => {
                 const presentation = walkInCardState({
                   status: w.status,
                   decidedBy: w.decidedBy,
@@ -453,6 +551,12 @@ export function GatePage() {
                       {w.reason ? ` · ${w.reason}` : ''}
                       {w.plate ? ` · ${w.plate}` : ''}
                     </div>
+                    {w.hasPhoto && w.photoUploadId ? (
+                      <PrivateFilePreview
+                        path={`/uploads/${encodeURIComponent(w.photoUploadId)}/content`}
+                        alt={`Photo of ${w.visitorName}`}
+                      />
+                    ) : null}
                     {w.canGuardDecide ? (
                       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
                         <button

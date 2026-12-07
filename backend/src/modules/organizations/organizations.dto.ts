@@ -187,6 +187,19 @@ export class GateSettingsDto {
   @ValidateIf((o: GateSettingsDto) => o.pausedPassesMessage !== null)
   @IsString()
   pausedPassesMessage!: string | null;
+
+  @ApiProperty({
+    description: 'Let guards take a photo of walk-in visitors (default false)',
+  })
+  @IsBoolean()
+  visitorPhotos!: boolean;
+
+  @ApiProperty({
+    enum: [7, 14, 30, 60, 90],
+    description: 'Days to keep walk-in visitor photos (7, 14, 30, 60 or 90)',
+  })
+  @IsIn([7, 14, 30, 60, 90])
+  visitorPhotoDays!: number;
 }
 
 export class UpdateOrganizationDto {

@@ -10,6 +10,8 @@ import {
   retentionToSelectValue,
   validateExportReason,
   validateGateSettingsForm,
+  VISITOR_PHOTO_DAY_OPTIONS,
+  visitorPhotoNoticeText,
 } from './gateSettingsRules';
 
 describe('gateSettingsRules (frontend unit test 4)', () => {
@@ -22,6 +24,8 @@ describe('gateSettingsRules (frontend unit test 4)', () => {
         logRetentionMonths: '24',
         arrearsPausesNewPasses: false,
         pausedPassesMessage: '',
+        visitorPhotos: false,
+        visitorPhotoDays: '30',
       }),
     ).toEqual({
       ok: true,
@@ -32,6 +36,8 @@ describe('gateSettingsRules (frontend unit test 4)', () => {
         logRetentionMonths: 24,
         arrearsPausesNewPasses: false,
         pausedPassesMessage: null,
+        visitorPhotos: false,
+        visitorPhotoDays: 30,
       },
     });
 
@@ -46,6 +52,8 @@ describe('gateSettingsRules (frontend unit test 4)', () => {
         logRetentionMonths: retentionToSelectValue(null),
         arrearsPausesNewPasses: false,
         pausedPassesMessage: '',
+        visitorPhotos: false,
+        visitorPhotoDays: '30',
       }),
     ).toEqual({
       ok: true,
@@ -56,6 +64,8 @@ describe('gateSettingsRules (frontend unit test 4)', () => {
         logRetentionMonths: null,
         arrearsPausesNewPasses: false,
         pausedPassesMessage: null,
+        visitorPhotos: false,
+        visitorPhotoDays: 30,
       },
     });
 
@@ -68,6 +78,8 @@ describe('gateSettingsRules (frontend unit test 4)', () => {
         logRetentionMonths: '12',
         arrearsPausesNewPasses: false,
         pausedPassesMessage: '',
+        visitorPhotos: false,
+        visitorPhotoDays: '30',
       }).ok,
     ).toBe(false);
     expect(
@@ -78,6 +90,8 @@ describe('gateSettingsRules (frontend unit test 4)', () => {
         logRetentionMonths: '12',
         arrearsPausesNewPasses: false,
         pausedPassesMessage: '',
+        visitorPhotos: false,
+        visitorPhotoDays: '30',
       }).ok,
     ).toBe(false);
     expect(
@@ -88,6 +102,8 @@ describe('gateSettingsRules (frontend unit test 4)', () => {
         logRetentionMonths: '12',
         arrearsPausesNewPasses: false,
         pausedPassesMessage: '',
+        visitorPhotos: false,
+        visitorPhotoDays: '30',
       }).ok,
     ).toBe(false);
 
@@ -100,6 +116,8 @@ describe('gateSettingsRules (frontend unit test 4)', () => {
         logRetentionMonths: '12',
         arrearsPausesNewPasses: false,
         pausedPassesMessage: '',
+        visitorPhotos: false,
+        visitorPhotoDays: '30',
       }).ok,
     ).toBe(false);
     expect(
@@ -110,6 +128,8 @@ describe('gateSettingsRules (frontend unit test 4)', () => {
         logRetentionMonths: '12',
         arrearsPausesNewPasses: false,
         pausedPassesMessage: '',
+        visitorPhotos: false,
+        visitorPhotoDays: '30',
       }).ok,
     ).toBe(false);
 
@@ -122,6 +142,8 @@ describe('gateSettingsRules (frontend unit test 4)', () => {
         logRetentionMonths: '7',
         arrearsPausesNewPasses: false,
         pausedPassesMessage: '',
+        visitorPhotos: false,
+        visitorPhotoDays: '30',
       }).ok,
     ).toBe(false);
   });
@@ -139,6 +161,8 @@ describe('gateSettingsRules (frontend unit test 4)', () => {
         logRetentionMonths: '12',
         arrearsPausesNewPasses: true,
         pausedPassesMessage: '   ',
+        visitorPhotos: false,
+        visitorPhotoDays: '30',
       }),
     ).toEqual({
       ok: true,
@@ -149,6 +173,8 @@ describe('gateSettingsRules (frontend unit test 4)', () => {
         logRetentionMonths: 12,
         arrearsPausesNewPasses: true,
         pausedPassesMessage: null,
+        visitorPhotos: false,
+        visitorPhotoDays: 30,
       },
     });
 
@@ -160,6 +186,8 @@ describe('gateSettingsRules (frontend unit test 4)', () => {
         logRetentionMonths: '12',
         arrearsPausesNewPasses: true,
         pausedPassesMessage: '  Please call the estate office.  ',
+        visitorPhotos: false,
+        visitorPhotoDays: '30',
       }),
     ).toEqual({
       ok: true,
@@ -170,6 +198,8 @@ describe('gateSettingsRules (frontend unit test 4)', () => {
         logRetentionMonths: 12,
         arrearsPausesNewPasses: true,
         pausedPassesMessage: 'Please call the estate office.',
+        visitorPhotos: false,
+        visitorPhotoDays: 30,
       },
     });
 
@@ -181,6 +211,54 @@ describe('gateSettingsRules (frontend unit test 4)', () => {
         logRetentionMonths: '12',
         arrearsPausesNewPasses: true,
         pausedPassesMessage: 'a'.repeat(201),
+        visitorPhotos: false,
+        visitorPhotoDays: '30',
+      }).ok,
+    ).toBe(false);
+  });
+
+  it('validates visitorPhotos and visitorPhotoDays and builds the visitor notice with days (slice 8 unit test 3)', () => {
+    expect(VISITOR_PHOTO_DAY_OPTIONS.map((o) => o.days)).toEqual([7, 14, 30, 60, 90]);
+    expect(visitorPhotoNoticeText(30)).toBe(
+      "The guard may take a photo of you. It is shown only to the resident you're visiting and the estate's staff, and deleted after 30 days. You can ask not to have a photo taken.",
+    );
+    expect(visitorPhotoNoticeText(7)).toContain('deleted after 7 days');
+
+    expect(
+      validateGateSettingsForm({
+        walkInGuardWaitMinutes: '3',
+        exportReasonRequired: false,
+        privacyPolicyUrl: '',
+        logRetentionMonths: '12',
+        arrearsPausesNewPasses: false,
+        pausedPassesMessage: '',
+        visitorPhotos: true,
+        visitorPhotoDays: '14',
+      }),
+    ).toEqual({
+      ok: true,
+      value: {
+        walkInGuardWaitMinutes: 3,
+        exportReasonRequired: false,
+        privacyPolicyUrl: null,
+        logRetentionMonths: 12,
+        arrearsPausesNewPasses: false,
+        pausedPassesMessage: null,
+        visitorPhotos: true,
+        visitorPhotoDays: 14,
+      },
+    });
+
+    expect(
+      validateGateSettingsForm({
+        walkInGuardWaitMinutes: '3',
+        exportReasonRequired: false,
+        privacyPolicyUrl: '',
+        logRetentionMonths: '12',
+        arrearsPausesNewPasses: false,
+        pausedPassesMessage: '',
+        visitorPhotos: true,
+        visitorPhotoDays: '45',
       }).ok,
     ).toBe(false);
   });

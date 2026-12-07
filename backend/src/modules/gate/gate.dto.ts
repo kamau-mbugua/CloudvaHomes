@@ -212,6 +212,14 @@ export class CreateWalkInDto {
   @IsString()
   @MaxLength(80)
   reason?: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description: 'Optional WALK_IN_PHOTO upload id (when visitor photos are enabled)',
+  })
+  @IsOptional()
+  @IsUUID()
+  photoUploadId?: string | null;
 }
 
 export class DecideWalkInDto {

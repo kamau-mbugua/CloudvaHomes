@@ -1360,6 +1360,7 @@ model Upload {
   vacancyPhoto      VacancyPhoto?
   applicantDocument ApplicantDocument?
   estateDocument    EstateDocument?
+  walkIn            WalkIn?
 
   @@index([attachedAt, createdAt])
   @@map("uploads")
@@ -1377,6 +1378,7 @@ enum UploadPurpose {
   VACANCY_PHOTO
   APPLICANT_DOCUMENT
   ESTATE_DOCUMENT
+  WALK_IN_PHOTO
 }
 
 enum ExpenseCategory {
@@ -3570,6 +3572,7 @@ model WalkIn {
   decidedAt         DateTime?
   askedAt           DateTime     @default(now())
   entryEventId      String?      @unique @db.Uuid
+  photoUploadId     String?      @unique @db.Uuid
   createdAt         DateTime     @default(now())
   updatedAt         DateTime     @updatedAt
 
@@ -3579,6 +3582,7 @@ model WalkIn {
   decidedByTenant Tenant?        @relation("TenantDecidedWalkIns", fields: [decidedByTenantId], references: [id], onDelete: SetNull)
   decidedByUser   User?          @relation("DecidedWalkIns", fields: [decidedByUserId], references: [id], onDelete: SetNull)
   entryEvent      GateEvent?     @relation("WalkInEntryEvent", fields: [entryEventId], references: [id], onDelete: SetNull)
+  photoUpload     Upload?        @relation(fields: [photoUploadId], references: [id], onDelete: SetNull)
   gateEvents      GateEvent[]    @relation("WalkInGateEvents")
   notices         WalkInNotice[]
 

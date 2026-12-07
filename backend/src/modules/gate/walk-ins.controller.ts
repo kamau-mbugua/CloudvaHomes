@@ -1,7 +1,19 @@
-import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+  Res,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import type { Response } from 'express';
 import { ok } from '../../common/http/response.js';
 import { Public, RequireOrg, RequirePermission } from '../auth/decorators.js';
+import { sendFile } from '../files/uploads.controller.js';
 import {
   CreateWalkInDto,
   DecideWalkInDto,
@@ -20,6 +32,12 @@ export class PublicWalkInsController {
   @Get(':token')
   async get(@Param('token') token: string) {
     return ok(await this.walkIns.getPublicWalkIn(token));
+  }
+
+  @Get(':token/photo')
+  async photo(@Param('token') token: string, @Res({ passthrough: true }) res: Response) {
+    const { upload, data } = await this.walkIns.getPublicWalkInPhoto(token);
+    return sendFile(res, upload, data);
   }
 
   @Post(':token/approve')
@@ -50,8 +68,8 @@ export class GateWalkInsController {
 
   @Get('walk-ins')
   @RequirePermission('gate:record')
-  async list(@Query() q: GatePropertyQueryDto) {
-    return ok(await this.walkIns.listForGate(q.propertyId));
+  list(@Query() q: GatePropertyQueryDto) {
+    return this.walkIns.listForGate(q.propertyId);
   }
 
   @Post('walk-ins')

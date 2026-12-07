@@ -4,6 +4,7 @@ import { api, errorMessage } from '../../lib/api/client';
 import type { DataEnvelope } from '../../lib/api/types';
 import { formatDateTime } from '../../lib/dates';
 import { useToast } from '../../lib/useToast';
+import { PrivateFilePreview } from '../uploads/ui';
 import type { PublicWalkInView } from './types';
 import { walkInAnswerWording } from './walkInRules';
 
@@ -120,6 +121,13 @@ export function WalkInAnswerPage() {
           >
             {wording.message}
           </p>
+
+          {wording.canAnswer && walkIn.hasPhoto ? (
+            <PrivateFilePreview
+              path={`/public/walk-ins/${encodeURIComponent(token)}/photo`}
+              alt={`Photo of ${walkIn.visitorName}`}
+            />
+          ) : null}
 
           {wording.canAnswer ? (
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.6rem' }}>

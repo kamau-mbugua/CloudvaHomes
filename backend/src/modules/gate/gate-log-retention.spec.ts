@@ -32,6 +32,8 @@ describe('gate log retention rules (slice 6 unit tests 1–3)', () => {
       privacyPolicyUrl: null,
       arrearsPausesNewPasses: false,
       pausedPassesMessage: null,
+      visitorPhotos: false,
+      visitorPhotoDays: 30,
     };
 
     it('accepts null and allowed numbers, and rejects missing, 7, and "12"', () => {
