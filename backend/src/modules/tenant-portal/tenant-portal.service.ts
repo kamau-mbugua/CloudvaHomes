@@ -38,6 +38,7 @@ import { PaymentsService } from '../payments/payments.service.js';
 import { EstateDocumentsService } from '../portfolio/estate-documents/estate-documents.service.js';
 import { partyName } from '../portfolio/party-name.js';
 import { LeaseSigningService } from '../portfolio/tenancies/lease-signing.service.js';
+import { RenewalOffersService } from '../portfolio/tenancies/renewal-offers.service.js';
 import { TenanciesService } from '../portfolio/tenancies/tenancies.service.js';
 import { TenantsService } from '../portfolio/tenants/tenants.service.js';
 import { OWNING } from '../portfolio/units/units.service.js';
@@ -66,6 +67,7 @@ export class TenantPortalService {
     private readonly tenants: TenantsService,
     private readonly tenancies: TenanciesService,
     private readonly leaseSigning: LeaseSigningService,
+    private readonly renewalOffers: RenewalOffersService,
     private readonly invoices: InvoicesService,
     private readonly payments: PaymentsService,
     private readonly accounts: AccountsService,
@@ -899,5 +901,10 @@ export class TenantPortalService {
 
   estateDocumentFile(tenantId: string, documentId: string) {
     return this.as(tenantId, () => this.estateDocs.fileForOwner(tenantId, documentId));
+  }
+
+  /** Phase 17 slice 4: open renewal offers on this tenant's own active tenancies. */
+  openRenewalOffers(tenantId: string) {
+    return this.as(tenantId, () => this.renewalOffers.listOpenForTenant(tenantId));
   }
 }

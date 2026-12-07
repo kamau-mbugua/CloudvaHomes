@@ -56,6 +56,8 @@ export interface LeasePdfInput {
   orgInstructions?: string | null;
   /** Pre-rendered numbered clauses from a LeaseTemplate; omit to use the built-in clauses. */
   clauses?: string[];
+  /** Optional renewal summary paragraph rendered right above the clauses (phase 17 slice 4). */
+  renewalSummary?: string;
 }
 
 function statusBadgeFor(status: 'ACTIVE' | 'NOTICE' | 'ENDED'): StatusBadgeOptions {
@@ -74,6 +76,7 @@ export function renderLeasePdf({
   channels,
   orgInstructions,
   clauses: templateClauses,
+  renewalSummary,
 }: LeasePdfInput): Promise<Buffer> {
   const leaseRef = `LSE-${t.unit.property.code}-${t.unit.number}-${t.startDate.replace(/-/g, '')}`;
   const { doc, bytes, left, right } = a4(leaseRef, org.name);
@@ -256,6 +259,14 @@ export function renderLeasePdf({
 
   // 3. Standard Covenants & Clauses
   y += 14;
+  if (renewalSummary) {
+    doc
+      .font('Helvetica-Bold')
+      .fontSize(8.2)
+      .fillColor(PDF_BRAND.ink)
+      .text(renewalSummary, left, y, { width, lineGap: 1.5 });
+    y = doc.y + 8;
+  }
   doc
     .font('Helvetica-Bold')
     .fontSize(8)

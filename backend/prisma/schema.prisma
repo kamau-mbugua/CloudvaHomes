@@ -290,6 +290,7 @@ enum OtpPurpose {
   INSPECTION_SIGN
   RENTAL_ENQUIRY
   LEASE_SIGN
+  RENEWAL_ACCEPT
 }
 
 /// One-time recovery codes for an authenticator app (phase 26). Stored hashed with JWT_SECRET.
@@ -652,6 +653,7 @@ model Tenancy {
   inspections       Inspection[]
   signatures        Signature[]
   signatureRequests SignatureRequest[]
+  renewalOffers     RenewalOffer[]
   depositSettlement DepositSettlement?
   applicant         Applicant?
 
@@ -677,7 +679,8 @@ model LeaseTemplate {
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
-  tenancies Tenancy[]
+  tenancies     Tenancy[]
+  renewalOffers RenewalOffer[]
 
   @@index([orgId, archivedAt])
   @@map("lease_templates")
@@ -745,6 +748,7 @@ enum SignatureMethod {
 
 enum SignatureRequestKind {
   LEASE
+  RENEWAL
 }
 
 enum SignatureRequestStatus {
@@ -782,6 +786,7 @@ model SignatureRequest {
   countersignUserAgent  String?
   finalUploadId         String?                @unique @db.Uuid
   finalSha256           String?
+  renewalOfferId        String?                @unique @db.Uuid
   declinedAt            DateTime?
   declineReason         String?
   cancelledAt           DateTime?
@@ -790,13 +795,68 @@ model SignatureRequest {
   createdAt             DateTime               @default(now())
   updatedAt             DateTime               @updatedAt
 
-  tenancy        Tenancy @relation(fields: [tenancyId], references: [id], onDelete: Cascade)
-  documentUpload Upload  @relation("SignatureRequestDocument", fields: [documentUploadId], references: [id], onDelete: Restrict)
-  finalUpload    Upload? @relation("SignatureRequestFinal", fields: [finalUploadId], references: [id], onDelete: Restrict)
+  tenancy        Tenancy       @relation(fields: [tenancyId], references: [id], onDelete: Cascade)
+  documentUpload Upload        @relation("SignatureRequestDocument", fields: [documentUploadId], references: [id], onDelete: Restrict)
+  finalUpload    Upload?       @relation("SignatureRequestFinal", fields: [finalUploadId], references: [id], onDelete: Restrict)
+  renewalOffer   RenewalOffer? @relation("RenewalOfferSignature", fields: [renewalOfferId], references: [id], onDelete: SetNull)
 
   @@index([orgId, tenancyId, createdAt])
   @@index([orgId, status, expiresAt])
   @@map("signature_requests")
+}
+
+enum RenewalOfferStatus {
+  SENT
+  VIEWED
+  SIGNING
+  ACCEPTED
+  DECLINED
+  WITHDRAWN
+  EXPIRED
+}
+
+/// Phase 17, slice 4: renewal offer sent from 60 days before lease end.
+/// At most one open (SENT/VIEWED/SIGNING) offer per tenancy (`renewal_offers_tenancy_open_idx`).
+model RenewalOffer {
+  id                  String             @id @default(uuid(7)) @db.Uuid
+  orgId               String             @db.Uuid
+  tenancyId           String             @db.Uuid
+  status              RenewalOfferStatus @default(SENT)
+  currentLeaseEndDate DateTime           @db.Date
+  newLeaseEndDate     DateTime           @db.Date
+  newRent             BigInt?
+  effectivePeriod     String?
+  leaseTemplateId     String?            @db.Uuid
+  message             String?
+  tokenHash           String             @unique
+  tokenEnc            Bytes
+  sentById            String             @db.Uuid
+  sentAt              DateTime           @default(now())
+  viewedAt            DateTime?
+  talkRequestedAt     DateTime?
+  talkNote            String?
+  acceptedAt          DateTime?
+  acceptOtpCodeId     String?            @db.Uuid
+  acceptIp            String?
+  acceptUserAgent     String?
+  declinedAt          DateTime?
+  declineReason       String?
+  withdrawnAt         DateTime?
+  withdrawnById       String?            @db.Uuid
+  appliedAt           DateTime?
+  reminded30At        DateTime?
+  reminded14At        DateTime?
+  expiresAt           DateTime
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+
+  tenancy          Tenancy           @relation(fields: [tenancyId], references: [id], onDelete: Cascade)
+  leaseTemplate    LeaseTemplate?    @relation(fields: [leaseTemplateId], references: [id], onDelete: Restrict)
+  signatureRequest SignatureRequest? @relation("RenewalOfferSignature")
+
+  @@index([orgId, tenancyId, createdAt])
+  @@index([orgId, status, expiresAt])
+  @@map("renewal_offers")
 }
 
 /// Evidence of a tenant e-signature (phase 19 inspections; reused by phase 17 leases).

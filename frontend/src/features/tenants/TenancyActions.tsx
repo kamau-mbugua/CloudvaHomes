@@ -6,6 +6,7 @@ import { api } from '../../lib/api/client';
 import type { DataEnvelope } from '../../lib/api/types';
 import type { Organization } from '../../lib/auth/types';
 import { formatDateTime, formatDay, isDay, todayInNairobi } from '../../lib/dates';
+import { formatKES, parseAmount } from '../../lib/money';
 import type { LeaseTemplate } from '../settings/leaseTemplateRules';
 import { useCan } from '../../lib/auth/useAuth';
 import { saveBlob } from '../../lib/files';
@@ -75,7 +76,7 @@ export function TenancyActions({ tenancy, size = 'sm' }: { tenancy: TenancyLike;
   const canInvoice = useCan('invoices:create');
   const canSeeInvoices = useCan('invoices:view');
   const canEditSettings = useCan('settings:update');
-  const [dialog, setDialog] = useState<'notice' | 'noticePeriod' | 'moveOut' | 'finalBill' | 'unitStatement' | 'moveInInvoice' | 'signedLease' | 'leaseTemplate' | 'leaseSigning' | 'withdraw' | 'waive' | 'delete' | 'renew' | 'rentChange' | 'inspectIn' | 'inspectOut' | null>(null);
+  const [dialog, setDialog] = useState<'notice' | 'noticePeriod' | 'moveOut' | 'finalBill' | 'unitStatement' | 'moveInInvoice' | 'signedLease' | 'leaseTemplate' | 'leaseSigning' | 'renewalOffers' | 'withdraw' | 'waive' | 'delete' | 'renew' | 'rentChange' | 'inspectIn' | 'inspectOut' | null>(null);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
 
   const who = personName(tenancy.tenant);
@@ -172,6 +173,7 @@ export function TenancyActions({ tenancy, size = 'sm' }: { tenancy: TenancyLike;
             ? [
                 { label: 'Lease template', onSelect: () => setDialog('leaseTemplate'), disabled: busy },
                 { label: 'Send lease for signing', onSelect: () => setDialog('leaseSigning'), disabled: busy },
+                { label: 'Offer renewal', onSelect: () => setDialog('renewalOffers'), disabled: busy },
               ]
             : []),
         ]}
@@ -253,7 +255,355 @@ export function TenancyActions({ tenancy, size = 'sm' }: { tenancy: TenancyLike;
           onDone={refresh}
         />
       ) : null}
+      {dialog === 'renewalOffers' ? (
+        <RenewalOffersDialog
+          tenancy={tenancy}
+          who={who}
+          canUpdate={canUpdate}
+          onClose={() => setDialog(null)}
+          onDone={refresh}
+        />
+      ) : null}
     </>
+  );
+}
+
+interface StaffRenewalOfferItem {
+  id: string;
+  tenancyId: string;
+  status: 'SENT' | 'VIEWED' | 'SIGNING' | 'ACCEPTED' | 'DECLINED' | 'WITHDRAWN' | 'EXPIRED';
+  currentLeaseEndDate: string;
+  newLeaseEndDate: string;
+  newRent: number | null;
+  effectivePeriod: string | null;
+  leaseTemplate: { id: string; name: string } | null;
+  message: string | null;
+  sentAt: string;
+  viewedAt: string | null;
+  talkRequestedAt: string | null;
+  talkNote: string | null;
+  acceptedAt: string | null;
+  declinedAt: string | null;
+  declineReason: string | null;
+  withdrawnAt: string | null;
+  appliedAt: string | null;
+  expiresAt: string;
+  sentBy: { id: string; name: string };
+  signatureRequest: {
+    id: string;
+    status: string;
+    signedAt: string | null;
+    countersignedAt: string | null;
+  } | null;
+  smsSent?: boolean;
+}
+
+function addDaysYmd(ymd: string, delta: number): string {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const dt = new Date(Date.UTC(y!, m! - 1, d! + delta));
+  return dt.toISOString().slice(0, 10);
+}
+
+function defaultRenewalEnd(currentEnd: string): string {
+  const [y, m, d] = currentEnd.split('-').map(Number);
+  const lastDay = new Date(Date.UTC(y! + 1, m!, 0)).getUTCDate();
+  const clamped = Math.min(d!, lastDay);
+  return `${y! + 1}-${String(m!).padStart(2, '0')}-${String(clamped).padStart(2, '0')}`;
+}
+
+function defaultRenewalRentPeriod(currentEnd: string): string {
+  const [y, m] = currentEnd.split('-').map(Number);
+  const dt = new Date(Date.UTC(y!, m!, 1));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+function RenewalOffersDialog({
+  tenancy,
+  who,
+  canUpdate,
+  onClose,
+  onDone,
+}: {
+  tenancy: TenancyLike;
+  who: string;
+  canUpdate: boolean;
+  onClose: () => void;
+  onDone: () => Promise<unknown>;
+}) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const offerKey = ['tenancy-renewal-offers', tenancy.id] as const;
+
+  const currentEnd = tenancy.leaseEndDate ?? null;
+  const today = todayInNairobi();
+  const opensOn = currentEnd ? addDaysYmd(currentEnd, -60) : null;
+  const inWindow = Boolean(
+    tenancy.status === 'ACTIVE' && currentEnd && opensOn && today >= opensOn && today <= currentEnd,
+  );
+
+  const [newLeaseEndDate, setNewLeaseEndDate] = useState(() =>
+    currentEnd ? defaultRenewalEnd(currentEnd) : '',
+  );
+  const [changeRent, setChangeRent] = useState(false);
+  const [newRentText, setNewRentText] = useState('');
+  const [effectivePeriod, setEffectivePeriod] = useState(() =>
+    currentEnd ? defaultRenewalRentPeriod(currentEnd) : '',
+  );
+  const [leaseTemplateId, setLeaseTemplateId] = useState(tenancy.leaseTemplate?.id ?? '');
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState<string | null>(null);
+
+  const offersQuery = useQuery({
+    queryKey: offerKey,
+    queryFn: () =>
+      api
+        .get<DataEnvelope<StaffRenewalOfferItem[]>>(`/tenancies/${tenancy.id}/renewal-offers`)
+        .then((r) => r.data),
+  });
+  const templatesQuery = useQuery({
+    queryKey: ['lease-templates', { includeArchived: false }],
+    queryFn: () => api.get<DataEnvelope<LeaseTemplate[]>>('/lease-templates').then((r) => r.data),
+  });
+
+  const offers = offersQuery.data ?? [];
+  const hasOpen = offers.some(
+    (o) => o.status === 'SENT' || o.status === 'VIEWED' || o.status === 'SIGNING',
+  );
+
+  const create = useMutation({
+    mutationFn: () => {
+      const payload: Record<string, unknown> = {
+        newLeaseEndDate,
+        ...(leaseTemplateId ? { leaseTemplateId } : {}),
+        ...(message.trim() ? { message: message.trim() } : {}),
+      };
+      if (changeRent) {
+        const parsed = parseAmount(newRentText);
+        if (!parsed.ok) {
+          throw new Error(parsed.error);
+        }
+        payload.newRent = parsed.minor;
+        payload.effectivePeriod = effectivePeriod;
+      }
+      return api
+        .post<DataEnvelope<StaffRenewalOfferItem>>(`/tenancies/${tenancy.id}/renewal-offers`, payload)
+        .then((r) => r.data);
+    },
+    onSuccess: async (created) => {
+      toast.saved(
+        created.smsSent === false
+          ? 'Renewal offer created, but SMS could not be sent.'
+          : `Renewal offer sent to ${who}.`,
+      );
+      setMessage('');
+      setError(null);
+      await queryClient.invalidateQueries({ queryKey: offerKey });
+      await onDone();
+    },
+    onError: (err) => {
+      setError(err instanceof Error && !('status' in err) ? err.message : portfolioErrorMessage(err));
+    },
+  });
+
+  const withdraw = useMutation({
+    mutationFn: (oid: string) =>
+      api.post(`/tenancies/${tenancy.id}/renewal-offers/${oid}/withdraw`, {}),
+    onSuccess: async () => {
+      toast.saved('Renewal offer withdrawn.');
+      await queryClient.invalidateQueries({ queryKey: offerKey });
+      await onDone();
+    },
+    onError: (err) => toast.failed(portfolioErrorMessage(err)),
+  });
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!isDay(newLeaseEndDate)) {
+      setError('Enter a valid new lease end date (YYYY-MM-DD).');
+      return;
+    }
+    setError(null);
+    create.mutate();
+  };
+
+  return (
+    <Sheet title={`Renewal offers — ${who}`} busy={create.isPending || withdraw.isPending} onClose={onClose}>
+      <div style={{ display: 'grid', gap: '0.9rem' }}>
+        {canUpdate ? (
+          inWindow && !hasOpen ? (
+            <form className="ag__card" style={{ padding: '0.85rem', display: 'grid', gap: '0.65rem' }} onSubmit={submit} noValidate>
+              <strong>Offer renewal</strong>
+              <div className="ad__sub">Current lease ends {formatDay(currentEnd!)}</div>
+
+              <Field id="ren-new-end" label="New lease end date">
+                <input
+                  id="ren-new-end"
+                  type="date"
+                  value={newLeaseEndDate}
+                  onChange={(e) => setNewLeaseEndDate(e.target.value)}
+                />
+              </Field>
+
+              <label className="chk">
+                <input
+                  type="checkbox"
+                  checked={changeRent}
+                  onChange={(e) => setChangeRent(e.target.checked)}
+                />
+                <span>Include a new monthly rent</span>
+              </label>
+
+              {changeRent ? (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+                  <Field id="ren-new-rent" label="New rent (KES)">
+                    <input
+                      id="ren-new-rent"
+                      type="text"
+                      inputMode="decimal"
+                      placeholder="e.g. 48000"
+                      value={newRentText}
+                      onChange={(e) => setNewRentText(e.target.value)}
+                    />
+                  </Field>
+                  <Field id="ren-period" label="From month (YYYY-MM)">
+                    <input
+                      id="ren-period"
+                      type="month"
+                      value={effectivePeriod}
+                      onChange={(e) => setEffectivePeriod(e.target.value)}
+                    />
+                  </Field>
+                </div>
+              ) : null}
+
+              <Field id="ren-template" label="Lease template" optional>
+                <select
+                  id="ren-template"
+                  value={leaseTemplateId}
+                  onChange={(e) => setLeaseTemplateId(e.target.value)}
+                >
+                  <option value="">Keep current / organisation default</option>
+                  {(templatesQuery.data ?? []).map((tpl) => (
+                    <option key={tpl.id} value={tpl.id}>
+                      {tpl.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+
+              <Field id="ren-message" label="Message to tenant" optional>
+                <textarea
+                  id="ren-message"
+                  rows={2}
+                  maxLength={500}
+                  placeholder="Optional note about the renewal offer"
+                  value={message}
+                  onChange={(e) => setMessage(e.target.value)}
+                />
+              </Field>
+
+              {error ? (
+                <p className="nx-sheet__error" role="alert">
+                  {error}
+                </p>
+              ) : null}
+
+              <div>
+                <button
+                  type="submit"
+                  className="nx-btn nx-btn--sm nx-btn--primary"
+                  disabled={create.isPending}
+                >
+                  {create.isPending ? 'Sending offer…' : 'Send renewal offer'}
+                </button>
+              </div>
+            </form>
+          ) : !hasOpen ? (
+            <div className="ag__card" style={{ padding: '0.85rem' }}>
+              <p className="ad__muted" style={{ margin: 0 }}>
+                {!currentEnd
+                  ? 'Set a lease end date on this tenancy before sending a renewal offer.'
+                  : tenancy.status !== 'ACTIVE'
+                    ? 'Only an active tenancy (not under notice) can receive a renewal offer.'
+                    : today < opensOn!
+                      ? `Renewal offers open on ${formatDay(opensOn!)} (60 days before the lease ends).`
+                      : `This lease passed its end date (${formatDay(currentEnd)}).`}
+              </p>
+            </div>
+          ) : null
+        ) : null}
+
+        <div style={{ display: 'grid', gap: '0.5rem' }}>
+          <strong>Offers</strong>
+          {offersQuery.isPending ? <p className="ad__sub">Loading…</p> : null}
+          {!offersQuery.isPending && offers.length === 0 ? (
+            <p className="ad__muted" style={{ margin: 0 }}>
+              No renewal offers sent for this tenancy yet.
+            </p>
+          ) : null}
+          {offers.map((o) => {
+            const canWithdraw =
+              canUpdate && (o.status === 'SENT' || o.status === 'VIEWED' || o.status === 'SIGNING');
+            return (
+              <div
+                key={o.id}
+                className="ag__card"
+                style={{ padding: '0.75rem', display: 'grid', gap: '0.35rem' }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                  <strong>{o.status}</strong>
+                  <span className="ad__sub">Sent {formatDateTime(o.sentAt)}</span>
+                </div>
+                <div className="ad__sub">
+                  New end: <strong>{formatDay(o.newLeaseEndDate)}</strong>
+                  {o.newRent !== null && o.effectivePeriod
+                    ? ` · Rent ${formatKES(o.newRent)} from ${o.effectivePeriod}`
+                    : ' · Rent unchanged'}
+                </div>
+                {o.leaseTemplate ? (
+                  <div className="ad__sub">Template: {o.leaseTemplate.name}</div>
+                ) : null}
+                {o.talkRequestedAt ? (
+                  <div className="ad__sub">
+                    <strong>Talk requested</strong> ({formatDateTime(o.talkRequestedAt)})
+                    {o.talkNote ? ` — "${o.talkNote}"` : ''}
+                  </div>
+                ) : null}
+                {o.status === 'SIGNING' && o.signatureRequest ? (
+                  <div className="ad__sub">
+                    Signing status: <strong>{o.signatureRequest.status}</strong>
+                  </div>
+                ) : null}
+                {o.declinedAt ? (
+                  <div className="ad__sub">
+                    Declined {formatDateTime(o.declinedAt)}
+                    {o.declineReason ? ` — "${o.declineReason}"` : ''}
+                  </div>
+                ) : null}
+                {canWithdraw ? (
+                  <div className="ad__rowbtns" style={{ marginTop: '0.25rem' }}>
+                    <button
+                      type="button"
+                      className="nx-btn nx-btn--sm"
+                      disabled={withdraw.isPending}
+                      onClick={() => withdraw.mutate(o.id)}
+                    >
+                      Withdraw
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="sh__foot">
+          <button type="button" className="nx-btn" onClick={onClose}>
+            Close
+          </button>
+        </div>
+      </div>
+    </Sheet>
   );
 }
 

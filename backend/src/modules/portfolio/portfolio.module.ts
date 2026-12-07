@@ -3,6 +3,7 @@ import { InspectionsService } from './inspections/inspections.service.js';
 import { Module } from '@nestjs/common';
 import { RentChangesService } from './tenancies/rent-changes.service.js';
 import { FilesModule } from '../files/files.module.js';
+import { JobsGuard, JobTokenVerifier } from '../jobs/job-auth.js';
 import {
   UnitCategoriesController,
   UnitFeaturesController,
@@ -23,6 +24,12 @@ import {
 import { LeaseSigningService } from './tenancies/lease-signing.service.js';
 import { LeaseTemplatesController } from './tenancies/lease-templates.controller.js';
 import { LeaseTemplatesService } from './tenancies/lease-templates.service.js';
+import {
+  PublicRenewalOffersController,
+  RenewalJobsController,
+  StaffRenewalOffersController,
+} from './tenancies/renewal-offers.controller.js';
+import { RenewalOffersService } from './tenancies/renewal-offers.service.js';
 import { TenanciesController } from './tenancies/tenancies.controller.js';
 import { TenanciesService } from './tenancies/tenancies.service.js';
 import { TenantsController } from './tenants/tenants.controller.js';
@@ -48,6 +55,9 @@ import { UnitsService } from './units/units.service.js';
     LeaseTemplatesController,
     StaffLeaseSigningController,
     PublicLeaseSigningController,
+    StaffRenewalOffersController,
+    PublicRenewalOffersController,
+    RenewalJobsController,
     InspectionsController,
     EstateDocumentsController,
   ],
@@ -61,9 +71,12 @@ import { UnitsService } from './units/units.service.js';
     TenanciesService,
     LeaseTemplatesService,
     LeaseSigningService,
+    RenewalOffersService,
     RentChangesService,
     InspectionsService,
     EstateDocumentsService,
+    JobTokenVerifier,
+    JobsGuard,
   ],
   exports: [
     IdNumbers,
@@ -73,9 +86,12 @@ import { UnitsService } from './units/units.service.js';
     TenanciesService,
     LeaseTemplatesService,
     LeaseSigningService,
+    RenewalOffersService,
     RentChangesService,
     InspectionsService,
     EstateDocumentsService,
+    JobTokenVerifier,
+    JobsGuard,
   ],
 })
 export class PortfolioModule {}

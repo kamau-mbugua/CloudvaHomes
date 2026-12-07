@@ -14,6 +14,7 @@ export const SMS_TYPE_LABEL: Record<string, string> = {
   admin_2fa: 'Admin sign-in code',
   inspection_sign: 'Inspection signing code',
   lease_sign: 'Lease signing code',
+  renewal_accept: 'Renewal acceptance code',
   invitation: 'Invitation',
   operator_welcome: 'Operator welcome',
   owner_portal_access: 'Owner portal access',
@@ -42,6 +43,9 @@ export const SMS_TYPE_LABEL: Record<string, string> = {
   lease_signing: 'Lease signing link',
   lease_signed: 'Signed lease ready',
   lease_signing_cancelled: 'Lease signing cancelled',
+  renewal_offer: 'Renewal offer',
+  renewal_reminder: 'Renewal reminder',
+  renewal_talk: 'Renewal: tenant asks to talk',
 };
 
 /** Types KodiHQ sends about people's accounts, then organisations' own (filter order). */
@@ -53,6 +57,7 @@ export const PLATFORM_TYPES = [
   'admin_2fa',
   'inspection_sign',
   'lease_sign',
+  'renewal_accept',
   'invitation',
   'operator_welcome',
   'owner_portal_access',
@@ -83,6 +88,9 @@ export const ORG_TYPES = [
   'lease_signing',
   'lease_signed',
   'lease_signing_cancelled',
+  'renewal_offer',
+  'renewal_reminder',
+  'renewal_talk',
 ];
 
 export function smsTypeLabel(type: string): string {

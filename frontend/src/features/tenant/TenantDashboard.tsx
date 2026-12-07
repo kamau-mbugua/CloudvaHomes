@@ -88,6 +88,32 @@ export function TenantDashboard() {
     .flatMap((q) => q.data ?? [])
     .filter((r) => !tenancyId || r.tenancyId === tenancyId);
 
+  const renewalOfferQueries = useQueries({
+    queries: ids.map((id) => ({
+      queryKey: [...keys.account(id), 'renewal-offers'],
+      queryFn: () =>
+        api
+          .get<unknown>(`/tenant/accounts/${encodeURIComponent(id)}/renewal-offers`)
+          .then((b) =>
+            unwrap<
+              {
+                id: string;
+                tenancyId: string;
+                status: string;
+                unitNumber: string;
+                propertyName: string;
+                currentLeaseEndDate: string;
+                newLeaseEndDate: string;
+                offerPath: string;
+              }[]
+            >(b),
+          ),
+    })),
+  });
+  const openRenewalOffers = renewalOfferQueries
+    .flatMap((q) => q.data ?? [])
+    .filter((r) => !tenancyId || r.tenancyId === tenancyId);
+
   const rows = toPayByLandlord(o, scope);
   const total = heroTotal(rows);
   const owing = rows.filter((r) => r.owed > 0);
@@ -112,6 +138,35 @@ export function TenantDashboard() {
 
   return (
     <div className="ow__stack td">
+      {openRenewalOffers.length > 0 ? (
+        <section aria-label="Lease renewal offer" style={{ display: 'grid', gap: '0.5rem' }}>
+          {openRenewalOffers.map((r) => (
+            <div
+              key={r.id}
+              className="ag__card"
+              style={{
+                padding: '0.9rem 1rem',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 12,
+                flexWrap: 'wrap',
+              }}
+            >
+              <div>
+                <strong>Your lease renewal offer</strong>
+                <div className="ad__sub">
+                  Unit {r.unitNumber} · {r.propertyName} · Renew to {formatDay(r.newLeaseEndDate)} ·
+                  Reply by {formatDay(r.currentLeaseEndDate)}
+                </div>
+              </div>
+              <Link to={r.offerPath} className="nx-btn nx-btn--sm nx-btn--primary">
+                Review offer
+              </Link>
+            </div>
+          ))}
+        </section>
+      ) : null}
       {openLeaseSignings.length > 0 ? (
         <section aria-label="Lease to sign" style={{ display: 'grid', gap: '0.5rem' }}>
           {openLeaseSignings.map((r) => (

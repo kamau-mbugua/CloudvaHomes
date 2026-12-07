@@ -233,6 +233,21 @@ export class NotificationsService {
     });
   }
 
+  async sendRenewalAcceptCode(
+    phone: string,
+    unitNumber: string,
+    code: string,
+    minutes: number,
+  ): Promise<void> {
+    const smsText =
+      `Your KodiHQ code to accept the lease renewal for unit ${unitNumber} is ${code}. ` +
+      `Don't share it. It expires in ${minutes} minutes.`;
+    await this.dispatchSms({ kind: 'platform', type: 'renewal_accept' }, phone, smsText, {
+      value: code,
+      label: 'Code',
+    });
+  }
+
   async sendCode(
     to: Recipient,
     purpose: 'login' | 'reset' | 'step-up' | 'admin-2fa' | 'inspection-sign',

@@ -1119,7 +1119,15 @@ export class TenanciesService {
     return toTenancy(updated);
   }
 
-  async forLeasePdf(id: string, opts?: { previewTemplateId?: string }): Promise<LeasePdfInput> {
+  async forLeasePdf(
+    id: string,
+    opts?: {
+      previewTemplateId?: string;
+      leaseEndDate?: string;
+      rentAmount?: bigint;
+      renewalSummary?: string;
+    },
+  ): Promise<LeasePdfInput> {
     const t = await this.db.tenancy.findFirst({
       where: { AND: [{ id }, tenancyScope()] },
       include: {
@@ -1194,8 +1202,9 @@ export class TenanciesService {
     }
 
     const startDate = formatDateOnly(t.startDate);
-    const leaseEndDate = formatDateOnlyOrNull(t.leaseEndDate);
-    const pdfEndDate = formatDateOnlyOrNull(t.endDate ?? t.leaseEndDate);
+    const effectiveRent = opts?.rentAmount ?? t.rentAmount;
+    const leaseEndDate = opts?.leaseEndDate ?? formatDateOnlyOrNull(t.leaseEndDate);
+    const pdfEndDate = opts?.leaseEndDate ?? formatDateOnlyOrNull(t.endDate ?? t.leaseEndDate);
 
     const clauses = rawTemplateClauses
       ? renderTemplateClauses(
@@ -1209,7 +1218,7 @@ export class TenanciesService {
             tenantFirstName: t.tenant.firstName,
             tenantLastName: t.tenant.lastName,
             tenantCode: t.tenant.code,
-            rentAmount: t.rentAmount,
+            rentAmount: effectiveRent,
             depositHeld: t.depositHeld,
             billingDay: t.billingDay,
             startDate,
@@ -1230,7 +1239,7 @@ export class TenanciesService {
       tenancy: {
         id: t.id,
         status: t.status,
-        rentAmount: t.rentAmount,
+        rentAmount: effectiveRent,
         billingDay: t.billingDay,
         depositHeld: t.depositHeld,
         startDate,
@@ -1271,6 +1280,7 @@ export class TenanciesService {
       })),
       orgInstructions: docInstructions.invoiceInstructions,
       ...(clauses ? { clauses } : {}),
+      ...(opts?.renewalSummary ? { renewalSummary: opts.renewalSummary } : {}),
     };
   }
 

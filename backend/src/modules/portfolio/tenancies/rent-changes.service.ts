@@ -147,6 +147,16 @@ export class RentChangesService {
   /** A later lease end, optionally with a new rent from a chosen month. */
   async renew(tenancyId: string, dto: RenewTenancyDto) {
     const t = await this.staying(tenancyId);
+    const openOffer = await this.db.renewalOffer.findFirst({
+      where: { tenancyId, status: { in: ['SENT', 'VIEWED', 'SIGNING'] } },
+      select: { id: true },
+    });
+    if (openOffer) {
+      throw AppError.conflict(
+        'An open renewal offer exists for this tenancy. Withdraw it before renewing directly.',
+        'RENEWAL_OFFER_OPEN',
+      );
+    }
     if (parseDateOnly(dto.leaseEndDate) <= t.startDate) {
       throw AppError.fieldInvalid('leaseEndDate', 'The lease must end after the move-in date');
     }

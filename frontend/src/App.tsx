@@ -65,6 +65,7 @@ const WorkOrderLinkPage = lazy(() => import('./features/maintenance/WorkOrderLin
 const VisitorPassPublicPage = lazy(() => import('./features/gate/VisitorPassPublicPage').then((m) => ({ default: m.VisitorPassPublicPage })));
 const WalkInAnswerPage = lazy(() => import('./features/gate/WalkInAnswerPage').then((m) => ({ default: m.WalkInAnswerPage })));
 const LeaseSigningPage = lazy(() => import('./features/leases/LeaseSigningPage').then((m) => ({ default: m.LeaseSigningPage })));
+const RenewalOfferPage = lazy(() => import('./features/leases/RenewalOfferPage').then((m) => ({ default: m.RenewalOfferPage })));
 const GatePage = lazy(() => import('./features/gate/GatePage').then((m) => ({ default: m.GatePage })));
 const StaffVisitorsPage = lazy(() => import('./features/gate/StaffVisitorsPage').then((m) => ({ default: m.StaffVisitorsPage })));
 const TenantVisitorsPage = lazy(() => import('./features/tenant/TenantVisitorsPage').then((m) => ({ default: m.TenantVisitorsPage })));
@@ -249,6 +250,7 @@ export default function App() {
               <Route path="/v/:token" element={<VisitorPassPublicPage />} />
               <Route path="/a/:token" element={<WalkInAnswerPage />} />
               <Route path="/l/:token" element={<LeaseSigningPage />} />
+              <Route path="/o/:token" element={<RenewalOfferPage />} />
               <Route
                 path="/gate"
                 element={(

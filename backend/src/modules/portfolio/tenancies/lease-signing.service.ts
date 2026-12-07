@@ -49,6 +49,8 @@ import {
   leaseSigningTokenContext,
   leaseSignTarget,
 } from './lease-signing.rules.js';
+import { applyRenewal } from './renewal-apply.js';
+import { isRenewalWithinTwoYears, renewalSummaryParagraph } from './renewal-offers.rules.js';
 import { TenanciesService } from './tenancies.service.js';
 
 const OPEN_REQUEST_UNIQUE_IDX = 'signature_requests_tenancy_open_idx';
@@ -213,6 +215,18 @@ export class LeaseSigningService {
     }
 
     // 6. Block if already e-signed (COMPLETED) or awaiting counter-signature (SIGNED)
+    if (dto.kind === 'LEASE' && tenancy.leaseUploadId) {
+      const currentIsFinal = await this.db.signatureRequest.findFirst({
+        where: { finalUploadId: tenancy.leaseUploadId },
+        select: { id: true },
+      });
+      if (currentIsFinal) {
+        throw AppError.conflict(
+          'This tenancy already has a completed e-signed lease.',
+          'LEASE_ALREADY_E_SIGNED',
+        );
+      }
+    }
     const completedExisting = await this.db.signatureRequest.findFirst({
       where: { tenancyId: tenancy.id, kind: dto.kind, status: 'COMPLETED' },
       select: { id: true },
@@ -341,6 +355,222 @@ export class LeaseSigningService {
         : { id: ctx.userId, name: '' },
       sentTo: maskPhoneForSignature(phone),
       signature: null,
+      smsSent,
+    };
+  }
+
+  /**
+   * Creates a `RENEWAL` signature request from an accepted renewal offer when e-signing is on.
+   * Must be called inside `runWithContext(emptyContext({ orgId, userId: offer.sentById, ... }))`.
+   * Uses `isRenewalWithinTwoYears` (from day after current end) instead of slice 2's startDate check.
+   */
+  async createForRenewalOffer(offer: {
+    id: string;
+    orgId: string;
+    tenancyId: string;
+    currentLeaseEndDate: Date;
+    newLeaseEndDate: Date;
+    newRent: bigint | null;
+    effectivePeriod: string | null;
+    leaseTemplateId: string | null;
+    sentById: string;
+  }) {
+    const ctx = orgContext();
+    const org = await this.db.organization.findUniqueOrThrow({
+      where: { id: ctx.orgId },
+      select: { id: true, name: true, kind: true, settings: true },
+    });
+    if (org.kind === 'HOST') {
+      throw AppError.conflict("Short-stay hosts don't have tenancies", 'HOST_ORG_NO_TENANCIES');
+    }
+    if (!readLeaseSettings(org.settings).eSignEnabled) {
+      throw AppError.conflict(
+        'Electronic lease signing is switched off for this organisation.',
+        'E_SIGNING_OFF',
+      );
+    }
+
+    const tenancy = await this.db.tenancy.findUnique({
+      where: { id: offer.tenancyId },
+      include: {
+        tenant: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            phone: true,
+            userId: true,
+            phoneChangedAt: true,
+            createdAt: true,
+          },
+        },
+        unit: {
+          select: {
+            id: true,
+            number: true,
+            property: { select: { id: true, name: true } },
+          },
+        },
+      },
+    });
+    if (!tenancy) throw AppError.notFound('Tenancy');
+    if (tenancy.kind === 'OWNERSHIP') throw ownershipTenancyError();
+    if (tenancy.status !== 'ACTIVE') {
+      throw AppError.conflict(
+        'Only an active tenancy can accept a renewal offer.',
+        'TENANCY_NOT_ACTIVE',
+      );
+    }
+
+    const currentEndDay = formatDateOnly(offer.currentLeaseEndDate);
+    const newEndDay = formatDateOnly(offer.newLeaseEndDate);
+    if (!isRenewalWithinTwoYears(currentEndDay, newEndDay)) {
+      throw new AppError(
+        422,
+        'RENEWAL_TOO_LONG',
+        'Renewals longer than two years cannot be signed electronically.',
+      );
+    }
+
+    const now = new Date();
+    const phone = this.assertLeasePhoneSettled(tenancy.tenant, now);
+
+    // Expire any stale open RENEWAL requests first, then check none open/awaiting countersign
+    await this.db.signatureRequest.updateMany({
+      where: {
+        tenancyId: tenancy.id,
+        kind: 'RENEWAL',
+        status: { in: ['SENT', 'VIEWED'] },
+        expiresAt: { lte: now },
+      },
+      data: { status: 'EXPIRED' },
+    });
+    const openRenewalReq = await this.db.signatureRequest.findFirst({
+      where: {
+        tenancyId: tenancy.id,
+        kind: 'RENEWAL',
+        status: { in: ['SENT', 'VIEWED'] },
+      },
+      select: { id: true },
+    });
+    if (openRenewalReq) {
+      throw AppError.conflict(
+        'An open renewal signature request already exists for this tenancy.',
+        'SIGNATURE_REQUEST_OPEN',
+      );
+    }
+
+    const renewalSummary = renewalSummaryParagraph({
+      currentLeaseEndDate: currentEndDay,
+      newLeaseEndDate: newEndDay,
+      newRent: offer.newRent,
+      effectivePeriod: offer.effectivePeriod,
+    });
+    const pdfInput = await this.tenancies.forLeasePdf(tenancy.id, {
+      ...(offer.leaseTemplateId ? { previewTemplateId: offer.leaseTemplateId } : {}),
+      leaseEndDate: newEndDay,
+      ...(offer.newRent !== null ? { rentAmount: offer.newRent } : {}),
+      renewalSummary,
+    });
+    const pdfBytes = await renderLeasePdf(pdfInput);
+    const stored = await this.uploads.storeGenerated('LEASE_DOCUMENT', 'application/pdf', pdfBytes);
+
+    const token = randomToken();
+    const tokenHash = sha256(token);
+    const tokenEnc = this.cipher.encrypt(token, leaseSigningTokenContext(ctx.orgId));
+    const expiresAt = new Date(now.getTime() + LEASE_SIGN_EXPIRY_DAYS * DAY_MS);
+
+    let created;
+    try {
+      created = await this.db.$transaction(async (tx) => {
+        const claimed = await tx.renewalOffer.updateMany({
+          where: {
+            id: offer.id,
+            status: { in: ['SENT', 'VIEWED'] },
+            expiresAt: { gt: now },
+          },
+          data: { status: 'SIGNING', acceptedAt: now },
+        });
+        if (claimed.count === 0) {
+          throw AppError.conflict('This renewal offer is no longer open.', 'RENEWAL_OFFER_CLOSED');
+        }
+
+        await this.uploads.attach(tx, stored.id, 'LEASE_DOCUMENT', 'document');
+        const row = await tx.signatureRequest.create({
+          data: {
+            orgId: ctx.orgId,
+            tenancyId: tenancy.id,
+            kind: 'RENEWAL',
+            renewalOfferId: offer.id,
+            status: 'SENT',
+            documentUploadId: stored.id,
+            documentSha256: stored.sha256,
+            tokenHash,
+            tokenEnc,
+            sentById: offer.sentById,
+            sentAt: now,
+            expiresAt,
+          },
+        });
+        await this.audit.record(
+          {
+            action: 'lease_signing.sent',
+            entity: 'signature_request',
+            entityId: row.id,
+            orgId: ctx.orgId,
+            actorId: null,
+            after: {
+              tenancyId: tenancy.id,
+              kind: row.kind,
+              renewalOfferId: offer.id,
+              documentSha256: row.documentSha256,
+              sentTo: maskPhoneForSignature(phone),
+              expiresAt: row.expiresAt,
+            },
+          },
+          tx,
+        );
+        return row;
+      });
+    } catch (e) {
+      if (violatesUnique(e, OPEN_REQUEST_UNIQUE_IDX)) {
+        throw AppError.conflict(
+          'An open renewal signature request already exists for this tenancy.',
+          'SIGNATURE_REQUEST_OPEN',
+        );
+      }
+      throw e;
+    }
+
+    const shortUrl = await this.shortSignUrl(ctx.orgId, token);
+    const smsText = leaseSigningLinkSmsText({
+      orgName: org.name,
+      unitNumber: tenancy.unit.number,
+      propertyName: tenancy.unit.property.name,
+      url: shortUrl,
+      expiresDay: formatDateOnly(expiresAt),
+    });
+    const smsSent = await this.sendOrgSmsSafely(ctx.orgId, 'lease_signing', phone, smsText);
+
+    if (tenancy.tenant.userId) {
+      try {
+        await this.notifications.notifyUser({
+          userId: tenancy.tenant.userId,
+          orgId: ctx.orgId,
+          kind: 'LEASE_SIGNING_REQUEST',
+          title: 'Sign your lease renewal',
+          body: `${org.name} prepared your lease renewal for Unit ${tenancy.unit.number} (${tenancy.unit.property.name}). Sign by ${formatDateOnly(expiresAt)}.`,
+          actionUrl: `/l/${token}`,
+        });
+      } catch (err) {
+        this.logger.warn({ err, requestId: created.id }, 'Could not notify tenant in-app');
+      }
+    }
+
+    return {
+      requestId: created.id,
+      token,
+      signPath: `/l/${token}`,
       smsSent,
     };
   }
@@ -847,10 +1077,30 @@ export class LeaseSigningService {
         );
       }
       if (curTenancy.leaseUploadId && curTenancy.leaseUploadId !== stored.id) {
-        await tx.upload.updateMany({
-          where: { id: curTenancy.leaseUploadId },
-          data: { attachedAt: null },
+        // Decision 6: never unattach an earlier e-signed final lease so its bytes survive cleanup
+        const isEarlierFinal = await tx.signatureRequest.findFirst({
+          where: { finalUploadId: curTenancy.leaseUploadId },
+          select: { id: true },
         });
+        if (!isEarlierFinal) {
+          await tx.upload.updateMany({
+            where: { id: curTenancy.leaseUploadId },
+            data: { attachedAt: null },
+          });
+        }
+      }
+
+      if (req.kind === 'RENEWAL' && req.renewalOfferId) {
+        const offer = await tx.renewalOffer.findUnique({
+          where: { id: req.renewalOfferId },
+        });
+        if (!offer || offer.status !== 'SIGNING') {
+          throw AppError.conflict(
+            'The linked renewal offer is no longer awaiting signing.',
+            'RENEWAL_OFFER_CLOSED',
+          );
+        }
+        await applyRenewal(tx, offer, this.audit, countersignedAt);
       }
 
       await this.audit.record(

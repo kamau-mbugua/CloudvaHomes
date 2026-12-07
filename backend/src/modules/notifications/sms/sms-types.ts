@@ -26,6 +26,7 @@ export type PlatformSmsType =
   | 'admin_2fa'
   | 'inspection_sign'
   | 'lease_sign'
+  | 'renewal_accept'
   | 'invitation'
   | 'operator_welcome'
   | 'owner_portal_access'
@@ -59,7 +60,10 @@ export type OrgSmsType =
   | 'walk_in_notice'
   | 'lease_signing'
   | 'lease_signed'
-  | 'lease_signing_cancelled';
+  | 'lease_signing_cancelled'
+  | 'renewal_offer'
+  | 'renewal_reminder'
+  | 'renewal_talk';
 
 export type OrgSmsSpec = { kind: 'org'; orgId: string; type: OrgSmsType };
 export type SmsSpec = { kind: 'platform'; type: PlatformSmsType } | OrgSmsSpec;

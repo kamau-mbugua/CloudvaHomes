@@ -16,6 +16,7 @@ export const OTP_TTL_MINUTES: Record<OtpPurpose, number> = {
   INSPECTION_SIGN: 10,
   RENTAL_ENQUIRY: 10,
   LEASE_SIGN: 10,
+  RENEWAL_ACCEPT: 10,
 };
 
 /**

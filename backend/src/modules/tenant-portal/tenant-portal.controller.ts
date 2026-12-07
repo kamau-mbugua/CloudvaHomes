@@ -583,6 +583,11 @@ export class TenantPortalController {
   async signatureRequests(@Param('id', ParseUUIDPipe) id: string) {
     return ok(await this.portal.openSignatureRequests(id));
   }
+
+  @Get(':id/renewal-offers')
+  async renewalOffers(@Param('id', ParseUUIDPipe) id: string) {
+    return ok(await this.portal.openRenewalOffers(id));
+  }
 }
 
 /** Anyone holding a certificate's code can check it (phase 23). */
