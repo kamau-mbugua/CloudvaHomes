@@ -177,6 +177,7 @@ export interface Tenancy {
   depositHeld: number;
   moveOutReason: string | null;
   hasSignedLease?: boolean;
+  leaseTemplate?: { id: string; name: string } | null;
   finalBillInvoiceId?: string | null;
   finalBillInvoiceNumber?: string | null;
   finalBillSkippedReason?: string | null;

@@ -634,6 +634,7 @@ model Tenancy {
   status          TenancyStatus @default(ACTIVE)
   moveOutReason          String?
   leaseUploadId          String?       @unique @db.Uuid
+  leaseTemplateId        String?       @db.Uuid
   /// Phase 14: final metered bill after move-out, or why staff skipped it.
   finalBillInvoiceId     String?       @unique @db.Uuid
   finalBillSkippedReason String?
@@ -642,6 +643,7 @@ model Tenancy {
 
   tenant            Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   unit              Unit                 @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  leaseTemplate     LeaseTemplate?       @relation(fields: [leaseTemplateId], references: [id], onDelete: Restrict)
   invoices          Invoice[]
   finalBillInvoice  Invoice?             @relation("TenancyFinalBill", fields: [finalBillInvoiceId], references: [id], onDelete: SetNull)
   deposits          DepositTransaction[]
@@ -654,7 +656,29 @@ model Tenancy {
   @@index([orgId, status])
   @@index([unitId])
   @@index([tenantId])
+  @@index([leaseTemplateId])
   @@map("tenancies")
+}
+
+/// Phase 17, slice 1: organisation lease clause template with merge fields.
+/// At most one active default per organisation (`lease_templates_org_default_idx`),
+/// and case-insensitive unique active names per organisation (`lease_templates_org_name_active_idx`).
+model LeaseTemplate {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  orgId       String    @db.Uuid
+  name        String
+  clauses     Json
+  isDefault   Boolean   @default(false)
+  archivedAt  DateTime?
+  createdById String    @db.Uuid
+  updatedById String    @db.Uuid
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  tenancies Tenancy[]
+
+  @@index([orgId, archivedAt])
+  @@map("lease_templates")
 }
 
 /// A scheduled rent change (phase 13): `newRent` from the first day of `effectivePeriod`.

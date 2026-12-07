@@ -7,9 +7,11 @@ import {
   type OrgHeader,
   type StatusBadgeOptions,
 } from '../../../common/pdf/pdf.js';
+import { buildLeaseMergeValues, builtInLeaseClauses } from './lease-templates.rules.js';
 
 export interface LeasePdfInput {
   org: OrgHeader;
+  noticeDays?: number;
   tenancy: {
     id: string;
     status: 'ACTIVE' | 'NOTICE' | 'ENDED';
@@ -52,6 +54,8 @@ export interface LeasePdfInput {
     accountName: string | null;
   }[];
   orgInstructions?: string | null;
+  /** Pre-rendered numbered clauses from a LeaseTemplate; omit to use the built-in clauses. */
+  clauses?: string[];
 }
 
 function statusBadgeFor(status: 'ACTIVE' | 'NOTICE' | 'ENDED'): StatusBadgeOptions {
@@ -65,9 +69,11 @@ function statusBadgeFor(status: 'ACTIVE' | 'NOTICE' | 'ENDED'): StatusBadgeOptio
  */
 export function renderLeasePdf({
   org,
+  noticeDays = 30,
   tenancy: t,
   channels,
   orgInstructions,
+  clauses: templateClauses,
 }: LeasePdfInput): Promise<Buffer> {
   const leaseRef = `LSE-${t.unit.property.code}-${t.unit.number}-${t.startDate.replace(/-/g, '')}`;
   const { doc, bytes, left, right } = a4(leaseRef, org.name);
@@ -257,18 +263,33 @@ export function renderLeasePdf({
     .text('TERMS AND COVENANTS OF TENANCY', left, y);
   y = doc.y + 5;
 
-  const clauses = [
-    `1. RENT & UTILITIES: The Tenant shall pay the monthly rent of KES ${money(t.rentAmount)} together with any applicable metered or fixed utility charges on or before the due date specified on each monthly invoice, quoting account reference ${t.tenant.code}.`,
-    `2. DEPOSIT: The security deposit of KES ${money(t.depositHeld)} is held as security for the performance of the Tenant's obligations and shall not be applied by the Tenant towards rent without written consent. It is refundable upon vacant possession less any lawful deductions for damages or unpaid balances.`,
-    `3. USE & MAINTENANCE: The Premises shall be used strictly for residential purposes. The Tenant shall keep the interior of the unit in clean and tenantable repair (fair wear and tear excepted) and promptly report any structural, plumbing, or electrical faults through the Tenant Portal or to Management.`,
-    `4. SUBLETTING & ALTERATIONS: The Tenant shall not assign, sublet, or part with possession of the Premises, nor make structural alterations or fixtures without the prior written consent of the Landlord or Managing Agent.`,
-    `5. NOTICE & TERMINATION: Either party may terminate a periodic tenancy by giving at least one (1) calendar month's written notice, or by surrendering vacant possession on the agreed end date with all keys and utility clearances settled.`,
-  ];
-  if (orgInstructions?.trim()) {
-    clauses.push(`6. SPECIAL CONDITIONS: ${orgInstructions.trim()}`);
-  }
+  const isCustomTemplate = Array.isArray(templateClauses);
+  const clauses = isCustomTemplate
+    ? templateClauses
+    : builtInLeaseClauses(
+        buildLeaseMergeValues({
+          orgName: org.name,
+          noticeDays,
+          landlordName: t.unit.property.landlordName,
+          propertyName: t.unit.property.name,
+          unitNumber: t.unit.number,
+          tenantFirstName: t.tenant.firstName,
+          tenantLastName: t.tenant.lastName,
+          tenantCode: t.tenant.code,
+          rentAmount: t.rentAmount,
+          depositHeld: t.depositHeld,
+          billingDay: t.billingDay,
+          startDate: t.startDate,
+          leaseEndDate: t.endDate,
+        }),
+        orgInstructions,
+      );
 
   for (const clause of clauses) {
+    if (isCustomTemplate && y > doc.page.height - 70) {
+      doc.addPage();
+      y = 44;
+    }
     doc
       .font('Helvetica')
       .fontSize(7.8)
@@ -296,6 +317,11 @@ export function renderLeasePdf({
   }
 
   const payBoxH = 16 + payLines.length * 11;
+  const sigBoxH = 68;
+  if (isCustomTemplate && y + payBoxH + 14 + sigBoxH > doc.page.height - 50) {
+    doc.addPage();
+    y = 44;
+  }
   doc.save();
   doc
     .rect(left, y, width, payBoxH)
@@ -318,8 +344,7 @@ export function renderLeasePdf({
   }
 
   // 5. Execution & Signatures
-  const sigTop = Math.max(y + payBoxH + 14, 665);
-  const sigBoxH = 68;
+  const sigTop = isCustomTemplate ? y + payBoxH + 14 : Math.max(y + payBoxH + 14, 665);
   doc.save();
   doc
     .rect(left, sigTop, width, sigBoxH)

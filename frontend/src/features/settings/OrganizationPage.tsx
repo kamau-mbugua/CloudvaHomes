@@ -15,6 +15,7 @@ import { keys, settingsErrorMessage } from './api';
 import { ApiKeysSection } from './ApiKeysSection';
 import { isActiveOrgOwner } from './apiKeysRules';
 import { ApprovalsSection } from './ApprovalsSection';
+import { LeaseTemplatesSection } from './LeaseTemplatesSection';
 import { WebhooksSection } from './WebhooksSection';
 import { checkReminders, describeReminders, overdueDaysText, readReminders } from './reminders';
 import { LateFeesPanel } from './LateFeesPanel';
@@ -377,6 +378,7 @@ function OrganizationForm({ org }: { org: Organization }) {
             <ApprovalsSection org={org} canEdit={canEdit} />
             <ResponseTargetsSection org={org} canEdit={canEdit} />
             {org.kind !== 'HOST' ? <WithholdingTaxSection org={org} canEdit={canEdit} /> : null}
+            {org.kind !== 'HOST' ? <LeaseTemplatesSection canEdit={canEdit} /> : null}
             {org.kind !== 'HOST' ? <GateSettingsSection org={org} canEdit={canEdit} /> : null}
             <StaffTwoFactorSection org={org} canEdit={canEdit} />
             <ApiKeysSection isOwner={isOwner} />

@@ -9,6 +9,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Query,
   Res,
   StreamableFile,
@@ -19,6 +20,7 @@ import { ok } from '../../../common/http/response.js';
 import { RequirePermission } from '../../auth/decorators.js';
 import { sendFile } from '../../files/uploads.controller.js';
 import { renderLeasePdf } from './lease-pdf.js';
+import { LeasePdfQueryDto, SetTenancyLeaseTemplateDto } from './lease-templates.dto.js';
 import {
   AttachLeaseDocumentDto,
   CreateTenancyDto,
@@ -65,15 +67,28 @@ export class TenanciesController {
   @ApiProduces('application/pdf')
   async leasePdf(
     @Param('id', ParseUUIDPipe) id: string,
+    @Query() q: LeasePdfQueryDto,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const data = await this.tenancies.forLeasePdf(id);
+    const data = await this.tenancies.forLeasePdf(
+      id,
+      q.templateId ? { previewTemplateId: q.templateId } : undefined,
+    );
     const filename = `Lease-${data.tenancy.unit.property.code}-${data.tenancy.unit.number}.pdf`;
     const pdfBytes = await renderLeasePdf(data);
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="${filename}"`);
     res.setHeader('Cache-Control', 'private, no-store');
     return new StreamableFile(pdfBytes);
+  }
+
+  @Put(':id/lease-template')
+  @RequirePermission('tenancies:update')
+  async setLeaseTemplate(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: SetTenancyLeaseTemplateDto,
+  ) {
+    return ok(await this.tenancies.setLeaseTemplate(id, dto.templateId));
   }
 
   @Post(':id/lease-document')

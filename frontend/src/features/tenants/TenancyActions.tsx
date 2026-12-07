@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api/client';
+import type { DataEnvelope } from '../../lib/api/types';
+import type { LeaseTemplate } from '../settings/leaseTemplateRules';
 import { useCan } from '../../lib/auth/useAuth';
 import { formatDay, isDay, todayInNairobi } from '../../lib/dates';
 import { saveBlob } from '../../lib/files';
@@ -43,6 +45,7 @@ type TenancyLike = Pick<
   | 'startDate'
   | 'endDate'
   | 'hasSignedLease'
+  | 'leaseTemplate'
   | 'leaseEndDate'
   | 'rentChanges'
   | 'noticeEndsOn'
@@ -67,7 +70,7 @@ export function TenancyActions({ tenancy, size = 'sm' }: { tenancy: TenancyLike;
   const canDelete = useCan('tenancies:delete');
   const canInvoice = useCan('invoices:create');
   const canSeeInvoices = useCan('invoices:view');
-  const [dialog, setDialog] = useState<'notice' | 'noticePeriod' | 'moveOut' | 'finalBill' | 'unitStatement' | 'moveInInvoice' | 'signedLease' | 'withdraw' | 'waive' | 'delete' | 'renew' | 'rentChange' | 'inspectIn' | 'inspectOut' | null>(null);
+  const [dialog, setDialog] = useState<'notice' | 'noticePeriod' | 'moveOut' | 'finalBill' | 'unitStatement' | 'moveInInvoice' | 'signedLease' | 'leaseTemplate' | 'withdraw' | 'waive' | 'delete' | 'renew' | 'rentChange' | 'inspectIn' | 'inspectOut' | null>(null);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
 
   const who = personName(tenancy.tenant);
@@ -158,7 +161,12 @@ export function TenancyActions({ tenancy, size = 'sm' }: { tenancy: TenancyLike;
       ))}
       <MoreMenu
         size={size}
-        items={layout.menu.map((a) => ({ ...ACTIONS[a], disabled: ACTIONS[a].disabled || busy }))}
+        items={[
+          ...layout.menu.map((a) => ({ ...ACTIONS[a], disabled: ACTIONS[a].disabled || busy })),
+          ...(tenancy.kind !== 'OWNERSHIP' && (canView || canUpdate)
+            ? [{ label: 'Lease template', onSelect: () => setDialog('leaseTemplate'), disabled: busy }]
+            : []),
+        ]}
         ariaLabel={`More actions for ${who}${tenancy.unit ? `’s tenancy in ${tenancy.unit.number}` : ''}`}
       />
 
@@ -218,7 +226,130 @@ export function TenancyActions({ tenancy, size = 'sm' }: { tenancy: TenancyLike;
           onDone={refresh}
         />
       ) : null}
+      {dialog === 'leaseTemplate' ? (
+        <LeaseTemplateDialog
+          tenancy={tenancy}
+          who={who}
+          canUpdate={canUpdate}
+          onClose={() => setDialog(null)}
+          onDone={refresh}
+        />
+      ) : null}
     </>
+  );
+}
+
+function LeaseTemplateDialog({
+  tenancy,
+  who,
+  canUpdate,
+  onClose,
+  onDone,
+}: {
+  tenancy: TenancyLike;
+  who: string;
+  canUpdate: boolean;
+  onClose: () => void;
+  onDone: () => Promise<unknown>;
+}) {
+  const toast = useToast();
+  const [selectedId, setSelectedId] = useState<string>(tenancy.leaseTemplate?.id ?? '');
+  const [previewing, setPreviewing] = useState(false);
+
+  const templatesQuery = useQuery({
+    queryKey: ['lease-templates', { includeArchived: false }],
+    queryFn: () =>
+      api.get<DataEnvelope<LeaseTemplate[]>>('/lease-templates').then((r) => r.data),
+  });
+
+  const templates = templatesQuery.data ?? [];
+  const defaultTemplate = templates.find((tpl) => tpl.isDefault) ?? null;
+
+  const save = useMutation({
+    mutationFn: (templateId: string | null) =>
+      api.put(`/tenancies/${tenancy.id}/lease-template`, { templateId }),
+    onSuccess: async () => {
+      toast.saved(`Lease template updated for ${who}.`);
+      await onDone();
+      onClose();
+    },
+    onError: (err) => toast.failed(portfolioErrorMessage(err)),
+  });
+
+  const previewPdf = async () => {
+    setPreviewing(true);
+    try {
+      const qs = selectedId ? `?templateId=${encodeURIComponent(selectedId)}` : '';
+      const blob = await api.blob(`/tenancies/${tenancy.id}/lease/pdf${qs}`);
+      const unitLabel = tenancy.unit?.number ? `-${tenancy.unit.number}` : '';
+      saveBlob(blob, `Lease${unitLabel}-preview.pdf`, 'application/pdf');
+    } catch (err) {
+      toast.failed(portfolioErrorMessage(err));
+    } finally {
+      setPreviewing(false);
+    }
+  };
+
+  return (
+    <Sheet title={`Lease template — ${who}`} onClose={onClose}>
+      <div style={{ display: 'grid', gap: '0.85rem' }}>
+        <div className="fld">
+          <label htmlFor="tenancy-lease-template">Lease template</label>
+          <select
+            id="tenancy-lease-template"
+            className="nx-select"
+            value={selectedId}
+            disabled={!canUpdate || save.isPending || templatesQuery.isPending}
+            onChange={(e) => setSelectedId(e.target.value)}
+          >
+            <option value="">
+              {defaultTemplate
+                ? `Organisation default (${defaultTemplate.name})`
+                : 'Organisation default (Built-in clauses)'}
+            </option>
+            {tenancy.leaseTemplate &&
+            !templates.some((tpl) => tpl.id === tenancy.leaseTemplate!.id) ? (
+              <option value={tenancy.leaseTemplate.id}>
+                {tenancy.leaseTemplate.name} (archived)
+              </option>
+            ) : null}
+            {templates.map((tpl) => (
+              <option key={tpl.id} value={tpl.id}>
+                {tpl.name}
+                {tpl.isDefault ? ' (default)' : ''}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <button
+            type="button"
+            className="nx-btn nx-btn--sm"
+            disabled={previewing}
+            onClick={() => void previewPdf()}
+          >
+            {previewing ? 'Preparing preview…' : 'Preview lease PDF'}
+          </button>
+        </div>
+
+        <div className="sh__foot">
+          <button type="button" className="nx-btn" onClick={onClose}>
+            Close
+          </button>
+          {canUpdate ? (
+            <button
+              type="button"
+              className="nx-btn nx-btn--primary"
+              disabled={save.isPending}
+              onClick={() => save.mutate(selectedId || null)}
+            >
+              {save.isPending ? 'Saving…' : 'Save template'}
+            </button>
+          ) : null}
+        </div>
+      </div>
+    </Sheet>
   );
 }
 

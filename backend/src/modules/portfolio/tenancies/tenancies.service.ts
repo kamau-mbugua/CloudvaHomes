@@ -29,6 +29,7 @@ import {
   UnitsService,
 } from '../units/units.service.js';
 import type { LeasePdfInput } from './lease-pdf.js';
+import { buildLeaseMergeValues, renderTemplateClauses } from './lease-templates.rules.js';
 import type {
   AddUnitOwnerDto,
   AttachLeaseDocumentDto,
@@ -62,6 +63,7 @@ const INCLUDE = {
   },
   finalBillInvoice: { select: { id: true, number: true } },
   applicant: { select: { id: true } },
+  leaseTemplate: { select: { id: true, name: true } },
 } satisfies Prisma.TenancyInclude;
 
 type TenancyRow = Prisma.TenancyGetPayload<{ include: typeof INCLUDE }>;
@@ -95,6 +97,7 @@ function toTenancy(t: TenancyRow) {
     depositHeld: t.depositHeld,
     moveOutReason: t.moveOutReason,
     hasSignedLease: Boolean(t.leaseUploadId),
+    leaseTemplate: t.leaseTemplate ? { id: t.leaseTemplate.id, name: t.leaseTemplate.name } : null,
     finalBillInvoiceId: t.finalBillInvoiceId,
     finalBillInvoiceNumber: t.finalBillInvoice?.number ?? null,
     finalBillSkippedReason: t.finalBillSkippedReason,
@@ -1069,7 +1072,47 @@ export class TenanciesService {
     return toTenancy(updated);
   }
 
-  async forLeasePdf(id: string): Promise<LeasePdfInput> {
+  async setLeaseTemplate(id: string, templateId: string | null) {
+    const before = await this.find(id);
+    if (before.kind === 'OWNERSHIP') throw ownershipTenancyError();
+
+    let nextTemplate: { id: string; name: string } | null = null;
+    if (templateId !== null) {
+      const found = await this.db.leaseTemplate.findUnique({
+        where: { id: templateId },
+        select: { id: true, name: true, archivedAt: true },
+      });
+      if (!found || found.archivedAt !== null) {
+        throw AppError.fieldInvalid(
+          'templateId',
+          'Choose an active lease template from this organisation',
+        );
+      }
+      nextTemplate = { id: found.id, name: found.name };
+    }
+
+    const updated = await this.db.$transaction(async (tx) => {
+      const row = await tx.tenancy.update({
+        where: { id: before.id },
+        data: { leaseTemplateId: nextTemplate ? nextTemplate.id : null },
+        include: INCLUDE,
+      });
+      await this.audit.record(
+        {
+          action: 'tenancy.lease_template',
+          entity: 'tenancy',
+          entityId: row.id,
+          before: { leaseTemplateId: before.leaseTemplateId },
+          after: { leaseTemplateId: row.leaseTemplateId },
+        },
+        tx,
+      );
+      return row;
+    });
+    return toTenancy(updated);
+  }
+
+  async forLeasePdf(id: string, opts?: { previewTemplateId?: string }): Promise<LeasePdfInput> {
     const t = await this.db.tenancy.findFirst({
       where: { AND: [{ id }, tenancyScope()] },
       include: {
@@ -1084,6 +1127,7 @@ export class TenanciesService {
           },
         },
         tenant: true,
+        leaseTemplate: { select: { id: true, clauses: true } },
       },
     });
     if (!t) throw AppError.notFound('Tenancy');
@@ -1092,7 +1136,14 @@ export class TenanciesService {
     const [org, channels] = await Promise.all([
       this.db.organization.findUniqueOrThrow({
         where: { id: orgContext().orgId },
-        select: { name: true, phone: true, email: true, kraPin: true, settings: true },
+        select: {
+          name: true,
+          phone: true,
+          email: true,
+          kraPin: true,
+          noticeDays: true,
+          settings: true,
+        },
       }),
       this.db.paymentChannel.findMany({
         where: {
@@ -1104,6 +1155,62 @@ export class TenanciesService {
       }),
     ]);
 
+    // Resolve template clauses once:
+    // 1. previewTemplateId (staff preview only; archived allowed)
+    // 2. tenancy's assigned template (archived still renders)
+    // 3. organisation's active default template
+    // 4. undefined -> built-in clauses in renderLeasePdf
+    let rawTemplateClauses: string[] | null = null;
+    if (opts?.previewTemplateId) {
+      const preview = await this.db.leaseTemplate.findUnique({
+        where: { id: opts.previewTemplateId },
+        select: { clauses: true },
+      });
+      if (!preview) throw AppError.notFound('Lease template');
+      rawTemplateClauses = Array.isArray(preview.clauses)
+        ? preview.clauses.filter((c): c is string => typeof c === 'string')
+        : [];
+    } else if (t.leaseTemplate) {
+      rawTemplateClauses = Array.isArray(t.leaseTemplate.clauses)
+        ? t.leaseTemplate.clauses.filter((c): c is string => typeof c === 'string')
+        : [];
+    } else {
+      const orgDefault = await this.db.leaseTemplate.findFirst({
+        where: { isDefault: true, archivedAt: null },
+        select: { clauses: true },
+      });
+      if (orgDefault) {
+        rawTemplateClauses = Array.isArray(orgDefault.clauses)
+          ? orgDefault.clauses.filter((c): c is string => typeof c === 'string')
+          : [];
+      }
+    }
+
+    const startDate = formatDateOnly(t.startDate);
+    const leaseEndDate = formatDateOnlyOrNull(t.leaseEndDate);
+    const pdfEndDate = formatDateOnlyOrNull(t.endDate ?? t.leaseEndDate);
+
+    const clauses = rawTemplateClauses
+      ? renderTemplateClauses(
+          rawTemplateClauses,
+          buildLeaseMergeValues({
+            orgName: org.name,
+            noticeDays: org.noticeDays,
+            landlordName: t.unit.property.landlord?.name ?? null,
+            propertyName: t.unit.property.name,
+            unitNumber: t.unit.number,
+            tenantFirstName: t.tenant.firstName,
+            tenantLastName: t.tenant.lastName,
+            tenantCode: t.tenant.code,
+            rentAmount: t.rentAmount,
+            depositHeld: t.depositHeld,
+            billingDay: t.billingDay,
+            startDate,
+            leaseEndDate,
+          }),
+        )
+      : undefined;
+
     const docInstructions = readOrgDocumentInstructions(org.settings);
     return {
       org: {
@@ -1112,15 +1219,16 @@ export class TenanciesService {
         email: org.email,
         kraPin: org.kraPin,
       },
+      noticeDays: org.noticeDays,
       tenancy: {
         id: t.id,
         status: t.status,
         rentAmount: t.rentAmount,
         billingDay: t.billingDay,
         depositHeld: t.depositHeld,
-        startDate: formatDateOnly(t.startDate),
+        startDate,
         // The PDF's "Expiry / End": the move-out date if known, else the lease end (phase 13).
-        endDate: formatDateOnlyOrNull(t.endDate ?? t.leaseEndDate),
+        endDate: pdfEndDate,
         unit: {
           id: t.unit.id,
           number: t.unit.number,
@@ -1155,6 +1263,7 @@ export class TenanciesService {
         accountName: c.accountName,
       })),
       orgInstructions: docInstructions.invoiceInstructions,
+      ...(clauses ? { clauses } : {}),
     };
   }
 

@@ -16,6 +16,8 @@ import { LandlordsController } from './landlords/landlords.controller.js';
 import { LandlordsService } from './landlords/landlords.service.js';
 import { PropertiesController } from './properties/properties.controller.js';
 import { PropertiesService } from './properties/properties.service.js';
+import { LeaseTemplatesController } from './tenancies/lease-templates.controller.js';
+import { LeaseTemplatesService } from './tenancies/lease-templates.service.js';
 import { TenanciesController } from './tenancies/tenancies.controller.js';
 import { TenanciesService } from './tenancies/tenancies.service.js';
 import { TenantsController } from './tenants/tenants.controller.js';
@@ -38,6 +40,7 @@ import { UnitsService } from './units/units.service.js';
     UnitsController,
     TenantsController,
     TenanciesController,
+    LeaseTemplatesController,
     InspectionsController,
     EstateDocumentsController,
   ],
@@ -49,6 +52,7 @@ import { UnitsService } from './units/units.service.js';
     UnitsService,
     TenantsService,
     TenanciesService,
+    LeaseTemplatesService,
     RentChangesService,
     InspectionsService,
     EstateDocumentsService,
@@ -59,6 +63,7 @@ import { UnitsService } from './units/units.service.js';
     UnitsService,
     TenantsService,
     TenanciesService,
+    LeaseTemplatesService,
     RentChangesService,
     InspectionsService,
     EstateDocumentsService,
