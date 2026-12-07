@@ -348,7 +348,7 @@ just a new `leaseEndDate`.
   One template can be the default, and staff can choose another for a tenancy and preview it.
   Staff and the tenant always get the same clauses: the tenancy's template, then the default,
   then the built-in clauses, which are unchanged. Templates are archived, never deleted.
-- [ ] Signing by SMS OTP, with evidence and a locked final PDF (Legal to confirm first).
+- [x] Signing by SMS OTP, with evidence and a locked final PDF (Legal to confirm first).
   *Sending and the tenant's signature done 2026-12-07 (slice 2):*
   - E-signing is off until an owner switches it on. Leases longer than two years can't be
     e-signed.
@@ -359,7 +359,13 @@ just a new `leaseEndDate`.
     14 days, and staff can resend or cancel them.
   - Each signature keeps the same evidence as an inspection signature, without a witness.
 
-  The landlord's counter-signature and the locked final PDF are slice 3.
+  *Counter-signing and the final lease done 2026-12-07 (slice 3):*
+  - After the tenant signs, a staff member who can edit tenancies counter-signs for the
+    landlord or agency, with a typed name, consent, an optional drawing and a step-up code.
+  - The final lease keeps the exact pages the tenant signed and adds a signature page and an
+    audit-trail page. It becomes the tenancy's lease document, locked against uploads and
+    new sends. The tenant is texted a link to download it, and the portal serves it.
+  - A signed lease waiting for counter-signature can be cancelled, and the tenant is told.
 - [ ] Renewal offers and reminders.
 - [ ] Addenda.
 
