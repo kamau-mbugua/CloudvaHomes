@@ -918,7 +918,17 @@ the Guard role and assigned gates or properties).
   records are kept. Nothing is deleted before December 2027 at the default. Audit rows that
   keep walk-ins' car plates, and SMS logs that keep visitors' phones, need a platform-wide
   answer from Legal.
-- [ ] Arrears rule (phase 16).
+- [x] Arrears rule (phase 16). *Done 2026-12-07 (slice 7):* a resident who is behind on their
+  own invoices for a unit, by more than the property's arrears threshold, can't create new
+  visitor passes for that unit:
+  - off unless the organisation switches it on in its Gate settings, and never on a property
+    with no threshold;
+  - only the resident's own invoices on that unit count, not the owner's or another
+    occupant's;
+  - passes already made, resend and cancel, walk-ins and the office's passes still work.
+
+  The resident sees a neutral message the organisation can change; the guard and the visitor
+  see nothing. Legal to review the rule and the default wording.
 - [ ] Visitor photos (off by default).
 
 ---
