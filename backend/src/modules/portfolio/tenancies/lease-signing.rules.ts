@@ -8,6 +8,13 @@ export const LEASE_SIGN_DECLINE_REASON_MAX = 500;
 export const LEASE_SIGN_CONSENT_TEXT =
   'I have read this lease. I agree to sign it electronically, and I understand that signing with the code sent to my phone has the same effect as signing on paper.';
 
+export const LEASE_ADDENDUM_SIGN_CONSENT_TEXT =
+  'I have read this addendum to my lease. I agree to sign it electronically, and I understand that signing with the code sent to my phone has the same effect as signing on paper.';
+
+export function consentTextForKind(kind: 'LEASE' | 'RENEWAL' | 'ADDENDUM'): string {
+  return kind === 'ADDENDUM' ? LEASE_ADDENDUM_SIGN_CONSENT_TEXT : LEASE_SIGN_CONSENT_TEXT;
+}
+
 /**
  * Binds an OTP code to both the tenant's phone and the specific signature request,
  * mirroring `inspectionSignTarget`.
@@ -58,4 +65,35 @@ export function leaseSigningCancelledSmsText(input: {
   unitNumber: string;
 }): string {
   return `${input.orgName} cancelled the lease you signed for Unit ${input.unitNumber}. Contact them for details.`;
+}
+
+export function leaseAddendumLinkSmsText(input: {
+  orgName: string;
+  unitNumber: string;
+  propertyName: string;
+  title: string;
+  url: string;
+  expiresDay: string;
+}): string {
+  return (
+    `${input.orgName} sent an addendum to your lease for Unit ${input.unitNumber} (${input.propertyName}) to sign: "${input.title}". ` +
+    `Review and sign by ${input.expiresDay}: ${input.url}`
+  );
+}
+
+export function leaseAddendumSignedSmsText(input: {
+  orgName: string;
+  unitNumber: string;
+  title: string;
+  url: string;
+}): string {
+  return `${input.orgName} has signed the addendum "${input.title}" for Unit ${input.unitNumber}. Download the signed copy: ${input.url}`;
+}
+
+export function leaseAddendumCancelledSmsText(input: {
+  orgName: string;
+  unitNumber: string;
+  title: string;
+}): string {
+  return `${input.orgName} cancelled the addendum "${input.title}" you signed for Unit ${input.unitNumber}. Contact them for details.`;
 }

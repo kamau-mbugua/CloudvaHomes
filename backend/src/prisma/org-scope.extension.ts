@@ -24,6 +24,7 @@ export const ORG_SCOPED_MODELS = new Set<string>([
   'LeaseTemplate',
   'SignatureRequest',
   'RenewalOffer',
+  'LeaseAddendum',
   'ChargeType',
   'MoveInCharge',
   'ChargeEntry',

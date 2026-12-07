@@ -17,6 +17,8 @@ import { LandlordsController } from './landlords/landlords.controller.js';
 import { LandlordsService } from './landlords/landlords.service.js';
 import { PropertiesController } from './properties/properties.controller.js';
 import { PropertiesService } from './properties/properties.service.js';
+import { LeaseAddendaController } from './tenancies/lease-addenda.controller.js';
+import { LeaseAddendaService } from './tenancies/lease-addenda.service.js';
 import {
   PublicLeaseSigningController,
   StaffLeaseSigningController,
@@ -53,6 +55,7 @@ import { UnitsService } from './units/units.service.js';
     TenantsController,
     TenanciesController,
     LeaseTemplatesController,
+    LeaseAddendaController,
     StaffLeaseSigningController,
     PublicLeaseSigningController,
     StaffRenewalOffersController,
@@ -70,6 +73,7 @@ import { UnitsService } from './units/units.service.js';
     TenantsService,
     TenanciesService,
     LeaseTemplatesService,
+    LeaseAddendaService,
     LeaseSigningService,
     RenewalOffersService,
     RentChangesService,
@@ -85,6 +89,7 @@ import { UnitsService } from './units/units.service.js';
     TenantsService,
     TenanciesService,
     LeaseTemplatesService,
+    LeaseAddendaService,
     LeaseSigningService,
     RenewalOffersService,
     RentChangesService,

@@ -230,6 +230,38 @@ describe('buildFinalLeasePdf (unit test 1 + tampered bytes)', () => {
       buildFinalLeasePdf(makeInput(frozen, null, { frozenPdfBytes: tampered })),
     ).rejects.toThrow(FrozenLeaseHashMismatchError);
   });
+
+  it('uses addendum titles and shows addendum title when documentLabel is Lease Addendum, keeping Lease default unchanged (unit test 4)', async () => {
+    const frozen = await makeFrozenLease();
+    const frozenStreams = extractPdfStreams(frozen.bytes);
+
+    const leaseFinal = await buildFinalLeasePdf(makeInput(frozen, null));
+    const leaseAppendix = extractTextFromStreams(
+      extractPdfStreams(leaseFinal).filter((s) => !frozenStreams.includes(s)),
+    );
+    expect(leaseAppendix).toContain('Lease Signatures');
+    expect(leaseAppendix).toContain('Lease Signing Audit Trail');
+    expect(leaseAppendix).not.toContain('Lease Addendum Signatures');
+
+    const addendumFinal = await buildFinalLeasePdf(
+      makeInput(frozen, null, {
+        documentLabel: 'Lease Addendum',
+        addendumTitle: 'Pet Clause',
+      }),
+    );
+    const addendumAppendix = extractTextFromStreams(
+      extractPdfStreams(addendumFinal).filter((s) => !frozenStreams.includes(s)),
+    );
+    expect(addendumAppendix).toContain('Lease Addendum Signatures');
+    expect(addendumAppendix).toContain('Lease Addendum Signing Audit Trail');
+    expect(addendumAppendix).toContain('Addendum: Pet Clause');
+
+    // Decode UTF-16BE /Title from the PDF Info dictionary
+    const titleMatch = addendumFinal.toString('latin1').match(/\/Title\s*<FEFF([0-9A-Fa-f]+)>/);
+    expect(titleMatch).not.toBeNull();
+    const decodedTitle = Buffer.from(titleMatch![1]!, 'hex').swap16().toString('utf16le');
+    expect(decodedTitle).toContain('Signed Lease Addendum');
+  });
 });
 
 describe('sortAuditTrailEvents (unit test 2)', () => {

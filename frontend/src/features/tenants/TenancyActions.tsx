@@ -30,6 +30,8 @@ import { useForm } from '../portfolio/hooks';
 import { Field } from '../portfolio/ui';
 import { uploadErrorMessage, uploadFile } from '../uploads/api';
 import { SignaturePad } from '../leases/SignaturePad';
+import { ClauseListEditor } from '../leases/ClauseListEditor';
+import { validateAddendumForm } from './addendumRules';
 
 /**
  * The actions for one tenancy: at most two buttons for the next step (give notice, move
@@ -76,7 +78,7 @@ export function TenancyActions({ tenancy, size = 'sm' }: { tenancy: TenancyLike;
   const canInvoice = useCan('invoices:create');
   const canSeeInvoices = useCan('invoices:view');
   const canEditSettings = useCan('settings:update');
-  const [dialog, setDialog] = useState<'notice' | 'noticePeriod' | 'moveOut' | 'finalBill' | 'unitStatement' | 'moveInInvoice' | 'signedLease' | 'leaseTemplate' | 'leaseSigning' | 'renewalOffers' | 'withdraw' | 'waive' | 'delete' | 'renew' | 'rentChange' | 'inspectIn' | 'inspectOut' | null>(null);
+  const [dialog, setDialog] = useState<'notice' | 'noticePeriod' | 'moveOut' | 'finalBill' | 'unitStatement' | 'moveInInvoice' | 'signedLease' | 'leaseTemplate' | 'leaseSigning' | 'addenda' | 'renewalOffers' | 'withdraw' | 'waive' | 'delete' | 'renew' | 'rentChange' | 'inspectIn' | 'inspectOut' | null>(null);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
 
   const who = personName(tenancy.tenant);
@@ -173,6 +175,7 @@ export function TenancyActions({ tenancy, size = 'sm' }: { tenancy: TenancyLike;
             ? [
                 { label: 'Lease template', onSelect: () => setDialog('leaseTemplate'), disabled: busy },
                 { label: 'Send lease for signing', onSelect: () => setDialog('leaseSigning'), disabled: busy },
+                { label: 'Addenda', onSelect: () => setDialog('addenda'), disabled: busy },
                 { label: 'Offer renewal', onSelect: () => setDialog('renewalOffers'), disabled: busy },
               ]
             : []),
@@ -255,6 +258,16 @@ export function TenancyActions({ tenancy, size = 'sm' }: { tenancy: TenancyLike;
           onDone={refresh}
         />
       ) : null}
+      {dialog === 'addenda' ? (
+        <AddendaDialog
+          tenancy={tenancy}
+          who={who}
+          canUpdate={canUpdate}
+          canEditSettings={canEditSettings}
+          onClose={() => setDialog(null)}
+          onDone={refresh}
+        />
+      ) : null}
       {dialog === 'renewalOffers' ? (
         <RenewalOffersDialog
           tenancy={tenancy}
@@ -265,6 +278,507 @@ export function TenancyActions({ tenancy, size = 'sm' }: { tenancy: TenancyLike;
         />
       ) : null}
     </>
+  );
+}
+
+interface StaffAddendumItem {
+  id: string;
+  tenancyId: string;
+  title: string;
+  clauses: string[];
+  effectiveDate: string | null;
+  createdBy: { id: string; name: string };
+  createdAt: string;
+  request: {
+    id: string;
+    status: 'SENT' | 'VIEWED' | 'SIGNED' | 'COMPLETED' | 'DECLINED' | 'EXPIRED' | 'CANCELLED';
+    sentAt: string;
+    viewedAt: string | null;
+    signedAt: string | null;
+    countersignedAt: string | null;
+    countersignedBy: { id: string; name: string } | null;
+    declinedAt: string | null;
+    declineReason: string | null;
+    cancelledAt: string | null;
+    expiresAt: string;
+    hasFinal: boolean;
+    signature: { typedName: string; signedAt: string } | null;
+  } | null;
+  smsSent?: boolean;
+}
+
+function AddendaDialog({
+  tenancy,
+  who,
+  canUpdate,
+  canEditSettings,
+  onClose,
+  onDone,
+}: {
+  tenancy: TenancyLike;
+  who: string;
+  canUpdate: boolean;
+  canEditSettings: boolean;
+  onClose: () => void;
+  onDone: () => Promise<unknown>;
+}) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const addendaKey = ['tenancy-addenda', tenancy.id] as const;
+
+  const [showForm, setShowForm] = useState(false);
+  const [title, setTitle] = useState('');
+  const [clauses, setClauses] = useState<string[]>(['']);
+  const [effectiveDate, setEffectiveDate] = useState('');
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [generalError, setGeneralError] = useState<string | null>(null);
+  const [previewing, setPreviewing] = useState(false);
+  const [busyPdfId, setBusyPdfId] = useState<string | null>(null);
+  const [busyFinalId, setBusyFinalId] = useState<string | null>(null);
+  const [countersignReq, setCountersignReq] = useState<StaffAddendumItem['request'] | null>(null);
+  const [cancelSignedReqId, setCancelSignedReqId] = useState<string | null>(null);
+
+  const orgQuery = useQuery({
+    queryKey: ['organization'],
+    queryFn: () => api.get<DataEnvelope<Organization>>('/organization').then((r) => r.data),
+  });
+  const addendaQuery = useQuery({
+    queryKey: addendaKey,
+    queryFn: () =>
+      api
+        .get<DataEnvelope<StaffAddendumItem[]>>(`/tenancies/${tenancy.id}/addenda`)
+        .then((r) => r.data),
+  });
+
+  const eSignEnabled = orgQuery.data?.leases?.eSignEnabled ?? false;
+  const addenda = addendaQuery.data ?? [];
+  const hasInFlight = addenda.some(
+    (a) =>
+      a.request &&
+      (a.request.status === 'SENT' ||
+        a.request.status === 'VIEWED' ||
+        a.request.status === 'SIGNED'),
+  );
+  const isCurrent = tenancy.status === 'ACTIVE' || tenancy.status === 'NOTICE';
+
+  const send = useMutation({
+    mutationFn: (body: { title: string; clauses: string[]; effectiveDate: string | null }) =>
+      api
+        .post<DataEnvelope<StaffAddendumItem>>(`/tenancies/${tenancy.id}/addenda`, {
+          title: body.title,
+          clauses: body.clauses,
+          ...(body.effectiveDate ? { effectiveDate: body.effectiveDate } : {}),
+        })
+        .then((r) => r.data),
+    onSuccess: async (created) => {
+      toast.saved(
+        created.smsSent === false
+          ? 'Addendum created, but SMS could not be sent.'
+          : `Addendum sent to ${who} for signing.`,
+      );
+      setShowForm(false);
+      setTitle('');
+      setClauses(['']);
+      setEffectiveDate('');
+      setErrors({});
+      setGeneralError(null);
+      await queryClient.invalidateQueries({ queryKey: addendaKey });
+      await onDone();
+    },
+    onError: (err) => {
+      const apiErr = err as { details?: Array<{ field: string; message: string }> };
+      if (Array.isArray(apiErr.details) && apiErr.details.length > 0) {
+        const next: Record<string, string> = {};
+        for (const d of apiErr.details) {
+          if (!next[d.field]) next[d.field] = d.message;
+        }
+        setErrors(next);
+        setGeneralError(null);
+      } else {
+        setGeneralError(portfolioErrorMessage(err));
+      }
+    },
+  });
+
+  const resend = useMutation({
+    mutationFn: (rid: string) =>
+      api.post<DataEnvelope<{ id: string; smsSent: boolean }>>(
+        `/tenancies/${tenancy.id}/signature-requests/${rid}/resend`,
+        {},
+      ),
+    onSuccess: async (res) => {
+      toast.saved(
+        res.data.smsSent ? 'Addendum signing link resent by SMS.' : 'Could not send SMS. Try again later.',
+      );
+      await queryClient.invalidateQueries({ queryKey: addendaKey });
+    },
+    onError: (err) => toast.failed(portfolioErrorMessage(err)),
+  });
+
+  const cancel = useMutation({
+    mutationFn: (rid: string) =>
+      api.post(`/tenancies/${tenancy.id}/signature-requests/${rid}/cancel`, {}),
+    onSuccess: async () => {
+      toast.saved('Addendum signing request cancelled.');
+      setCancelSignedReqId(null);
+      await queryClient.invalidateQueries({ queryKey: addendaKey });
+    },
+    onError: (err) => toast.failed(portfolioErrorMessage(err)),
+  });
+
+  const validateLocal = () => {
+    const check = validateAddendumForm({
+      title,
+      clauses,
+      effectiveDate,
+      today: todayInNairobi(),
+      leaseEndDate: tenancy.leaseEndDate ?? null,
+    });
+    if (!check.ok) {
+      setErrors(check.errors);
+      setGeneralError(null);
+      return null;
+    }
+    setErrors({});
+    setGeneralError(null);
+    return check.value;
+  };
+
+  const previewPdf = async () => {
+    const valid = validateLocal();
+    if (!valid) return;
+    setPreviewing(true);
+    try {
+      const blob = await api.postBlob(`/tenancies/${tenancy.id}/addenda/preview`, {
+        title: valid.title,
+        clauses: valid.clauses,
+        ...(valid.effectiveDate ? { effectiveDate: valid.effectiveDate } : {}),
+      });
+      const unitLabel = tenancy.unit?.number ? `-${tenancy.unit.number}` : '';
+      saveBlob(blob, `Addendum${unitLabel}-preview.pdf`, 'application/pdf');
+    } catch (err) {
+      setGeneralError(portfolioErrorMessage(err));
+    } finally {
+      setPreviewing(false);
+    }
+  };
+
+  const openSentPdf = async (rid: string) => {
+    setBusyPdfId(rid);
+    try {
+      const blob = await api.blob(`/tenancies/${tenancy.id}/signature-requests/${rid}/pdf`);
+      const unitLabel = tenancy.unit?.number ? `-${tenancy.unit.number}` : '';
+      saveBlob(blob, `Addendum${unitLabel}-sent.pdf`, 'application/pdf');
+    } catch (err) {
+      toast.failed(portfolioErrorMessage(err));
+    } finally {
+      setBusyPdfId(null);
+    }
+  };
+
+  const downloadFinalPdf = async (rid: string) => {
+    setBusyFinalId(rid);
+    try {
+      const blob = await api.blob(`/tenancies/${tenancy.id}/signature-requests/${rid}/final-pdf`);
+      const unitLabel = tenancy.unit?.number ? `-${tenancy.unit.number}` : '';
+      saveBlob(blob, `Signed-Addendum${unitLabel}.pdf`, 'application/pdf');
+    } catch (err) {
+      toast.failed(portfolioErrorMessage(err));
+    } finally {
+      setBusyFinalId(null);
+    }
+  };
+
+  const openSendAgain = (item: StaffAddendumItem) => {
+    setTitle(item.title);
+    setClauses(item.clauses.length > 0 ? [...item.clauses] : ['']);
+    setEffectiveDate(item.effectiveDate ?? '');
+    setErrors({});
+    setGeneralError(null);
+    setShowForm(true);
+  };
+
+  return (
+    <Sheet title={`Lease addenda — ${who}`} busy={send.isPending} onClose={onClose}>
+      <div style={{ display: 'grid', gap: '0.9rem' }}>
+        {!orgQuery.isPending && !eSignEnabled ? (
+          <div className="ag__card" style={{ padding: '0.85rem', display: 'grid', gap: '0.4rem' }}>
+            <strong>Electronic lease signing is switched off</strong>
+            <p className="ad__sub" style={{ margin: 0 }}>
+              An owner needs to switch it on before lease addenda can be sent for signing.
+            </p>
+            {canEditSettings ? (
+              <div>
+                <Link to="/app/settings/organization" className="nx-btn nx-btn--sm" onClick={onClose}>
+                  Open Settings → Leases
+                </Link>
+              </div>
+            ) : null}
+          </div>
+        ) : canUpdate && isCurrent ? (
+          showForm ? (
+            <div className="ag__card" style={{ padding: '0.85rem', display: 'grid', gap: '0.75rem' }}>
+              <strong>New addendum</strong>
+              <div className="fld">
+                <label htmlFor="add-title">Title</label>
+                <input
+                  id="add-title"
+                  className="nx-input"
+                  maxLength={80}
+                  placeholder="e.g. Parking Bay Assignment"
+                  value={title}
+                  disabled={send.isPending}
+                  onChange={(e) => {
+                    setTitle(e.target.value);
+                    setErrors((prev) => ({ ...prev, title: '' }));
+                  }}
+                />
+                {errors.title ? <p className="ad__error">{errors.title}</p> : null}
+              </div>
+
+              <ClauseListEditor
+                idPrefix="add"
+                clauses={clauses}
+                onChange={setClauses}
+                errors={errors}
+                disabled={send.isPending}
+              />
+
+              <div className="fld">
+                <label htmlFor="add-effective">Effective date (optional)</label>
+                <input
+                  id="add-effective"
+                  type="date"
+                  className="nx-input"
+                  value={effectiveDate}
+                  disabled={send.isPending}
+                  onChange={(e) => {
+                    setEffectiveDate(e.target.value);
+                    setErrors((prev) => ({ ...prev, effectiveDate: '' }));
+                  }}
+                />
+                {errors.effectiveDate ? <p className="ad__error">{errors.effectiveDate}</p> : null}
+              </div>
+
+              {generalError ? (
+                <p className="nx-sheet__error" role="alert">
+                  {generalError}
+                </p>
+              ) : null}
+
+              <div className="ad__rowbtns">
+                <button
+                  type="button"
+                  className="nx-btn nx-btn--sm"
+                  disabled={previewing || send.isPending}
+                  onClick={() => void previewPdf()}
+                >
+                  {previewing ? 'Preparing preview…' : 'Preview PDF'}
+                </button>
+                <button
+                  type="button"
+                  className="nx-btn nx-btn--sm nx-btn--primary"
+                  disabled={send.isPending || hasInFlight}
+                  onClick={() => {
+                    const valid = validateLocal();
+                    if (valid) send.mutate(valid);
+                  }}
+                >
+                  {send.isPending ? 'Sending…' : `Send to ${who}`}
+                </button>
+                <button
+                  type="button"
+                  className="nx-btn nx-btn--sm"
+                  disabled={send.isPending}
+                  onClick={() => setShowForm(false)}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div>
+              <button
+                type="button"
+                className="nx-btn nx-btn--sm nx-btn--primary"
+                disabled={hasInFlight}
+                onClick={() => {
+                  setTitle('');
+                  setClauses(['']);
+                  setEffectiveDate('');
+                  setErrors({});
+                  setGeneralError(null);
+                  setShowForm(true);
+                }}
+              >
+                {hasInFlight ? 'An addendum is in progress' : 'New addendum'}
+              </button>
+            </div>
+          )
+        ) : null}
+
+        <div style={{ display: 'grid', gap: '0.5rem' }}>
+          <strong>Addenda</strong>
+          {addendaQuery.isPending ? <p className="ad__sub">Loading…</p> : null}
+          {!addendaQuery.isPending && addenda.length === 0 ? (
+            <p className="ad__muted" style={{ margin: 0 }}>
+              No addenda sent for this tenancy yet.
+            </p>
+          ) : null}
+          {addenda.map((a) => {
+            const req = a.request;
+            const isOpen = req ? req.status === 'SENT' || req.status === 'VIEWED' : false;
+            const canSendAgain =
+              canUpdate &&
+              eSignEnabled &&
+              isCurrent &&
+              !hasInFlight &&
+              req &&
+              (req.status === 'DECLINED' || req.status === 'EXPIRED' || req.status === 'CANCELLED');
+            return (
+              <div
+                key={a.id}
+                className="ag__card"
+                style={{ padding: '0.75rem', display: 'grid', gap: '0.35rem' }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                  <strong>{a.title}</strong>
+                  <span className="ad__sub">{req?.status ?? '—'}</span>
+                </div>
+                <div className="ad__sub">
+                  {a.effectiveDate
+                    ? `Takes effect ${formatDay(a.effectiveDate)}`
+                    : 'Takes effect when signed by both sides'}{' '}
+                  · Sent {formatDateTime(req?.sentAt ?? a.createdAt)}
+                </div>
+                {req?.signature ? (
+                  <div className="ad__sub">
+                    Signed by <strong>{req.signature.typedName}</strong> on{' '}
+                    {formatDateTime(req.signature.signedAt)}
+                  </div>
+                ) : null}
+                {req?.countersignedAt ? (
+                  <div className="ad__sub">
+                    Counter-signed by <strong>{req.countersignedBy?.name || 'Staff'}</strong> on{' '}
+                    {formatDateTime(req.countersignedAt)}
+                  </div>
+                ) : null}
+                {req?.declinedAt ? (
+                  <div className="ad__sub">
+                    Declined {formatDateTime(req.declinedAt)}
+                    {req.declineReason ? ` — "${req.declineReason}"` : ''}
+                  </div>
+                ) : null}
+                <div className="ad__rowbtns" style={{ marginTop: '0.25rem' }}>
+                  {req ? (
+                    <button
+                      type="button"
+                      className="nx-btn nx-btn--sm"
+                      disabled={busyPdfId === req.id}
+                      onClick={() => void openSentPdf(req.id)}
+                    >
+                      {busyPdfId === req.id ? 'Opening…' : 'PDF'}
+                    </button>
+                  ) : null}
+                  {req?.status === 'COMPLETED' && req.hasFinal ? (
+                    <button
+                      type="button"
+                      className="nx-btn nx-btn--sm nx-btn--primary"
+                      disabled={busyFinalId === req.id}
+                      onClick={() => void downloadFinalPdf(req.id)}
+                    >
+                      {busyFinalId === req.id ? 'Downloading…' : 'Signed PDF'}
+                    </button>
+                  ) : null}
+                  {canUpdate && req?.status === 'SIGNED' ? (
+                    <>
+                      <button
+                        type="button"
+                        className="nx-btn nx-btn--sm nx-btn--primary"
+                        onClick={() => setCountersignReq(req)}
+                      >
+                        Counter-sign
+                      </button>
+                      <button
+                        type="button"
+                        className="nx-btn nx-btn--sm"
+                        disabled={cancel.isPending}
+                        onClick={() => setCancelSignedReqId(req.id)}
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  ) : null}
+                  {canUpdate && req && isOpen ? (
+                    <>
+                      <button
+                        type="button"
+                        className="nx-btn nx-btn--sm"
+                        disabled={resend.isPending}
+                        onClick={() => resend.mutate(req.id)}
+                      >
+                        Resend
+                      </button>
+                      <button
+                        type="button"
+                        className="nx-btn nx-btn--sm"
+                        disabled={cancel.isPending}
+                        onClick={() => cancel.mutate(req.id)}
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  ) : null}
+                  {canSendAgain ? (
+                    <button
+                      type="button"
+                      className="nx-btn nx-btn--sm"
+                      onClick={() => openSendAgain(a)}
+                    >
+                      Send again
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="sh__foot">
+          <button type="button" className="nx-btn" onClick={onClose}>
+            Close
+          </button>
+        </div>
+      </div>
+
+      {countersignReq ? (
+        <CountersignLeaseDialog
+          tenancy={tenancy}
+          request={countersignReq}
+          behalfOf={orgQuery.data?.name || 'the landlord'}
+          documentKind="ADDENDUM"
+          onOpenFrozenPdf={() => void openSentPdf(countersignReq.id)}
+          openingFrozenPdf={busyPdfId === countersignReq.id}
+          onClose={() => setCountersignReq(null)}
+          onDone={async () => {
+            await queryClient.invalidateQueries({ queryKey: addendaKey });
+            await onDone();
+            setCountersignReq(null);
+          }}
+        />
+      ) : null}
+
+      {cancelSignedReqId ? (
+        <ConfirmDialog
+          verb="Cancel"
+          what={`the signed addendum for ${who}`}
+          consequence="The tenant has already signed this addendum. They will be texted and notified that it was cancelled, and their signature stays on record as evidence."
+          busy={cancel.isPending}
+          onClose={() => setCancelSignedReqId(null)}
+          onConfirm={() => cancel.mutate(cancelSignedReqId)}
+        />
+      ) : null}
+    </Sheet>
   );
 }
 
@@ -971,20 +1485,24 @@ function CountersignLeaseDialog({
   tenancy,
   request,
   behalfOf,
+  documentKind = 'LEASE',
   onOpenFrozenPdf,
   openingFrozenPdf,
   onClose,
   onDone,
 }: {
   tenancy: TenancyLike;
-  request: StaffSignatureRequestItem;
+  request: { id: string; signature: { typedName: string; signedAt: string } | null };
   behalfOf: string;
+  documentKind?: 'LEASE' | 'RENEWAL' | 'ADDENDUM';
   onOpenFrozenPdf: () => void;
   openingFrozenPdf: boolean;
   onClose: () => void;
   onDone: () => Promise<unknown>;
 }) {
   const toast = useToast();
+  const isAddendum = documentKind === 'ADDENDUM';
+  const noun = isAddendum ? 'addendum' : 'lease';
   const [consent, setConsent] = useState(false);
   const [typedName, setTypedName] = useState('');
   const [drawnSignature, setDrawnSignature] = useState<string | undefined>(undefined);
@@ -1005,9 +1523,13 @@ function CountersignLeaseDialog({
         .then((r) => r.data),
     onSuccess: async (res) => {
       toast.saved(
-        res.smsSent
-          ? 'Lease counter-signed. The final signed lease is locked and the tenant has been texted.'
-          : 'Lease counter-signed and locked, but the SMS to the tenant could not be sent.',
+        isAddendum
+          ? res.smsSent
+            ? 'Addendum counter-signed. The final signed addendum is saved and the tenant has been texted.'
+            : 'Addendum counter-signed and saved, but the SMS to the tenant could not be sent.'
+          : res.smsSent
+            ? 'Lease counter-signed. The final signed lease is locked and the tenant has been texted.'
+            : 'Lease counter-signed and locked, but the SMS to the tenant could not be sent.',
       );
       await onDone();
     },
@@ -1033,7 +1555,7 @@ function CountersignLeaseDialog({
 
   return (
     <Sheet
-      title="Counter-sign lease"
+      title={isAddendum ? 'Counter-sign addendum' : 'Counter-sign lease'}
       busy={countersign.isPending}
       onClose={onClose}
       footer={
@@ -1047,7 +1569,11 @@ function CountersignLeaseDialog({
             className="nx-btn nx-btn--primary"
             disabled={countersign.isPending || !consent || typedName.trim().length < 2}
           >
-            {countersign.isPending ? 'Counter-signing…' : 'Counter-sign lease'}
+            {countersign.isPending
+              ? 'Counter-signing…'
+              : isAddendum
+                ? 'Counter-sign addendum'
+                : 'Counter-sign lease'}
           </button>
         </>
       }
@@ -1066,7 +1592,7 @@ function CountersignLeaseDialog({
                 disabled={openingFrozenPdf}
                 onClick={onOpenFrozenPdf}
               >
-                {openingFrozenPdf ? 'Opening…' : 'Open the lease they signed'}
+                {openingFrozenPdf ? 'Opening…' : `Open the ${noun} they signed`}
               </button>
             </div>
           </div>
@@ -1082,7 +1608,7 @@ function CountersignLeaseDialog({
             }}
           />
           <span>
-            I sign this lease for {behalfOf}, and I understand this has the same effect as signing
+            I sign this {noun} for {behalfOf}, and I understand this has the same effect as signing
             on paper
           </span>
         </label>

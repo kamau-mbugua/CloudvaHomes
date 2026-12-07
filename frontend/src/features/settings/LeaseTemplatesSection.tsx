@@ -1,17 +1,12 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, errorMessage } from '../../lib/api/client';
 import type { DataEnvelope } from '../../lib/api/types';
 import { useCan } from '../../lib/auth/useAuth';
 import { useToast } from '../../lib/useToast';
 import { Sheet } from '../../components/Sheet';
-import {
-  insertMergeFieldAtCursor,
-  LEASE_MERGE_FIELD_OPTIONS,
-  LEASE_TEMPLATE_MAX_CLAUSES,
-  type LeaseTemplate,
-  validateLeaseTemplateForm,
-} from './leaseTemplateRules';
+import { ClauseListEditor } from '../leases/ClauseListEditor';
+import { type LeaseTemplate, validateLeaseTemplateForm } from './leaseTemplateRules';
 
 const LEASE_TEMPLATES_KEY = ['lease-templates'] as const;
 
@@ -225,9 +220,7 @@ function LeaseTemplateEditorSheet({
   const [clauses, setClauses] = useState<string[]>(
     initialClauses.length > 0 ? [...initialClauses] : [''],
   );
-  const [activeIndex, setActiveIndex] = useState(0);
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const textareaRefs = useRef<(HTMLTextAreaElement | null)[]>([]);
 
   const save = useMutation({
     mutationFn: (body: { name: string; clauses: string[] }) =>
@@ -244,35 +237,6 @@ function LeaseTemplateEditorSheet({
     },
     onError: (err) => toast.failed(errorMessage(err)),
   });
-
-  const insertField = (field: string) => {
-    const idx = Math.max(0, Math.min(activeIndex, clauses.length - 1));
-    const el = textareaRefs.current[idx];
-    const current = clauses[idx] ?? '';
-    const start = el?.selectionStart ?? current.length;
-    const end = el?.selectionEnd ?? current.length;
-    const { text, cursor } = insertMergeFieldAtCursor(current, field, start, end);
-    setClauses((prev) => prev.map((c, i) => (i === idx ? text : c)));
-    requestAnimationFrame(() => {
-      const nextEl = textareaRefs.current[idx];
-      if (nextEl) {
-        nextEl.focus();
-        nextEl.setSelectionRange(cursor, cursor);
-      }
-    });
-  };
-
-  const moveClause = (idx: number, delta: -1 | 1) => {
-    const target = idx + delta;
-    if (target < 0 || target >= clauses.length) return;
-    setClauses((prev) => {
-      const next = [...prev];
-      const [item] = next.splice(idx, 1);
-      next.splice(target, 0, item!);
-      return next;
-    });
-    setActiveIndex(target);
-  };
 
   const submit = () => {
     const check = validateLeaseTemplateForm({ name, clauses });
@@ -310,91 +274,13 @@ function LeaseTemplateEditorSheet({
           {errors.name ? <p className="ad__error">{errors.name}</p> : null}
         </div>
 
-        <div>
-          <span className="fm__label">Insert merge field (into clause {activeIndex + 1})</span>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginTop: '0.3rem' }}>
-            {LEASE_MERGE_FIELD_OPTIONS.map((opt) => (
-              <button
-                key={opt.field}
-                type="button"
-                className="nx-btn nx-btn--sm"
-                title={`Insert {{${opt.field}}}`}
-                onClick={() => insertField(opt.field)}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div style={{ display: 'grid', gap: '0.65rem' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span className="fm__label">Clauses ({clauses.length}/{LEASE_TEMPLATE_MAX_CLAUSES})</span>
-            <button
-              type="button"
-              className="nx-btn nx-btn--sm"
-              disabled={clauses.length >= LEASE_TEMPLATE_MAX_CLAUSES}
-              onClick={() => {
-                setClauses((prev) => [...prev, '']);
-                setActiveIndex(clauses.length);
-              }}
-            >
-              Add clause
-            </button>
-          </div>
-          {errors.clauses ? <p className="ad__error">{errors.clauses}</p> : null}
-
-          {clauses.map((clause, idx) => (
-            <div key={idx} className="fld">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                <label htmlFor={`lt-clause-${idx}`}>Clause {idx + 1}</label>
-                <div className="ad__rowbtns">
-                  <button
-                    type="button"
-                    className="nx-btn nx-btn--sm"
-                    disabled={idx === 0}
-                    onClick={() => moveClause(idx, -1)}
-                  >
-                    Up
-                  </button>
-                  <button
-                    type="button"
-                    className="nx-btn nx-btn--sm"
-                    disabled={idx === clauses.length - 1}
-                    onClick={() => moveClause(idx, 1)}
-                  >
-                    Down
-                  </button>
-                  <button
-                    type="button"
-                    className="nx-btn nx-btn--sm"
-                    disabled={clauses.length <= 1}
-                    onClick={() => setClauses((prev) => prev.filter((_, i) => i !== idx))}
-                  >
-                    Remove
-                  </button>
-                </div>
-              </div>
-              <textarea
-                id={`lt-clause-${idx}`}
-                ref={(el) => {
-                  textareaRefs.current[idx] = el;
-                }}
-                rows={3}
-                className="nx-input"
-                value={clause}
-                onFocus={() => setActiveIndex(idx)}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setClauses((prev) => prev.map((c, i) => (i === idx ? val : c)));
-                }}
-              />
-              {errors[`clauses[${idx}]`] ? (
-                <p className="ad__error">{errors[`clauses[${idx}]`]}</p>
-              ) : null}
-            </div>
-          ))}
-        </div>
+        <ClauseListEditor
+          idPrefix="lt"
+          clauses={clauses}
+          onChange={setClauses}
+          errors={errors}
+          disabled={save.isPending}
+        />
 
         <div className="sh__foot">
           <button type="button" className="nx-btn" onClick={onClose}>

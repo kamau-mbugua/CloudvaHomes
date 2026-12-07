@@ -588,6 +588,26 @@ export class TenantPortalController {
   async renewalOffers(@Param('id', ParseUUIDPipe) id: string) {
     return ok(await this.portal.openRenewalOffers(id));
   }
+
+  @Get(':id/tenancies/:tenancyId/addenda')
+  async addenda(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('tenancyId', ParseUUIDPipe) tenancyId: string,
+  ) {
+    return ok(await this.portal.completedAddenda(id, tenancyId));
+  }
+
+  @Get(':id/tenancies/:tenancyId/addenda/:addendumId/pdf')
+  @ApiProduces('application/pdf')
+  async addendumPdf(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('tenancyId', ParseUUIDPipe) tenancyId: string,
+    @Param('addendumId', ParseUUIDPipe) addendumId: string,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const { upload, data } = await this.portal.completedAddendumPdf(id, tenancyId, addendumId);
+    return sendFile(res, upload, data);
+  }
 }
 
 /** Anyone holding a certificate's code can check it (phase 23). */

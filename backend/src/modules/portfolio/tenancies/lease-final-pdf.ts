@@ -70,6 +70,10 @@ export interface LeaseFinalPdfInput {
   requestId: string;
   frozenPdfBytes: Uint8Array | Buffer;
   documentSha256: string;
+  /** Document label for the three appended page titles (defaults to 'Lease'). */
+  documentLabel?: 'Lease' | 'Lease Addendum';
+  /** Addendum title shown on the audit-trail page when `documentLabel` is 'Lease Addendum'. */
+  addendumTitle?: string | null;
   organizationName: string;
   landlordName: string | null;
   propertyName: string;
@@ -125,15 +129,16 @@ function eventLabel(e: AuditTrailEvent): string {
 }
 
 async function renderAppendixPages(input: LeaseFinalPdfInput): Promise<Buffer> {
+  const label = input.documentLabel ?? 'Lease';
   const { doc, bytes, left, right } = a4(
-    `Signed Lease — Unit ${input.unitNumber}`,
+    `Signed ${label} — Unit ${input.unitNumber}`,
     input.organizationName,
   );
   const width = right - left;
 
   // ── Page 1: Signature page ──
   doc.font('Helvetica-Bold').fontSize(15).fillColor('#0A2540');
-  doc.text('Lease Signatures', left, 50, { width });
+  doc.text(`${label} Signatures`, left, 50, { width });
   doc.font('Helvetica').fontSize(9.5).fillColor('#5B6B82');
   doc.text(
     winAnsi(`${input.organizationName} · ${input.propertyName} · Unit ${input.unitNumber}`),
@@ -209,7 +214,7 @@ async function renderAppendixPages(input: LeaseFinalPdfInput): Promise<Buffer> {
   // ── Page 2: Audit-trail page ──
   doc.addPage();
   doc.font('Helvetica-Bold').fontSize(15).fillColor('#0A2540');
-  doc.text('Lease Signing Audit Trail', left, 50, { width });
+  doc.text(`${label} Signing Audit Trail`, left, 50, { width });
   doc.font('Helvetica').fontSize(9.5).fillColor('#5B6B82');
   doc.text(
     winAnsi(`${input.organizationName} · ${input.propertyName} · Unit ${input.unitNumber}`),
@@ -223,6 +228,9 @@ async function renderAppendixPages(input: LeaseFinalPdfInput): Promise<Buffer> {
 
   doc.font('Helvetica').fontSize(9).fillColor('#0A2540');
   doc.text(winAnsi(`Request ID: ${input.requestId}`), left, doc.y, { width });
+  if (input.addendumTitle) {
+    doc.text(winAnsi(`Addendum: ${input.addendumTitle}`), left, doc.y + 2, { width });
+  }
   doc.text(winAnsi(`Document signed: SHA-256 ${input.documentSha256}`), left, doc.y + 2, { width });
   doc.moveDown(0.8);
 
@@ -294,6 +302,7 @@ export async function buildFinalLeasePdf(input: LeaseFinalPdfInput): Promise<Buf
     throw new FrozenLeaseHashMismatchError(input.documentSha256, actualSha256);
   }
 
+  const label = input.documentLabel ?? 'Lease';
   const appendixBytes = await renderAppendixPages(input);
   const frozenDoc = await PDFDocument.load(input.frozenPdfBytes);
   const appendixDoc = await PDFDocument.load(appendixBytes);
@@ -302,6 +311,7 @@ export async function buildFinalLeasePdf(input: LeaseFinalPdfInput): Promise<Buf
   for (const page of appendedPages) {
     frozenDoc.addPage(page);
   }
+  frozenDoc.setTitle(`Signed ${label} — Unit ${input.unitNumber}`);
 
   const merged = await frozenDoc.save({ useObjectStreams: false });
   return Buffer.from(merged);

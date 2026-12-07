@@ -10,10 +10,12 @@ import { DeleteAccountSection } from '../account/DeleteAccount';
 import { DevicesSection } from '../account/Devices';
 import {
   downloadPaymentCertificate,
+  downloadTenantAddendumPdf,
   downloadTenantEstateDocument,
   downloadTenantLeasePdf,
   downloadTenantSignedLease,
   tenantErrorMessage,
+  useTenantCompletedAddenda,
   useTenantEstateDocuments,
   useTenantNotices,
 } from './api';
@@ -53,6 +55,7 @@ function HomeDocuments({ home }: { home: ConsolidatedTenancy }) {
   const canReadEstateDocs = isOwner && home.status !== 'ENDED';
   const propertyId = typeof home.property === 'object' ? (home.property.id ?? '') : '';
   const estateDocs = useTenantEstateDocuments(home.tenantId, canReadEstateDocs);
+  const addenda = useTenantCompletedAddenda(home.tenantId, home.id, !isOwner);
   const sharedDocs = (estateDocs.data ?? []).filter(
     (d) => !propertyId || d.property.id === propertyId,
   );
@@ -152,6 +155,35 @@ function HomeDocuments({ home }: { home: ConsolidatedTenancy }) {
               {busy === 'cert' ? 'Preparing…' : 'Payment history certificate'}
             </button>
           </div>
+          {addenda.data && addenda.data.length > 0 ? (
+            <div style={{ marginTop: '0.75rem', display: 'grid', gap: '0.35rem' }}>
+              <h4 className="ad__sub" style={{ margin: 0 }}>Lease addenda</h4>
+              <ul className="tp__rows">
+                {addenda.data.map((a) => (
+                  <li key={a.id} className="tp__row">
+                    <div>
+                      <strong>{a.title}</strong>
+                      <div className="ad__sub">
+                        {a.effectiveDate ? `Takes effect ${formatDay(a.effectiveDate)}` : 'Signed addendum'}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="nx-btn nx-btn--sm"
+                      disabled={busy !== null}
+                      onClick={() =>
+                        void run(`addendum-${a.id}`, () =>
+                          downloadTenantAddendumPdf(home.tenantId, home.id, a),
+                        )
+                      }
+                    >
+                      {busy === `addendum-${a.id}` ? 'Downloading…' : 'Download'}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
           <TenantInspections tenantId={home.tenantId} tenancyId={home.id} />
         </>
       )}

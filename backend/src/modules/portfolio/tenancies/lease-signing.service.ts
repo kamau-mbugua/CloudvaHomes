@@ -1,7 +1,11 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { currentContext, withoutOrgScope } from '../../../common/context/request-context.js';
 import { FieldCipher } from '../../../common/crypto/field-cipher.js';
-import { formatDateOnly, formatDateOnlyOrNull } from '../../../common/dates/date-only.js';
+import {
+  formatDateOnly,
+  formatDateOnlyOrNull,
+  parseDateOnly,
+} from '../../../common/dates/date-only.js';
 import { AppError } from '../../../common/errors/app-error.js';
 import { RateLimitService } from '../../../common/rate-limit/rate-limit.service.js';
 import { ENV } from '../../../config/config.module.js';
@@ -38,11 +42,14 @@ import type {
   SignLeaseRequestDto,
 } from './lease-signing.dto.js';
 import {
+  consentTextForKind,
   isLeaseWithinTwoYears,
-  LEASE_SIGN_CONSENT_TEXT,
   LEASE_SIGN_DECLINE_REASON_MAX,
   LEASE_SIGN_EXPIRY_DAYS,
   LEASE_SIGN_SHORT_LINK_DAYS,
+  leaseAddendumCancelledSmsText,
+  leaseAddendumLinkSmsText,
+  leaseAddendumSignedSmsText,
   leaseSignedSmsText,
   leaseSigningCancelledSmsText,
   leaseSigningLinkSmsText,
@@ -575,6 +582,287 @@ export class LeaseSigningService {
     };
   }
 
+  /**
+   * Creates and sends an `ADDENDUM` signature request + `LeaseAddendum` row in one step.
+   * Performs the org, e-signing, tenancy, phone and per-kind in-flight checks once, then delegates
+   * to `storeAddendumAndSend` (private send-tail helper used by addenda only).
+   */
+  async createForAddendum(
+    tenancyId: string,
+    opts: {
+      validateAndRender: (args: {
+        tenancy: { id: string; leaseEndDate: Date | null };
+        now: Date;
+      }) => Promise<{
+        title: string;
+        clauses: string[];
+        effectiveDate: string | null;
+        pdfBytes: Buffer;
+      }>;
+    },
+  ) {
+    const ctx = orgContext();
+    const org = await this.db.organization.findUniqueOrThrow({
+      where: { id: ctx.orgId },
+      select: { id: true, name: true, kind: true, settings: true },
+    });
+    if (org.kind === 'HOST') {
+      throw AppError.conflict("Short-stay hosts don't have tenancies", 'HOST_ORG_NO_TENANCIES');
+    }
+    if (!readLeaseSettings(org.settings).eSignEnabled) {
+      throw AppError.conflict(
+        'Electronic lease signing is switched off for this organisation.',
+        'E_SIGNING_OFF',
+      );
+    }
+
+    const tenancy = await this.db.tenancy.findFirst({
+      where: { AND: [{ id: tenancyId }, tenancyScope()] },
+      include: {
+        tenant: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            phone: true,
+            userId: true,
+            phoneChangedAt: true,
+          },
+        },
+        unit: {
+          select: {
+            number: true,
+            property: { select: { name: true } },
+          },
+        },
+      },
+    });
+    if (!tenancy) throw AppError.notFound('Tenancy');
+    if (tenancy.kind === 'OWNERSHIP') throw ownershipTenancyError();
+    if (tenancy.status !== 'ACTIVE' && tenancy.status !== 'NOTICE') {
+      throw AppError.conflict(
+        'Only an active or on-notice tenancy can have a lease addendum.',
+        'TENANCY_NOT_CURRENT',
+      );
+    }
+
+    const now = new Date();
+    const phone = this.assertLeasePhoneSettled(tenancy.tenant, now);
+
+    // Validate title, clauses, effectiveDate and render the PDF (same function as preview)
+    const rendered = await opts.validateAndRender({ tenancy, now });
+
+    // Expire stale open ADDENDUM requests, then block if one is open or awaiting counter-signature.
+    // Completed addenda never block the next one (Decision 4).
+    await this.db.signatureRequest.updateMany({
+      where: {
+        tenancyId: tenancy.id,
+        kind: 'ADDENDUM',
+        status: { in: ['SENT', 'VIEWED'] },
+        expiresAt: { lte: now },
+      },
+      data: { status: 'EXPIRED' },
+    });
+    const openAddendum = await this.db.signatureRequest.findFirst({
+      where: {
+        tenancyId: tenancy.id,
+        kind: 'ADDENDUM',
+        status: { in: ['SENT', 'VIEWED'] },
+      },
+      select: { id: true },
+    });
+    if (openAddendum) {
+      throw AppError.conflict(
+        'An open addendum signature request already exists for this tenancy. Cancel it first.',
+        'SIGNATURE_REQUEST_OPEN',
+      );
+    }
+    const awaitingAddendum = await this.db.signatureRequest.findFirst({
+      where: {
+        tenancyId: tenancy.id,
+        kind: 'ADDENDUM',
+        status: 'SIGNED',
+      },
+      select: { id: true },
+    });
+    if (awaitingAddendum) {
+      throw AppError.conflict(
+        'A signed addendum is waiting for counter-signature. Counter-sign or cancel it first.',
+        'SIGNATURE_REQUEST_AWAITING_COUNTERSIGN',
+      );
+    }
+
+    return this.storeAddendumAndSend({
+      org,
+      tenancy,
+      phone,
+      now,
+      userId: ctx.userId,
+      ...rendered,
+    });
+  }
+
+  /** Private send tail used by addenda only (store PDF, token, tx, SMS, in-app notice). */
+  private async storeAddendumAndSend(args: {
+    org: { id: string; name: string };
+    tenancy: {
+      id: string;
+      tenant: { id: string; userId: string | null };
+      unit: { number: string; property: { name: string } };
+    };
+    phone: string;
+    now: Date;
+    userId: string;
+    title: string;
+    clauses: string[];
+    effectiveDate: string | null;
+    pdfBytes: Buffer;
+  }) {
+    const { org, tenancy, phone, now, userId, title, clauses, effectiveDate, pdfBytes } = args;
+    const stored = await this.uploads.storeGenerated('LEASE_DOCUMENT', 'application/pdf', pdfBytes);
+
+    const token = randomToken();
+    const tokenHash = sha256(token);
+    const tokenEnc = this.cipher.encrypt(token, leaseSigningTokenContext(org.id));
+    const expiresAt = new Date(now.getTime() + LEASE_SIGN_EXPIRY_DAYS * DAY_MS);
+
+    let result;
+    try {
+      result = await this.db.$transaction(async (tx) => {
+        await this.uploads.attach(tx, stored.id, 'LEASE_DOCUMENT', 'document');
+        const addendum = await tx.leaseAddendum.create({
+          data: {
+            orgId: org.id,
+            tenancyId: tenancy.id,
+            title,
+            clauses,
+            effectiveDate: effectiveDate ? parseDateOnly(effectiveDate) : null,
+            createdById: userId,
+          },
+        });
+        const request = await tx.signatureRequest.create({
+          data: {
+            orgId: org.id,
+            tenancyId: tenancy.id,
+            kind: 'ADDENDUM',
+            addendumId: addendum.id,
+            status: 'SENT',
+            documentUploadId: stored.id,
+            documentSha256: stored.sha256,
+            tokenHash,
+            tokenEnc,
+            sentById: userId,
+            sentAt: now,
+            expiresAt,
+          },
+        });
+        await this.audit.record(
+          {
+            action: 'lease_addendum.created',
+            entity: 'lease_addendum',
+            entityId: addendum.id,
+            after: {
+              tenancyId: tenancy.id,
+              title,
+              effectiveDate,
+              clauseCount: clauses.length,
+              signatureRequestId: request.id,
+            },
+          },
+          tx,
+        );
+        await this.audit.record(
+          {
+            action: 'lease_signing.sent',
+            entity: 'signature_request',
+            entityId: request.id,
+            after: {
+              tenancyId: tenancy.id,
+              kind: request.kind,
+              addendumId: addendum.id,
+              title,
+              documentSha256: request.documentSha256,
+              sentTo: maskPhoneForSignature(phone),
+              expiresAt: request.expiresAt,
+            },
+          },
+          tx,
+        );
+        return { addendum, request };
+      });
+    } catch (e) {
+      if (violatesUnique(e, OPEN_REQUEST_UNIQUE_IDX)) {
+        throw AppError.conflict(
+          'An open addendum signature request already exists for this tenancy. Cancel it first.',
+          'SIGNATURE_REQUEST_OPEN',
+        );
+      }
+      throw e;
+    }
+
+    const shortUrl = await this.shortSignUrl(org.id, token);
+    const smsText = leaseAddendumLinkSmsText({
+      orgName: org.name,
+      unitNumber: tenancy.unit.number,
+      propertyName: tenancy.unit.property.name,
+      title,
+      url: shortUrl,
+      expiresDay: formatDateOnly(expiresAt),
+    });
+    const smsSent = await this.sendOrgSmsSafely(org.id, 'lease_signing', phone, smsText);
+
+    if (tenancy.tenant.userId) {
+      try {
+        await this.notifications.notifyUser({
+          userId: tenancy.tenant.userId,
+          orgId: org.id,
+          kind: 'LEASE_SIGNING_REQUEST',
+          title: 'You have a lease addendum to sign',
+          body: `${org.name} sent an addendum to your lease for Unit ${tenancy.unit.number} (${tenancy.unit.property.name}): "${title}". Sign by ${formatDateOnly(expiresAt)}.`,
+          actionUrl: `/l/${token}`,
+        });
+      } catch (err) {
+        this.logger.warn(
+          { err, requestId: result.request.id },
+          'Could not notify tenant in-app of addendum',
+        );
+      }
+    }
+
+    const sender = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, firstName: true, lastName: true },
+    });
+
+    return {
+      id: result.addendum.id,
+      tenancyId: tenancy.id,
+      title: result.addendum.title,
+      clauses,
+      effectiveDate,
+      createdBy: sender
+        ? { id: sender.id, name: `${sender.firstName} ${sender.lastName}`.trim() }
+        : { id: userId, name: '' },
+      createdAt: result.addendum.createdAt,
+      request: {
+        id: result.request.id,
+        status: result.request.status,
+        sentAt: result.request.sentAt,
+        viewedAt: null,
+        signedAt: null,
+        countersignedAt: null,
+        countersignedBy: null,
+        declinedAt: null,
+        declineReason: null,
+        cancelledAt: null,
+        expiresAt: result.request.expiresAt,
+        hasFinal: false,
+        signature: null,
+      },
+      smsSent,
+    };
+  }
+
   async listForTenancy(tenancyId: string) {
     const tenancy = await this.db.tenancy.findFirst({
       where: { AND: [{ id: tenancyId }, tenancyScope()] },
@@ -602,7 +890,7 @@ export class LeaseSigningService {
     });
 
     const rows = await this.db.signatureRequest.findMany({
-      where: { tenancyId: tenancy.id },
+      where: { tenancyId: tenancy.id, kind: { not: 'ADDENDUM' } },
       orderBy: [{ createdAt: 'desc' }],
     });
     if (rows.length === 0) return [];
@@ -689,6 +977,7 @@ export class LeaseSigningService {
     const req = await this.db.signatureRequest.findFirst({
       where: { id: requestId, tenancyId, tenancy: tenancyScope() },
       include: {
+        addendum: { select: { title: true } },
         tenancy: {
           include: {
             tenant: { select: { id: true, phone: true, phoneChangedAt: true } },
@@ -728,13 +1017,23 @@ export class LeaseSigningService {
 
     const token = this.cipher.decrypt(req.tokenEnc, leaseSigningTokenContext(ctx.orgId));
     const shortUrl = await this.shortSignUrl(ctx.orgId, token);
-    const smsText = leaseSigningLinkSmsText({
-      orgName: org.name,
-      unitNumber: req.tenancy.unit.number,
-      propertyName: req.tenancy.unit.property.name,
-      url: shortUrl,
-      expiresDay: formatDateOnly(req.expiresAt),
-    });
+    const smsText =
+      req.kind === 'ADDENDUM'
+        ? leaseAddendumLinkSmsText({
+            orgName: org.name,
+            unitNumber: req.tenancy.unit.number,
+            propertyName: req.tenancy.unit.property.name,
+            title: req.addendum?.title ?? 'Lease Addendum',
+            url: shortUrl,
+            expiresDay: formatDateOnly(req.expiresAt),
+          })
+        : leaseSigningLinkSmsText({
+            orgName: org.name,
+            unitNumber: req.tenancy.unit.number,
+            propertyName: req.tenancy.unit.property.name,
+            url: shortUrl,
+            expiresDay: formatDateOnly(req.expiresAt),
+          });
     const smsSent = await this.sendOrgSmsSafely(ctx.orgId, 'lease_signing', phone, smsText);
 
     await this.audit.record({
@@ -752,6 +1051,7 @@ export class LeaseSigningService {
     const req = await this.db.signatureRequest.findFirst({
       where: { id: requestId, tenancyId, tenancy: tenancyScope() },
       include: {
+        addendum: { select: { title: true } },
         tenancy: {
           include: {
             tenant: { select: { id: true, phone: true, userId: true } },
@@ -805,16 +1105,24 @@ export class LeaseSigningService {
         where: { id: ctx.orgId },
         select: { name: true },
       });
+      const isAddendum = req.kind === 'ADDENDUM';
+      const addendumTitle = req.addendum?.title ?? 'Lease Addendum';
       const phone = req.tenancy.tenant.phone?.trim();
       if (phone) {
         await this.sendOrgSmsSafely(
           ctx.orgId,
           'lease_signing_cancelled',
           phone,
-          leaseSigningCancelledSmsText({
-            orgName: org.name,
-            unitNumber: req.tenancy.unit.number,
-          }),
+          isAddendum
+            ? leaseAddendumCancelledSmsText({
+                orgName: org.name,
+                unitNumber: req.tenancy.unit.number,
+                title: addendumTitle,
+              })
+            : leaseSigningCancelledSmsText({
+                orgName: org.name,
+                unitNumber: req.tenancy.unit.number,
+              }),
         );
       }
       if (req.tenancy.tenant.userId) {
@@ -823,8 +1131,10 @@ export class LeaseSigningService {
             userId: req.tenancy.tenant.userId,
             orgId: ctx.orgId,
             kind: 'LEASE_SIGNING_CANCELLED',
-            title: 'Signed lease cancelled',
-            body: `${org.name} cancelled the lease you signed for Unit ${req.tenancy.unit.number} (${req.tenancy.unit.property.name}). Contact them for details.`,
+            title: isAddendum ? 'Signed addendum cancelled' : 'Signed lease cancelled',
+            body: isAddendum
+              ? `${org.name} cancelled the addendum "${addendumTitle}" you signed for Unit ${req.tenancy.unit.number} (${req.tenancy.unit.property.name}). Contact them for details.`
+              : `${org.name} cancelled the lease you signed for Unit ${req.tenancy.unit.number} (${req.tenancy.unit.property.name}). Contact them for details.`,
             actionUrl: '/tenant',
           });
         } catch (err) {
@@ -843,6 +1153,7 @@ export class LeaseSigningService {
     const req = await this.db.signatureRequest.findFirst({
       where: { id: requestId, tenancyId, tenancy: tenancyScope() },
       include: {
+        addendum: { select: { title: true } },
         tenancy: {
           include: {
             tenant: {
@@ -984,12 +1295,17 @@ export class LeaseSigningService {
         )
       : null;
 
+    const isAddendum = req.kind === 'ADDENDUM';
+    const addendumTitle = isAddendum ? (req.addendum?.title ?? null) : null;
+
     let finalPdfBytes: Buffer;
     try {
       finalPdfBytes = await buildFinalLeasePdf({
         requestId: req.id,
         frozenPdfBytes: frozenFile.data,
         documentSha256: req.documentSha256,
+        documentLabel: isAddendum ? 'Lease Addendum' : 'Lease',
+        addendumTitle,
         organizationName: org.name,
         landlordName: req.tenancy.unit.property.landlord?.name ?? null,
         propertyName: req.tenancy.unit.property.name,
@@ -998,7 +1314,7 @@ export class LeaseSigningService {
         sentByName,
         viewedAt: req.viewedAt,
         resends: resendAudits.map((a) => ({ at: a.createdAt, byName: actorName(a.actorId) })),
-        consentText: LEASE_SIGN_CONSENT_TEXT,
+        consentText: consentTextForKind(req.kind),
         tenantSignature: {
           typedName: tenantSig.typedName,
           sentTo: tenantSig.sentTo,
@@ -1062,65 +1378,88 @@ export class LeaseSigningService {
 
       await this.uploads.attach(tx, stored.id, 'LEASE_DOCUMENT', 'finalDocument');
 
-      const curTenancy = await tx.tenancy.findUniqueOrThrow({
-        where: { id: req.tenancyId },
-        select: { leaseUploadId: true },
-      });
-      const updatedTenancy = await tx.tenancy.updateMany({
-        where: { id: req.tenancyId, leaseUploadId: curTenancy.leaseUploadId },
-        data: { leaseUploadId: stored.id },
-      });
-      if (updatedTenancy.count === 0) {
-        throw AppError.conflict(
-          'The tenancy lease document changed while counter-signing. Try again.',
-          'TENANCY_CHANGED',
+      if (isAddendum) {
+        // Decision 3 & Plan review change 5: addenda never touch tenancy.leaseUploadId,
+        // never unattach anything, never run applyRenewal, and omit leaseUploadId from audit.
+        await this.audit.record(
+          {
+            action: 'lease_signing.countersigned',
+            entity: 'signature_request',
+            entityId: req.id,
+            after: {
+              tenancyId: req.tenancyId,
+              kind: 'ADDENDUM',
+              addendumId: req.addendumId,
+              finalUploadId: stored.id,
+              finalSha256: stored.sha256,
+              countersignedById: ctx.userId,
+              countersignTypedName: typedName,
+              countersignedAt,
+            },
+          },
+          tx,
         );
-      }
-      if (curTenancy.leaseUploadId && curTenancy.leaseUploadId !== stored.id) {
-        // Decision 6: never unattach an earlier e-signed final lease so its bytes survive cleanup
-        const isEarlierFinal = await tx.signatureRequest.findFirst({
-          where: { finalUploadId: curTenancy.leaseUploadId },
-          select: { id: true },
+      } else {
+        const curTenancy = await tx.tenancy.findUniqueOrThrow({
+          where: { id: req.tenancyId },
+          select: { leaseUploadId: true },
         });
-        if (!isEarlierFinal) {
-          await tx.upload.updateMany({
-            where: { id: curTenancy.leaseUploadId },
-            data: { attachedAt: null },
-          });
-        }
-      }
-
-      if (req.kind === 'RENEWAL' && req.renewalOfferId) {
-        const offer = await tx.renewalOffer.findUnique({
-          where: { id: req.renewalOfferId },
+        const updatedTenancy = await tx.tenancy.updateMany({
+          where: { id: req.tenancyId, leaseUploadId: curTenancy.leaseUploadId },
+          data: { leaseUploadId: stored.id },
         });
-        if (!offer || offer.status !== 'SIGNING') {
+        if (updatedTenancy.count === 0) {
           throw AppError.conflict(
-            'The linked renewal offer is no longer awaiting signing.',
-            'RENEWAL_OFFER_CLOSED',
+            'The tenancy lease document changed while counter-signing. Try again.',
+            'TENANCY_CHANGED',
           );
         }
-        await applyRenewal(tx, offer, this.audit, countersignedAt);
-      }
+        if (curTenancy.leaseUploadId && curTenancy.leaseUploadId !== stored.id) {
+          // Decision 6: never unattach an earlier e-signed final lease so its bytes survive cleanup
+          const isEarlierFinal = await tx.signatureRequest.findFirst({
+            where: { finalUploadId: curTenancy.leaseUploadId },
+            select: { id: true },
+          });
+          if (!isEarlierFinal) {
+            await tx.upload.updateMany({
+              where: { id: curTenancy.leaseUploadId },
+              data: { attachedAt: null },
+            });
+          }
+        }
 
-      await this.audit.record(
-        {
-          action: 'lease_signing.countersigned',
-          entity: 'signature_request',
-          entityId: req.id,
-          before: { leaseUploadId: curTenancy.leaseUploadId },
-          after: {
-            tenancyId: req.tenancyId,
-            leaseUploadId: stored.id,
-            finalUploadId: stored.id,
-            finalSha256: stored.sha256,
-            countersignedById: ctx.userId,
-            countersignTypedName: typedName,
-            countersignedAt,
+        if (req.kind === 'RENEWAL' && req.renewalOfferId) {
+          const offer = await tx.renewalOffer.findUnique({
+            where: { id: req.renewalOfferId },
+          });
+          if (!offer || offer.status !== 'SIGNING') {
+            throw AppError.conflict(
+              'The linked renewal offer is no longer awaiting signing.',
+              'RENEWAL_OFFER_CLOSED',
+            );
+          }
+          await applyRenewal(tx, offer, this.audit, countersignedAt);
+        }
+
+        await this.audit.record(
+          {
+            action: 'lease_signing.countersigned',
+            entity: 'signature_request',
+            entityId: req.id,
+            before: { leaseUploadId: curTenancy.leaseUploadId },
+            after: {
+              tenancyId: req.tenancyId,
+              leaseUploadId: stored.id,
+              finalUploadId: stored.id,
+              finalSha256: stored.sha256,
+              countersignedById: ctx.userId,
+              countersignTypedName: typedName,
+              countersignedAt,
+            },
           },
-        },
-        tx,
-      );
+          tx,
+        );
+      }
     });
 
     const token = this.cipher.decrypt(req.tokenEnc, leaseSigningTokenContext(ctx.orgId));
@@ -1131,11 +1470,18 @@ export class LeaseSigningService {
           ctx.orgId,
           'lease_signed',
           phone,
-          leaseSignedSmsText({
-            orgName: org.name,
-            unitNumber: req.tenancy.unit.number,
-            url: shortUrl,
-          }),
+          isAddendum
+            ? leaseAddendumSignedSmsText({
+                orgName: org.name,
+                unitNumber: req.tenancy.unit.number,
+                title: addendumTitle ?? 'Lease Addendum',
+                url: shortUrl,
+              })
+            : leaseSignedSmsText({
+                orgName: org.name,
+                unitNumber: req.tenancy.unit.number,
+                url: shortUrl,
+              }),
         )
       : false;
 
@@ -1145,8 +1491,12 @@ export class LeaseSigningService {
           userId: req.tenancy.tenant.userId,
           orgId: ctx.orgId,
           kind: 'LEASE_SIGNED_FINAL',
-          title: 'Your lease is signed by both sides',
-          body: `${org.name} counter-signed your lease for Unit ${req.tenancy.unit.number} (${req.tenancy.unit.property.name}). You can now download the final signed copy.`,
+          title: isAddendum
+            ? 'Your lease addendum is signed by both sides'
+            : 'Your lease is signed by both sides',
+          body: isAddendum
+            ? `${org.name} counter-signed the addendum "${addendumTitle ?? 'Lease Addendum'}" for Unit ${req.tenancy.unit.number} (${req.tenancy.unit.property.name}). You can now download the final signed copy.`
+            : `${org.name} counter-signed your lease for Unit ${req.tenancy.unit.number} (${req.tenancy.unit.property.name}). You can now download the final signed copy.`,
           actionUrl: `/l/${token}`,
         });
       } catch (err) {
@@ -1182,32 +1532,35 @@ export class LeaseSigningService {
       throw AppError.notFound('Signature request');
     }
 
-    return withoutOrgScope(async () => {
-      const req = await this.prisma.signatureRequest.findUnique({
-        where: { tokenHash: hash },
+    const publicInclude = {
+      addendum: { select: { title: true } },
+      tenancy: {
         include: {
-          tenancy: {
-            include: {
-              tenant: {
-                select: {
-                  id: true,
-                  firstName: true,
-                  lastName: true,
-                  phone: true,
-                  userId: true,
-                  phoneChangedAt: true,
-                  createdAt: true,
-                },
-              },
-              unit: {
-                select: {
-                  number: true,
-                  property: { select: { name: true } },
-                },
-              },
+          tenant: {
+            select: {
+              id: true,
+              firstName: true,
+              lastName: true,
+              phone: true,
+              userId: true,
+              phoneChangedAt: true,
+              createdAt: true,
+            },
+          },
+          unit: {
+            select: {
+              number: true,
+              property: { select: { name: true } },
             },
           },
         },
+      },
+    };
+
+    return withoutOrgScope(async () => {
+      const req = await this.prisma.signatureRequest.findUnique({
+        where: { tokenHash: hash },
+        include: publicInclude,
       });
       if (!req) throw AppError.notFound('Signature request');
 
@@ -1217,33 +1570,10 @@ export class LeaseSigningService {
           where: { id: req.id, status: { in: ['SENT', 'VIEWED'] }, expiresAt: { lte: now } },
           data: { status: 'EXPIRED' },
         });
-        const fresh = await this.prisma.signatureRequest.findUniqueOrThrow({
+        return this.prisma.signatureRequest.findUniqueOrThrow({
           where: { id: req.id },
-          include: {
-            tenancy: {
-              include: {
-                tenant: {
-                  select: {
-                    id: true,
-                    firstName: true,
-                    lastName: true,
-                    phone: true,
-                    userId: true,
-                    phoneChangedAt: true,
-                    createdAt: true,
-                  },
-                },
-                unit: {
-                  select: {
-                    number: true,
-                    property: { select: { name: true } },
-                  },
-                },
-              },
-            },
-          },
+          include: publicInclude,
         });
-        return fresh;
       }
       return req;
     });
@@ -1274,6 +1604,7 @@ export class LeaseSigningService {
         this.prisma.signatureRequest.findUniqueOrThrow({
           where: { id: req.id },
           include: {
+            addendum: { select: { title: true } },
             tenancy: {
               include: {
                 tenant: {
@@ -1309,6 +1640,8 @@ export class LeaseSigningService {
 
     return {
       id: req.id,
+      kind: req.kind,
+      title: req.kind === 'ADDENDUM' ? (req.addendum?.title ?? null) : null,
       organizationName: org.name,
       propertyName: req.tenancy.unit.property.name,
       unitNumber: req.tenancy.unit.number,
@@ -1319,7 +1652,7 @@ export class LeaseSigningService {
       hasFinal: req.status === 'COMPLETED' && Boolean(req.finalUploadId),
       maskedPhone: req.tenancy.tenant.phone ? maskPhoneForSignature(req.tenancy.tenant.phone) : '',
       documentSha256: req.documentSha256,
-      consentText: LEASE_SIGN_CONSENT_TEXT,
+      consentText: consentTextForKind(req.kind),
     };
   }
 
@@ -1539,12 +1872,16 @@ export class LeaseSigningService {
     }
 
     try {
+      const isAddendum = req.kind === 'ADDENDUM';
+      const addendumTitle = req.addendum?.title ?? 'Lease Addendum';
       await this.notifications.notifyUser({
         userId: req.sentById,
         orgId: req.orgId,
         kind: 'LEASE_SIGNED',
-        title: 'Lease signed by tenant',
-        body: `${typedName} signed the lease for Unit ${req.tenancy.unit.number} (${req.tenancy.unit.property.name}).`,
+        title: isAddendum ? 'Lease addendum signed by tenant' : 'Lease signed by tenant',
+        body: isAddendum
+          ? `${typedName} signed the addendum "${addendumTitle}" for Unit ${req.tenancy.unit.number} (${req.tenancy.unit.property.name}).`
+          : `${typedName} signed the lease for Unit ${req.tenancy.unit.number} (${req.tenancy.unit.property.name}).`,
         actionUrl: `/app/tenants/${req.tenancy.tenant.id}`,
       });
     } catch (err) {
@@ -1601,14 +1938,18 @@ export class LeaseSigningService {
     });
 
     try {
+      const isAddendum = req.kind === 'ADDENDUM';
+      const addendumTitle = req.addendum?.title ?? 'Lease Addendum';
       await this.notifications.notifyUser({
         userId: req.sentById,
         orgId: req.orgId,
         kind: 'LEASE_DECLINED',
-        title: 'Lease signing declined',
-        body:
-          `${req.tenancy.tenant.firstName} ${req.tenancy.tenant.lastName} declined the lease for Unit ${req.tenancy.unit.number} (${req.tenancy.unit.property.name})` +
-          (reason ? `: "${reason}"` : '.'),
+        title: isAddendum ? 'Lease addendum declined' : 'Lease signing declined',
+        body: isAddendum
+          ? `${req.tenancy.tenant.firstName} ${req.tenancy.tenant.lastName} declined the addendum "${addendumTitle}" for Unit ${req.tenancy.unit.number} (${req.tenancy.unit.property.name})` +
+            (reason ? `: "${reason}"` : '.')
+          : `${req.tenancy.tenant.firstName} ${req.tenancy.tenant.lastName} declined the lease for Unit ${req.tenancy.unit.number} (${req.tenancy.unit.property.name})` +
+            (reason ? `: "${reason}"` : '.'),
         actionUrl: `/app/tenants/${req.tenancy.tenant.id}`,
       });
     } catch (err) {
@@ -1638,6 +1979,7 @@ export class LeaseSigningService {
         },
       },
       include: {
+        addendum: { select: { title: true } },
         tenancy: {
           select: {
             id: true,
@@ -1654,6 +1996,7 @@ export class LeaseSigningService {
         id: r.id,
         tenancyId: r.tenancyId,
         kind: r.kind,
+        title: r.kind === 'ADDENDUM' ? (r.addendum?.title ?? null) : null,
         status: r.status,
         unitNumber: r.tenancy.unit.number,
         propertyName: r.tenancy.unit.property.name,

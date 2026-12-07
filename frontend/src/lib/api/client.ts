@@ -443,6 +443,8 @@ export const api = {
   /** A file (an invoice PDF) fetched with the same auth header, refresh and error handling. */
   blob: (path: string, query?: Query, signal?: AbortSignal) =>
     request<Blob>(path, { method: 'GET', query, signal, responseType: 'blob' }),
+  postBlob: (path: string, body?: unknown, signal?: AbortSignal) =>
+    request<Blob>(path, { method: 'POST', body, signal, responseType: 'blob' }),
   /**
    * A file with the name the server gave it. `stepUp` for a download that needs a
    * verification code (it decrypts something); see `RequestOptions.stepUp`.

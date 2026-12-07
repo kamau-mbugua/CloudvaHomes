@@ -10,6 +10,8 @@ import { SignaturePad } from './SignaturePad';
 
 interface PublicLeaseSigningView {
   id: string;
+  kind?: 'LEASE' | 'RENEWAL' | 'ADDENDUM';
+  title?: string | null;
   organizationName: string;
   propertyName: string;
   unitNumber: string;
@@ -97,7 +99,8 @@ export function LeaseSigningPage() {
         )
         .then((r) => r.data),
     onSuccess: async () => {
-      toast.saved('Lease signed. Thank you.');
+      const isAdd = query.data?.kind === 'ADDENDUM';
+      toast.saved(isAdd ? 'Addendum signed. Thank you.' : 'Lease signed. Thank you.');
       await qc.invalidateQueries({ queryKey: key });
     },
     onError: (err) => toast.failed(errorMessage(err)),
@@ -109,7 +112,8 @@ export function LeaseSigningPage() {
         reason: declineReason.trim() || undefined,
       }),
     onSuccess: async () => {
-      toast.saved('You declined this lease.');
+      const isAdd = query.data?.kind === 'ADDENDUM';
+      toast.saved(isAdd ? 'You declined this addendum.' : 'You declined this lease.');
       setShowDecline(false);
       await qc.invalidateQueries({ queryKey: key });
     },
@@ -121,7 +125,8 @@ export function LeaseSigningPage() {
     try {
       const blob = await api.blob(`/public/lease-signing/${encodeURIComponent(token)}/pdf`);
       const unit = query.data?.unitNumber ? `-${query.data.unitNumber}` : '';
-      saveBlob(blob, `Lease${unit}.pdf`, 'application/pdf');
+      const prefix = query.data?.kind === 'ADDENDUM' ? 'Addendum' : 'Lease';
+      saveBlob(blob, `${prefix}${unit}.pdf`, 'application/pdf');
     } catch (err) {
       toast.failed(errorMessage(err));
     } finally {
@@ -134,7 +139,8 @@ export function LeaseSigningPage() {
     try {
       const blob = await api.blob(`/public/lease-signing/${encodeURIComponent(token)}/final-pdf`);
       const unit = query.data?.unitNumber ? `-${query.data.unitNumber}` : '';
-      saveBlob(blob, `Signed-Lease${unit}.pdf`, 'application/pdf');
+      const prefix = query.data?.kind === 'ADDENDUM' ? 'Signed-Addendum' : 'Signed-Lease';
+      saveBlob(blob, `${prefix}${unit}.pdf`, 'application/pdf');
     } catch (err) {
       toast.failed(errorMessage(err));
     } finally {
@@ -144,6 +150,7 @@ export function LeaseSigningPage() {
 
   const req = query.data;
   const isOpen = req ? req.status === 'SENT' || req.status === 'VIEWED' : false;
+  const isAddendum = req?.kind === 'ADDENDUM';
 
   return (
     <main style={{ maxWidth: 480, margin: '0 auto', padding: '1.25rem 1rem' }}>
@@ -169,7 +176,11 @@ export function LeaseSigningPage() {
         <div className="ag__card" style={{ padding: '1.25rem', display: 'grid', gap: '1rem' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
             <div>
-              <h1 style={{ margin: 0, fontSize: '1.15rem' }}>Lease for Unit {req.unitNumber}</h1>
+              <h1 style={{ margin: 0, fontSize: '1.15rem' }}>
+                {isAddendum
+                  ? `Addendum to your lease for Unit ${req.unitNumber}: ${req.title ?? 'Lease Addendum'}`
+                  : `Lease for Unit ${req.unitNumber}`}
+              </h1>
               <div className="ad__sub">
                 {req.propertyName} · {req.organizationName}
               </div>
@@ -190,13 +201,19 @@ export function LeaseSigningPage() {
           <p className="ad__sub" style={{ margin: 0 }}>
             Hello {req.tenantFirstName}.{' '}
             {isOpen
-              ? `Please review your lease PDF and sign by ${formatDateTime(req.expiresAt)}.`
+              ? isAddendum
+                ? `Please review your addendum PDF and sign by ${formatDateTime(req.expiresAt)}.`
+                : `Please review your lease PDF and sign by ${formatDateTime(req.expiresAt)}.`
               : req.status === 'COMPLETED'
-                ? 'Signed by both sides. You can download your final signed lease below.'
+                ? isAddendum
+                  ? 'Signed by both sides. You can download your final signed addendum below.'
+                  : 'Signed by both sides. You can download your final signed lease below.'
                 : req.status === 'SIGNED'
                   ? `Waiting for ${req.organizationName} to sign.`
                   : req.status === 'DECLINED'
-                    ? 'You declined this lease.'
+                    ? isAddendum
+                      ? 'You declined this addendum.'
+                      : 'You declined this lease.'
                     : req.status === 'EXPIRED'
                       ? 'This signing link has expired. Ask the office to send a new one.'
                       : 'This signing request was cancelled.'}
@@ -209,7 +226,13 @@ export function LeaseSigningPage() {
               disabled={openingFinalPdf}
               onClick={() => void openFinalPdf()}
             >
-              {openingFinalPdf ? 'Downloading signed lease…' : 'Download the signed lease'}
+              {openingFinalPdf
+                ? isAddendum
+                  ? 'Downloading signed addendum…'
+                  : 'Downloading signed lease…'
+                : isAddendum
+                  ? 'Download the signed addendum'
+                  : 'Download the signed lease'}
             </button>
           ) : null}
 
@@ -220,7 +243,13 @@ export function LeaseSigningPage() {
               disabled={openingPdf}
               onClick={() => void openPdf()}
             >
-              {openingPdf ? 'Opening lease PDF…' : 'Open / download lease PDF'}
+              {openingPdf
+                ? isAddendum
+                  ? 'Opening addendum PDF…'
+                  : 'Opening lease PDF…'
+                : isAddendum
+                  ? 'Open / download addendum PDF'
+                  : 'Open / download lease PDF'}
             </button>
           ) : null}
 
@@ -307,7 +336,7 @@ export function LeaseSigningPage() {
                 }
                 onClick={() => sign.mutate()}
               >
-                {sign.isPending ? 'Signing…' : 'Sign lease'}
+                {sign.isPending ? 'Signing…' : isAddendum ? 'Sign addendum' : 'Sign lease'}
               </button>
 
               {!showDecline ? (

@@ -75,6 +75,8 @@ export function TenantDashboard() {
               {
                 id: string;
                 tenancyId: string;
+                kind?: 'LEASE' | 'RENEWAL' | 'ADDENDUM';
+                title?: string | null;
                 unitNumber: string;
                 propertyName: string;
                 expiresAt: string;
@@ -183,7 +185,11 @@ export function TenantDashboard() {
               }}
             >
               <div>
-                <strong>You have a lease to sign</strong>
+                <strong>
+                  {r.kind === 'ADDENDUM'
+                    ? `You have a lease addendum to sign: ${r.title ?? 'Lease Addendum'}`
+                    : 'You have a lease to sign'}
+                </strong>
                 <div className="ad__sub">
                   Unit {r.unitNumber} · {r.propertyName} · Sign by {formatDay(r.expiresAt.slice(0, 10))}
                 </div>

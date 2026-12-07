@@ -654,6 +654,7 @@ model Tenancy {
   signatures        Signature[]
   signatureRequests SignatureRequest[]
   renewalOffers     RenewalOffer[]
+  addenda           LeaseAddendum[]
   depositSettlement DepositSettlement?
   applicant         Applicant?
 
@@ -749,6 +750,7 @@ enum SignatureMethod {
 enum SignatureRequestKind {
   LEASE
   RENEWAL
+  ADDENDUM
 }
 
 enum SignatureRequestStatus {
@@ -787,6 +789,7 @@ model SignatureRequest {
   finalUploadId         String?                @unique @db.Uuid
   finalSha256           String?
   renewalOfferId        String?                @unique @db.Uuid
+  addendumId            String?                @unique @db.Uuid
   declinedAt            DateTime?
   declineReason         String?
   cancelledAt           DateTime?
@@ -795,14 +798,34 @@ model SignatureRequest {
   createdAt             DateTime               @default(now())
   updatedAt             DateTime               @updatedAt
 
-  tenancy        Tenancy       @relation(fields: [tenancyId], references: [id], onDelete: Cascade)
-  documentUpload Upload        @relation("SignatureRequestDocument", fields: [documentUploadId], references: [id], onDelete: Restrict)
-  finalUpload    Upload?       @relation("SignatureRequestFinal", fields: [finalUploadId], references: [id], onDelete: Restrict)
-  renewalOffer   RenewalOffer? @relation("RenewalOfferSignature", fields: [renewalOfferId], references: [id], onDelete: SetNull)
+  tenancy        Tenancy        @relation(fields: [tenancyId], references: [id], onDelete: Cascade)
+  documentUpload Upload         @relation("SignatureRequestDocument", fields: [documentUploadId], references: [id], onDelete: Restrict)
+  finalUpload    Upload?        @relation("SignatureRequestFinal", fields: [finalUploadId], references: [id], onDelete: Restrict)
+  renewalOffer   RenewalOffer?  @relation("RenewalOfferSignature", fields: [renewalOfferId], references: [id], onDelete: SetNull)
+  addendum       LeaseAddendum? @relation("AddendumSignature", fields: [addendumId], references: [id], onDelete: SetNull)
 
   @@index([orgId, tenancyId, createdAt])
   @@index([orgId, status, expiresAt])
   @@map("signature_requests")
+}
+
+/// Phase 17, slice 5: a signed addendum to a lease (title, unmerged clauses, optional effective date).
+model LeaseAddendum {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  orgId         String    @db.Uuid
+  tenancyId     String    @db.Uuid
+  title         String
+  clauses       Json
+  effectiveDate DateTime? @db.Date
+  createdById   String    @db.Uuid
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  tenancy          Tenancy           @relation(fields: [tenancyId], references: [id], onDelete: Cascade)
+  signatureRequest SignatureRequest? @relation("AddendumSignature")
+
+  @@index([orgId, tenancyId, createdAt])
+  @@map("lease_addenda")
 }
 
 enum RenewalOfferStatus {

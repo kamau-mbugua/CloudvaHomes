@@ -326,6 +326,38 @@ export async function downloadTenantSignedLease(
   saveBlob(blob, `Signed-Lease-${tenancy.id.slice(0, 8)}.${ext}`, blob.type);
 }
 
+export interface TenantCompletedAddendum {
+  id: string;
+  title: string;
+  effectiveDate: string | null;
+  countersignedAt: string | null;
+}
+
+export function useTenantCompletedAddenda(tenantId: string, tenancyId: string, enabled = true) {
+  return useQuery({
+    queryKey: [...keys.account(tenantId), 'addenda', tenancyId],
+    enabled: Boolean(tenantId && tenancyId && enabled),
+    queryFn: () =>
+      api
+        .get<unknown>(
+          `${base(tenantId)}/tenancies/${encodeURIComponent(tenancyId)}/addenda`,
+        )
+        .then((body) => unwrap<TenantCompletedAddendum[]>(body)),
+  });
+}
+
+export async function downloadTenantAddendumPdf(
+  tenantId: string,
+  tenancyId: string,
+  addendum: { id: string; title: string },
+): Promise<void> {
+  const blob = await api.blob(
+    `${base(tenantId)}/tenancies/${encodeURIComponent(tenancyId)}/addenda/${encodeURIComponent(addendum.id)}/pdf`,
+  );
+  const slug = addendum.title.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '') || addendum.id.slice(0, 8);
+  saveBlob(blob, `Signed-Addendum-${slug}.pdf`, 'application/pdf');
+}
+
 export const payPath = (tenantId: string) => `${base(tenantId)}/pay`;
 export const payStatusPath = (tenantId: string, stkId: string) => `${base(tenantId)}/pay/${encodeURIComponent(stkId)}`;
 
