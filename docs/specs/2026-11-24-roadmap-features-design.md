@@ -349,7 +349,17 @@ just a new `leaseEndDate`.
   Staff and the tenant always get the same clauses: the tenancy's template, then the default,
   then the built-in clauses, which are unchanged. Templates are archived, never deleted.
 - [ ] Signing by SMS OTP, with evidence and a locked final PDF (Legal to confirm first).
-  The evidence model (`Signature`) and OTP signing exist for inspections (phase 19); leases not yet.
+  *Sending and the tenant's signature done 2026-12-07 (slice 2):*
+  - E-signing is off until an owner switches it on. Leases longer than two years can't be
+    e-signed.
+  - Staff send a tenancy's lease. The PDF is frozen and hashed, and the tenant gets a text
+    with a link that needs no sign-in.
+  - The tenant reads the PDF, ticks consent, types their name, can draw a signature, and signs
+    with a code sent to their phone on file. They can decline instead. Requests expire after
+    14 days, and staff can resend or cancel them.
+  - Each signature keeps the same evidence as an inspection signature, without a witness.
+
+  The landlord's counter-signature and the locked final PDF are slice 3.
 - [ ] Renewal offers and reminders.
 - [ ] Addenda.
 
