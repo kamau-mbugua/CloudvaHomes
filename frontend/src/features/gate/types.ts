@@ -282,4 +282,6 @@ export interface GateSettings {
   exportReasonRequired: boolean;
   privacyPolicyUrl: string | null;
   logRetentionMonths: number | null;
+  arrearsPausesNewPasses: boolean;
+  pausedPassesMessage: string | null;
 }

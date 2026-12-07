@@ -52,7 +52,8 @@ import {
   visitorPassSmsText,
 } from './gate.rules.js';
 
-import { readGateSettings } from './gate-settings.js';
+import { shouldPauseNewPasses } from './gate-arrears.js';
+import { DEFAULT_PAUSED_PASSES_MESSAGE, readGateSettings } from './gate-settings.js';
 
 const PASS_INCLUDE = {
   property: { select: { id: true, code: true, name: true, visitorPassesEnabled: true } },
@@ -440,13 +441,19 @@ export class GateService {
         status: { in: ['ACTIVE', 'NOTICE'] },
       },
       select: {
+        id: true,
         unitId: true,
         unit: {
           select: {
             id: true,
             number: true,
             property: {
-              select: { id: true, name: true, visitorPassesEnabled: true },
+              select: {
+                id: true,
+                name: true,
+                visitorPassesEnabled: true,
+                restrictAmenitiesAfterDays: true,
+              },
             },
           },
         },
@@ -474,6 +481,56 @@ export class GateService {
         'Visitor passes are not switched on for this property.',
         'VISITOR_PASSES_OFF',
       );
+    }
+
+    const threshold = chosenUnit.property.restrictAmenitiesAfterDays;
+    if (threshold !== null) {
+      const ctx = orgContext();
+      const org = await this.db.organization.findUnique({
+        where: { id: ctx.orgId },
+        select: { settings: true },
+      });
+      const gateSettings = readGateSettings(org?.settings);
+      const invoices = gateSettings.arrearsPausesNewPasses
+        ? (
+            await this.db.invoice.findMany({
+              where: {
+                tenancyId: {
+                  in: tenancies.filter((t) => t.unitId === chosenUnit.id).map((t) => t.id),
+                },
+                unitId: chosenUnit.id,
+                status: { in: ['ISSUED', 'PARTIALLY_PAID'] },
+              },
+              select: {
+                dueDate: true,
+                total: true,
+                amountPaid: true,
+                creditedAmount: true,
+                status: true,
+              },
+            })
+          ).map((inv) => ({
+            dueDate: formatDateOnly(inv.dueDate),
+            total: inv.total,
+            amountPaid: inv.amountPaid,
+            creditedAmount: inv.creditedAmount,
+            status: inv.status,
+          }))
+        : [];
+
+      if (
+        shouldPauseNewPasses({
+          arrearsPausesNewPasses: gateSettings.arrearsPausesNewPasses,
+          restrictAmenitiesAfterDays: threshold,
+          invoices,
+          today: todayInNairobi(),
+        })
+      ) {
+        throw AppError.conflict(
+          gateSettings.pausedPassesMessage ?? DEFAULT_PAUSED_PASSES_MESSAGE,
+          'NEW_PASSES_PAUSED',
+        );
+      }
     }
 
     const { row, smsSent, today } = await this.createPassInternal({

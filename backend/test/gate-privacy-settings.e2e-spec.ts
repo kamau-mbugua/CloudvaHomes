@@ -289,6 +289,8 @@ describe('Gate privacy and settings (phase 27, slice 5, e2e)', () => {
       exportReasonRequired: false,
       privacyPolicyUrl: null,
       logRetentionMonths: 12,
+      arrearsPausesNewPasses: false,
+      pausedPassesMessage: null,
     });
 
     // Manager without settings:update gets 403
@@ -300,6 +302,8 @@ describe('Gate privacy and settings (phase 27, slice 5, e2e)', () => {
           exportReasonRequired: false,
           privacyPolicyUrl: null,
           logRetentionMonths: 12,
+          arrearsPausesNewPasses: false,
+          pausedPassesMessage: null,
         },
       },
       403,
@@ -313,38 +317,56 @@ describe('Gate privacy and settings (phase 27, slice 5, e2e)', () => {
         exportReasonRequired: false,
         privacyPolicyUrl: null,
         logRetentionMonths: 12,
+        arrearsPausesNewPasses: false,
+        pausedPassesMessage: null,
       },
       {
         walkInGuardWaitMinutes: 16,
         exportReasonRequired: false,
         privacyPolicyUrl: null,
         logRetentionMonths: 12,
+        arrearsPausesNewPasses: false,
+        pausedPassesMessage: null,
       },
       {
         walkInGuardWaitMinutes: 2.5,
         exportReasonRequired: false,
         privacyPolicyUrl: null,
         logRetentionMonths: 12,
+        arrearsPausesNewPasses: false,
+        pausedPassesMessage: null,
       },
       {
         walkInGuardWaitMinutes: '5',
         exportReasonRequired: false,
         privacyPolicyUrl: null,
         logRetentionMonths: 12,
+        arrearsPausesNewPasses: false,
+        pausedPassesMessage: null,
       },
       {
         walkInGuardWaitMinutes: 3,
         exportReasonRequired: 'true',
         privacyPolicyUrl: null,
         logRetentionMonths: 12,
+        arrearsPausesNewPasses: false,
+        pausedPassesMessage: null,
       },
       {
         walkInGuardWaitMinutes: 3,
         exportReasonRequired: false,
         privacyPolicyUrl: 'http://bad.example.com',
         logRetentionMonths: 12,
+        arrearsPausesNewPasses: false,
+        pausedPassesMessage: null,
       },
-      { walkInGuardWaitMinutes: 3, exportReasonRequired: false, logRetentionMonths: 12 }, // missing privacyPolicyUrl
+      {
+        walkInGuardWaitMinutes: 3,
+        exportReasonRequired: false,
+        logRetentionMonths: 12,
+        arrearsPausesNewPasses: false,
+        pausedPassesMessage: null,
+      }, // missing privacyPolicyUrl
     ];
     for (const gate of badPayloads) {
       await patch('/organization', { gate }, 422, owner);
@@ -380,6 +402,8 @@ describe('Gate privacy and settings (phase 27, slice 5, e2e)', () => {
           exportReasonRequired: true,
           privacyPolicyUrl: 'https://kilimani.co.ke/privacy',
           logRetentionMonths: 12,
+          arrearsPausesNewPasses: false,
+          pausedPassesMessage: null,
         },
       })
     ).data;
@@ -388,6 +412,8 @@ describe('Gate privacy and settings (phase 27, slice 5, e2e)', () => {
       exportReasonRequired: true,
       privacyPolicyUrl: 'https://kilimani.co.ke/privacy',
       logRetentionMonths: 12,
+      arrearsPausesNewPasses: false,
+      pausedPassesMessage: null,
     });
 
     const orgAudit = await t.prisma.auditLog.findFirst({
@@ -399,6 +425,8 @@ describe('Gate privacy and settings (phase 27, slice 5, e2e)', () => {
       exportReasonRequired: true,
       privacyPolicyUrl: 'https://kilimani.co.ke/privacy',
       logRetentionMonths: 12,
+      arrearsPausesNewPasses: false,
+      pausedPassesMessage: null,
     });
 
     // Test 8: With 1-minute wait, walk-in asked 50s ago shows ~10s left (±2) and gets 409 TOO_EARLY ("Wait 1 minute...")
@@ -473,6 +501,8 @@ describe('Gate privacy and settings (phase 27, slice 5, e2e)', () => {
         exportReasonRequired: true,
         privacyPolicyUrl: 'https://sunrise.co.ke/privacy',
         logRetentionMonths: 12,
+        arrearsPausesNewPasses: false,
+        pausedPassesMessage: null,
       },
     });
 
@@ -546,6 +576,8 @@ describe('Gate privacy and settings (phase 27, slice 5, e2e)', () => {
         exportReasonRequired: false,
         privacyPolicyUrl: null,
         logRetentionMonths: 12,
+        arrearsPausesNewPasses: false,
+        pausedPassesMessage: null,
       },
     });
     const pubCleared = check(
@@ -658,6 +690,8 @@ describe('Gate privacy and settings (phase 27, slice 5, e2e)', () => {
         exportReasonRequired: false,
         privacyPolicyUrl: null,
         logRetentionMonths: 12,
+        arrearsPausesNewPasses: false,
+        pausedPassesMessage: null,
       },
     });
     const fresh = (

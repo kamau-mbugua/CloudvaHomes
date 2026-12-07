@@ -487,6 +487,8 @@ describe('Gate log retention and nightly purge (phase 27, slice 6, e2e)', () => 
           exportReasonRequired: false,
           privacyPolicyUrl: null,
           logRetentionMonths: 24,
+          arrearsPausesNewPasses: false,
+          pausedPassesMessage: null,
         },
       })
     ).data;
@@ -499,6 +501,8 @@ describe('Gate log retention and nightly purge (phase 27, slice 6, e2e)', () => 
           exportReasonRequired: false,
           privacyPolicyUrl: null,
           logRetentionMonths: null,
+          arrearsPausesNewPasses: false,
+          pausedPassesMessage: null,
         },
       })
     ).data;
@@ -511,14 +515,24 @@ describe('Gate log retention and nightly purge (phase 27, slice 6, e2e)', () => 
         exportReasonRequired: false,
         privacyPolicyUrl: null,
         logRetentionMonths: 7,
+        arrearsPausesNewPasses: false,
+        pausedPassesMessage: null,
       },
       {
         walkInGuardWaitMinutes: 3,
         exportReasonRequired: false,
         privacyPolicyUrl: null,
         logRetentionMonths: '12',
+        arrearsPausesNewPasses: false,
+        pausedPassesMessage: null,
       },
-      { walkInGuardWaitMinutes: 3, exportReasonRequired: false, privacyPolicyUrl: null },
+      {
+        walkInGuardWaitMinutes: 3,
+        exportReasonRequired: false,
+        privacyPolicyUrl: null,
+        arrearsPausesNewPasses: false,
+        pausedPassesMessage: null,
+      },
     ]) {
       await patch('/organization', { gate: bad }, 422, owner);
     }
@@ -559,6 +573,8 @@ describe('Gate log retention and nightly purge (phase 27, slice 6, e2e)', () => 
           exportReasonRequired: false,
           privacyPolicyUrl: null,
           logRetentionMonths: 6,
+          arrearsPausesNewPasses: false,
+          pausedPassesMessage: null,
         },
       },
       200,

@@ -4,6 +4,9 @@ import { DEFAULT_WALK_IN_GUARD_WAIT_MINUTES } from './walk-in.rules.js';
 export const MIN_WALK_IN_GUARD_WAIT_MINUTES = 1;
 export const MAX_WALK_IN_GUARD_WAIT_MINUTES = 15;
 export const MAX_PRIVACY_POLICY_URL_LENGTH = 300;
+export const MAX_PAUSED_PASSES_MESSAGE_LENGTH = 200;
+export const DEFAULT_PAUSED_PASSES_MESSAGE =
+  "You can't create new visitor passes for this unit at the moment. Please contact the management office. Your visitors can still be let in at the gate.";
 export const ALLOWED_LOG_RETENTION_MONTHS = [6, 12, 18, 24, 36] as const;
 export const DEFAULT_LOG_RETENTION_MONTHS = 12;
 
@@ -14,6 +17,8 @@ export interface GateSettings {
   exportReasonRequired: boolean;
   privacyPolicyUrl: string | null;
   logRetentionMonths: number | null;
+  arrearsPausesNewPasses: boolean;
+  pausedPassesMessage: string | null;
 }
 
 export const DEFAULT_GATE_SETTINGS: GateSettings = {
@@ -21,6 +26,8 @@ export const DEFAULT_GATE_SETTINGS: GateSettings = {
   exportReasonRequired: false,
   privacyPolicyUrl: null,
   logRetentionMonths: DEFAULT_LOG_RETENTION_MONTHS,
+  arrearsPausesNewPasses: false,
+  pausedPassesMessage: null,
 };
 
 function isValidWaitMinutes(v: unknown): v is number {
@@ -81,14 +88,32 @@ export function readGateSettings(settings: unknown): GateSettings {
       : isValidLogRetentionMonths(obj.logRetentionMonths)
         ? obj.logRetentionMonths
         : DEFAULT_LOG_RETENTION_MONTHS;
+  const arrearsPausesNewPasses =
+    typeof obj.arrearsPausesNewPasses === 'boolean'
+      ? obj.arrearsPausesNewPasses
+      : DEFAULT_GATE_SETTINGS.arrearsPausesNewPasses;
+  let pausedPassesMessage: string | null = null;
+  if (typeof obj.pausedPassesMessage === 'string') {
+    const trimmed = obj.pausedPassesMessage.trim();
+    if (trimmed.length > 0 && trimmed.length <= MAX_PAUSED_PASSES_MESSAGE_LENGTH) {
+      pausedPassesMessage = trimmed;
+    }
+  }
 
-  return { walkInGuardWaitMinutes, exportReasonRequired, privacyPolicyUrl, logRetentionMonths };
+  return {
+    walkInGuardWaitMinutes,
+    exportReasonRequired,
+    privacyPolicyUrl,
+    logRetentionMonths,
+    arrearsPausesNewPasses,
+    pausedPassesMessage,
+  };
 }
 
 /**
  * Validates a whole `gate` settings payload from `PATCH /organization`.
- * Wrong types are rejected (never coerced), and all four fields are required (`privacyPolicyUrl`
- * and `logRetentionMonths` may be `null`).
+ * Wrong types are rejected (never coerced), and all six fields are required (`privacyPolicyUrl`,
+ * `logRetentionMonths`, and `pausedPassesMessage` may be `null`).
  */
 export function validateGateSettings(
   input: unknown,
@@ -140,6 +165,33 @@ export function validateGateSettings(
     });
   }
 
+  if (typeof obj.arrearsPausesNewPasses !== 'boolean') {
+    errors.push({
+      field: 'gate.arrearsPausesNewPasses',
+      message: 'Pause new passes on arrears must be true or false',
+    });
+  }
+
+  let pausedPassesMessage: string | null = null;
+  if (obj.pausedPassesMessage === null) {
+    pausedPassesMessage = null;
+  } else if (typeof obj.pausedPassesMessage === 'string') {
+    const trimmed = obj.pausedPassesMessage.trim();
+    if (trimmed.length > MAX_PAUSED_PASSES_MESSAGE_LENGTH) {
+      errors.push({
+        field: 'gate.pausedPassesMessage',
+        message: `Paused passes message must be at most ${MAX_PAUSED_PASSES_MESSAGE_LENGTH} characters`,
+      });
+    } else {
+      pausedPassesMessage = trimmed.length > 0 ? trimmed : null;
+    }
+  } else {
+    errors.push({
+      field: 'gate.pausedPassesMessage',
+      message: `Paused passes message must be a string of at most ${MAX_PAUSED_PASSES_MESSAGE_LENGTH} characters, or null`,
+    });
+  }
+
   if (errors.length > 0) return { ok: false, errors };
   return {
     ok: true,
@@ -148,6 +200,8 @@ export function validateGateSettings(
       exportReasonRequired: obj.exportReasonRequired as boolean,
       privacyPolicyUrl,
       logRetentionMonths,
+      arrearsPausesNewPasses: obj.arrearsPausesNewPasses as boolean,
+      pausedPassesMessage,
     },
   };
 }
@@ -158,5 +212,7 @@ export function storeGateSettings(value: GateSettings): Prisma.JsonObject {
     exportReasonRequired: value.exportReasonRequired,
     privacyPolicyUrl: value.privacyPolicyUrl,
     logRetentionMonths: value.logRetentionMonths,
+    arrearsPausesNewPasses: value.arrearsPausesNewPasses,
+    pausedPassesMessage: value.pausedPassesMessage,
   };
 }

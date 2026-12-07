@@ -20,6 +20,7 @@ import { checkReminders, describeReminders, overdueDaysText, readReminders } fro
 import { LateFeesPanel } from './LateFeesPanel';
 import {
   DEFAULT_GATE_SETTINGS,
+  DEFAULT_PAUSED_PASSES_MESSAGE,
   LOG_RETENTION_OPTIONS,
   parseRetentionSelectValue,
   retentionShortenWarning,
@@ -720,6 +721,10 @@ function GateSettingsSection({ org, canEdit }: { org: Organization; canEdit: boo
   const [exportReasonRequired, setExportReasonRequired] = useState(saved.exportReasonRequired);
   const [privacyPolicyUrl, setPrivacyPolicyUrl] = useState(saved.privacyPolicyUrl ?? '');
   const [logRetention, setLogRetention] = useState(savedRetentionValue);
+  const [arrearsPausesNewPasses, setArrearsPausesNewPasses] = useState(
+    saved.arrearsPausesNewPasses,
+  );
+  const [pausedPassesMessage, setPausedPassesMessage] = useState(saved.pausedPassesMessage ?? '');
   const [err, setErr] = useState<string | null>(null);
 
   const parsedNextRetention = parseRetentionSelectValue(logRetention);
@@ -731,7 +736,9 @@ function GateSettingsSection({ org, canEdit }: { org: Organization; canEdit: boo
     waitMinutes.trim() !== String(saved.walkInGuardWaitMinutes)
     || exportReasonRequired !== saved.exportReasonRequired
     || privacyPolicyUrl.trim() !== (saved.privacyPolicyUrl ?? '')
-    || logRetention !== savedRetentionValue;
+    || logRetention !== savedRetentionValue
+    || arrearsPausesNewPasses !== saved.arrearsPausesNewPasses
+    || pausedPassesMessage.trim() !== (saved.pausedPassesMessage ?? '');
 
   const save = useMutation({
     mutationFn: (body: GateSettings) =>
@@ -750,6 +757,8 @@ function GateSettingsSection({ org, canEdit }: { org: Organization; canEdit: boo
       exportReasonRequired,
       privacyPolicyUrl,
       logRetentionMonths: logRetention,
+      arrearsPausesNewPasses,
+      pausedPassesMessage,
     });
     if (!check.ok) {
       setErr(check.error);
@@ -831,6 +840,37 @@ function GateSettingsSection({ org, canEdit }: { org: Organization; canEdit: boo
         />
         <span>Require a reason before downloading gate report CSVs</span>
       </label>
+      <label className="chk" style={{ marginTop: '0.5rem' }}>
+        <input
+          type="checkbox"
+          checked={arrearsPausesNewPasses}
+          disabled={!canEdit || save.isPending}
+          onChange={(e) => {
+            setArrearsPausesNewPasses(e.target.checked);
+            setErr(null);
+          }}
+        />
+        <span>Pause new visitor passes for residents behind on payments</span>
+      </label>
+      <p className="ad__sub" style={{ margin: '0.25rem 0 0.5rem' }}>
+        Uses each property&apos;s arrears threshold. Passes already made, walk-ins and passes the
+        office makes are not affected.
+      </p>
+      <div className="fld fld--wide" style={{ marginTop: '0.5rem' }}>
+        <label htmlFor="gate-paused-message">Message residents see</label>
+        <input
+          id="gate-paused-message"
+          type="text"
+          placeholder={DEFAULT_PAUSED_PASSES_MESSAGE}
+          value={pausedPassesMessage}
+          disabled={!canEdit || save.isPending}
+          onChange={(e) => {
+            setPausedPassesMessage(e.target.value);
+            setErr(null);
+          }}
+        />
+        <span className="ad__sub">Leave blank to use the default message (max 200 characters).</span>
+      </div>
       {err ? (
         <p className="ad__error" role="alert">
           {err}
@@ -847,6 +887,8 @@ function GateSettingsSection({ org, canEdit }: { org: Organization; canEdit: boo
               setExportReasonRequired(saved.exportReasonRequired);
               setPrivacyPolicyUrl(saved.privacyPolicyUrl ?? '');
               setLogRetention(savedRetentionValue);
+              setArrearsPausesNewPasses(saved.arrearsPausesNewPasses);
+              setPausedPassesMessage(saved.pausedPassesMessage ?? '');
               setErr(null);
             }}
           >

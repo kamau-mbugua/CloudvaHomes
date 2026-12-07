@@ -4,6 +4,9 @@ import type { GateSettings } from './types';
 export const MIN_WALK_IN_GUARD_WAIT_MINUTES = 1;
 export const MAX_WALK_IN_GUARD_WAIT_MINUTES = 15;
 export const MAX_PRIVACY_POLICY_URL_LENGTH = 300;
+export const MAX_PAUSED_PASSES_MESSAGE_LENGTH = 200;
+export const DEFAULT_PAUSED_PASSES_MESSAGE =
+  "You can't create new visitor passes for this unit at the moment. Please contact the management office. Your visitors can still be let in at the gate.";
 export const MAX_EXPORT_REASON_LENGTH = 200;
 export const LOG_RETENTION_KEEP_ALL = 'all';
 
@@ -27,6 +30,8 @@ export const DEFAULT_GATE_SETTINGS: GateSettings = {
   exportReasonRequired: false,
   privacyPolicyUrl: null,
   logRetentionMonths: 12,
+  arrearsPausesNewPasses: false,
+  pausedPassesMessage: null,
 };
 
 export function retentionToSelectValue(months: number | null): string {
@@ -69,6 +74,8 @@ export function validateGateSettingsForm(input: {
   exportReasonRequired: boolean;
   privacyPolicyUrl: string;
   logRetentionMonths: string;
+  arrearsPausesNewPasses: boolean;
+  pausedPassesMessage: string;
 }): { ok: true; value: GateSettings } | { ok: false; error: string } {
   const rawMinutes = input.walkInGuardWaitMinutes.trim();
   if (!/^\d+$/.test(rawMinutes)) {
@@ -114,6 +121,14 @@ export function validateGateSettingsForm(input: {
     return retentionCheck;
   }
 
+  const trimmedPausedMessage = input.pausedPassesMessage.trim();
+  if (trimmedPausedMessage.length > MAX_PAUSED_PASSES_MESSAGE_LENGTH) {
+    return {
+      ok: false,
+      error: `Message residents see must be at most ${MAX_PAUSED_PASSES_MESSAGE_LENGTH} characters.`,
+    };
+  }
+
   return {
     ok: true,
     value: {
@@ -121,6 +136,8 @@ export function validateGateSettingsForm(input: {
       exportReasonRequired: Boolean(input.exportReasonRequired),
       privacyPolicyUrl,
       logRetentionMonths: retentionCheck.months,
+      arrearsPausesNewPasses: Boolean(input.arrearsPausesNewPasses),
+      pausedPassesMessage: trimmedPausedMessage || null,
     },
   };
 }

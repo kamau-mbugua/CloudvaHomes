@@ -172,6 +172,21 @@ export class GateSettingsDto {
   @ValidateIf((o: GateSettingsDto) => o.logRetentionMonths !== null)
   @IsIn([6, 12, 18, 24, 36])
   logRetentionMonths!: number | null;
+
+  @ApiProperty({
+    description: 'Pause new visitor passes for residents behind on payments (default false)',
+  })
+  @IsBoolean()
+  arrearsPausesNewPasses!: boolean;
+
+  @ApiProperty({
+    nullable: true,
+    description:
+      'Optional message shown to residents when new visitor passes are paused (max 200 chars after trimming), or null for default',
+  })
+  @ValidateIf((o: GateSettingsDto) => o.pausedPassesMessage !== null)
+  @IsString()
+  pausedPassesMessage!: string | null;
 }
 
 export class UpdateOrganizationDto {

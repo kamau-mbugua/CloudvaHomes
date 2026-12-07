@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../../lib/api/client';
 import {
+  DEFAULT_PAUSED_PASSES_MESSAGE,
   exportErrorMessage,
   isRetentionShortened,
   LOG_RETENTION_KEEP_ALL,
@@ -19,6 +20,8 @@ describe('gateSettingsRules (frontend unit test 4)', () => {
         exportReasonRequired: true,
         privacyPolicyUrl: 'https://estate.co.ke/privacy',
         logRetentionMonths: '24',
+        arrearsPausesNewPasses: false,
+        pausedPassesMessage: '',
       }),
     ).toEqual({
       ok: true,
@@ -27,6 +30,8 @@ describe('gateSettingsRules (frontend unit test 4)', () => {
         exportReasonRequired: true,
         privacyPolicyUrl: 'https://estate.co.ke/privacy',
         logRetentionMonths: 24,
+        arrearsPausesNewPasses: false,
+        pausedPassesMessage: null,
       },
     });
 
@@ -39,6 +44,8 @@ describe('gateSettingsRules (frontend unit test 4)', () => {
         exportReasonRequired: false,
         privacyPolicyUrl: '   ',
         logRetentionMonths: retentionToSelectValue(null),
+        arrearsPausesNewPasses: false,
+        pausedPassesMessage: '',
       }),
     ).toEqual({
       ok: true,
@@ -47,6 +54,8 @@ describe('gateSettingsRules (frontend unit test 4)', () => {
         exportReasonRequired: false,
         privacyPolicyUrl: null,
         logRetentionMonths: null,
+        arrearsPausesNewPasses: false,
+        pausedPassesMessage: null,
       },
     });
 
@@ -57,6 +66,8 @@ describe('gateSettingsRules (frontend unit test 4)', () => {
         exportReasonRequired: false,
         privacyPolicyUrl: '',
         logRetentionMonths: '12',
+        arrearsPausesNewPasses: false,
+        pausedPassesMessage: '',
       }).ok,
     ).toBe(false);
     expect(
@@ -65,6 +76,8 @@ describe('gateSettingsRules (frontend unit test 4)', () => {
         exportReasonRequired: false,
         privacyPolicyUrl: '',
         logRetentionMonths: '12',
+        arrearsPausesNewPasses: false,
+        pausedPassesMessage: '',
       }).ok,
     ).toBe(false);
     expect(
@@ -73,6 +86,8 @@ describe('gateSettingsRules (frontend unit test 4)', () => {
         exportReasonRequired: false,
         privacyPolicyUrl: '',
         logRetentionMonths: '12',
+        arrearsPausesNewPasses: false,
+        pausedPassesMessage: '',
       }).ok,
     ).toBe(false);
 
@@ -83,6 +98,8 @@ describe('gateSettingsRules (frontend unit test 4)', () => {
         exportReasonRequired: false,
         privacyPolicyUrl: 'http://estate.co.ke/privacy',
         logRetentionMonths: '12',
+        arrearsPausesNewPasses: false,
+        pausedPassesMessage: '',
       }).ok,
     ).toBe(false);
     expect(
@@ -91,6 +108,8 @@ describe('gateSettingsRules (frontend unit test 4)', () => {
         exportReasonRequired: false,
         privacyPolicyUrl: `https://estate.co.ke/${'a'.repeat(300)}`,
         logRetentionMonths: '12',
+        arrearsPausesNewPasses: false,
+        pausedPassesMessage: '',
       }).ok,
     ).toBe(false);
 
@@ -101,6 +120,67 @@ describe('gateSettingsRules (frontend unit test 4)', () => {
         exportReasonRequired: false,
         privacyPolicyUrl: '',
         logRetentionMonths: '7',
+        arrearsPausesNewPasses: false,
+        pausedPassesMessage: '',
+      }).ok,
+    ).toBe(false);
+  });
+
+  it('validates arrearsPausesNewPasses and pausedPassesMessage (blank -> null, >200 refused, default wording)', () => {
+    expect(DEFAULT_PAUSED_PASSES_MESSAGE).toBe(
+      "You can't create new visitor passes for this unit at the moment. Please contact the management office. Your visitors can still be let in at the gate.",
+    );
+
+    expect(
+      validateGateSettingsForm({
+        walkInGuardWaitMinutes: '3',
+        exportReasonRequired: false,
+        privacyPolicyUrl: '',
+        logRetentionMonths: '12',
+        arrearsPausesNewPasses: true,
+        pausedPassesMessage: '   ',
+      }),
+    ).toEqual({
+      ok: true,
+      value: {
+        walkInGuardWaitMinutes: 3,
+        exportReasonRequired: false,
+        privacyPolicyUrl: null,
+        logRetentionMonths: 12,
+        arrearsPausesNewPasses: true,
+        pausedPassesMessage: null,
+      },
+    });
+
+    expect(
+      validateGateSettingsForm({
+        walkInGuardWaitMinutes: '3',
+        exportReasonRequired: false,
+        privacyPolicyUrl: '',
+        logRetentionMonths: '12',
+        arrearsPausesNewPasses: true,
+        pausedPassesMessage: '  Please call the estate office.  ',
+      }),
+    ).toEqual({
+      ok: true,
+      value: {
+        walkInGuardWaitMinutes: 3,
+        exportReasonRequired: false,
+        privacyPolicyUrl: null,
+        logRetentionMonths: 12,
+        arrearsPausesNewPasses: true,
+        pausedPassesMessage: 'Please call the estate office.',
+      },
+    });
+
+    expect(
+      validateGateSettingsForm({
+        walkInGuardWaitMinutes: '3',
+        exportReasonRequired: false,
+        privacyPolicyUrl: '',
+        logRetentionMonths: '12',
+        arrearsPausesNewPasses: true,
+        pausedPassesMessage: 'a'.repeat(201),
       }).ok,
     ).toBe(false);
   });

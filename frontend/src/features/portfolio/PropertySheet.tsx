@@ -239,7 +239,7 @@ export function PropertySheet({
               optional
               wide
               error={errors.restrictAmenitiesAfterDays}
-              hint="Leave blank to keep off. Flags units with invoices overdue by more than this many days (1–365)."
+              hint="Leave blank to keep off. Flags units with invoices overdue by more than this many days (1–365). If the Gate setting is on, residents of flagged units can't create new visitor passes."
             >
               <input
                 id="pr-arrears"
