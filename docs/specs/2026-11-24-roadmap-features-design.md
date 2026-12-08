@@ -640,7 +640,24 @@ Hosts also want seasons, length-of-stay discounts and promo codes without editin
     night, as in the API.
 - [ ] Last-minute and early-bird adjustments.
 - [ ] Promo codes.
-- [ ] Stay rules per season (min/max nights, check-in days, gap nights).
+- [x] Stay rules per season (min/max nights, check-in days, gap nights). *Done 2026-12-08
+  (slice 2):*
+  - **A season can set stay rules:** minimum and maximum nights, and the weekdays guests can
+    check in on. These are set with or without a price change.
+  - **The season covering the check-in night decides.** Each rule it sets replaces the
+    listing's own, one at a time.
+  - **Gap nights** (`Listing.fillGapNights`, off by default):
+    - a stay that exactly fills the gap between two bookings skips the minimum and the
+      check-in days;
+    - the maximum still applies.
+  - **On the public site:**
+    - the quote, the booking and the date search apply the rules;
+    - the search's minimum moved from the database query into code;
+    - the calendar greys out days where check-in isn't allowed, and shows a season's
+      minimum;
+    - problems name the season the rule came from.
+  - **Host bookings aren't blocked.** The host's booking sheet now shows the quote's problems
+    as a note.
 
 ---
 
