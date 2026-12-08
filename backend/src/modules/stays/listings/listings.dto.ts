@@ -204,6 +204,14 @@ export class CreateListingDto {
   @Max(365)
   maxNights?: number | null;
 
+  @ApiPropertyOptional({
+    default: false,
+    description: 'Allow stays that exactly fill a gap between two blocking bookings',
+  })
+  @IsOptional()
+  @IsBoolean()
+  fillGapNights?: boolean;
+
   @ApiPropertyOptional({ nullable: true, example: '14:00' })
   @IsOptional()
   @ValidateIf((_, v) => v !== null)
@@ -387,6 +395,14 @@ export class UpdateListingDto {
   @Max(365)
   maxNights?: number | null;
 
+  @ApiPropertyOptional({
+    default: false,
+    description: 'Allow stays that exactly fill a gap between two blocking bookings',
+  })
+  @IsOptional()
+  @IsBoolean()
+  fillGapNights?: boolean;
+
   @ApiPropertyOptional({ nullable: true, example: '14:00' })
   @IsOptional()
   @ValidateIf((_, v) => v !== null)
@@ -511,6 +527,30 @@ export class SeasonRuleItemDto {
   @Type(() => Number)
   @IsInt()
   adjustBps?: number | null;
+
+  @ApiPropertyOptional({ nullable: true, example: 5 })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @Type(() => Number)
+  @IsInt()
+  minNights?: number | null;
+
+  @ApiPropertyOptional({ nullable: true, example: 14 })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @Type(() => Number)
+  @IsInt()
+  maxNights?: number | null;
+
+  @ApiPropertyOptional({
+    type: [Number],
+    example: [6],
+    description: 'Allowed check-in weekdays (0=Sunday .. 6=Saturday); empty = any day',
+  })
+  @IsOptional()
+  @IsArray()
+  @IsInt({ each: true })
+  checkInDays?: number[];
 }
 
 export class ReplaceSeasonsDto {

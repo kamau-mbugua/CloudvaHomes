@@ -99,6 +99,9 @@ export interface SeasonRule {
   toDay: string;
   nightlyPrice: string | null;
   adjustBps: number | null;
+  minNights: number | null;
+  maxNights: number | null;
+  checkInDays: number[];
 }
 
 export interface Listing {
@@ -131,6 +134,8 @@ export interface Listing {
   extraGuestFee?: string;
   guestsIncluded?: number | null;
   minNights: number;
+  maxNights?: number | null;
+  fillGapNights: boolean;
   checkInInstructions: string | null;
   /** Phase 22: house manual, and whether a door code is set (the code itself is fetched on request). */
   houseManual?: string | null;

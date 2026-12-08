@@ -1,11 +1,18 @@
 import { useMemo, useState } from 'react';
-import { isNightDisabled, rangeHasUnavailable } from './booking';
+import {
+  canCheckInOn,
+  formatShortDay,
+  pickDateClick,
+  rangeHasUnavailable,
+} from './booking';
 
 interface DatePickerProps {
   checkIn: string;
   checkOut: string;
   unavailable: ReadonlySet<string>;
-  minNights?: number;
+  noCheckIn?: ReadonlySet<string>;
+  minNightsByDay?: Readonly<Record<string, number>>;
+  fillGapNights?: boolean;
   minDateIso?: string;
   onChange: (checkIn: string, checkOut: string) => void;
 }
@@ -30,7 +37,9 @@ export function DatePicker({
   checkIn,
   checkOut,
   unavailable,
-  minNights = 1,
+  noCheckIn,
+  minNightsByDay,
+  fillGapNights = false,
   minDateIso,
   onChange,
 }: DatePickerProps) {
@@ -48,6 +57,11 @@ export function DatePicker({
     return dt.toLocaleDateString('en-KE', { month: 'long', year: 'numeric', timeZone: 'UTC' });
   }, [cursor.year, cursor.month]);
 
+  const checkInOpts = useMemo(
+    () => ({ unavailable, noCheckIn, fillGapNights, minDayIso: todayIso }),
+    [unavailable, noCheckIn, fillGapNights, todayIso],
+  );
+
   function prevMonth() {
     setCursor((c) =>
       c.month === 0 ? { year: c.year - 1, month: 11 } : { year: c.year, month: c.month - 1 },
@@ -61,26 +75,12 @@ export function DatePicker({
   }
 
   function handleDayClick(iso: string) {
-    if (!checkIn || (checkIn && checkOut)) {
-      if (isNightDisabled(iso, unavailable, todayIso)) return;
-      onChange(iso, '');
-      return;
-    }
-
-    if (iso <= checkIn) {
-      if (isNightDisabled(iso, unavailable, todayIso)) return;
-      onChange(iso, '');
-      return;
-    }
-
-    const nights = Math.round(
-      (new Date(`${iso}T00:00:00Z`).getTime() - new Date(`${checkIn}T00:00:00Z`).getTime()) /
-        86_400_000,
-    );
-    if (nights < minNights) return;
-    if (rangeHasUnavailable(checkIn, iso, unavailable)) return;
-    onChange(checkIn, iso);
+    const next = pickDateClick(iso, { checkIn, checkOut }, checkInOpts);
+    if (!next) return;
+    onChange(next.checkIn, next.checkOut);
   }
+
+  const checkInSeasonMin = checkIn && minNightsByDay ? minNightsByDay[checkIn] : undefined;
 
   return (
     <div className="site-datepicker" aria-label="Select stay dates">
@@ -117,13 +117,10 @@ export function DatePicker({
           if (!iso) {
             return <div key={`empty-${idx}`} className="site-datepicker__empty" />;
           }
-          const isNightBlocked = isNightDisabled(iso, unavailable, todayIso);
-          // When check-in is already chosen and check-out isn't, a date can serve as check-out
-          // if the range [checkIn, iso) has no unavailable nights, even if `iso` itself is booked that night.
-          const canBeCheckout =
-            Boolean(checkIn && !checkOut && iso > checkIn) &&
-            !rangeHasUnavailable(checkIn, iso, unavailable);
-          const disabled = isNightBlocked && !canBeCheckout;
+          const pickingCheckout = Boolean(checkIn && !checkOut && iso > checkIn);
+          const canBeCheckout = pickingCheckout && !rangeHasUnavailable(checkIn, iso, unavailable);
+          const canBeCheckIn = canCheckInOn(iso, checkInOpts);
+          const disabled = pickingCheckout ? !canBeCheckout : !canBeCheckIn;
           const isStart = iso === checkIn;
           const isEnd = iso === checkOut;
           const inRange = Boolean(checkIn && checkOut && iso > checkIn && iso < checkOut);
@@ -163,6 +160,12 @@ export function DatePicker({
           <span>
             Check-out: <strong>{checkOut || 'Select date'}</strong>
           </span>
+          {checkInSeasonMin !== undefined ? (
+            <span className="site-muted">
+              Minimum stay from {formatShortDay(checkIn)}: {checkInSeasonMin}{' '}
+              {checkInSeasonMin === 1 ? 'night' : 'nights'}
+            </span>
+          ) : null}
           <button
             type="button"
             className="site-datepicker__clear"

@@ -136,6 +136,83 @@ export function nextDay(iso: string): string {
   return new Date(Date.parse(`${iso}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
 }
 
+export function prevDay(iso: string): string {
+  return new Date(Date.parse(`${iso}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+}
+
+const SHORT_MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const;
+
+export function formatShortDay(iso: string): string {
+  const parts = iso.split('-');
+  if (parts.length !== 3) return iso;
+  const monthIdx = Number(parts[1]) - 1;
+  const day = Number(parts[2]);
+  const short = SHORT_MONTHS[monthIdx];
+  return short && Number.isFinite(day) ? `${day} ${short}` : iso;
+}
+
+export interface CheckInOptions {
+  unavailable: ReadonlySet<string> | readonly string[];
+  noCheckIn?: ReadonlySet<string> | readonly string[];
+  fillGapNights?: boolean;
+  minDayIso?: string;
+}
+
+function hasDay(col: ReadonlySet<string> | readonly string[] | undefined, dayIso: string): boolean {
+  if (!col) return false;
+  return col instanceof Set ? (col as ReadonlySet<string>).has(dayIso) : (col as readonly string[]).includes(dayIso);
+}
+
+/**
+ * Whether a guest may pick `dayIso` as a check-in day on the public calendar.
+ * Blocks past/unavailable nights and `noCheckIn` days, except when `fillGapNights` is on
+ * and the previous night is booked (so a gap stay can start on `dayIso`).
+ */
+export function canCheckInOn(dayIso: string, opts: CheckInOptions): boolean {
+  if (isNightDisabled(dayIso, opts.unavailable, opts.minDayIso)) return false;
+  if (hasDay(opts.noCheckIn, dayIso)) {
+    return Boolean(opts.fillGapNights && hasDay(opts.unavailable, prevDay(dayIso)));
+  }
+  return true;
+}
+
+/**
+ * Pure click transition for `DatePicker`. Both paths that set a check-in (first click and
+ * clicking on or before the current check-in) enforce `canCheckInOn`. Short stays are allowed
+ * here so the server quote can explain any minimum-stay problem or allow a gap stay.
+ */
+export function pickDateClick(
+  iso: string,
+  current: { checkIn: string; checkOut: string },
+  opts: CheckInOptions,
+): { checkIn: string; checkOut: string } | null {
+  if (!current.checkIn || (current.checkIn && current.checkOut)) {
+    if (!canCheckInOn(iso, opts)) return null;
+    return { checkIn: iso, checkOut: '' };
+  }
+
+  if (iso <= current.checkIn) {
+    if (!canCheckInOn(iso, opts)) return null;
+    return { checkIn: iso, checkOut: '' };
+  }
+
+  if (rangeHasUnavailable(current.checkIn, iso, opts.unavailable)) return null;
+  return { checkIn: current.checkIn, checkOut: iso };
+}
+
 /** After check-in changes: keep check-out if it is still later, else move it to the next day. */
 export function checkOutAfter(checkIn: string, checkOut: string): string {
   if (!checkIn || !checkOut) return checkOut;

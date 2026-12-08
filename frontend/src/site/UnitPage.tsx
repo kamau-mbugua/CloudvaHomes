@@ -22,6 +22,9 @@ export function UnitPage({ site }: UnitPageProps) {
 
   const [listing, setListing] = useState<PublicListingDetail | null>(null);
   const [unavailable, setUnavailable] = useState<ReadonlySet<string>>(new Set());
+  const [noCheckIn, setNoCheckIn] = useState<ReadonlySet<string>>(new Set());
+  const [minNightsByDay, setMinNightsByDay] = useState<Record<string, number>>({});
+  const [fillGapNights, setFillGapNights] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -52,6 +55,9 @@ export function UnitPage({ site }: UnitPageProps) {
         if (cancelled) return;
         setListing(detail);
         setUnavailable(new Set(avail.unavailable));
+        setNoCheckIn(new Set(avail.noCheckIn ?? []));
+        setMinNightsByDay(avail.minNights ?? {});
+        setFillGapNights(Boolean(avail.fillGapNights));
         setError(null);
       })
       .catch((err) => {
@@ -178,7 +184,9 @@ export function UnitPage({ site }: UnitPageProps) {
               checkIn={checkIn}
               checkOut={checkOut}
               unavailable={unavailable}
-              minNights={listing.minNights}
+              noCheckIn={noCheckIn}
+              minNightsByDay={minNightsByDay}
+              fillGapNights={fillGapNights}
               minDateIso={rangeBounds.from}
               onChange={(ci, co) => {
                 setCheckIn(ci);

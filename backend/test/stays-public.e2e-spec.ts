@@ -311,7 +311,12 @@ describe('Stays — Public booking site API (e2e)', () => {
         ),
       200,
     ).data;
-    expect(availRes).toEqual({ unavailable: ['2026-12-10', '2026-12-11'] });
+    expect(availRes).toEqual({
+      unavailable: ['2026-12-10', '2026-12-11'],
+      noCheckIn: [],
+      minNights: {},
+      fillGapNights: false,
+    });
     expect(JSON.stringify(availRes)).not.toContain('Wanjiku');
 
     // Guest cancel with wrong code -> 422, right code -> cancelled with refund

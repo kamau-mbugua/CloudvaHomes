@@ -66,6 +66,7 @@ function ListingEditorForm({
   const [bathrooms, setBathrooms] = useState(existing?.bathrooms ?? 1);
   const [maxGuests, setMaxGuests] = useState(existing?.maxGuests ?? 2);
   const [minNights, setMinNights] = useState(existing?.minNights ?? 1);
+  const [fillGapNights, setFillGapNights] = useState(existing?.fillGapNights ?? false);
   const [amenities, setAmenities] = useState<string[]>(existing?.amenities ?? []);
   const [nightlyKes, setNightlyKes] = useState(
     existing ? fromMinor(existing.nightlyPrice) : '',
@@ -200,6 +201,7 @@ function ListingEditorForm({
       bathrooms,
       maxGuests,
       minNights,
+      fillGapNights,
       amenities,
       nightlyPrice: nightlyMinor,
       weekendPrice: weekendMinor,
@@ -478,6 +480,21 @@ function ListingEditorForm({
               onChange={(e) => setExtraGuestKes(e.target.value)}
             />
           </div>
+        </div>
+
+        <div className="au__field">
+          <label className="chk">
+            <input
+              type="checkbox"
+              checked={fillGapNights}
+              disabled={!canEdit}
+              onChange={(e) => setFillGapNights(e.target.checked)}
+            />
+            <span>Let guests book gap nights</span>
+          </label>
+          <p className="ad__sub" style={{ margin: '0.2rem 0 0' }}>
+            A stay that exactly fills the gap between two bookings can be shorter than the minimum.
+          </p>
         </div>
 
         <div className="au__field">

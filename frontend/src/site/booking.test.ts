@@ -4,10 +4,13 @@ import {
   howToPayLine,
   bookingErrorMessage,
   STEP_LABELS,
+  canCheckInOn,
   checkOutAfter,
   dateRangeProblem,
+  formatShortDay,
   nairobiToday,
   nextDay,
+  pickDateClick,
   holdTimeLeft,
   bookingSteps,
   guestStatusLabel,
@@ -184,6 +187,55 @@ describe('how to pay when the host takes no payments in the site', () => {
   it('says nothing when the guest can pay by M-Pesa here', () => {
     expect(howToPayLine({ canPayInApp: true, paybill: null, contact })).toBeNull();
     expect(howToPayLine({ canPayInApp: false, paybill: { number: '522522', accountRef: 'B00012' }, contact })).toBeNull();
+  });
+});
+
+describe('public calendar check-in rules and gap exception (phase 21, slice 2, unit test 6b)', () => {
+  const unavailable = new Set(['2026-12-17']);
+  const noCheckIn = new Set(['2026-12-18', '2026-12-20']);
+
+  it('blocks noCheckIn days unless fillGapNights is on and the previous night is unavailable', () => {
+    // 2026-12-18 has previous night (12-17) booked
+    expect(
+      canCheckInOn('2026-12-18', { unavailable, noCheckIn, fillGapNights: false, minDayIso: '2026-12-01' }),
+    ).toBe(false);
+    expect(
+      canCheckInOn('2026-12-18', { unavailable, noCheckIn, fillGapNights: true, minDayIso: '2026-12-01' }),
+    ).toBe(true);
+
+    // 2026-12-20 has previous night (12-19) free -> still blocked even with fillGapNights on
+    expect(
+      canCheckInOn('2026-12-20', { unavailable, noCheckIn, fillGapNights: true, minDayIso: '2026-12-01' }),
+    ).toBe(false);
+
+    // Allowed check-in day (12-19)
+    expect(
+      canCheckInOn('2026-12-19', { unavailable, noCheckIn, fillGapNights: false, minDayIso: '2026-12-01' }),
+    ).toBe(true);
+
+    expect(formatShortDay('2026-12-20')).toBe('20 Dec');
+  });
+
+  it('refuses noCheckIn days on both check-in click paths (first click and <= current checkIn), and allows short stays', () => {
+    const opts = { unavailable, noCheckIn, fillGapNights: false, minDayIso: '2026-12-01' };
+
+    // First click on a noCheckIn day is refused
+    expect(pickDateClick('2026-12-20', { checkIn: '', checkOut: '' }, opts)).toBeNull();
+
+    // First click on an allowed day sets check-in
+    expect(pickDateClick('2026-12-19', { checkIn: '', checkOut: '' }, opts)).toEqual({
+      checkIn: '2026-12-19',
+      checkOut: '',
+    });
+
+    // Clicking a noCheckIn day <= current check-in is also refused
+    expect(pickDateClick('2026-12-18', { checkIn: '2026-12-19', checkOut: '' }, opts)).toBeNull();
+
+    // Clicking a noCheckIn day AFTER check-in is allowed as check-out (1-night stay allowed locally)
+    expect(pickDateClick('2026-12-20', { checkIn: '2026-12-19', checkOut: '' }, opts)).toEqual({
+      checkIn: '2026-12-19',
+      checkOut: '2026-12-20',
+    });
   });
 });
 

@@ -248,7 +248,12 @@ export const publicSiteApi = {
     ),
 
   getAvailability: (slug: string, listingId: string, from: string, to: string) =>
-    req<{ unavailable: string[] }>(
+    req<{
+      unavailable: string[];
+      noCheckIn: string[];
+      minNights: Record<string, number>;
+      fillGapNights: boolean;
+    }>(
       `/sites/${encodeURIComponent(slug)}/listings/${encodeURIComponent(listingId)}/availability?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
     ),
 

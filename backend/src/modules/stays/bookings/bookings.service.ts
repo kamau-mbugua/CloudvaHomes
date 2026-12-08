@@ -28,6 +28,7 @@ import {
   type Quote,
   type QuoteLine,
 } from '../rules/pricing.js';
+import { isGapStay, stayProblems, stayRulesFor } from '../rules/stay-rules.js';
 import { owedOn } from '../rules/balance.js';
 import { WebhookOutbox } from '../../webhooks/webhook-outbox.service.js';
 import { BLOCKING, canMove } from '../rules/status.js';
@@ -184,28 +185,32 @@ export class BookingsService {
 
     const q = quoteStay(checkIn, checkOut, listingPriceInput(listing, guests));
 
-    const problems: string[] = [];
-    if (q.nights < listing.minNights) {
-      problems.push(`Minimum stay is ${listing.minNights} nights`);
-    }
-    if (listing.maxNights !== null && q.nights > listing.maxNights) {
-      problems.push(`Maximum stay is ${listing.maxNights} nights`);
-    }
-    if (guests > listing.maxGuests) {
-      problems.push(`Maximum ${listing.maxGuests} guests`);
-    }
-
-    const overlapping = await this.db.booking.findFirst({
+    // Load bookings that overlap OR touch the boundaries (end on checkIn or start on checkOut)
+    const touchingBookings = await this.db.booking.findMany({
       where: {
         orgId,
         unitId: listing.unitId,
         status: { in: [...BLOCKING] },
-        checkIn: { lt: checkOutDate },
-        checkOut: { gt: checkInDate },
+        checkIn: { lte: checkOutDate },
+        checkOut: { gte: checkInDate },
       },
-      select: { id: true },
+      select: { checkIn: true, checkOut: true },
     });
-    if (overlapping) {
+
+    const stayRules = stayRulesFor(checkIn, listing, listing.seasons);
+    const gap = listing.fillGapNights && isGapStay(checkIn, checkOut, touchingBookings);
+    const problems: string[] = stayProblems(checkIn, checkOut, stayRules, { gap }).map(
+      (p) => p.message,
+    );
+
+    if (guests > listing.maxGuests) {
+      problems.push(`Maximum ${listing.maxGuests} guests`);
+    }
+
+    const hasOverlap = touchingBookings.some(
+      (b) => b.checkIn < checkOutDate && b.checkOut > checkInDate,
+    );
+    if (hasOverlap) {
       problems.push('Those dates were just taken');
     }
 

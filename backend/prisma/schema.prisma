@@ -2640,6 +2640,8 @@ model Listing {
   minNights           Int      @default(1)
   /// Longest stay in nights; null = no limit.
   maxNights           Int?
+  /// Phase 21, slice 2: allow stays that exactly fill a gap between two blocking bookings.
+  fillGapNights       Boolean  @default(false)
   /// "HH:MM" in Nairobi time; null = not said.
   checkInFrom         String?
   checkOutBy          String?
@@ -2695,8 +2697,9 @@ model SpecialPrice {
   @@map("special_prices")
 }
 
-/// Phase 21, slice 1: recurring yearly seasonal price rules on a listing.
-/// DB check `season_rules_price_or_adjust_chk` enforces that exactly one of `nightlyPrice` or `adjustBps` is set.
+/// Phase 21, slices 1–2: recurring yearly seasonal price & stay rules on a listing.
+/// DB check `season_rules_effect_chk` enforces that `nightlyPrice` and `adjustBps` aren't both set
+/// and at least one price or stay rule is set.
 model SeasonRule {
   id           String   @id @default(uuid(7)) @db.Uuid
   orgId        String   @db.Uuid
@@ -2706,6 +2709,9 @@ model SeasonRule {
   toDay        String // MM-DD (last night, inclusive; < fromDay wraps past Dec 31)
   nightlyPrice BigInt?
   adjustBps    Int?
+  minNights    Int?
+  maxNights    Int?
+  checkInDays  Int[]    @default([])
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 

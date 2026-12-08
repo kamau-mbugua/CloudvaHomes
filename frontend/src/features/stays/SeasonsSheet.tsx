@@ -9,6 +9,7 @@ import { Field } from '../portfolio/ui';
 import { staysErrorMessage, staysKeys } from './api';
 import {
   buildSeasonsPayload,
+  CHECK_IN_WEEKDAYS,
   emptyDraftSeason,
   MAX_SEASON_NAME_LEN,
   MAX_SEASONS_PER_LISTING,
@@ -119,10 +120,22 @@ export function SeasonsSheet({
     );
   };
 
+  const toggleCheckInDay = (idx: number, dayValue: number) => {
+    setRows((cur) =>
+      cur.map((r, i) => {
+        if (i !== idx) return r;
+        const next = r.checkInDays.includes(dayValue)
+          ? r.checkInDays.filter((d) => d !== dayValue)
+          : [...r.checkInDays, dayValue].sort((a, b) => a - b);
+        return { ...r, checkInDays: next };
+      }),
+    );
+  };
+
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setLocalError(null);
-    const checked = buildSeasonsPayload(rows);
+    const checked = buildSeasonsPayload(rows, listing.minNights);
     if (!checked.ok) {
       setLocalError(checked.error);
       return;
@@ -224,36 +237,78 @@ export function SeasonsSheet({
                         })
                       }
                     >
+                      <option value="NONE">No price change</option>
                       <option value="FIXED">Fixed nightly price (KES)</option>
                       <option value="INCREASE">Increase by %</option>
                       <option value="DECREASE">Decrease by %</option>
                     </select>
                   </Field>
-                  <Field
-                    id={`season-val-${idx}`}
-                    label={
-                      r.mode === 'FIXED'
-                        ? 'Nightly price (KES)'
-                        : r.mode === 'INCREASE'
-                          ? 'Increase (%)'
-                          : 'Decrease (%)'
-                    }
-                  >
-                    <input
+                  {r.mode !== 'NONE' ? (
+                    <Field
                       id={`season-val-${idx}`}
+                      label={
+                        r.mode === 'FIXED'
+                          ? 'Nightly price (KES)'
+                          : r.mode === 'INCREASE'
+                            ? 'Increase (%)'
+                            : 'Decrease (%)'
+                      }
+                    >
+                      <input
+                        id={`season-val-${idx}`}
+                        className="nx-input"
+                        type="text"
+                        inputMode="numeric"
+                        placeholder={
+                          r.mode === 'FIXED'
+                            ? 'e.g. 8500'
+                            : r.mode === 'INCREASE'
+                              ? '1–300'
+                              : '1–90'
+                        }
+                        value={r.value}
+                        onChange={(e) => updateRow(idx, { value: e.target.value })}
+                      />
+                    </Field>
+                  ) : null}
+                  <Field id={`season-min-${idx}`} label="Minimum nights" optional>
+                    <input
+                      id={`season-min-${idx}`}
                       className="nx-input"
                       type="text"
                       inputMode="numeric"
-                      placeholder={
-                        r.mode === 'FIXED'
-                          ? 'e.g. 8500'
-                          : r.mode === 'INCREASE'
-                            ? '1–300'
-                            : '1–90'
-                      }
-                      value={r.value}
-                      onChange={(e) => updateRow(idx, { value: e.target.value })}
+                      placeholder={`Listing default (${listing.minNights})`}
+                      value={r.minNights}
+                      onChange={(e) => updateRow(idx, { minNights: e.target.value })}
                     />
+                  </Field>
+                  <Field id={`season-max-${idx}`} label="Maximum nights" optional>
+                    <input
+                      id={`season-max-${idx}`}
+                      className="nx-input"
+                      type="text"
+                      inputMode="numeric"
+                      placeholder="No limit"
+                      value={r.maxNights}
+                      onChange={(e) => updateRow(idx, { maxNights: e.target.value })}
+                    />
+                  </Field>
+                  <Field id={`season-days-${idx}`} label="Check-in days (none = any day)" optional wide>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+                      {CHECK_IN_WEEKDAYS.map((w) => (
+                        <label
+                          key={w.value}
+                          style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.85rem' }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={r.checkInDays.includes(w.value)}
+                            onChange={() => toggleCheckInDay(idx, w.value)}
+                          />
+                          <span>{w.short}</span>
+                        </label>
+                      ))}
+                    </div>
                   </Field>
                 </div>
                 <div className="st__sp__actions">

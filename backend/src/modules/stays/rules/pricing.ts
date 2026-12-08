@@ -114,7 +114,7 @@ export function quoteStay(checkIn: string, checkOut: string, p: PriceInput): Quo
       const isWeekend = dow === 5 || dow === 6; // Friday and Saturday nights
       rate = isWeekend && p.weekend !== null ? p.weekend : p.nightly;
       const seasonMatch = p.seasons?.find((s) => seasonCovers(s, d));
-      if (seasonMatch) {
+      if (seasonMatch && (seasonMatch.nightlyPrice !== null || seasonMatch.adjustBps !== null)) {
         rate = applySeasonPrice(rate, seasonMatch);
         tag = seasonMatch.name;
       }

@@ -293,4 +293,25 @@ describe('quoteStay — seasons & labels (phase 21, slice 1, unit tests 3 & 4)',
       ],
     });
   });
+
+  it('leaves price and night line labels unchanged for a rules-only season (slice 2 unit test 5)', () => {
+    const q = quoteStay('2026-12-17', '2026-12-19', {
+      ...base,
+      cleaningFee: 0n,
+      seasons: [
+        {
+          name: 'Rules only',
+          fromDay: '12-15',
+          toDay: '01-05',
+          nightlyPrice: null,
+          adjustBps: null,
+        },
+      ],
+    });
+    expect(q.lines).toEqual([
+      { kind: 'NIGHT', date: '2026-12-17', label: 'Night of 2026-12-17', amount: '200000' },
+      { kind: 'NIGHT', date: '2026-12-18', label: 'Night of 2026-12-18', amount: '300000' },
+    ]);
+    expect(q.total).toBe(500_000n);
+  });
 });

@@ -70,6 +70,7 @@ export function BookingSheet({
   });
 
   const quote = canQuote ? (quoteQuery.data?.quote ?? null) : null;
+  const quoteProblems = canQuote ? (quoteQuery.data?.problems ?? []) : [];
   const quoteError =
     canQuote && quoteQuery.isError
       ? staysErrorMessage(quoteQuery.error)
@@ -299,6 +300,11 @@ export function BookingSheet({
               <strong>Quoted total ({quote.nights} nights)</strong>
               <strong className="num">{formatKES(Number(quote.total))}</strong>
             </div>
+            {quoteProblems.length > 0 ? (
+              <p className="ad__sub" role="note" style={{ margin: '0.4rem 0 0' }}>
+                This stay breaks the listing&apos;s rules: {quoteProblems.join('; ')}.
+              </p>
+            ) : null}
           </div>
         )}
 

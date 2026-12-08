@@ -33,6 +33,7 @@ import { owedOn } from '../rules/balance.js';
 import { formatStayKes } from '../rules/messages.js';
 import { locationView } from '../rules/location.js';
 import { LISTING_PRICE_INCLUDE, listingPriceInput, quoteStay } from '../rules/pricing.js';
+import { isGapStay, stayProblems, stayRulesFor } from '../rules/stay-rules.js';
 import { BLOCKING } from '../rules/status.js';
 import {
   balanceDueOn,
@@ -448,7 +449,24 @@ export class PublicSiteService {
     return withoutOrgScope(async () => {
       const listing = await this.prisma.listing.findFirst({
         where: { id: listingId, orgId: site.orgId, published: true },
-        select: { id: true, unitId: true },
+        select: {
+          id: true,
+          unitId: true,
+          minNights: true,
+          maxNights: true,
+          fillGapNights: true,
+          seasons: {
+            select: {
+              name: true,
+              fromDay: true,
+              toDay: true,
+              minNights: true,
+              maxNights: true,
+              checkInDays: true,
+            },
+            orderBy: { fromDay: 'asc' },
+          },
+        },
       });
       if (!listing) {
         throw AppError.notFound('Listing');
@@ -474,7 +492,28 @@ export class PublicSiteService {
         }
       }
 
-      return { unavailable: [...unavailableSet].sort() };
+      const noCheckIn: string[] = [];
+      const minNights: Record<string, number> = {};
+      for (let t = fromDate.getTime(); t < toDate.getTime(); t += DAY_MS) {
+        const dayStr = formatDateOnly(new Date(t));
+        const r = stayRulesFor(dayStr, listing, listing.seasons);
+        if (r.checkInDays.length > 0) {
+          const dow = new Date(t).getUTCDay();
+          if (!r.checkInDays.includes(dow)) {
+            noCheckIn.push(dayStr);
+          }
+        }
+        if (r.minNights !== listing.minNights) {
+          minNights[dayStr] = r.minNights;
+        }
+      }
+
+      return {
+        unavailable: [...unavailableSet].sort(),
+        noCheckIn,
+        minNights,
+        fillGapNights: listing.fillGapNights,
+      };
     });
   }
 
@@ -487,7 +526,6 @@ export class PublicSiteService {
     if (checkOutDate.getTime() <= checkInDate.getTime()) {
       throw AppError.fieldInvalid('checkOut', 'Check-out must be after check-in');
     }
-    const nights = Math.round((checkOutDate.getTime() - checkInDate.getTime()) / DAY_MS);
 
     return withoutOrgScope(async () => {
       const listings = await this.prisma.listing.findMany({
@@ -495,31 +533,65 @@ export class PublicSiteService {
           orgId: site.orgId,
           published: true,
           maxGuests: { gte: q.guests },
-          minNights: { lte: nights },
-          OR: [{ maxNights: null }, { maxNights: { gte: nights } }],
         },
-        select: { id: true, unitId: true },
+        select: {
+          id: true,
+          unitId: true,
+          minNights: true,
+          maxNights: true,
+          fillGapNights: true,
+          seasons: {
+            select: {
+              name: true,
+              fromDay: true,
+              toDay: true,
+              minNights: true,
+              maxNights: true,
+              checkInDays: true,
+            },
+            orderBy: { fromDay: 'asc' },
+          },
+        },
       });
 
       if (listings.length === 0) {
         return { listingIds: [] as string[] };
       }
 
-      const busy = await this.prisma.booking.findMany({
+      const touchingBookings = await this.prisma.booking.findMany({
         where: {
           orgId: site.orgId,
           unitId: { in: listings.map((l) => l.unitId) },
           status: { in: [...BLOCKING] },
-          checkIn: { lt: checkOutDate },
-          checkOut: { gt: checkInDate },
+          checkIn: { lte: checkOutDate },
+          checkOut: { gte: checkInDate },
         },
-        select: { unitId: true },
+        select: { unitId: true, checkIn: true, checkOut: true },
       });
-      const busyUnitIds = new Set(busy.map((b) => b.unitId));
 
-      return {
-        listingIds: listings.filter((l) => !busyUnitIds.has(l.unitId)).map((l) => l.id),
-      };
+      const byUnit = new Map<string, { checkIn: Date; checkOut: Date }[]>();
+      for (const b of touchingBookings) {
+        const list = byUnit.get(b.unitId);
+        if (list) list.push(b);
+        else byUnit.set(b.unitId, [b]);
+      }
+
+      const availableIds: string[] = [];
+      for (const l of listings) {
+        const unitBookings = byUnit.get(l.unitId) ?? [];
+        const hasOverlap = unitBookings.some(
+          (b) => b.checkIn < checkOutDate && b.checkOut > checkInDate,
+        );
+        if (hasOverlap) continue;
+
+        const stayRules = stayRulesFor(q.checkIn, l, l.seasons);
+        const gap = l.fillGapNights && isGapStay(q.checkIn, q.checkOut, unitBookings);
+        if (stayProblems(q.checkIn, q.checkOut, stayRules, { gap }).length === 0) {
+          availableIds.push(l.id);
+        }
+      }
+
+      return { listingIds: availableIds };
     });
   }
 
@@ -679,11 +751,25 @@ export class PublicSiteService {
 
     const q = quoteStay(dto.checkIn, dto.checkOut, listingPriceInput(listing, dto.guests));
 
-    if (q.nights < listing.minNights) {
-      throw AppError.fieldInvalid('checkOut', `Minimum stay is ${listing.minNights} nights`);
-    }
-    if (listing.maxNights !== null && q.nights > listing.maxNights) {
-      throw AppError.fieldInvalid('checkOut', `Maximum stay is ${listing.maxNights} nights`);
+    const touchingBookings = listing.fillGapNights
+      ? await withoutOrgScope(() =>
+          this.prisma.booking.findMany({
+            where: {
+              orgId: site.orgId,
+              unitId: listing.unitId,
+              status: { in: [...BLOCKING] },
+              checkIn: { lte: checkOutDate },
+              checkOut: { gte: checkInDate },
+            },
+            select: { checkIn: true, checkOut: true },
+          }),
+        )
+      : [];
+    const stayRules = stayRulesFor(dto.checkIn, listing, listing.seasons);
+    const gap = listing.fillGapNights && isGapStay(dto.checkIn, dto.checkOut, touchingBookings);
+    const firstProblem = stayProblems(dto.checkIn, dto.checkOut, stayRules, { gap })[0];
+    if (firstProblem) {
+      throw AppError.fieldInvalid(firstProblem.field, firstProblem.message);
     }
 
     const siteRules = this.siteRulesFromRow(site.rules);

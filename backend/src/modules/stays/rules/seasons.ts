@@ -2,6 +2,8 @@ export const MAX_SEASONS_PER_LISTING = 20;
 export const MAX_SEASON_NAME_LEN = 60;
 export const MIN_SEASON_ADJUST_BPS = -9000; // -90%
 export const MAX_SEASON_ADJUST_BPS = 30000; // +300%
+export const MIN_STAY_NIGHTS = 1;
+export const MAX_STAY_NIGHTS = 365;
 
 export interface SeasonRange {
   fromDay: string;
@@ -20,6 +22,9 @@ export interface SeasonCheckInput {
   toDay: string;
   nightlyPrice?: bigint | null;
   adjustBps?: number | null;
+  minNights?: number | null;
+  maxNights?: number | null;
+  checkInDays?: readonly number[] | null;
 }
 
 export interface SeasonProblem {
@@ -101,10 +106,13 @@ export function applySeasonPrice(baseRate: bigint, season: SeasonPriceRule): big
 
 /**
  * Validates a listing's full list of seasons. Returns the first problem found, or `null` if valid.
- * Checks count, trimmed name length, valid MM-DD boundaries (excluding 02-29), exclusive price/adjustBps,
- * adjustBps bounds (non-zero), and overlaps across all 366 calendar days (including across New Year).
+ * Checks count, trimmed name length, valid MM-DD boundaries (excluding 02-29), price & stay-rule bounds,
+ * "must change something", and overlaps across all 366 calendar days (including across New Year).
  */
-export function checkSeasons(items: readonly SeasonCheckInput[]): SeasonProblem | null {
+export function checkSeasons(
+  items: readonly SeasonCheckInput[],
+  listingMinNights: number,
+): SeasonProblem | null {
   if (items.length > MAX_SEASONS_PER_LISTING) {
     return {
       field: 'items',
@@ -142,10 +150,16 @@ export function checkSeasons(items: readonly SeasonCheckInput[]): SeasonProblem 
         message: 'Set either a fixed nightly price or a percentage adjustment, not both',
       };
     }
-    if (!hasPrice && !hasAdjust) {
+
+    const hasMin = item.minNights !== null && item.minNights !== undefined;
+    const hasMax = item.maxNights !== null && item.maxNights !== undefined;
+    const checkInDays = item.checkInDays ?? [];
+    const hasCheckInDays = checkInDays.length > 0;
+
+    if (!hasPrice && !hasAdjust && !hasMin && !hasMax && !hasCheckInDays) {
       return {
         field: `items[${i}]`,
-        message: 'Set either a fixed nightly price or a percentage adjustment',
+        message: 'Set a price change or a stay rule',
       };
     }
 
@@ -171,6 +185,52 @@ export function checkSeasons(items: readonly SeasonCheckInput[]): SeasonProblem 
           field: `items[${i}].adjustBps`,
           message: 'Percentage adjustment must be between -90% and +300%, and cannot be 0%',
         };
+      }
+    }
+
+    if (hasMin) {
+      const min = item.minNights!;
+      if (!Number.isInteger(min) || min < MIN_STAY_NIGHTS || min > MAX_STAY_NIGHTS) {
+        return {
+          field: `items[${i}].minNights`,
+          message: `Minimum nights must be a whole number from ${MIN_STAY_NIGHTS} to ${MAX_STAY_NIGHTS}`,
+        };
+      }
+    }
+
+    if (hasMax) {
+      const max = item.maxNights!;
+      if (!Number.isInteger(max) || max < MIN_STAY_NIGHTS || max > MAX_STAY_NIGHTS) {
+        return {
+          field: `items[${i}].maxNights`,
+          message: `Maximum nights must be a whole number from ${MIN_STAY_NIGHTS} to ${MAX_STAY_NIGHTS}`,
+        };
+      }
+      const effectiveMin = hasMin ? item.minNights! : listingMinNights;
+      if (max < effectiveMin) {
+        return {
+          field: `items[${i}].maxNights`,
+          message: `Maximum nights cannot be less than the minimum (${effectiveMin} nights)`,
+        };
+      }
+    }
+
+    if (hasCheckInDays) {
+      const seen = new Set<number>();
+      for (const d of checkInDays) {
+        if (!Number.isInteger(d) || d < 0 || d > 6) {
+          return {
+            field: `items[${i}].checkInDays`,
+            message: 'Check-in days must be whole numbers from 0 (Sunday) to 6 (Saturday)',
+          };
+        }
+        if (seen.has(d)) {
+          return {
+            field: `items[${i}].checkInDays`,
+            message: 'Check-in days cannot contain duplicates',
+          };
+        }
+        seen.add(d);
       }
     }
 

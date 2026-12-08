@@ -134,6 +134,7 @@ export function toListingView(l: ListingRow) {
     guestsIncluded: l.guestsIncluded,
     minNights: l.minNights,
     maxNights: l.maxNights,
+    fillGapNights: l.fillGapNights,
     checkInFrom: l.checkInFrom,
     checkOutBy: l.checkOutBy,
     checkInInstructions: l.checkInInstructions,
@@ -160,6 +161,9 @@ export function toListingView(l: ListingRow) {
       toDay: s.toDay,
       nightlyPrice: s.nightlyPrice !== null ? s.nightlyPrice.toString() : null,
       adjustBps: s.adjustBps,
+      minNights: s.minNights,
+      maxNights: s.maxNights,
+      checkInDays: s.checkInDays,
     })),
     createdAt: l.createdAt,
     updatedAt: l.updatedAt,
@@ -346,6 +350,7 @@ export class ListingsService {
             guestsIncluded: dto.guestsIncluded ?? null,
             minNights: dto.minNights ?? 1,
             maxNights: dto.maxNights ?? null,
+            fillGapNights: dto.fillGapNights ?? false,
             checkInFrom: dto.checkInFrom ?? null,
             checkOutBy: dto.checkOutBy ?? null,
             checkInInstructions: dto.checkInInstructions?.trim() || null,
@@ -452,6 +457,7 @@ export class ListingsService {
             ...(dto.guestsIncluded !== undefined ? { guestsIncluded: dto.guestsIncluded } : {}),
             ...(dto.minNights !== undefined ? { minNights: dto.minNights } : {}),
             ...(dto.maxNights !== undefined ? { maxNights: dto.maxNights } : {}),
+            ...(dto.fillGapNights !== undefined ? { fillGapNights: dto.fillGapNights } : {}),
             ...(dto.checkInFrom !== undefined ? { checkInFrom: dto.checkInFrom } : {}),
             ...(dto.checkOutBy !== undefined ? { checkOutBy: dto.checkOutBy } : {}),
             ...(dto.checkInInstructions !== undefined
@@ -716,21 +722,31 @@ export class ListingsService {
         : null;
       const adjustBps =
         item.adjustBps !== undefined && item.adjustBps !== null ? item.adjustBps : null;
+      const minNights =
+        item.minNights !== undefined && item.minNights !== null ? item.minNights : null;
+      const maxNights =
+        item.maxNights !== undefined && item.maxNights !== null ? item.maxNights : null;
+      const checkInDays = item.checkInDays ? [...item.checkInDays] : [];
       return {
         name: item.name.trim(),
         fromDay: item.fromDay,
         toDay: item.toDay,
         nightlyPrice,
         adjustBps,
+        minNights,
+        maxNights,
+        checkInDays,
       };
     });
 
-    const problem = checkSeasons(parsed);
+    const problem = checkSeasons(parsed, before.minNights);
     if (problem) {
       throw AppError.fieldInvalid(problem.field, problem.message);
     }
 
-    const sorted = [...parsed].sort((a, b) => a.fromDay.localeCompare(b.fromDay));
+    const sorted = [...parsed]
+      .map((s) => ({ ...s, checkInDays: [...s.checkInDays].sort((a, b) => a - b) }))
+      .sort((a, b) => a.fromDay.localeCompare(b.fromDay));
 
     const updated = await this.db.$transaction(async (tx) => {
       await tx.seasonRule.deleteMany({ where: { listingId: id } });
@@ -744,6 +760,9 @@ export class ListingsService {
             toDay: s.toDay,
             nightlyPrice: s.nightlyPrice,
             adjustBps: s.adjustBps,
+            minNights: s.minNights,
+            maxNights: s.maxNights,
+            checkInDays: s.checkInDays,
           },
         });
       }

@@ -5,6 +5,8 @@ export const MAX_SEASONS_PER_LISTING = 20;
 export const MAX_SEASON_NAME_LEN = 60;
 export const MIN_SEASON_ADJUST_BPS = -9000;
 export const MAX_SEASON_ADJUST_BPS = 30000;
+export const MIN_STAY_NIGHTS = 1;
+export const MAX_STAY_NIGHTS = 365;
 
 export const SEASON_MONTHS = [
   { value: 1, label: 'January', short: 'Jan', maxDays: 31 },
@@ -19,6 +21,17 @@ export const SEASON_MONTHS = [
   { value: 10, label: 'October', short: 'Oct', maxDays: 31 },
   { value: 11, label: 'November', short: 'Nov', maxDays: 30 },
   { value: 12, label: 'December', short: 'Dec', maxDays: 31 },
+] as const;
+
+/** Monday-first display order; `value` is 0=Sunday .. 6=Saturday matching getUTCDay(). */
+export const CHECK_IN_WEEKDAYS = [
+  { value: 1, short: 'Mon', label: 'Monday' },
+  { value: 2, short: 'Tue', label: 'Tuesday' },
+  { value: 3, short: 'Wed', label: 'Wednesday' },
+  { value: 4, short: 'Thu', label: 'Thursday' },
+  { value: 5, short: 'Fri', label: 'Friday' },
+  { value: 6, short: 'Sat', label: 'Saturday' },
+  { value: 0, short: 'Sun', label: 'Sunday' },
 ] as const;
 
 const DAYS_IN_NON_LEAP_MONTH = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
@@ -38,7 +51,7 @@ const ALL_366_DAYS: readonly string[] = (() => {
 
 const MM_DD_RE = /^(\d{2})-(\d{2})$/;
 
-export type SeasonPriceMode = 'FIXED' | 'INCREASE' | 'DECREASE';
+export type SeasonPriceMode = 'NONE' | 'FIXED' | 'INCREASE' | 'DECREASE';
 
 export interface DraftSeason {
   name: string;
@@ -48,6 +61,9 @@ export interface DraftSeason {
   toDay: number;
   mode: SeasonPriceMode;
   value: string;
+  minNights: string;
+  maxNights: string;
+  checkInDays: number[];
 }
 
 export interface SeasonRulePayloadItem {
@@ -56,6 +72,9 @@ export interface SeasonRulePayloadItem {
   toDay: string;
   nightlyPrice?: string;
   adjustBps?: number;
+  minNights?: number;
+  maxNights?: number;
+  checkInDays?: number[];
 }
 
 export interface SeasonCheckItem {
@@ -64,6 +83,9 @@ export interface SeasonCheckItem {
   toDay: string;
   nightlyPrice?: bigint | null;
   adjustBps?: number | null;
+  minNights?: number | null;
+  maxNights?: number | null;
+  checkInDays?: readonly number[] | null;
 }
 
 export interface SeasonProblem {
@@ -96,31 +118,39 @@ export function formatSeasonSummary(
   formatKes: (minor: number) => string,
 ): string {
   const range = `${formatSeasonDay(s.fromDay)} to ${formatSeasonDay(s.toDay)}`;
+  const details: string[] = [];
   if (s.nightlyPrice !== null) {
-    return `${s.name} (${range}): ${formatKes(Number(s.nightlyPrice))}`;
-  }
-  if (s.adjustBps !== null) {
+    details.push(formatKes(Number(s.nightlyPrice)));
+  } else if (s.adjustBps !== null) {
     const pct = Math.round(s.adjustBps / 100);
-    return `${s.name} (${range}): ${pct > 0 ? `+${pct}%` : `${pct}%`}`;
+    details.push(pct > 0 ? `+${pct}%` : `${pct}%`);
   }
-  return `${s.name} (${range})`;
+  if (s.minNights !== null) {
+    details.push(`min ${s.minNights} ${s.minNights === 1 ? 'night' : 'nights'}`);
+  }
+  if (s.maxNights !== null) {
+    details.push(`max ${s.maxNights} ${s.maxNights === 1 ? 'night' : 'nights'}`);
+  }
+  if (s.checkInDays.length > 0) {
+    const dayShorts = CHECK_IN_WEEKDAYS.filter((w) => s.checkInDays.includes(w.value)).map(
+      (w) => w.short,
+    );
+    details.push(`check-in ${dayShorts.join('/')}`);
+  }
+  return details.length > 0 ? `${s.name} (${range}): ${details.join(', ')}` : `${s.name} (${range})`;
 }
 
 export function seasonToDraft(s: SeasonRule): DraftSeason {
   const from = parseMonthDay(s.fromDay);
   const to = parseMonthDay(s.toDay);
+  let mode: SeasonPriceMode = 'NONE';
+  let value = '';
   if (s.adjustBps !== null && s.adjustBps !== undefined) {
-    const mode: SeasonPriceMode = s.adjustBps >= 0 ? 'INCREASE' : 'DECREASE';
-    const pct = Math.round(Math.abs(s.adjustBps) / 100);
-    return {
-      name: s.name,
-      fromMonth: from.month,
-      fromDay: from.day,
-      toMonth: to.month,
-      toDay: to.day,
-      mode,
-      value: String(pct),
-    };
+    mode = s.adjustBps >= 0 ? 'INCREASE' : 'DECREASE';
+    value = String(Math.round(Math.abs(s.adjustBps) / 100));
+  } else if (s.nightlyPrice !== null && s.nightlyPrice !== undefined) {
+    mode = 'FIXED';
+    value = fromMinor(s.nightlyPrice);
   }
   return {
     name: s.name,
@@ -128,8 +158,11 @@ export function seasonToDraft(s: SeasonRule): DraftSeason {
     fromDay: from.day,
     toMonth: to.month,
     toDay: to.day,
-    mode: 'FIXED',
-    value: s.nightlyPrice ? fromMinor(s.nightlyPrice) : '',
+    mode,
+    value,
+    minNights: s.minNights !== null ? String(s.minNights) : '',
+    maxNights: s.maxNights !== null ? String(s.maxNights) : '',
+    checkInDays: [...s.checkInDays].sort((a, b) => a - b),
   };
 }
 
@@ -146,6 +179,9 @@ export function emptyDraftSeason(): DraftSeason {
     toDay: 5,
     mode: 'INCREASE',
     value: '20',
+    minNights: '',
+    maxNights: '',
+    checkInDays: [],
   };
 }
 
@@ -167,8 +203,11 @@ function coversMd(fromDay: string, toDay: string, md: string): boolean {
   return fromDay <= toDay ? md >= fromDay && md <= toDay : md >= fromDay || md <= toDay;
 }
 
-/** Matches backend `checkSeasons` rules and messages. */
-export function checkSeasons(items: readonly SeasonCheckItem[]): SeasonProblem | null {
+/** Matches backend `checkSeasons(items, listingMinNights)` rules and messages. */
+export function checkSeasons(
+  items: readonly SeasonCheckItem[],
+  listingMinNights: number,
+): SeasonProblem | null {
   if (items.length > MAX_SEASONS_PER_LISTING) {
     return {
       field: 'items',
@@ -205,10 +244,16 @@ export function checkSeasons(items: readonly SeasonCheckItem[]): SeasonProblem |
         message: 'Set either a fixed nightly price or a percentage adjustment, not both',
       };
     }
-    if (!hasPrice && !hasAdjust) {
+
+    const hasMin = item.minNights !== null && item.minNights !== undefined;
+    const hasMax = item.maxNights !== null && item.maxNights !== undefined;
+    const checkInDays = item.checkInDays ?? [];
+    const hasCheckInDays = checkInDays.length > 0;
+
+    if (!hasPrice && !hasAdjust && !hasMin && !hasMax && !hasCheckInDays) {
       return {
         field: `items[${i}]`,
-        message: 'Set either a fixed nightly price or a percentage adjustment',
+        message: 'Set a price change or a stay rule',
       };
     }
 
@@ -237,6 +282,52 @@ export function checkSeasons(items: readonly SeasonCheckItem[]): SeasonProblem |
       }
     }
 
+    if (hasMin) {
+      const min = item.minNights!;
+      if (!Number.isInteger(min) || min < MIN_STAY_NIGHTS || min > MAX_STAY_NIGHTS) {
+        return {
+          field: `items[${i}].minNights`,
+          message: `Minimum nights must be a whole number from ${MIN_STAY_NIGHTS} to ${MAX_STAY_NIGHTS}`,
+        };
+      }
+    }
+
+    if (hasMax) {
+      const max = item.maxNights!;
+      if (!Number.isInteger(max) || max < MIN_STAY_NIGHTS || max > MAX_STAY_NIGHTS) {
+        return {
+          field: `items[${i}].maxNights`,
+          message: `Maximum nights must be a whole number from ${MIN_STAY_NIGHTS} to ${MAX_STAY_NIGHTS}`,
+        };
+      }
+      const effectiveMin = hasMin ? item.minNights! : listingMinNights;
+      if (max < effectiveMin) {
+        return {
+          field: `items[${i}].maxNights`,
+          message: `Maximum nights cannot be less than the minimum (${effectiveMin} nights)`,
+        };
+      }
+    }
+
+    if (hasCheckInDays) {
+      const seen = new Set<number>();
+      for (const d of checkInDays) {
+        if (!Number.isInteger(d) || d < 0 || d > 6) {
+          return {
+            field: `items[${i}].checkInDays`,
+            message: 'Check-in days must be whole numbers from 0 (Sunday) to 6 (Saturday)',
+          };
+        }
+        if (seen.has(d)) {
+          return {
+            field: `items[${i}].checkInDays`,
+            message: 'Check-in days cannot contain duplicates',
+          };
+        }
+        seen.add(d);
+      }
+    }
+
     normalized.push({ name: trimmedName, fromDay: item.fromDay, toDay: item.toDay });
   }
 
@@ -255,8 +346,16 @@ export function checkSeasons(items: readonly SeasonCheckItem[]): SeasonProblem |
   return null;
 }
 
+function parseOptionalInt(raw: string): { ok: true; value: number | null } | { ok: false } {
+  const s = raw.trim();
+  if (!s) return { ok: true, value: null };
+  if (!/^\d+$/.test(s)) return { ok: false };
+  return { ok: true, value: Number(s) };
+}
+
 export function buildSeasonsPayload(
   rows: readonly DraftSeason[],
+  listingMinNights: number,
 ): { ok: true; payload: { items: SeasonRulePayloadItem[] } } | { ok: false; error: string } {
   const payloadItems: SeasonRulePayloadItem[] = [];
   const checkItems: SeasonCheckItem[] = [];
@@ -267,7 +366,44 @@ export function buildSeasonsPayload(
     const fromDay = toMonthDay(r.fromMonth, r.fromDay);
     const toDay = toMonthDay(r.toMonth, r.toDay);
 
-    if (r.mode === 'FIXED') {
+    const minParsed = parseOptionalInt(r.minNights);
+    if (!minParsed.ok) {
+      return {
+        ok: false,
+        error: `Season ${i + 1}: minimum nights must be a whole number from 1 to 365.`,
+      };
+    }
+    const maxParsed = parseOptionalInt(r.maxNights);
+    if (!maxParsed.ok) {
+      return {
+        ok: false,
+        error: `Season ${i + 1}: maximum nights must be a whole number from 1 to 365.`,
+      };
+    }
+    const checkInDays = [...r.checkInDays].sort((a, b) => a - b);
+
+    const basePayload: SeasonRulePayloadItem = {
+      name,
+      fromDay,
+      toDay,
+      ...(minParsed.value !== null ? { minNights: minParsed.value } : {}),
+      ...(maxParsed.value !== null ? { maxNights: maxParsed.value } : {}),
+      ...(checkInDays.length > 0 ? { checkInDays } : {}),
+    };
+
+    if (r.mode === 'NONE') {
+      payloadItems.push(basePayload);
+      checkItems.push({
+        name,
+        fromDay,
+        toDay,
+        nightlyPrice: null,
+        adjustBps: null,
+        minNights: minParsed.value,
+        maxNights: maxParsed.value,
+        checkInDays,
+      });
+    } else if (r.mode === 'FIXED') {
       const minor = toMinorString(r.value);
       if (!minor || BigInt(minor) <= 0n) {
         return {
@@ -275,8 +411,17 @@ export function buildSeasonsPayload(
           error: `Season ${i + 1}: enter a whole-shilling price greater than 0.`,
         };
       }
-      payloadItems.push({ name, fromDay, toDay, nightlyPrice: minor });
-      checkItems.push({ name, fromDay, toDay, nightlyPrice: BigInt(minor), adjustBps: null });
+      payloadItems.push({ ...basePayload, nightlyPrice: minor });
+      checkItems.push({
+        name,
+        fromDay,
+        toDay,
+        nightlyPrice: BigInt(minor),
+        adjustBps: null,
+        minNights: minParsed.value,
+        maxNights: maxParsed.value,
+        checkInDays,
+      });
     } else {
       const raw = r.value.trim();
       if (!/^\d+$/.test(raw)) {
@@ -302,12 +447,21 @@ export function buildSeasonsPayload(
         };
       }
       const adjustBps = r.mode === 'INCREASE' ? pct * 100 : -pct * 100;
-      payloadItems.push({ name, fromDay, toDay, adjustBps });
-      checkItems.push({ name, fromDay, toDay, nightlyPrice: null, adjustBps });
+      payloadItems.push({ ...basePayload, adjustBps });
+      checkItems.push({
+        name,
+        fromDay,
+        toDay,
+        nightlyPrice: null,
+        adjustBps,
+        minNights: minParsed.value,
+        maxNights: maxParsed.value,
+        checkInDays,
+      });
     }
   }
 
-  const problem = checkSeasons(checkItems);
+  const problem = checkSeasons(checkItems, listingMinNights);
   if (problem) {
     return { ok: false, error: problem.message };
   }
