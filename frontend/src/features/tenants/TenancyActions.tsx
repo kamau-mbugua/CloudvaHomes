@@ -263,7 +263,6 @@ export function TenancyActions({ tenancy, size = 'sm' }: { tenancy: TenancyLike;
           tenancy={tenancy}
           who={who}
           canUpdate={canUpdate}
-          canEditSettings={canEditSettings}
           onClose={() => setDialog(null)}
           onDone={refresh}
         />
@@ -284,11 +283,18 @@ export function TenancyActions({ tenancy, size = 'sm' }: { tenancy: TenancyLike;
 interface StaffAddendumItem {
   id: string;
   tenancyId: string;
+  mode: 'E_SIGN' | 'PAPER';
   title: string;
   clauses: string[];
   effectiveDate: string | null;
   createdBy: { id: string; name: string };
   createdAt: string;
+  hasDocument?: boolean;
+  hasSignedCopy?: boolean;
+  signedUploadedAt?: string | null;
+  signedUploadedBy?: { id: string; name: string } | null;
+  withdrawnAt?: string | null;
+  withdrawnBy?: { id: string; name: string } | null;
   request: {
     id: string;
     status: 'SENT' | 'VIEWED' | 'SIGNED' | 'COMPLETED' | 'DECLINED' | 'EXPIRED' | 'CANCELLED';
@@ -307,18 +313,23 @@ interface StaffAddendumItem {
   smsSent?: boolean;
 }
 
+function extensionForBlobType(type: string): string {
+  if (type === 'application/pdf') return 'pdf';
+  if (type === 'image/png') return 'png';
+  if (type === 'image/webp') return 'webp';
+  return 'jpg';
+}
+
 function AddendaDialog({
   tenancy,
   who,
   canUpdate,
-  canEditSettings,
   onClose,
   onDone,
 }: {
   tenancy: TenancyLike;
   who: string;
   canUpdate: boolean;
-  canEditSettings: boolean;
   onClose: () => void;
   onDone: () => Promise<unknown>;
 }) {
@@ -337,6 +348,7 @@ function AddendaDialog({
   const [busyFinalId, setBusyFinalId] = useState<string | null>(null);
   const [countersignReq, setCountersignReq] = useState<StaffAddendumItem['request'] | null>(null);
   const [cancelSignedReqId, setCancelSignedReqId] = useState<string | null>(null);
+  const [uploadCopyTarget, setUploadCopyTarget] = useState<StaffAddendumItem | null>(null);
 
   const orgQuery = useQuery({
     queryKey: ['organization'],
@@ -351,6 +363,7 @@ function AddendaDialog({
   });
 
   const eSignEnabled = orgQuery.data?.leases?.eSignEnabled ?? false;
+  const eSignPaused = !orgQuery.isPending && !eSignEnabled;
   const addenda = addendaQuery.data ?? [];
   const hasInFlight = addenda.some(
     (a) =>
@@ -372,9 +385,11 @@ function AddendaDialog({
         .then((r) => r.data),
     onSuccess: async (created) => {
       toast.saved(
-        created.smsSent === false
-          ? 'Addendum created, but SMS could not be sent.'
-          : `Addendum sent to ${who} for signing.`,
+        created.mode === 'PAPER'
+          ? 'Paper addendum created. Print it for signing, then upload the signed copy.'
+          : created.smsSent === false
+            ? 'Addendum created, but SMS could not be sent.'
+            : `Addendum sent to ${who} for signing.`,
       );
       setShowForm(false);
       setTitle('');
@@ -421,6 +436,15 @@ function AddendaDialog({
     onSuccess: async () => {
       toast.saved('Addendum signing request cancelled.');
       setCancelSignedReqId(null);
+      await queryClient.invalidateQueries({ queryKey: addendaKey });
+    },
+    onError: (err) => toast.failed(portfolioErrorMessage(err)),
+  });
+
+  const withdrawPaper = useMutation({
+    mutationFn: (aid: string) => api.post(`/tenancies/${tenancy.id}/addenda/${aid}/withdraw`, {}),
+    onSuccess: async () => {
+      toast.saved('Paper addendum withdrawn.');
       await queryClient.invalidateQueries({ queryKey: addendaKey });
     },
     onError: (err) => toast.failed(portfolioErrorMessage(err)),
@@ -489,6 +513,33 @@ function AddendaDialog({
     }
   };
 
+  const openPaperPdf = async (aid: string) => {
+    setBusyPdfId(aid);
+    try {
+      const blob = await api.blob(`/tenancies/${tenancy.id}/addenda/${aid}/pdf`);
+      const unitLabel = tenancy.unit?.number ? `-${tenancy.unit.number}` : '';
+      saveBlob(blob, `Addendum${unitLabel}-paper.pdf`, 'application/pdf');
+    } catch (err) {
+      toast.failed(portfolioErrorMessage(err));
+    } finally {
+      setBusyPdfId(null);
+    }
+  };
+
+  const downloadPaperSignedCopy = async (aid: string) => {
+    setBusyFinalId(aid);
+    try {
+      const blob = await api.blob(`/tenancies/${tenancy.id}/addenda/${aid}/signed-copy`);
+      const unitLabel = tenancy.unit?.number ? `-${tenancy.unit.number}` : '';
+      const ext = extensionForBlobType(blob.type);
+      saveBlob(blob, `Signed-Addendum${unitLabel}.${ext}`, blob.type || 'application/pdf');
+    } catch (err) {
+      toast.failed(portfolioErrorMessage(err));
+    } finally {
+      setBusyFinalId(null);
+    }
+  };
+
   const openSendAgain = (item: StaffAddendumItem) => {
     setTitle(item.title);
     setClauses(item.clauses.length > 0 ? [...item.clauses] : ['']);
@@ -501,24 +552,15 @@ function AddendaDialog({
   return (
     <Sheet title={`Lease addenda — ${who}`} busy={send.isPending} onClose={onClose}>
       <div style={{ display: 'grid', gap: '0.9rem' }}>
-        {!orgQuery.isPending && !eSignEnabled ? (
-          <div className="ag__card" style={{ padding: '0.85rem', display: 'grid', gap: '0.4rem' }}>
-            <strong>Electronic lease signing is switched off</strong>
-            <p className="ad__sub" style={{ margin: 0 }}>
-              An owner needs to switch it on before lease addenda can be sent for signing.
-            </p>
-            {canEditSettings ? (
-              <div>
-                <Link to="/app/settings/organization" className="nx-btn nx-btn--sm" onClick={onClose}>
-                  Open Settings → Leases
-                </Link>
-              </div>
-            ) : null}
-          </div>
-        ) : canUpdate && isCurrent ? (
+        {!orgQuery.isPending && canUpdate && isCurrent ? (
           showForm ? (
             <div className="ag__card" style={{ padding: '0.85rem', display: 'grid', gap: '0.75rem' }}>
-              <strong>New addendum</strong>
+              {eSignPaused ? (
+                <p className="ad__sub" style={{ margin: 0 }}>
+                  E-signing is off, so new addenda are signed on paper.
+                </p>
+              ) : null}
+              <strong>{eSignEnabled ? 'New addendum' : 'New paper addendum'}</strong>
               <div className="fld">
                 <label htmlFor="add-title">Title</label>
                 <input
@@ -578,13 +620,19 @@ function AddendaDialog({
                 <button
                   type="button"
                   className="nx-btn nx-btn--sm nx-btn--primary"
-                  disabled={send.isPending || hasInFlight}
+                  disabled={send.isPending || (eSignEnabled && hasInFlight)}
                   onClick={() => {
                     const valid = validateLocal();
                     if (valid) send.mutate(valid);
                   }}
                 >
-                  {send.isPending ? 'Sending…' : `Send to ${who}`}
+                  {send.isPending
+                    ? eSignEnabled
+                      ? 'Sending…'
+                      : 'Creating…'
+                    : eSignEnabled
+                      ? `Send to ${who}`
+                      : 'Create'}
                 </button>
                 <button
                   type="button"
@@ -597,22 +645,33 @@ function AddendaDialog({
               </div>
             </div>
           ) : (
-            <div>
-              <button
-                type="button"
-                className="nx-btn nx-btn--sm nx-btn--primary"
-                disabled={hasInFlight}
-                onClick={() => {
-                  setTitle('');
-                  setClauses(['']);
-                  setEffectiveDate('');
-                  setErrors({});
-                  setGeneralError(null);
-                  setShowForm(true);
-                }}
-              >
-                {hasInFlight ? 'An addendum is in progress' : 'New addendum'}
-              </button>
+            <div style={{ display: 'grid', gap: '0.4rem' }}>
+              {eSignPaused ? (
+                <p className="ad__sub" style={{ margin: 0 }}>
+                  E-signing is off, so new addenda are signed on paper.
+                </p>
+              ) : null}
+              <div>
+                <button
+                  type="button"
+                  className="nx-btn nx-btn--sm nx-btn--primary"
+                  disabled={eSignEnabled && hasInFlight}
+                  onClick={() => {
+                    setTitle('');
+                    setClauses(['']);
+                    setEffectiveDate('');
+                    setErrors({});
+                    setGeneralError(null);
+                    setShowForm(true);
+                  }}
+                >
+                  {eSignEnabled
+                    ? hasInFlight
+                      ? 'An addendum is in progress'
+                      : 'New addendum'
+                    : 'New paper addendum'}
+                </button>
+              </div>
             </div>
           )
         ) : null}
@@ -622,12 +681,93 @@ function AddendaDialog({
           {addendaQuery.isPending ? <p className="ad__sub">Loading…</p> : null}
           {!addendaQuery.isPending && addenda.length === 0 ? (
             <p className="ad__muted" style={{ margin: 0 }}>
-              No addenda sent for this tenancy yet.
+              No addenda for this tenancy yet.
             </p>
           ) : null}
           {addenda.map((a) => {
+            if (a.mode === 'PAPER') {
+              const paperStatus = a.withdrawnAt
+                ? 'Withdrawn'
+                : a.hasSignedCopy
+                  ? 'Signed copy uploaded'
+                  : 'Awaiting signed copy';
+              return (
+                <div
+                  key={a.id}
+                  className="ag__card"
+                  style={{ padding: '0.75rem', display: 'grid', gap: '0.35rem' }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                    <strong>{a.title}</strong>
+                    <span className="ad__sub">{paperStatus}</span>
+                  </div>
+                  <div className="ad__sub">
+                    {a.effectiveDate
+                      ? `Takes effect ${formatDay(a.effectiveDate)}`
+                      : 'Takes effect when signed by both sides'}{' '}
+                    · Created {formatDateTime(a.createdAt)} (Paper)
+                  </div>
+                  {a.signedUploadedAt ? (
+                    <div className="ad__sub">
+                      Signed copy uploaded by{' '}
+                      <strong>{a.signedUploadedBy?.name || 'Staff'}</strong> on{' '}
+                      {formatDateTime(a.signedUploadedAt)}
+                    </div>
+                  ) : null}
+                  {a.withdrawnAt ? (
+                    <div className="ad__sub">
+                      Withdrawn by <strong>{a.withdrawnBy?.name || 'Staff'}</strong> on{' '}
+                      {formatDateTime(a.withdrawnAt)}
+                    </div>
+                  ) : null}
+                  <div className="ad__rowbtns" style={{ marginTop: '0.25rem' }}>
+                    {a.hasDocument ? (
+                      <button
+                        type="button"
+                        className="nx-btn nx-btn--sm"
+                        disabled={busyPdfId === a.id}
+                        onClick={() => void openPaperPdf(a.id)}
+                      >
+                        {busyPdfId === a.id ? 'Opening…' : 'Print PDF'}
+                      </button>
+                    ) : null}
+                    {a.hasSignedCopy ? (
+                      <button
+                        type="button"
+                        className="nx-btn nx-btn--sm nx-btn--primary"
+                        disabled={busyFinalId === a.id}
+                        onClick={() => void downloadPaperSignedCopy(a.id)}
+                      >
+                        {busyFinalId === a.id ? 'Downloading…' : 'Download signed copy'}
+                      </button>
+                    ) : null}
+                    {canUpdate && isCurrent && !a.withdrawnAt ? (
+                      <button
+                        type="button"
+                        className="nx-btn nx-btn--sm"
+                        onClick={() => setUploadCopyTarget(a)}
+                      >
+                        {a.hasSignedCopy ? 'Replace signed copy' : 'Upload signed copy'}
+                      </button>
+                    ) : null}
+                    {canUpdate && !a.hasSignedCopy && !a.withdrawnAt ? (
+                      <button
+                        type="button"
+                        className="nx-btn nx-btn--sm"
+                        disabled={withdrawPaper.isPending}
+                        onClick={() => withdrawPaper.mutate(a.id)}
+                      >
+                        Withdraw
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              );
+            }
+
             const req = a.request;
             const isOpen = req ? req.status === 'SENT' || req.status === 'VIEWED' : false;
+            const rowPaused = eSignPaused && req && (isOpen || req.status === 'SIGNED');
             const canSendAgain =
               canUpdate &&
               eSignEnabled &&
@@ -669,6 +809,9 @@ function AddendaDialog({
                     {req.declineReason ? ` — "${req.declineReason}"` : ''}
                   </div>
                 ) : null}
+                {rowPaused ? (
+                  <div className="ad__sub">Paused: e-signing is switched off.</div>
+                ) : null}
                 <div className="ad__rowbtns" style={{ marginTop: '0.25rem' }}>
                   {req ? (
                     <button
@@ -695,6 +838,7 @@ function AddendaDialog({
                       <button
                         type="button"
                         className="nx-btn nx-btn--sm nx-btn--primary"
+                        disabled={eSignPaused}
                         onClick={() => setCountersignReq(req)}
                       >
                         Counter-sign
@@ -714,7 +858,7 @@ function AddendaDialog({
                       <button
                         type="button"
                         className="nx-btn nx-btn--sm"
-                        disabled={resend.isPending}
+                        disabled={resend.isPending || eSignPaused}
                         onClick={() => resend.mutate(req.id)}
                       >
                         Resend
@@ -751,6 +895,19 @@ function AddendaDialog({
         </div>
       </div>
 
+      {uploadCopyTarget ? (
+        <PaperAddendumSignedCopyDialog
+          tenancyId={tenancy.id}
+          addendum={uploadCopyTarget}
+          onClose={() => setUploadCopyTarget(null)}
+          onDone={async () => {
+            await queryClient.invalidateQueries({ queryKey: addendaKey });
+            await onDone();
+            setUploadCopyTarget(null);
+          }}
+        />
+      ) : null}
+
       {countersignReq ? (
         <CountersignLeaseDialog
           tenancy={tenancy}
@@ -778,6 +935,109 @@ function AddendaDialog({
           onConfirm={() => cancel.mutate(cancelSignedReqId)}
         />
       ) : null}
+    </Sheet>
+  );
+}
+
+function PaperAddendumSignedCopyDialog({
+  tenancyId,
+  addendum,
+  onClose,
+  onDone,
+}: {
+  tenancyId: string;
+  addendum: StaffAddendumItem;
+  onClose: () => void;
+  onDone: () => Promise<unknown>;
+}) {
+  const toast = useToast();
+  const [file, setFile] = useState<File | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const upload = useMutation({
+    mutationFn: async (selected: File) => {
+      const uploaded = await uploadFile('LEASE_DOCUMENT', selected);
+      return api.post(`/tenancies/${tenancyId}/addenda/${addendum.id}/signed-copy`, {
+        uploadId: uploaded.id,
+      });
+    },
+    onSuccess: async () => {
+      toast.saved(
+        addendum.hasSignedCopy
+          ? `Signed copy replaced for "${addendum.title}".`
+          : `Signed copy uploaded for "${addendum.title}".`,
+      );
+      await onDone();
+    },
+    onError: (err) => {
+      setError(uploadErrorMessage(err, portfolioErrorMessage));
+    },
+  });
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!file) {
+      setError('Choose a signed addendum PDF or photo scan to upload.');
+      return;
+    }
+    setError(null);
+    upload.mutate(file);
+  };
+
+  return (
+    <Sheet
+      title={
+        addendum.hasSignedCopy
+          ? `Replace signed copy — ${addendum.title}`
+          : `Upload signed copy — ${addendum.title}`
+      }
+      busy={upload.isPending}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="nx-btn" onClick={onClose} disabled={upload.isPending}>
+            Cancel
+          </button>
+          <button
+            type="submit"
+            form="paper-addendum-copy-form"
+            className="nx-btn nx-btn--primary"
+            disabled={upload.isPending || !file}
+          >
+            {upload.isPending
+              ? 'Uploading…'
+              : addendum.hasSignedCopy
+                ? 'Replace signed copy'
+                : 'Upload signed copy'}
+          </button>
+        </>
+      }
+    >
+      <form id="paper-addendum-copy-form" className="pf__dialogform" onSubmit={submit} noValidate>
+        <p className="ad__muted">
+          Upload a scan or photo of the signed addendum (PDF, JPEG, PNG or WebP up to 10 MB). Once
+          uploaded, the tenant can download it in their portal.
+        </p>
+        <Field
+          id="addendum-copy-file"
+          label={addendum.hasSignedCopy ? 'Replacement file (PDF or photo)' : 'Signed copy (PDF or photo)'}
+        >
+          <input
+            id="addendum-copy-file"
+            type="file"
+            accept="application/pdf,image/jpeg,image/png,image/webp"
+            onChange={(e) => {
+              setFile(e.target.files?.[0] ?? null);
+              setError(null);
+            }}
+          />
+        </Field>
+        {error ? (
+          <p className="nx-sheet__error" role="alert">
+            {error}
+          </p>
+        ) : null}
+      </form>
     </Sheet>
   );
 }
@@ -1346,6 +1606,8 @@ function LeaseSigningDialog({
           ) : null}
           {requests.map((r) => {
             const isOpen = r.status === 'SENT' || r.status === 'VIEWED';
+            const eSignPaused = !orgQuery.isPending && !eSignEnabled;
+            const rowPaused = eSignPaused && (isOpen || r.status === 'SIGNED');
             return (
               <div
                 key={r.id}
@@ -1380,6 +1642,9 @@ function LeaseSigningDialog({
                     {r.declineReason ? ` — "${r.declineReason}"` : ''}
                   </div>
                 ) : null}
+                {rowPaused ? (
+                  <div className="ad__sub">Paused: e-signing is switched off.</div>
+                ) : null}
                 <div className="ad__rowbtns" style={{ marginTop: '0.25rem' }}>
                   <button
                     type="button"
@@ -1404,6 +1669,7 @@ function LeaseSigningDialog({
                       <button
                         type="button"
                         className="nx-btn nx-btn--sm nx-btn--primary"
+                        disabled={eSignPaused}
                         onClick={() => setCountersignReq(r)}
                       >
                         Counter-sign
@@ -1423,7 +1689,7 @@ function LeaseSigningDialog({
                       <button
                         type="button"
                         className="nx-btn nx-btn--sm"
-                        disabled={resend.isPending}
+                        disabled={resend.isPending || eSignPaused}
                         onClick={() => resend.mutate(r.id)}
                       >
                         Resend SMS

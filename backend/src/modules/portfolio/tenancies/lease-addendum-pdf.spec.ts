@@ -106,4 +106,16 @@ describe('renderAddendumPdf (unit test 3)', () => {
     expect(textWithoutDate).toContain('takes effect when both sides have signed');
     expect(textWithoutDate).toContain('When signed by both sides');
   });
+
+  it('includes paper signature headings only when paperSignatures is true (slice 6 unit test 1)', async () => {
+    const eSignedText = extractPdfText(await renderAddendumPdf(makeBaseInput('2027-01-01')));
+    expect(eSignedText).not.toContain('SIGNED FOR LANDLORD / MANAGING AGENT');
+    expect(eSignedText).not.toContain('SIGNED BY TENANT (LESSEE)');
+
+    const paperText = extractPdfText(
+      await renderAddendumPdf({ ...makeBaseInput('2027-01-01'), paperSignatures: true }),
+    );
+    expect(paperText).toContain('SIGNED FOR LANDLORD / MANAGING AGENT');
+    expect(paperText).toContain('SIGNED BY TENANT (LESSEE)');
+  });
 });

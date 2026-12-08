@@ -17,6 +17,7 @@ import { isActiveOrgOwner } from './apiKeysRules';
 import { ApprovalsSection } from './ApprovalsSection';
 import {
   LEASE_E_SIGN_HINT,
+  LEASE_E_SIGN_PAUSE_WARNING,
   readLeaseSettings,
   validateLeaseSettingsForm,
 } from './leaseSettingsRules';
@@ -768,6 +769,11 @@ function LeaseSettingsSection({ org, canEdit }: { org: Organization; canEdit: bo
       <p className="ad__sub" style={{ margin: '0.25rem 0 0' }}>
         {LEASE_E_SIGN_HINT}
       </p>
+      {saved.eSignEnabled && !eSignEnabled ? (
+        <p className="ad__sub" role="status" style={{ margin: '0.4rem 0 0', fontWeight: 500 }}>
+          {LEASE_E_SIGN_PAUSE_WARNING}
+        </p>
+      ) : null}
       {err ? (
         <p className="ad__error" role="alert">
           {err}

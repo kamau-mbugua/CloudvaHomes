@@ -328,9 +328,11 @@ export async function downloadTenantSignedLease(
 
 export interface TenantCompletedAddendum {
   id: string;
+  mode?: 'E_SIGN' | 'PAPER';
   title: string;
   effectiveDate: string | null;
   countersignedAt: string | null;
+  signedUploadedAt?: string | null;
 }
 
 export function useTenantCompletedAddenda(tenantId: string, tenancyId: string, enabled = true) {
@@ -355,7 +357,15 @@ export async function downloadTenantAddendumPdf(
     `${base(tenantId)}/tenancies/${encodeURIComponent(tenancyId)}/addenda/${encodeURIComponent(addendum.id)}/pdf`,
   );
   const slug = addendum.title.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '') || addendum.id.slice(0, 8);
-  saveBlob(blob, `Signed-Addendum-${slug}.pdf`, 'application/pdf');
+  const ext =
+    blob.type === 'application/pdf'
+      ? 'pdf'
+      : blob.type === 'image/png'
+        ? 'png'
+        : blob.type === 'image/webp'
+          ? 'webp'
+          : 'jpg';
+  saveBlob(blob, `Signed-Addendum-${slug}.${ext}`, blob.type || 'application/pdf');
 }
 
 export const payPath = (tenantId: string) => `${base(tenantId)}/pay`;

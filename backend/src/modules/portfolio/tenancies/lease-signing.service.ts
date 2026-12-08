@@ -117,6 +117,26 @@ export class LeaseSigningService {
     return phone;
   }
 
+  private async assertESigningNotPaused(orgId: string, useWithoutOrgScope = false): Promise<void> {
+    const org = useWithoutOrgScope
+      ? await withoutOrgScope(() =>
+          this.prisma.organization.findUniqueOrThrow({
+            where: { id: orgId },
+            select: { name: true, settings: true },
+          }),
+        )
+      : await this.db.organization.findUniqueOrThrow({
+          where: { id: orgId },
+          select: { name: true, settings: true },
+        });
+    if (!readLeaseSettings(org.settings).eSignEnabled) {
+      throw AppError.conflict(
+        `${org.name} has paused electronic signing. Contact them to continue.`,
+        'E_SIGNING_PAUSED',
+      );
+    }
+  }
+
   private async sendOrgSmsSafely(
     orgId: string,
     type: 'lease_signing' | 'lease_signed' | 'lease_signing_cancelled',
@@ -837,6 +857,7 @@ export class LeaseSigningService {
     return {
       id: result.addendum.id,
       tenancyId: tenancy.id,
+      mode: 'E_SIGN' as const,
       title: result.addendum.title,
       clauses,
       effectiveDate,
@@ -844,6 +865,12 @@ export class LeaseSigningService {
         ? { id: sender.id, name: `${sender.firstName} ${sender.lastName}`.trim() }
         : { id: userId, name: '' },
       createdAt: result.addendum.createdAt,
+      hasDocument: false,
+      hasSignedCopy: false,
+      signedUploadedAt: null,
+      signedUploadedBy: null,
+      withdrawnAt: null,
+      withdrawnBy: null,
       request: {
         id: result.request.id,
         status: result.request.status,
@@ -1002,6 +1029,8 @@ export class LeaseSigningService {
         'SIGNATURE_REQUEST_CLOSED',
       );
     }
+
+    await this.assertESigningNotPaused(ctx.orgId);
 
     await this.rateLimit.hit({
       key: `lease-sign:resend:${req.id}`,
@@ -1203,6 +1232,9 @@ export class LeaseSigningService {
         'TENANCY_NOT_CURRENT',
       );
     }
+
+    // 4b. E-signing not paused (after step-up, status, and tenancy-current checks)
+    await this.assertESigningNotPaused(ctx.orgId);
 
     // 5. Consent and typed name (422)
     if (dto.consent !== true) {
@@ -1634,9 +1666,13 @@ export class LeaseSigningService {
     const org = await withoutOrgScope(() =>
       this.prisma.organization.findUniqueOrThrow({
         where: { id: req.orgId },
-        select: { name: true },
+        select: { name: true, settings: true },
       }),
     );
+    const eSignEnabled = readLeaseSettings(org.settings).eSignEnabled;
+    const paused =
+      !eSignEnabled &&
+      (req.status === 'SENT' || req.status === 'VIEWED' || req.status === 'SIGNED');
 
     return {
       id: req.id,
@@ -1647,6 +1683,7 @@ export class LeaseSigningService {
       unitNumber: req.tenancy.unit.number,
       tenantFirstName: req.tenancy.tenant.firstName,
       status: req.status,
+      paused,
       expiresAt: req.expiresAt,
       countersignedAt: req.countersignedAt,
       hasFinal: req.status === 'COMPLETED' && Boolean(req.finalUploadId),
@@ -1681,6 +1718,7 @@ export class LeaseSigningService {
         'SIGNATURE_REQUEST_CLOSED',
       );
     }
+    await this.assertESigningNotPaused(req.orgId, true);
     if (
       req.tenancy.kind !== 'OCCUPANCY' ||
       (req.tenancy.status !== 'ACTIVE' && req.tenancy.status !== 'NOTICE')
@@ -1728,6 +1766,8 @@ export class LeaseSigningService {
         'SIGNATURE_REQUEST_CLOSED',
       );
     }
+    // 1b. E-signing not paused (before checking or consuming any code)
+    await this.assertESigningNotPaused(req.orgId, true);
     // 2. Tenancy still current
     if (
       req.tenancy.kind !== 'OCCUPANCY' ||
@@ -1990,7 +2030,20 @@ export class LeaseSigningService {
       orderBy: [{ createdAt: 'desc' }],
     });
 
-    return rows.map((r) => {
+    if (rows.length === 0) return [];
+    const orgIds = [...new Set(rows.map((r) => r.orgId))];
+    const orgs = await withoutOrgScope(() =>
+      this.prisma.organization.findMany({
+        where: { id: { in: orgIds } },
+        select: { id: true, settings: true },
+      }),
+    );
+    const enabledOrgIds = new Set(
+      orgs.filter((o) => readLeaseSettings(o.settings).eSignEnabled).map((o) => o.id),
+    );
+    const activeRows = rows.filter((r) => enabledOrgIds.has(r.orgId));
+
+    return activeRows.map((r) => {
       const token = this.cipher.decrypt(r.tokenEnc, leaseSigningTokenContext(r.orgId));
       return {
         id: r.id,

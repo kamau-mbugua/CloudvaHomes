@@ -252,12 +252,21 @@ describe('Phase 17 slice 5: lease addenda (e2e)', () => {
       effectiveDate: addDaysStr(today, 5),
     };
 
-    // Refusal: e-signing off -> 409 E_SIGNING_OFF
+    // With e-signing off (slice 6 Decision 3): create makes a paper addendum and preview renders the paper version
     await patch('/organization', { leases: { eSignEnabled: false } }, 200);
-    const offRes = await post(`/tenancies/${ten.tenancyId}/addenda`, validBody, 409);
-    expect(offRes.body.error.code).toBe('E_SIGNING_OFF');
-    const offPreview = await post(`/tenancies/${ten.tenancyId}/addenda/preview`, validBody, 409);
-    expect(offPreview.body.error.code).toBe('E_SIGNING_OFF');
+    const offRes = await post(`/tenancies/${ten.tenancyId}/addenda`, validBody, 201);
+    expect(offRes.body.data.mode).toBe('PAPER');
+    expect(offRes.body.data.request).toBeNull();
+    const offPreview = await t
+      .http()
+      .post(`/api/v1/tenancies/${ten.tenancyId}/addenda/preview`)
+      .set(auth(owner))
+      .send(validBody)
+      .buffer(true)
+      .expect(200);
+    expect(extractPdfText(offPreview.body as Buffer)).toContain(
+      'SIGNED FOR LANDLORD / MANAGING AGENT',
+    );
 
     // Switch e-signing ON
     await patch('/organization', { leases: { eSignEnabled: true } }, 200);

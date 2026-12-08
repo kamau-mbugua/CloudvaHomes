@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { formatDay } from '../../lib/dates';
+import { formatDay, todayInNairobi } from '../../lib/dates';
 import { useToast } from '../../lib/useToast';
 import { EmptyState } from '../../components/EmptyState';
 import { CardSkeleton } from '../../components/Loading';
@@ -164,7 +164,14 @@ function HomeDocuments({ home }: { home: ConsolidatedTenancy }) {
                     <div>
                       <strong>{a.title}</strong>
                       <div className="ad__sub">
-                        {a.effectiveDate ? `Takes effect ${formatDay(a.effectiveDate)}` : 'Signed addendum'}
+                        {[
+                          a.effectiveDate ? `Takes effect ${formatDay(a.effectiveDate)}` : null,
+                          a.mode === 'PAPER' && a.signedUploadedAt
+                            ? `Signed copy uploaded ${formatDay(todayInNairobi(new Date(a.signedUploadedAt)))}`
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ') || 'Signed addendum'}
                       </div>
                     </div>
                     <button

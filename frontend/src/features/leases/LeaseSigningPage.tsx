@@ -17,6 +17,7 @@ interface PublicLeaseSigningView {
   unitNumber: string;
   tenantFirstName: string;
   status: 'SENT' | 'VIEWED' | 'SIGNED' | 'COMPLETED' | 'DECLINED' | 'EXPIRED' | 'CANCELLED';
+  paused?: boolean;
   expiresAt: string;
   countersignedAt?: string | null;
   hasFinal?: boolean;
@@ -150,6 +151,7 @@ export function LeaseSigningPage() {
 
   const req = query.data;
   const isOpen = req ? req.status === 'SENT' || req.status === 'VIEWED' : false;
+  const isPaused = Boolean(req?.paused);
   const isAddendum = req?.kind === 'ADDENDUM';
 
   return (
@@ -198,26 +200,32 @@ export function LeaseSigningPage() {
             </span>
           </div>
 
-          <p className="ad__sub" style={{ margin: 0 }}>
-            Hello {req.tenantFirstName}.{' '}
-            {isOpen
-              ? isAddendum
-                ? `Please review your addendum PDF and sign by ${formatDateTime(req.expiresAt)}.`
-                : `Please review your lease PDF and sign by ${formatDateTime(req.expiresAt)}.`
-              : req.status === 'COMPLETED'
+          {isPaused ? (
+            <p className="ad__sub" role="status" style={{ margin: 0, fontWeight: 500 }}>
+              {req.organizationName} has paused electronic signing. Contact them to continue.
+            </p>
+          ) : (
+            <p className="ad__sub" style={{ margin: 0 }}>
+              Hello {req.tenantFirstName}.{' '}
+              {isOpen
                 ? isAddendum
-                  ? 'Signed by both sides. You can download your final signed addendum below.'
-                  : 'Signed by both sides. You can download your final signed lease below.'
-                : req.status === 'SIGNED'
-                  ? `Waiting for ${req.organizationName} to sign.`
-                  : req.status === 'DECLINED'
-                    ? isAddendum
-                      ? 'You declined this addendum.'
-                      : 'You declined this lease.'
-                    : req.status === 'EXPIRED'
-                      ? 'This signing link has expired. Ask the office to send a new one.'
-                      : 'This signing request was cancelled.'}
-          </p>
+                  ? `Please review your addendum PDF and sign by ${formatDateTime(req.expiresAt)}.`
+                  : `Please review your lease PDF and sign by ${formatDateTime(req.expiresAt)}.`
+                : req.status === 'COMPLETED'
+                  ? isAddendum
+                    ? 'Signed by both sides. You can download your final signed addendum below.'
+                    : 'Signed by both sides. You can download your final signed lease below.'
+                  : req.status === 'SIGNED'
+                    ? `Waiting for ${req.organizationName} to sign.`
+                    : req.status === 'DECLINED'
+                      ? isAddendum
+                        ? 'You declined this addendum.'
+                        : 'You declined this lease.'
+                      : req.status === 'EXPIRED'
+                        ? 'This signing link has expired. Ask the office to send a new one.'
+                        : 'This signing request was cancelled.'}
+            </p>
+          )}
 
           {req.status === 'COMPLETED' && req.hasFinal ? (
             <button
@@ -255,89 +263,93 @@ export function LeaseSigningPage() {
 
           {isOpen ? (
             <>
-              <label className="chk">
-                <input
-                  type="checkbox"
-                  checked={consent}
-                  disabled={sign.isPending}
-                  onChange={(e) => setConsent(e.target.checked)}
-                />
-                <span>{req.consentText}</span>
-              </label>
+              {!isPaused ? (
+                <>
+                  <label className="chk">
+                    <input
+                      type="checkbox"
+                      checked={consent}
+                      disabled={sign.isPending}
+                      onChange={(e) => setConsent(e.target.checked)}
+                    />
+                    <span>{req.consentText}</span>
+                  </label>
 
-              <div className="fld">
-                <label htmlFor="lease-typed-name">Your full name</label>
-                <input
-                  id="lease-typed-name"
-                  className="nx-input"
-                  type="text"
-                  maxLength={100}
-                  placeholder="Type your full name"
-                  value={typedName}
-                  disabled={sign.isPending}
-                  onChange={(e) => setTypedName(e.target.value)}
-                />
-              </div>
+                  <div className="fld">
+                    <label htmlFor="lease-typed-name">Your full name</label>
+                    <input
+                      id="lease-typed-name"
+                      className="nx-input"
+                      type="text"
+                      maxLength={100}
+                      placeholder="Type your full name"
+                      value={typedName}
+                      disabled={sign.isPending}
+                      onChange={(e) => setTypedName(e.target.value)}
+                    />
+                  </div>
 
-              <SignaturePad
-                disabled={sign.isPending}
-                onChange={(dataUrl, err) => {
-                  setDrawnSignature(dataUrl);
-                  setPadError(err);
-                }}
-              />
-              {padError ? (
-                <p className="ad__error" role="alert" style={{ margin: 0 }}>
-                  {padError}
-                </p>
-              ) : null}
-
-              <div style={{ display: 'grid', gap: '0.5rem' }}>
-                <div className="ad__sub">
-                  Signing code will be sent to your phone on file ({req.maskedPhone}).
-                </div>
-                <button
-                  type="button"
-                  className="nx-btn"
-                  disabled={sendCode.isPending}
-                  onClick={() => sendCode.mutate()}
-                >
-                  {sendCode.isPending
-                    ? 'Sending code…'
-                    : codeSentTo
-                      ? 'Send another code'
-                      : 'Send code'}
-                </button>
-                <div className="fld">
-                  <label htmlFor="lease-sign-code">SMS code</label>
-                  <input
-                    id="lease-sign-code"
-                    className="nx-input"
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={8}
-                    placeholder="Enter 6-digit code"
-                    value={code}
+                  <SignaturePad
                     disabled={sign.isPending}
-                    onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 8))}
+                    onChange={(dataUrl, err) => {
+                      setDrawnSignature(dataUrl);
+                      setPadError(err);
+                    }}
                   />
-                </div>
-              </div>
+                  {padError ? (
+                    <p className="ad__error" role="alert" style={{ margin: 0 }}>
+                      {padError}
+                    </p>
+                  ) : null}
 
-              <button
-                type="button"
-                className="nx-btn nx-btn--primary"
-                disabled={
-                  sign.isPending ||
-                  !consent ||
-                  typedName.trim().length < 2 ||
-                  code.trim().length < 4 ||
-                  Boolean(padError)
-                }
-                onClick={() => sign.mutate()}
-              >
-                {sign.isPending ? 'Signing…' : isAddendum ? 'Sign addendum' : 'Sign lease'}
-              </button>
+                  <div style={{ display: 'grid', gap: '0.5rem' }}>
+                    <div className="ad__sub">
+                      Signing code will be sent to your phone on file ({req.maskedPhone}).
+                    </div>
+                    <button
+                      type="button"
+                      className="nx-btn"
+                      disabled={sendCode.isPending}
+                      onClick={() => sendCode.mutate()}
+                    >
+                      {sendCode.isPending
+                        ? 'Sending code…'
+                        : codeSentTo
+                          ? 'Send another code'
+                          : 'Send code'}
+                    </button>
+                    <div className="fld">
+                      <label htmlFor="lease-sign-code">SMS code</label>
+                      <input
+                        id="lease-sign-code"
+                        className="nx-input"
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={8}
+                        placeholder="Enter 6-digit code"
+                        value={code}
+                        disabled={sign.isPending}
+                        onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 8))}
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    className="nx-btn nx-btn--primary"
+                    disabled={
+                      sign.isPending ||
+                      !consent ||
+                      typedName.trim().length < 2 ||
+                      code.trim().length < 4 ||
+                      Boolean(padError)
+                    }
+                    onClick={() => sign.mutate()}
+                  >
+                    {sign.isPending ? 'Signing…' : isAddendum ? 'Sign addendum' : 'Sign lease'}
+                  </button>
+                </>
+              ) : null}
 
               {!showDecline ? (
                 <button

@@ -40,6 +40,14 @@ export async function resetDb(prisma: PrismaService): Promise<void> {
       `TRUNCATE ${tables.map((t) => `"${t.tablename}"`).join(', ')} RESTART IDENTITY CASCADE`,
     );
   }
+  // RESTART IDENTITY only resets sequences owned by a column. Standalone ones (billing_ref_seq,
+  // platform_invoice_seq) would otherwise keep growing across runs until a 5-digit reference
+  // becomes 6 digits.
+  const sequences = await prisma.$queryRaw<{ sequencename: string }[]>`
+    SELECT sequencename FROM pg_sequences WHERE schemaname = 'public'`;
+  for (const s of sequences) {
+    await prisma.$executeRawUnsafe(`ALTER SEQUENCE "${s.sequencename}" RESTART`);
+  }
   outbox.length = 0;
 }
 

@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsArray, IsOptional, IsString } from 'class-validator';
+import { IsArray, IsOptional, IsString, IsUUID } from 'class-validator';
 
 export class CreateLeaseAddendumDto {
   @ApiProperty({ example: 'Parking Bay Assignment', description: 'Addendum title (2–80 chars)' })
@@ -22,4 +22,10 @@ export class CreateLeaseAddendumDto {
   @IsOptional()
   @IsString()
   effectiveDate?: string | null;
+}
+
+export class AttachAddendumSignedCopyDto {
+  @ApiProperty({ description: 'Upload ID of the signed paper addendum scan (LEASE_DOCUMENT)' })
+  @IsUUID()
+  uploadId!: string;
 }

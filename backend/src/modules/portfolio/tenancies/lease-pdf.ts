@@ -7,6 +7,7 @@ import {
   type OrgHeader,
   type StatusBadgeOptions,
 } from '../../../common/pdf/pdf.js';
+import { drawPaperSignatureBlock, PAPER_SIGNATURE_BLOCK_HEIGHT } from './lease-signature-block.js';
 import { buildLeaseMergeValues, builtInLeaseClauses } from './lease-templates.rules.js';
 
 export interface LeasePdfInput {
@@ -328,7 +329,7 @@ export function renderLeasePdf({
   }
 
   const payBoxH = 16 + payLines.length * 11;
-  const sigBoxH = 68;
+  const sigBoxH = PAPER_SIGNATURE_BLOCK_HEIGHT;
   if (isCustomTemplate && y + payBoxH + 14 + sigBoxH > doc.page.height - 50) {
     doc.addPage();
     y = 44;
@@ -356,59 +357,13 @@ export function renderLeasePdf({
 
   // 5. Execution & Signatures
   const sigTop = isCustomTemplate ? y + payBoxH + 14 : Math.max(y + payBoxH + 14, 665);
-  doc.save();
-  doc
-    .rect(left, sigTop, width, sigBoxH)
-    .lineWidth(0.75)
-    .fillAndStroke('#FFFFFF', PDF_BRAND.borderStrong);
-  doc
-    .moveTo(left + halfWidth, sigTop)
-    .lineTo(left + halfWidth, sigTop + sigBoxH)
-    .lineWidth(0.6)
-    .strokeColor(PDF_BRAND.border)
-    .stroke();
-  doc.restore();
-
-  doc
-    .font('Helvetica-Bold')
-    .fontSize(7)
-    .fillColor(PDF_BRAND.muted)
-    .text('SIGNED FOR LANDLORD / MANAGING AGENT', left + padX, sigTop + 8, { width: colW });
-  doc
-    .font('Helvetica-Bold')
-    .fontSize(8.5)
-    .fillColor(PDF_BRAND.ink)
-    .text(org.name, left + padX, sigTop + 20, { width: colW, lineBreak: false });
-  doc
-    .font('Helvetica')
-    .fontSize(7.5)
-    .fillColor(PDF_BRAND.inkSecondary)
-    .text('Signature: ___________________________   Date: ____________', left + padX, sigTop + 44, {
-      width: colW,
-      lineBreak: false,
-    });
-
-  doc
-    .font('Helvetica-Bold')
-    .fontSize(7)
-    .fillColor(PDF_BRAND.muted)
-    .text('SIGNED BY TENANT (LESSEE)', rightBoxX, sigTop + 8, { width: colW });
-  doc
-    .font('Helvetica-Bold')
-    .fontSize(8.5)
-    .fillColor(PDF_BRAND.ink)
-    .text(`${t.tenant.firstName} ${t.tenant.lastName}`, rightBoxX, sigTop + 20, {
-      width: colW,
-      lineBreak: false,
-    });
-  doc
-    .font('Helvetica')
-    .fontSize(7.5)
-    .fillColor(PDF_BRAND.inkSecondary)
-    .text('Signature: ___________________________   Date: ____________', rightBoxX, sigTop + 44, {
-      width: colW,
-      lineBreak: false,
-    });
+  drawPaperSignatureBlock(doc, {
+    left,
+    top: sigTop,
+    width,
+    orgName: org.name,
+    tenantFullName: `${t.tenant.firstName} ${t.tenant.lastName}`,
+  });
 
   footer(doc, `Residential Lease Agreement · Ref ${leaseRef}`, leaseRef);
   doc.end();

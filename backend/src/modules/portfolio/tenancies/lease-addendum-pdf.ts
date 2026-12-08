@@ -1,4 +1,5 @@
 import { a4, footer, header, PDF_BRAND } from '../../../common/pdf/pdf.js';
+import { drawPaperSignatureBlock, PAPER_SIGNATURE_BLOCK_HEIGHT } from './lease-signature-block.js';
 
 export interface AddendumPdfInput {
   org: {
@@ -38,6 +39,8 @@ export interface AddendumPdfInput {
   /** Numbered, merged clause strings (from `renderTemplateClauses`). */
   clauses: string[];
   effectiveDate: string | null;
+  /** When true (paper addenda), appends the two-column paper signature block. */
+  paperSignatures?: boolean;
 }
 
 /**
@@ -45,7 +48,7 @@ export interface AddendumPdfInput {
  * No payment channels and no paper signature boxes (the final PDF adds the signature page).
  */
 export function renderAddendumPdf(input: AddendumPdfInput): Promise<Buffer> {
-  const { org, tenancy: t, sentDay, title, clauses, effectiveDate } = input;
+  const { org, tenancy: t, sentDay, title, clauses, effectiveDate, paperSignatures } = input;
   const ref = `ADD-${t.unit.property.code}-${t.unit.number}-${sentDay.replace(/-/g, '')}`;
   const { doc, bytes, left, right } = a4(ref, org.name);
   const width = right - left;
@@ -191,6 +194,21 @@ export function renderAddendumPdf(input: AddendumPdfInput): Promise<Buffer> {
       .fillColor(PDF_BRAND.inkSecondary)
       .text(clause, left, y, { width, lineGap: 1.4 });
     y = doc.y + 5.5;
+  }
+
+  if (paperSignatures) {
+    let sigTop = y + 14;
+    if (sigTop + PAPER_SIGNATURE_BLOCK_HEIGHT > doc.page.height - 50) {
+      doc.addPage();
+      sigTop = 44;
+    }
+    drawPaperSignatureBlock(doc, {
+      left,
+      top: sigTop,
+      width,
+      orgName: org.name,
+      tenantFullName,
+    });
   }
 
   footer(doc, `Lease Addendum · Ref ${ref}`, ref);

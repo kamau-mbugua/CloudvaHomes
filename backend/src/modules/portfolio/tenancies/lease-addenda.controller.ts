@@ -3,7 +3,8 @@ import { ApiBearerAuth, ApiProduces, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { ok } from '../../../common/http/response.js';
 import { RequirePermission } from '../../auth/decorators.js';
-import { CreateLeaseAddendumDto } from './lease-addenda.dto.js';
+import { sendFile } from '../../files/uploads.controller.js';
+import { AttachAddendumSignedCopyDto, CreateLeaseAddendumDto } from './lease-addenda.dto.js';
 import { LeaseAddendaService } from './lease-addenda.service.js';
 
 @ApiTags('Lease addenda (staff)')
@@ -40,5 +41,46 @@ export class LeaseAddendaController {
   @RequirePermission('tenancies:view')
   async list(@Param('id', ParseUUIDPipe) id: string) {
     return ok(await this.addenda.listForTenancy(id));
+  }
+
+  @Get(':aid/pdf')
+  @RequirePermission('tenancies:view')
+  @ApiProduces('application/pdf')
+  async paperPdf(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('aid', ParseUUIDPipe) aid: string,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const { upload, data } = await this.addenda.paperPdf(id, aid);
+    return sendFile(res, upload, data);
+  }
+
+  @Post(':aid/signed-copy')
+  @HttpCode(200)
+  @RequirePermission('tenancies:update')
+  async attachSignedCopy(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('aid', ParseUUIDPipe) aid: string,
+    @Body() dto: AttachAddendumSignedCopyDto,
+  ) {
+    return ok(await this.addenda.attachSignedCopy(id, aid, dto));
+  }
+
+  @Get(':aid/signed-copy')
+  @RequirePermission('tenancies:view')
+  async signedCopy(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('aid', ParseUUIDPipe) aid: string,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const { upload, data } = await this.addenda.signedCopy(id, aid);
+    return sendFile(res, upload, data);
+  }
+
+  @Post(':aid/withdraw')
+  @HttpCode(200)
+  @RequirePermission('tenancies:update')
+  async withdraw(@Param('id', ParseUUIDPipe) id: string, @Param('aid', ParseUUIDPipe) aid: string) {
+    return ok(await this.addenda.withdraw(id, aid));
   }
 }

@@ -809,17 +809,25 @@ model SignatureRequest {
   @@map("signature_requests")
 }
 
-/// Phase 17, slice 5: a signed addendum to a lease (title, unmerged clauses, optional effective date).
+/// Phase 17, slices 5–6: an addendum to a lease (e-signed via SignatureRequest, or paper with stored PDF + uploaded signed copy).
 model LeaseAddendum {
-  id            String    @id @default(uuid(7)) @db.Uuid
-  orgId         String    @db.Uuid
-  tenancyId     String    @db.Uuid
-  title         String
-  clauses       Json
-  effectiveDate DateTime? @db.Date
-  createdById   String    @db.Uuid
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  id                 String    @id @default(uuid(7)) @db.Uuid
+  orgId              String    @db.Uuid
+  tenancyId          String    @db.Uuid
+  title              String
+  clauses            Json
+  effectiveDate      DateTime? @db.Date
+  createdById        String    @db.Uuid
+  /// Frozen paper PDF upload (paper addenda only; null for e-signed).
+  documentUploadId   String?   @unique @db.Uuid
+  /// Uploaded scan/photo of the signed paper addendum (paper addenda only).
+  signedUploadId     String?   @unique @db.Uuid
+  signedUploadedAt   DateTime?
+  signedUploadedById String?   @db.Uuid
+  withdrawnAt        DateTime?
+  withdrawnById      String?   @db.Uuid
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
 
   tenancy          Tenancy           @relation(fields: [tenancyId], references: [id], onDelete: Cascade)
   signatureRequest SignatureRequest? @relation("AddendumSignature")
