@@ -390,6 +390,19 @@ just a new `leaseEndDate`.
   - **Limits:** one addendum can be in progress at a time, but there's no limit on how many
     are signed over a lease.
   - Addenda don't change billing, and there is no two-year check on them (Legal to confirm).
+- [x] Follow-ups: pausing e-signing, and paper addenda. *Done 2026-12-08 (slice 6):*
+  - **Switching e-signing off pauses what was sent; nothing is cancelled.**
+    - While it's off, the tenant can't sign, and staff can't counter-sign or resend. This
+      covers leases, renewals and addenda.
+    - Declining, cancelling and downloading still work, and so do signed leases.
+    - The signing link and the staff dialogs say it's paused, and the portal hides open links.
+      Switching it back on resumes anything that hasn't expired.
+  - **Where e-signing is off, addenda are signed on paper.**
+    - Staff write the addendum as before and print its stored PDF, which has paper signature
+      boxes.
+    - They upload the signed copy (or replace it), which then appears in the tenant's portal.
+    - An addendum can be withdrawn until a copy is uploaded. There's no one-at-a-time limit
+      and no text to the tenant.
 
 ---
 
