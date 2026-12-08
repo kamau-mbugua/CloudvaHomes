@@ -2659,6 +2659,7 @@ model Listing {
   property      Property       @relation(fields: [propertyId], references: [id], onDelete: Restrict)
   photos        ListingPhoto[]
   specialPrices SpecialPrice[]
+  seasons       SeasonRule[]
   bookings      Booking[]
 
   @@index([orgId, propertyId])
@@ -2692,6 +2693,26 @@ model SpecialPrice {
 
   @@index([listingId, fromDate])
   @@map("special_prices")
+}
+
+/// Phase 21, slice 1: recurring yearly seasonal price rules on a listing.
+/// DB check `season_rules_price_or_adjust_chk` enforces that exactly one of `nightlyPrice` or `adjustBps` is set.
+model SeasonRule {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  orgId        String   @db.Uuid
+  listingId    String   @db.Uuid
+  name         String
+  fromDay      String // MM-DD (first night, inclusive, never 02-29)
+  toDay        String // MM-DD (last night, inclusive; < fromDay wraps past Dec 31)
+  nightlyPrice BigInt?
+  adjustBps    Int?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  listing Listing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  @@index([listingId])
+  @@map("season_rules")
 }
 
 model Guest {

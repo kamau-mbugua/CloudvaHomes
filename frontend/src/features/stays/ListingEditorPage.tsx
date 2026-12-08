@@ -23,6 +23,8 @@ import type { StayLocation } from './location';
 import { CalendarExport } from './CalendarExport';
 import { PhotoManager } from './PhotoManager';
 import { RulesFields } from './RulesFields';
+import { formatSeasonSummary } from './seasons';
+import { SeasonsSheet } from './SeasonsSheet';
 import { SpecialPricesSheet } from './SpecialPricesSheet';
 import type { Listing, StayRules } from './types';
 
@@ -102,6 +104,7 @@ function ListingEditorForm({
   const [published, setPublished] = useState(existing?.published ?? false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [specialPricesOpen, setSpecialPricesOpen] = useState(false);
+  const [seasonsOpen, setSeasonsOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const toggleAmenity = (item: string) => {
@@ -648,7 +651,7 @@ function ListingEditorForm({
                   : existing.specialPrices
                       .map(
                         (sp) =>
-                          `${sp.fromDate} → ${sp.toDate}: ${formatKES(Number(sp.nightlyPrice))}${sp.label ? ` (${sp.label})` : ''}`,
+                          `${sp.fromDate} to ${sp.toDate}: ${formatKES(Number(sp.nightlyPrice))}${sp.label ? ` (${sp.label})` : ''}`,
                       )
                       .join(' · ')}
               </p>
@@ -663,11 +666,40 @@ function ListingEditorForm({
               </button>
             ) : null}
           </div>
+
+          <hr style={{ border: 0, borderTop: '1px solid var(--border)', margin: 0 }} />
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div>
+              <h3 style={{ margin: 0, fontSize: '0.95rem' }}>
+                Seasons ({existing.seasons.length})
+              </h3>
+              <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                {existing.seasons.length === 0
+                  ? 'No recurring yearly seasons configured.'
+                  : existing.seasons
+                      .map((s) => formatSeasonSummary(s, formatKES))
+                      .join(' · ')}
+              </p>
+            </div>
+            {canEdit ? (
+              <button
+                type="button"
+                className="nx-btn nx-btn--sm"
+                onClick={() => setSeasonsOpen(true)}
+              >
+                Manage seasons
+              </button>
+            ) : null}
+          </div>
         </>
       ) : null}
 
       {existing && specialPricesOpen ? (
         <SpecialPricesSheet listing={existing} onClose={() => setSpecialPricesOpen(false)} />
+      ) : null}
+
+      {existing && seasonsOpen ? (
+        <SeasonsSheet listing={existing} onClose={() => setSeasonsOpen(false)} />
       ) : null}
 
       {existing && confirmDelete ? (

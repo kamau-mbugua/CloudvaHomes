@@ -22,6 +22,7 @@ import {
   CreateListingDto,
   ListListingsQueryDto,
   ReorderPhotosDto,
+  ReplaceSeasonsDto,
   ReplaceSpecialPricesDto,
   UpdateListingDto,
 } from './listings.dto.js';
@@ -127,5 +128,11 @@ export class ListingsController {
     @Body() dto: ReplaceSpecialPricesDto,
   ) {
     return ok(await this.listings.replaceSpecialPrices(id, dto));
+  }
+
+  @Put(':id/seasons')
+  @RequirePermission('listings:update')
+  async replaceSeasons(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ReplaceSeasonsDto) {
+    return ok(await this.listings.replaceSeasons(id, dto));
   }
 }

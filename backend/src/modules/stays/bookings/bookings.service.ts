@@ -21,7 +21,13 @@ import { propertyScope } from '../../portfolio/property-scope.js';
 import { assertHostOrg } from '../host-org.js';
 import { parseWholeShillings } from '../listings/listings.service.js';
 import { shouldSendCheckInInfoNow } from '../rules/messages.js';
-import { quoteStay, type Quote, type QuoteLine } from '../rules/pricing.js';
+import {
+  LISTING_PRICE_INCLUDE,
+  listingPriceInput,
+  quoteStay,
+  type Quote,
+  type QuoteLine,
+} from '../rules/pricing.js';
 import { owedOn } from '../rules/balance.js';
 import { WebhookOutbox } from '../../webhooks/webhook-outbox.service.js';
 import { BLOCKING, canMove } from '../rules/status.js';
@@ -164,7 +170,7 @@ export class BookingsService {
 
     const listing = await this.db.listing.findFirst({
       where: { id: listingId, orgId, property: propertyScope() },
-      include: { specialPrices: { orderBy: { fromDate: 'asc' } } },
+      include: LISTING_PRICE_INCLUDE,
     });
     if (!listing) {
       throw AppError.notFound('Listing');
@@ -176,21 +182,7 @@ export class BookingsService {
       (listing.rulesOverride as unknown as Partial<StayRules> | null) ?? null,
     );
 
-    const q = quoteStay(checkIn, checkOut, {
-      nightly: listing.nightlyPrice,
-      weekend: listing.weekendPrice,
-      weeklyDiscountBps: listing.weeklyDiscountBps,
-      monthlyDiscountBps: listing.monthlyDiscountBps,
-      cleaningFee: listing.cleaningFee,
-      extraGuestFee: listing.extraGuestFee,
-      guestsIncluded: listing.guestsIncluded,
-      guests: guests,
-      special: listing.specialPrices.map((sp) => ({
-        from: formatDateOnly(sp.fromDate),
-        to: formatDateOnly(sp.toDate),
-        nightly: sp.nightlyPrice,
-      })),
-    });
+    const q = quoteStay(checkIn, checkOut, listingPriceInput(listing, guests));
 
     const problems: string[] = [];
     if (q.nights < listing.minNights) {
@@ -312,7 +304,7 @@ export class BookingsService {
 
     const listing = await this.db.listing.findFirst({
       where: { id: dto.listingId, orgId: ctx.orgId, property: propertyScope() },
-      include: { specialPrices: { orderBy: { fromDate: 'asc' } } },
+      include: LISTING_PRICE_INCLUDE,
     });
     if (!listing) {
       throw AppError.notFound('Listing');
@@ -328,21 +320,7 @@ export class BookingsService {
       (listing.rulesOverride as unknown as Partial<StayRules> | null) ?? null,
     );
 
-    const q = quoteStay(dto.checkIn, dto.checkOut, {
-      nightly: listing.nightlyPrice,
-      weekend: listing.weekendPrice,
-      weeklyDiscountBps: listing.weeklyDiscountBps,
-      monthlyDiscountBps: listing.monthlyDiscountBps,
-      cleaningFee: listing.cleaningFee,
-      extraGuestFee: listing.extraGuestFee,
-      guestsIncluded: listing.guestsIncluded,
-      guests: dto.guests,
-      special: listing.specialPrices.map((sp) => ({
-        from: formatDateOnly(sp.fromDate),
-        to: formatDateOnly(sp.toDate),
-        nightly: sp.nightlyPrice,
-      })),
-    });
+    const q = quoteStay(dto.checkIn, dto.checkOut, listingPriceInput(listing, dto.guests));
 
     const lines: QuoteLine[] = [...q.lines];
     let total = q.total;

@@ -92,6 +92,15 @@ export interface SpecialPrice {
   label: string | null;
 }
 
+export interface SeasonRule {
+  id: string;
+  name: string;
+  fromDay: string;
+  toDay: string;
+  nightlyPrice: string | null;
+  adjustBps: number | null;
+}
+
 export interface Listing {
   id: string;
   unitId: string;
@@ -133,6 +142,7 @@ export interface Listing {
   coverUrl: string | null;
   photos: ListingPhoto[];
   specialPrices: SpecialPrice[];
+  seasons: SeasonRule[];
   createdAt: string;
   updatedAt: string;
 }

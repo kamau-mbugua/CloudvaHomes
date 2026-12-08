@@ -18,11 +18,13 @@ import { propertyScope } from '../../portfolio/property-scope.js';
 import { assertHostOrg } from '../host-org.js';
 import { rulesProblem, type StayRules } from '../rules/terms.js';
 import { locationView } from '../rules/location.js';
+import { checkSeasons } from '../rules/seasons.js';
 import type {
   ListingLocationDto,
   CreateListingDto,
   ListListingsQueryDto,
   ReorderPhotosDto,
+  ReplaceSeasonsDto,
   ReplaceSpecialPricesDto,
   UpdateListingDto,
 } from './listings.dto.js';
@@ -34,6 +36,7 @@ const INCLUDE = {
   property: { select: { id: true, code: true, name: true, location: true, county: true } },
   photos: { orderBy: { position: 'asc' as const } },
   specialPrices: { orderBy: { fromDate: 'asc' as const } },
+  seasons: { orderBy: { fromDay: 'asc' as const } },
 } satisfies Prisma.ListingInclude;
 
 type ListingRow = Prisma.ListingGetPayload<{ include: typeof INCLUDE }>;
@@ -149,6 +152,14 @@ export function toListingView(l: ListingRow) {
       toDate: formatDateOnly(sp.toDate),
       nightlyPrice: sp.nightlyPrice.toString(),
       label: sp.label,
+    })),
+    seasons: l.seasons.map((s) => ({
+      id: s.id,
+      name: s.name,
+      fromDay: s.fromDay,
+      toDay: s.toDay,
+      nightlyPrice: s.nightlyPrice !== null ? s.nightlyPrice.toString() : null,
+      adjustBps: s.adjustBps,
     })),
     createdAt: l.createdAt,
     updatedAt: l.updatedAt,
@@ -685,6 +696,65 @@ export class ListingsService {
           entityId: id,
           before: { specialPrices: toListingView(before).specialPrices },
           after: { specialPrices: toListingView(after).specialPrices },
+        },
+        tx,
+      );
+      return after;
+    });
+    return toListingView(updated);
+  }
+
+  async replaceSeasons(id: string, dto: ReplaceSeasonsDto) {
+    const ctx = orgContext();
+    await assertHostOrg(this.db, ctx.orgId);
+    const before = await this.findScoped(id);
+
+    const parsed = dto.items.map((item, idx) => {
+      const hasPrice = item.nightlyPrice !== undefined && item.nightlyPrice !== null;
+      const nightlyPrice = hasPrice
+        ? parseWholeShillings(item.nightlyPrice!, `items[${idx}].nightlyPrice`)
+        : null;
+      const adjustBps =
+        item.adjustBps !== undefined && item.adjustBps !== null ? item.adjustBps : null;
+      return {
+        name: item.name.trim(),
+        fromDay: item.fromDay,
+        toDay: item.toDay,
+        nightlyPrice,
+        adjustBps,
+      };
+    });
+
+    const problem = checkSeasons(parsed);
+    if (problem) {
+      throw AppError.fieldInvalid(problem.field, problem.message);
+    }
+
+    const sorted = [...parsed].sort((a, b) => a.fromDay.localeCompare(b.fromDay));
+
+    const updated = await this.db.$transaction(async (tx) => {
+      await tx.seasonRule.deleteMany({ where: { listingId: id } });
+      for (const s of sorted) {
+        await tx.seasonRule.create({
+          data: {
+            orgId: ctx.orgId,
+            listingId: id,
+            name: s.name,
+            fromDay: s.fromDay,
+            toDay: s.toDay,
+            nightlyPrice: s.nightlyPrice,
+            adjustBps: s.adjustBps,
+          },
+        });
+      }
+      const after = await tx.listing.findUniqueOrThrow({ where: { id }, include: INCLUDE });
+      await this.audit.record(
+        {
+          action: 'listing.seasons',
+          entity: 'listing',
+          entityId: id,
+          before: { seasons: toListingView(before).seasons },
+          after: { seasons: toListingView(after).seasons },
         },
         tx,
       );

@@ -1,4 +1,6 @@
 import { formatDateOnly, parseDateOnly } from '../../../common/dates/date-only.js';
+import type { Prisma } from '../../../generated/prisma/client.js';
+import { applySeasonPrice, seasonCovers, type SeasonPriceRule } from './seasons.js';
 
 export interface PriceInput {
   nightly: bigint;
@@ -11,7 +13,59 @@ export interface PriceInput {
   extraGuestFee?: bigint;
   guestsIncluded?: number | null;
   guests?: number;
-  special: { from: string; to: string; nightly: bigint }[];
+  special: { from: string; to: string; nightly: bigint; label?: string | null }[];
+  /** Phase 21, slice 1: recurring yearly seasonal price rules. */
+  seasons?: SeasonPriceRule[];
+}
+
+export const LISTING_PRICE_INCLUDE = {
+  specialPrices: { orderBy: { fromDate: 'asc' as const } },
+  seasons: { orderBy: { fromDay: 'asc' as const } },
+} satisfies Prisma.ListingInclude;
+
+export interface ListingForPrice {
+  nightlyPrice: bigint;
+  weekendPrice: bigint | null;
+  weeklyDiscountBps: number | null;
+  monthlyDiscountBps: number | null;
+  cleaningFee: bigint;
+  extraGuestFee: bigint;
+  guestsIncluded: number | null;
+  specialPrices: { fromDate: Date; toDate: Date; nightlyPrice: bigint; label: string | null }[];
+  seasons: {
+    name: string;
+    fromDay: string;
+    toDay: string;
+    nightlyPrice: bigint | null;
+    adjustBps: number | null;
+  }[];
+}
+
+/** Pure mapper from a listing row loaded with `LISTING_PRICE_INCLUDE` to `PriceInput`. */
+export function listingPriceInput(listing: ListingForPrice, guests?: number): PriceInput {
+  return {
+    nightly: listing.nightlyPrice,
+    weekend: listing.weekendPrice,
+    weeklyDiscountBps: listing.weeklyDiscountBps,
+    monthlyDiscountBps: listing.monthlyDiscountBps,
+    cleaningFee: listing.cleaningFee,
+    extraGuestFee: listing.extraGuestFee,
+    guestsIncluded: listing.guestsIncluded,
+    ...(guests !== undefined ? { guests } : {}),
+    special: listing.specialPrices.map((sp) => ({
+      from: formatDateOnly(sp.fromDate),
+      to: formatDateOnly(sp.toDate),
+      nightly: sp.nightlyPrice,
+      label: sp.label,
+    })),
+    seasons: listing.seasons.map((s) => ({
+      name: s.name,
+      fromDay: s.fromDay,
+      toDay: s.toDay,
+      nightlyPrice: s.nightlyPrice,
+      adjustBps: s.adjustBps,
+    })),
+  };
 }
 
 export interface QuoteLine {
@@ -50,18 +104,26 @@ export function quoteStay(checkIn: string, checkOut: string, p: PriceInput): Quo
   for (const d of nights) {
     const specialMatch = p.special.find((s) => s.from <= d && d <= s.to);
     let rate: bigint;
+    let tag: string | null = null;
     if (specialMatch) {
       rate = specialMatch.nightly;
+      const trimmedLabel = specialMatch.label?.trim();
+      if (trimmedLabel) tag = trimmedLabel;
     } else {
       const dow = new Date(`${d}T00:00:00.000Z`).getUTCDay();
       const isWeekend = dow === 5 || dow === 6; // Friday and Saturday nights
       rate = isWeekend && p.weekend !== null ? p.weekend : p.nightly;
+      const seasonMatch = p.seasons?.find((s) => seasonCovers(s, d));
+      if (seasonMatch) {
+        rate = applySeasonPrice(rate, seasonMatch);
+        tag = seasonMatch.name;
+      }
     }
     nightsSubtotal += rate;
     lines.push({
       kind: 'NIGHT',
       date: d,
-      label: `Night of ${d}`,
+      label: tag ? `Night of ${d} (${tag})` : `Night of ${d}`,
       amount: rate.toString(),
     });
   }

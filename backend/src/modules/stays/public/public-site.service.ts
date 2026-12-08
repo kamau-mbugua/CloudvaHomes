@@ -32,7 +32,7 @@ import { GuestNoticesService } from '../notices/guest-notices.service.js';
 import { owedOn } from '../rules/balance.js';
 import { formatStayKes } from '../rules/messages.js';
 import { locationView } from '../rules/location.js';
-import { quoteStay } from '../rules/pricing.js';
+import { LISTING_PRICE_INCLUDE, listingPriceInput, quoteStay } from '../rules/pricing.js';
 import { BLOCKING } from '../rules/status.js';
 import {
   balanceDueOn,
@@ -666,7 +666,7 @@ export class PublicSiteService {
     const listing = await withoutOrgScope(() =>
       this.prisma.listing.findFirst({
         where: { id: dto.listingId, orgId: site.orgId, published: true },
-        include: { specialPrices: { orderBy: { fromDate: 'asc' } } },
+        include: LISTING_PRICE_INCLUDE,
       }),
     );
     if (!listing) {
@@ -677,21 +677,7 @@ export class PublicSiteService {
       throw AppError.fieldInvalid('guests', `Maximum ${listing.maxGuests} guests`);
     }
 
-    const q = quoteStay(dto.checkIn, dto.checkOut, {
-      nightly: listing.nightlyPrice,
-      weekend: listing.weekendPrice,
-      weeklyDiscountBps: listing.weeklyDiscountBps,
-      monthlyDiscountBps: listing.monthlyDiscountBps,
-      cleaningFee: listing.cleaningFee,
-      extraGuestFee: listing.extraGuestFee,
-      guestsIncluded: listing.guestsIncluded,
-      guests: dto.guests,
-      special: listing.specialPrices.map((sp) => ({
-        from: formatDateOnly(sp.fromDate),
-        to: formatDateOnly(sp.toDate),
-        nightly: sp.nightlyPrice,
-      })),
-    });
+    const q = quoteStay(dto.checkIn, dto.checkOut, listingPriceInput(listing, dto.guests));
 
     if (q.nights < listing.minNights) {
       throw AppError.fieldInvalid('checkOut', `Minimum stay is ${listing.minNights} nights`);

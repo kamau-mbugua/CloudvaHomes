@@ -471,3 +471,53 @@ export class ReplaceSpecialPricesDto {
   @Type(() => SpecialPriceItemDto)
   items!: SpecialPriceItemDto[];
 }
+
+export class SeasonRuleItemDto {
+  @ApiProperty({ example: 'High season' })
+  @IsString()
+  name!: string;
+
+  @ApiProperty({ example: '12-15', description: 'First night (MM-DD, inclusive, never 02-29)' })
+  @IsString()
+  fromDay!: string;
+
+  @ApiProperty({
+    example: '01-05',
+    description: 'Last night (MM-DD, inclusive; earlier than fromDay wraps past 31 December)',
+  })
+  @IsString()
+  toDay!: string;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    example: '800000',
+    description:
+      'Fixed nightly price in whole shillings (minor units); mutually exclusive with adjustBps',
+  })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @Transform(toMinorInputString)
+  @IsString()
+  nightlyPrice?: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    example: 2000,
+    description:
+      'Percentage adjustment in basis points (-9000 to 30000, non-zero); mutually exclusive with nightlyPrice',
+  })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @Type(() => Number)
+  @IsInt()
+  adjustBps?: number | null;
+}
+
+export class ReplaceSeasonsDto {
+  @ApiProperty({ type: [SeasonRuleItemDto] })
+  @IsArray()
+  @ArrayMaxSize(100)
+  @ValidateNested({ each: true })
+  @Type(() => SeasonRuleItemDto)
+  items!: SeasonRuleItemDto[];
+}

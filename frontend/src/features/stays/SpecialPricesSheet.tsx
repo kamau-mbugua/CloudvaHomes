@@ -7,15 +7,14 @@ import type { DataEnvelope } from '../../lib/api/types';
 import { useToast } from '../../lib/useToast';
 import { Field } from '../portfolio/ui';
 import { staysErrorMessage, staysKeys } from './api';
-import { fromMinor, toMinorString } from './money';
-import type { Listing, SpecialPrice } from './types';
-
-interface DraftRange {
-  fromDate: string;
-  toDate: string;
-  nightlyKes: string;
-  label: string;
-}
+import {
+  buildSpecialPricesPayload,
+  SPECIAL_PRICES_HINT,
+  toDraftSpecialPrices,
+  type DraftSpecialPrice,
+  type SpecialPricePayloadItem,
+} from './specialPrices';
+import type { Listing } from './types';
 
 export function SpecialPricesSheet({
   listing,
@@ -26,28 +25,16 @@ export function SpecialPricesSheet({
 }) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const [rows, setRows] = useState<DraftRange[]>(() =>
-    listing.specialPrices.map((sp) => ({
-      fromDate: sp.fromDate,
-      toDate: sp.toDate,
-      nightlyKes: fromMinor(sp.nightlyPrice),
-      label: sp.label ?? '',
-    })),
+  const [rows, setRows] = useState<DraftSpecialPrice[]>(() =>
+    toDraftSpecialPrices(listing.specialPrices),
   );
   const [localError, setLocalError] = useState<string | null>(null);
 
   const save = useMutation({
-    mutationFn: (
-      ranges: Array<{
-        fromDate: string;
-        toDate: string;
-        nightlyPrice: string;
-        label?: string;
-      }>,
-    ) =>
-      api.put<DataEnvelope<SpecialPrice[]>>(
+    mutationFn: (payload: { items: SpecialPricePayloadItem[] }) =>
+      api.put<DataEnvelope<Listing>>(
         `/host/listings/${listing.id}/special-prices`,
-        { ranges },
+        payload,
       ),
     onSuccess: async () => {
       toast.saved('Special date prices saved.');
@@ -70,7 +57,7 @@ export function SpecialPricesSheet({
     setRows((cur) => cur.filter((_, i) => i !== idx));
   };
 
-  const updateRow = (idx: number, patch: Partial<DraftRange>) => {
+  const updateRow = (idx: number, patch: Partial<DraftSpecialPrice>) => {
     setRows((cur) =>
       cur.map((r, i) => (i === idx ? { ...r, ...patch } : r)),
     );
@@ -79,50 +66,12 @@ export function SpecialPricesSheet({
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setLocalError(null);
-
-    const payload: Array<{
-      fromDate: string;
-      toDate: string;
-      nightlyPrice: string;
-      label?: string;
-    }> = [];
-
-    for (let i = 0; i < rows.length; i++) {
-      const r = rows[i];
-      if (!r.fromDate || !r.toDate) {
-        setLocalError(`Row ${i + 1}: select both From and To dates.`);
-        return;
-      }
-      if (r.toDate <= r.fromDate) {
-        setLocalError(`Row ${i + 1}: end date must be after start date.`);
-        return;
-      }
-      const minor = toMinorString(r.nightlyKes);
-      if (!minor || BigInt(minor) <= 0n) {
-        setLocalError(
-          `Row ${i + 1}: enter a whole-shilling price greater than 0.`,
-        );
-        return;
-      }
-      payload.push({
-        fromDate: r.fromDate,
-        toDate: r.toDate,
-        nightlyPrice: minor,
-        label: r.label.trim() ? r.label.trim() : undefined,
-      });
+    const checked = buildSpecialPricesPayload(rows);
+    if (!checked.ok) {
+      setLocalError(checked.error);
+      return;
     }
-
-    const sorted = [...payload].sort((a, b) =>
-      a.fromDate.localeCompare(b.fromDate),
-    );
-    for (let i = 1; i < sorted.length; i++) {
-      if (sorted[i].fromDate < sorted[i - 1].toDate) {
-        setLocalError('Special price date ranges cannot overlap.');
-        return;
-      }
-    }
-
-    save.mutate(payload);
+    save.mutate(checked.payload);
   };
 
   const errMsg =
@@ -160,10 +109,7 @@ export function SpecialPricesSheet({
         onSubmit={submit}
         noValidate
       >
-        <p className="ad__muted">
-          Set custom nightly rates for holidays or peak seasons (end date is the
-          checkout morning).
-        </p>
+        <p className="ad__muted">{SPECIAL_PRICES_HINT}</p>
 
         {errMsg && (
           <p className="nx-sheet__error" role="alert">
@@ -178,7 +124,7 @@ export function SpecialPricesSheet({
             {rows.map((r, idx) => (
               <div key={idx} className="st__sp__card">
                 <div className="fm__grid">
-                  <Field id={`sp-from-${idx}`} label="From">
+                  <Field id={`sp-from-${idx}`} label="First night">
                     <input
                       id={`sp-from-${idx}`}
                       className="nx-input"
@@ -189,7 +135,7 @@ export function SpecialPricesSheet({
                       }
                     />
                   </Field>
-                  <Field id={`sp-to-${idx}`} label="To (checkout)">
+                  <Field id={`sp-to-${idx}`} label="Last night">
                     <input
                       id={`sp-to-${idx}`}
                       className="nx-input"
