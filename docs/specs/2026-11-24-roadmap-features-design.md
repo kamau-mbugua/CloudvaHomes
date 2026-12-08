@@ -622,7 +622,22 @@ Hosts also want seasons, length-of-stay discounts and promo codes without editin
 - [x] Extra-guest fee above `guestsIncluded`; cleaning fee per stay (existed).
 - [x] Every quote (host and public site) uses them; the booking keeps a frozen copy of the
   price lines.
-- [ ] Seasons.
+- [x] Seasons. *Done 2026-12-08 (slice 1):*
+  - **Each listing can have up to 20 seasons that repeat every year** (`SeasonRule`), set in
+    the web listing editor. A season can run past the new year.
+  - **A season sets the night's price one of two ways:**
+    - a fixed nightly price;
+    - or the weekday or weekend rate up or down by a percentage, from −90% to +300%, rounded
+      down to whole shillings.
+  - **Rules for seasons:** seasons can't overlap, and 29 February can't be a first or last
+    night.
+  - **Special prices still win.** The night's line on the quote names the season or the
+    special price's label.
+  - **Every quote uses seasons:** host and public quotes, host bookings and site bookings,
+    all through one shared input builder. Each booking keeps its lines as they were when
+    made.
+  - **Fixed:** the web's special prices sheet couldn't save. Its "to" date is now the last
+    night, as in the API.
 - [ ] Last-minute and early-bird adjustments.
 - [ ] Promo codes.
 - [ ] Stay rules per season (min/max nights, check-in days, gap nights).
