@@ -665,23 +665,49 @@ export class PublicSiteService {
         throw AppError.fieldInvalid('checkOut', 'Check-out must be after check-in');
       }
       const nights = Math.round((checkOutDate.getTime() - checkInDate.getTime()) / 86_400_000);
-      const checked = await this.lookupPromo(
-        site.orgId,
-        rawPromo,
-        listing.id,
-        nights,
-        todayInNairobi(),
-      );
-      if (checked.problem === null && checked.row) {
-        promoPrice = {
-          code: checked.row.code,
-          kind: checked.row.kind,
-          percentBps: checked.row.percentBps,
-          amountOff: checked.row.amountOff,
+      const promoLimit = {
+        key: `pub:promo:ip:${ip}:${site.orgId}`,
+        limit: 20,
+        windowSeconds: 3600,
+      };
+      if (await this.rateLimit.isLimited(promoLimit)) {
+        promoResult = {
+          code: normalizePromoCode(rawPromo),
+          applied: false,
+          problem: 'Too many codes tried. Try again later.',
         };
-        promoResult = { code: checked.code, applied: true, problem: null };
       } else {
-        promoResult = { code: checked.code, applied: false, problem: checked.problem };
+        const checked = await this.lookupPromo(
+          site.orgId,
+          rawPromo,
+          listing.id,
+          nights,
+          todayInNairobi(),
+        );
+        if (checked.problem === null && checked.row) {
+          promoPrice = {
+            code: checked.row.code,
+            kind: checked.row.kind,
+            percentBps: checked.row.percentBps,
+            amountOff: checked.row.amountOff,
+          };
+          promoResult = { code: checked.code, applied: true, problem: null };
+        } else {
+          promoResult = { code: checked.code, applied: false, problem: checked.problem };
+          try {
+            await this.rateLimit.hit(promoLimit);
+          } catch (e) {
+            if (e instanceof AppError && e.code === 'RATE_LIMITED') {
+              promoResult = {
+                code: checked.code,
+                applied: false,
+                problem: 'Too many codes tried. Try again later.',
+              };
+            } else {
+              throw e;
+            }
+          }
+        }
       }
     }
 

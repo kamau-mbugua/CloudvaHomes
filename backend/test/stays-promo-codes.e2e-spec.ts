@@ -77,7 +77,11 @@ describe('Phase 21, slice 4 — Promo codes (e2e)', () => {
     return latestOtpFromSms(phone);
   }
 
+  let prevTrustProxy: string | undefined;
+
   beforeAll(async () => {
+    prevTrustProxy = process.env.TRUST_PROXY_HOPS;
+    process.env.TRUST_PROXY_HOPS = '1';
     t = await createTestApp();
     await resetDb(t.prisma);
 
@@ -193,6 +197,8 @@ describe('Phase 21, slice 4 — Promo codes (e2e)', () => {
   });
 
   afterAll(async () => {
+    if (prevTrustProxy === undefined) delete process.env.TRUST_PROXY_HOPS;
+    else process.env.TRUST_PROXY_HOPS = prevTrustProxy;
     await t.close();
   });
 
@@ -726,5 +732,86 @@ describe('Phase 21, slice 4 — Promo codes (e2e)', () => {
       where: { promoCodeId: raceCode.id },
     });
     expect(redemptions).toBe(1);
+  });
+
+  it('10. rate-limits failed promo lookups per IP per site without blocking valid codes or other IPs/sites (slice 4b)', async () => {
+    const today = nairobiToday();
+    const checkIn = plusDays(today, 20);
+    const checkOut = plusDays(today, 22);
+    const ipA = '198.51.100.10';
+    const ipB = '198.51.100.11';
+    const ipC = '198.51.100.12';
+
+    // 1. 20 failed guesses from IP A each get "This code isn't valid"
+    for (let i = 1; i <= 20; i++) {
+      const q = (
+        await t
+          .http()
+          .post(`/api/v1/public/sites/${slug}/listings/${listingId}/quote`)
+          .set('X-Forwarded-For', ipA)
+          .send({ checkIn, checkOut, guests: 2, promoCode: `GUESS${i}` })
+          .expect(200)
+      ).body.data;
+      expect(q.available).toBe(true);
+      expect(q.promo).toEqual({
+        code: `GUESS${i}`,
+        applied: false,
+        problem: "This code isn't valid",
+      });
+    }
+
+    // 21st quote from IP A, even with a valid code, is rate-limited in promo.problem, priced without code, still available
+    const limited = (
+      await t
+        .http()
+        .post(`/api/v1/public/sites/${slug}/listings/${listingId}/quote`)
+        .set('X-Forwarded-For', ipA)
+        .send({ checkIn, checkOut, guests: 2, promoCode: 'WELCOME10' })
+        .expect(200)
+    ).body.data;
+    expect(limited.available).toBe(true);
+    expect(limited.total).toBe('2100000');
+    expect(limited.lines.some((l: { kind: string }) => l.kind === 'PROMO')).toBe(false);
+    expect(limited.promo).toEqual({
+      code: 'WELCOME10',
+      applied: false,
+      problem: 'Too many codes tried. Try again later.',
+    });
+
+    // 2. Another IP on the same site at the same time still applies the valid code
+    const otherIp = (
+      await t
+        .http()
+        .post(`/api/v1/public/sites/${slug}/listings/${listingId}/quote`)
+        .set('X-Forwarded-For', ipB)
+        .send({ checkIn, checkOut, guests: 2, promoCode: 'WELCOME10' })
+        .expect(200)
+    ).body.data;
+    expect(otherIp.promo).toEqual({ code: 'WELCOME10', applied: true, problem: null });
+    expect(otherIp.total).toBe('1900000');
+
+    // 3. Applied codes don't count: 25 quotes with a valid code from fresh IP C all apply
+    for (let i = 0; i < 25; i++) {
+      const okQ = (
+        await t
+          .http()
+          .post(`/api/v1/public/sites/${slug}/listings/${listingId}/quote`)
+          .set('X-Forwarded-For', ipC)
+          .send({ checkIn, checkOut, guests: 2, promoCode: 'WELCOME10' })
+          .expect(200)
+      ).body.data;
+      expect(okQ.promo).toEqual({ code: 'WELCOME10', applied: true, problem: null });
+    }
+
+    // 4. The limit is per site: limited IP A still gets a normal answer on the other organisation's site
+    const otherSite = (
+      await t
+        .http()
+        .post(`/api/v1/public/sites/${otherSlug}/listings/${otherListingId}/quote`)
+        .set('X-Forwarded-For', ipA)
+        .send({ checkIn, checkOut, guests: 2, promoCode: 'OTHERORG10' })
+        .expect(200)
+    ).body.data;
+    expect(otherSite.promo).toEqual({ code: 'OTHERORG10', applied: true, problem: null });
   });
 });
