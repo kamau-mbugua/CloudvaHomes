@@ -5,6 +5,7 @@ import type { Env } from './config/env.js';
 import { buildLoggerOptions } from './common/logging/logger.options.js';
 import { HealthController } from './health/health.controller.js';
 import { IdentityModule } from './modules/identity.module.js';
+import { AccountingModule } from './modules/accounting/accounting.module.js';
 import { AgencyModule } from './modules/agency/agency.module.js';
 import { ApiKeysModule } from './modules/api-keys/api-keys.module.js';
 import { ApplicantsModule } from './modules/applicants/applicants.module.js';
@@ -50,6 +51,7 @@ import { PrismaModule } from './prisma/prisma.module.js';
     GateModule,
     MaintenanceModule,
     ReportsModule,
+    AccountingModule,
     AgencyModule,
     TenantPortalModule,
     PlatformModule,

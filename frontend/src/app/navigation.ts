@@ -24,6 +24,7 @@ export type GroupId =
   | 'money'
   | 'expenses'
   | 'reports'
+  | 'accounting'
   | 'settings'
   // The platform admin area (`/admin`, phase 8 & 11).
   | 'admin-overview'
@@ -179,6 +180,12 @@ export const ORG_NAV: NavGroup[] = [
     id: 'reports',
     label: 'Reports',
     entry: { label: 'Reports', to: '/app/reports', permission: 'reports:view', phase: '6', hint: 'Property P&L, arrears, aging and occupancy', hostHint: 'Income, occupancy, expenses and profit per unit' },
+    children: [],
+  },
+  {
+    id: 'accounting',
+    label: 'Accounting',
+    entry: { label: 'Accounting', to: '/app/accounting', permission: 'accounting:view', phase: '24', orgKinds: ['LANDLORD', 'AGENCY'], hint: 'Chart of accounts, monthly journal and trial balance' },
     children: [],
   },
   {

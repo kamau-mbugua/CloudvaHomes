@@ -99,6 +99,8 @@ export const ORG_SCOPED_MODELS = new Set<string>([
   'WorkOrderQuoteLine',
   'WorkOrderUpdate',
   'VendorBill',
+  'ChartAccount',
+  'AccountMapping',
 ]);
 
 const WHERE_AND = new Set([

@@ -32,6 +32,7 @@ const ICONS: Record<GroupId, ReactNode> = {
   money: <CashIcon />,
   expenses: <ReceiptIcon />,
   reports: <ChartIcon />,
+  accounting: <InvoiceIcon />,
   settings: <CogIcon />,
   'admin-overview': <HomeIcon />,
   'admin-organizations': <BuildingIcon />,

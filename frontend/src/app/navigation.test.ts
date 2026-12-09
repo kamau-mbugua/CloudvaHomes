@@ -96,7 +96,7 @@ describe('the model', () => {
 
   it('lists the groups in the agreed order', () => {
     expect(ORG_NAV.map((g) => g.label)).toEqual([
-      'Dashboard', 'Short stays', 'Landlords', 'Properties', 'Tenants', 'Billing', 'Money', 'Expenses', 'Reports', 'Settings',
+      'Dashboard', 'Short stays', 'Landlords', 'Properties', 'Tenants', 'Billing', 'Money', 'Expenses', 'Reports', 'Accounting', 'Settings',
     ]);
   });
 

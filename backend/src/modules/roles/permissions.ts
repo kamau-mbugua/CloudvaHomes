@@ -61,6 +61,8 @@ const RENT_ONLY_KEY_SET = new Set([
   ...GATE_PERMISSIONS.map((p) => p.key),
   'work-orders:approve',
   'vendor-bills:pay',
+  'accounting:view',
+  'accounting:manage',
 ]);
 
 export const PERMISSION_CATALOGUE: PermissionGroup[] = [
@@ -157,6 +159,14 @@ export const PERMISSION_CATALOGUE: PermissionGroup[] = [
     group: 'reports',
     label: 'Reports',
     permissions: [{ key: 'reports:view', label: 'View reports and dashboard figures' }],
+  },
+  {
+    group: 'accounting',
+    label: 'Accounting',
+    permissions: [
+      { key: 'accounting:view', label: 'View chart of accounts, journal and trial balance' },
+      { key: 'accounting:manage', label: 'Edit chart of accounts and account mappings' },
+    ],
   },
   {
     group: 'sms',
@@ -282,6 +292,7 @@ export function systemRoleDefaults(kind: OrgKind): SystemRoleDefaultsMap {
             'users:delete',
             'settings:update',
             'sms:manage',
+            'accounting:manage',
           ].includes(p),
       ),
     },
@@ -311,6 +322,7 @@ export function systemRoleDefaults(kind: OrgKind): SystemRoleDefaultsMap {
         'remittances:create',
         'remittances:pay',
         'vendor-bills:pay',
+        'accounting:manage',
       ],
     },
     CARETAKER: {

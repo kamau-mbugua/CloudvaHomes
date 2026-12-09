@@ -2774,6 +2774,43 @@ model PromoRedemption {
   @@map("promo_redemptions")
 }
 
+// ───────────────────────────── Phase 24: Accounting ─────────────────────────────
+
+enum AccountType {
+  ASSET
+  LIABILITY
+  EQUITY
+  INCOME
+  EXPENSE
+}
+
+/// Phase 24, slice 1: organisation's own chart accounts or renamed default accounts.
+model ChartAccount {
+  id        String      @id @default(uuid(7)) @db.Uuid
+  orgId     String      @db.Uuid
+  code      String
+  name      String
+  type      AccountType
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  @@unique([orgId, code])
+  @@map("chart_accounts")
+}
+
+/// Phase 24, slice 1: posting-key overrides away from default or parent accounts.
+model AccountMapping {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  orgId     String   @db.Uuid
+  key       String
+  code      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([orgId, key])
+  @@map("account_mappings")
+}
+
 model Guest {
   id           String   @id @default(uuid(7)) @db.Uuid
   orgId        String   @db.Uuid
