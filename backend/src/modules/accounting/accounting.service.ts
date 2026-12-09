@@ -5,6 +5,7 @@ import { DB, type Db } from '../../prisma/prisma.module.js';
 import { AuditService } from '../audit/audit.service.js';
 import { orgContext } from '../auth/decorators.js';
 import { PERIOD, periodOf, todayInNairobi } from '../billing/billing-math.js';
+import { requireAllProperties } from '../portfolio/property-scope.js';
 import { monthBounds } from '../reports/report-math.js';
 import {
   buildEffectiveChart,
@@ -78,7 +79,10 @@ export class AccountingService {
     return buildEffectiveChart(storedAccounts, storedMappings, orgCtx);
   }
 
+  // The journal and the chart cover the whole organisation (payments carry no property, so a
+  // per-property journal wouldn't balance): staff limited to some properties are refused.
   async getChart() {
+    requireAllProperties();
     const chart = await this.loadEffectiveChart();
     return {
       accounts: chart.accounts,
@@ -87,6 +91,7 @@ export class AccountingService {
   }
 
   async putChart(dto: PutChartDto) {
+    requireAllProperties();
     const ctx = orgContext();
     const orgCtx = await this.loadOrgChartContext();
     const checked = validateAndDiffChart(dto, orgCtx);
@@ -381,6 +386,7 @@ export class AccountingService {
   }
 
   async getJournal(rawPeriod: string) {
+    requireAllProperties();
     const period = assertValidPeriod(rawPeriod);
     const [chart, records] = await Promise.all([
       this.loadEffectiveChart(),
@@ -395,6 +401,7 @@ export class AccountingService {
   }
 
   async getTrialBalance(rawPeriod: string) {
+    requireAllProperties();
     const period = assertValidPeriod(rawPeriod);
     const [chart, records] = await Promise.all([
       this.loadEffectiveChart(),

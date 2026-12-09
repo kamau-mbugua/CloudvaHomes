@@ -888,4 +888,27 @@ describe('Phase 24, slice 1 — Chart of accounts and rent journal (e2e)', () =>
     expect(jul.entries).toHaveLength(1);
     expect(jul.entries[0]).toMatchObject({ date: '2025-07-01', source: { kind: 'INVOICE_VOID' } });
   });
+
+  it('17. staff limited to some properties are refused, because the journal covers the whole organisation', async () => {
+    const accountantRole = await t.prisma.role.findFirstOrThrow({
+      where: { orgId, systemKey: 'ACCOUNTANT' },
+    });
+    await post(
+      '/users/invitations',
+      {
+        firstName: 'Limited',
+        lastName: 'Accountant',
+        email: 'acct-limited@hodi.invalid',
+        roleId: accountantRole.id,
+        propertyIds: [propertyId],
+      },
+      201,
+    );
+    const limited = await acceptInvite(t, 'acct-limited@hodi.invalid');
+
+    await get('/accounting/chart', 403, limited);
+    await get('/accounting/journal?period=2026-03', 403, limited);
+    await get('/accounting/trial-balance?period=2026-03', 403, limited);
+    await put('/accounting/chart', { accounts: [], mappings: [] }, 403, limited);
+  });
 });
