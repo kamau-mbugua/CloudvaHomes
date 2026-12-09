@@ -67,3 +67,28 @@ export interface TrialBalanceResponse {
     credit: number;
   };
 }
+
+export type JournalExportFormat = 'CSV' | 'XLSX' | 'PASTEL' | 'IIF';
+export type ExportFormatOption = 'csv' | 'xlsx' | 'pastel' | 'iif';
+export type IifDateOrder = 'DMY' | 'MDY';
+
+export interface JournalExportRowView {
+  id: string;
+  format: JournalExportFormat;
+  createdAt: string;
+  actor: {
+    id: string;
+    name: string;
+  };
+  entryCount: number;
+  totalDebit: number;
+  journalHash: string;
+  fileHash: string;
+  changedSince: boolean;
+}
+
+export interface JournalExportsResponse {
+  period: string;
+  currentHash: string;
+  exports: JournalExportRowView[];
+}

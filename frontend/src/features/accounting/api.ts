@@ -1,9 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, api } from '../../lib/api/client';
 import type { DataEnvelope } from '../../lib/api/types';
+import { saveBlob } from '../../lib/files';
+import { exportFileName } from './rules';
 import type {
   AccountType,
   AccountingChartResponse,
+  ExportFormatOption,
+  IifDateOrder,
+  JournalExportsResponse,
   JournalResponse,
   TrialBalanceResponse,
 } from './types';
@@ -13,6 +18,7 @@ export const accountingKeys = {
   chart: ['accounting', 'chart'] as const,
   journal: (period: string) => ['accounting', 'journal', period] as const,
   trialBalance: (period: string) => ['accounting', 'trial-balance', period] as const,
+  exports: (period: string) => ['accounting', 'exports', period] as const,
 };
 
 export function accountingErrorMessage(error: unknown): string {
@@ -48,6 +54,38 @@ export function useAccountingTrialBalance(period: string, enabled = true) {
     queryFn: () =>
       api.get<DataEnvelope<TrialBalanceResponse>>('/accounting/trial-balance', { period }),
     enabled: enabled && Boolean(period),
+  });
+}
+
+export function useAccountingExports(period: string, enabled = true) {
+  return useQuery({
+    queryKey: accountingKeys.exports(period),
+    queryFn: () =>
+      api.get<DataEnvelope<JournalExportsResponse>>('/accounting/exports', { period }),
+    enabled: enabled && Boolean(period),
+  });
+}
+
+export function useDownloadJournalExport(period: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (params: {
+      format: ExportFormatOption;
+      pastelPeriod?: number;
+      dateOrder?: IifDateOrder;
+    }) => {
+      const query: Record<string, string | number | undefined> = {
+        period,
+        format: params.format,
+        ...(params.format === 'pastel' ? { pastelPeriod: params.pastelPeriod } : {}),
+        ...(params.format === 'iif' ? { dateOrder: params.dateOrder } : {}),
+      };
+      const { blob, filename } = await api.download('/accounting/export', query);
+      saveBlob(blob, filename ?? exportFileName(period, params.format), blob.type || undefined);
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: accountingKeys.exports(period) });
+    },
   });
 }
 

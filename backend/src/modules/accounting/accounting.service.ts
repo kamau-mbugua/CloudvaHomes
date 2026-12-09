@@ -25,7 +25,13 @@ import {
   type JournalLandlordEntryRecord,
   type JournalRecords,
 } from './journal-math.js';
-import type { PutChartDto } from './accounting.dto.js';
+import {
+  buildJournalExport,
+  journalHash,
+  type BuiltExportFile,
+  type ExportPropertyInfo,
+} from './journal-export.js';
+import type { ExportJournalQueryDto, PutChartDto } from './accounting.dto.js';
 
 function assertValidPeriod(period: string): string {
   const trimmed = period.trim();
@@ -662,6 +668,126 @@ export class AccountingService {
       period,
       rows: tb.rows,
       totals: tb.totals,
+    };
+  }
+
+  async exportJournal(q: ExportJournalQueryDto): Promise<BuiltExportFile> {
+    requireAllProperties();
+    const period = assertValidPeriod(q.period);
+
+    if (q.format === 'pastel' && q.pastelPeriod === undefined) {
+      throw AppError.fieldInvalid(
+        'pastelPeriod',
+        'Pastel period (1–13) is required for Sage Pastel.',
+      );
+    }
+    if (q.format !== 'pastel' && q.pastelPeriod !== undefined) {
+      throw AppError.fieldInvalid('pastelPeriod', 'Pastel period is only used for Sage Pastel.');
+    }
+    if (q.format !== 'iif' && q.dateOrder !== undefined) {
+      throw AppError.fieldInvalid(
+        'dateOrder',
+        'Date order is only used for QuickBooks Desktop (IIF).',
+      );
+    }
+
+    // 1. Build the journal as getJournal does
+    const [chart, records] = await Promise.all([
+      this.loadEffectiveChart(),
+      this.loadMonthRecords(period),
+    ]);
+    const entries = buildJournal(records, chart);
+    if (entries.length === 0) {
+      throw AppError.fieldInvalid('period', 'There are no journal entries in this month.');
+    }
+    const trialBalance = buildTrialBalance(entries, chart);
+    const totals = journalTotals(entries);
+
+    // Load properties named in the month's lines (archived ones included)
+    const propertyIds = new Set<string>();
+    for (const e of entries) {
+      for (const l of e.lines) {
+        if (l.propertyId) propertyIds.add(l.propertyId);
+      }
+    }
+    const properties =
+      propertyIds.size > 0
+        ? await this.db.property.findMany({
+            where: { id: { in: [...propertyIds] } },
+            select: { id: true, code: true, name: true },
+          })
+        : [];
+    const propertiesById = new Map<string, ExportPropertyInfo>(properties.map((p) => [p.id, p]));
+
+    // 2. Build the file (throws 422 before writing any JournalExport row if Pastel/IIF refuses)
+    const file = buildJournalExport(
+      { period, entries, trialBalance, chart, propertiesById },
+      {
+        format: q.format,
+        pastelPeriod: q.pastelPeriod,
+        dateOrder: q.dateOrder,
+      },
+    );
+
+    // 3. Record the JournalExport row
+    const ctx = orgContext();
+    await this.db.journalExport.create({
+      data: {
+        orgId: ctx.orgId,
+        period,
+        format: file.format,
+        actorId: ctx.userId,
+        journalHash: journalHash(entries),
+        fileHash: file.fileHash,
+        entryCount: entries.length,
+        totalDebit: totals.debit,
+      },
+    });
+
+    // 4. Return the file for the controller to send
+    return file;
+  }
+
+  async listExports(rawPeriod: string) {
+    requireAllProperties();
+    const period = assertValidPeriod(rawPeriod);
+    const [chart, records, rows] = await Promise.all([
+      this.loadEffectiveChart(),
+      this.loadMonthRecords(period),
+      this.db.journalExport.findMany({
+        where: { period },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: 50,
+      }),
+    ]);
+
+    const entries = buildJournal(records, chart);
+    const currentHash = journalHash(entries);
+
+    const actorIds = [...new Set(rows.map((r) => r.actorId))];
+    const actors =
+      actorIds.length > 0
+        ? await this.db.user.findMany({
+            where: { id: { in: actorIds } },
+            select: { id: true, firstName: true, lastName: true },
+          })
+        : [];
+    const actorNameById = new Map(actors.map((u) => [u.id, `${u.firstName} ${u.lastName}`.trim()]));
+
+    return {
+      period,
+      currentHash,
+      exports: rows.map((r) => ({
+        id: r.id,
+        format: r.format,
+        createdAt: r.createdAt.toISOString(),
+        actor: { id: r.actorId, name: actorNameById.get(r.actorId) ?? '' },
+        entryCount: r.entryCount,
+        totalDebit: r.totalDebit,
+        journalHash: r.journalHash,
+        fileHash: r.fileHash,
+        changedSince: r.journalHash !== currentHash,
+      })),
     };
   }
 }

@@ -3903,3 +3903,31 @@ model WalkInNotice {
   @@index([walkInId])
   @@map("walk_in_notices")
 }
+
+// ---------------------------------------------------------------------------
+// Phase 24, slice 3: monthly journal exports
+// ---------------------------------------------------------------------------
+
+enum JournalExportFormat {
+  CSV
+  XLSX
+  PASTEL
+  IIF
+}
+
+/// Phase 24, slice 3: one row per downloaded journal export. Never edited or deleted.
+model JournalExport {
+  id          String              @id @default(uuid(7)) @db.Uuid
+  orgId       String              @db.Uuid
+  period      String // YYYY-MM
+  format      JournalExportFormat
+  actorId     String              @db.Uuid
+  journalHash String // sha256 hex of the journal's content, whatever the format
+  fileHash    String // sha256 hex of the bytes sent
+  entryCount  Int
+  totalDebit  BigInt
+  createdAt   DateTime            @default(now())
+
+  @@index([orgId, period, createdAt])
+  @@map("journal_exports")
+}

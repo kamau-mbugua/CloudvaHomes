@@ -1,6 +1,12 @@
 import { ApiError } from '../../lib/api/client';
 import { todayInNairobi } from '../../lib/dates';
-import type { AccountMappingView, AccountType, ChartAccountView } from './types';
+import type {
+  AccountMappingView,
+  AccountType,
+  ChartAccountView,
+  ExportFormatOption,
+  JournalExportFormat,
+} from './types';
 
 export const PROPERTY_SCOPE_ACCOUNTING_MESSAGE =
   "The accounting pages cover the whole organisation, so they're open only to staff who can see every property.";
@@ -146,4 +152,41 @@ export function canRemoveAccount(
 ): boolean {
   if (account.isDefault) return false;
   return !mappings.some((m) => m.code === account.code);
+}
+
+export const EXPORT_FORMAT_LABELS: Record<JournalExportFormat, string> = {
+  CSV: 'Generic CSV',
+  XLSX: 'Excel (XLSX)',
+  PASTEL: 'Sage Pastel',
+  IIF: 'QuickBooks Desktop (IIF)',
+};
+
+/** Default Pastel period (1–12) from a YYYY-MM period string. */
+export function defaultPastelPeriod(period: string): number {
+  const m = /^\d{4}-(\d{2})$/.exec(period.trim());
+  if (!m) return 1;
+  const month = Number(m[1]);
+  return month >= 1 && month <= 12 ? month : 1;
+}
+
+/** Pastel period must be an integer 1–13. */
+export function isValidPastelPeriod(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!/^\d{1,2}$/.test(trimmed)) return false;
+  const n = Number(trimmed);
+  return Number.isInteger(n) && n >= 1 && n <= 13;
+}
+
+/** Fallback filename when the server omits Content-Disposition. */
+export function exportFileName(period: string, format: ExportFormatOption): string {
+  switch (format) {
+    case 'csv':
+      return `journal-${period}.csv`;
+    case 'xlsx':
+      return `journal-${period}.xlsx`;
+    case 'pastel':
+      return `journal-${period}-pastel.csv`;
+    case 'iif':
+      return `journal-${period}.iif`;
+  }
 }

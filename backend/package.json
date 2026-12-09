@@ -40,6 +40,7 @@
     "class-validator": "^0.15.1",
     "cookie-parser": "^1.4.7",
     "express": "^5.3.0",
+    "fflate": "0.8.4",
     "helmet": "^8.3.0",
     "jose": "^6.2.13",
     "libphonenumber-js": "^1.13.15",

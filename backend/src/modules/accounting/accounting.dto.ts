@@ -1,7 +1,19 @@
-import { ApiProperty } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsIn, IsString, MaxLength, ValidateNested } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform, Type } from 'class-transformer';
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+  ValidateNested,
+} from 'class-validator';
 import type { AccountType } from '../../generated/prisma/client.js';
+import type { ExportFormat, IifDateOrder } from './journal-export.js';
 
 const ACCOUNT_TYPES: readonly AccountType[] = [
   'ASSET',
@@ -11,11 +23,44 @@ const ACCOUNT_TYPES: readonly AccountType[] = [
   'EXPENSE',
 ] as const;
 
+const EXPORT_FORMATS: readonly ExportFormat[] = ['csv', 'xlsx', 'pastel', 'iif'] as const;
+const IIF_DATE_ORDERS: readonly IifDateOrder[] = ['DMY', 'MDY'] as const;
+
 export class PeriodQueryDto {
   @ApiProperty({ example: '2026-11' })
   @IsString()
   @MaxLength(20)
   period!: string;
+}
+
+export class ExportJournalQueryDto {
+  @ApiProperty({ example: '2026-11' })
+  @IsString()
+  @MaxLength(20)
+  period!: string;
+
+  @ApiProperty({ enum: EXPORT_FORMATS })
+  @IsIn(EXPORT_FORMATS)
+  format!: ExportFormat;
+
+  @ApiPropertyOptional({ example: 11, minimum: 1, maximum: 13 })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) => {
+    if (value === undefined || value === null || value === '') return undefined;
+    if (typeof value === 'number') return value;
+    if (typeof value !== 'string') return Number.NaN;
+    const s = value.trim();
+    return /^-?\d+$/.test(s) ? Number(s) : Number.NaN;
+  })
+  @IsInt()
+  @Min(1)
+  @Max(13)
+  pastelPeriod?: number;
+
+  @ApiPropertyOptional({ enum: IIF_DATE_ORDERS })
+  @IsOptional()
+  @IsIn(IIF_DATE_ORDERS)
+  dateOrder?: IifDateOrder;
 }
 
 export class ChartAccountInputDto {

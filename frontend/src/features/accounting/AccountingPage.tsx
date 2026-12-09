@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { EmptyState } from '../../components/EmptyState';
 import { TableSkeleton } from '../../components/Loading';
 import { useCan } from '../../lib/auth/useAuth';
+import { formatDateTime } from '../../lib/dates';
 import { formatKES } from '../../lib/money';
 import { formatPeriod, isPeriod } from '../../lib/periods';
 import { useToast } from '../../lib/useToast';
@@ -10,16 +11,21 @@ import { useListFilters } from '../portfolio/hooks';
 import {
   accountingErrorMessage,
   useAccountingChart,
+  useAccountingExports,
   useAccountingJournal,
   useAccountingTrialBalance,
+  useDownloadJournalExport,
   useSaveAccountingChart,
 } from './api';
 import {
   ACCOUNT_TYPE_LABELS,
+  EXPORT_FORMAT_LABELS,
   PROPERTY_SCOPE_ACCOUNTING_MESSAGE,
   canRemoveAccount,
   defaultAccountingPeriod,
+  defaultPastelPeriod,
   isPropertyScopeError,
+  isValidPastelPeriod,
   readAccountingTab,
   validateChartDraft,
 } from './rules';
@@ -29,6 +35,9 @@ import type {
   AccountType,
   AccountingChartResponse,
   ChartAccountView,
+  ExportFormatOption,
+  IifDateOrder,
+  JournalExportRowView,
 } from './types';
 
 const TABS: { id: AccountingTab; label: string }[] = [
@@ -155,65 +164,276 @@ function TrialBalanceTab({ period }: { period: string }) {
   );
 }
 
+export interface JournalExportPanelProps {
+  period: string;
+  format: ExportFormatOption;
+  pastelPeriod: string;
+  dateOrder: IifDateOrder;
+  entryCount: number;
+  isJournalLoading: boolean;
+  isDownloading: boolean;
+  errorMessage: string | null;
+  exports: readonly JournalExportRowView[];
+  onFormatChange: (next: ExportFormatOption) => void;
+  onPastelPeriodChange: (next: string) => void;
+  onDateOrderChange: (next: IifDateOrder) => void;
+  onDownload: () => void;
+}
+
+export function JournalExportPanel({
+  period,
+  format,
+  pastelPeriod,
+  dateOrder,
+  entryCount,
+  isJournalLoading,
+  isDownloading,
+  errorMessage,
+  exports: exportRows,
+  onFormatChange,
+  onPastelPeriodChange,
+  onDateOrderChange,
+  onDownload,
+}: JournalExportPanelProps) {
+  const pastelInvalid = format === 'pastel' && !isValidPastelPeriod(pastelPeriod);
+  const disableDownload =
+    isJournalLoading || entryCount === 0 || isDownloading || pastelInvalid;
+
+  return (
+    <section
+      className="ad__tablewrap"
+      style={{ padding: '1rem', display: 'grid', gap: '0.85rem' }}
+      aria-label="Export journal"
+    >
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          gap: '0.75rem',
+          alignItems: 'flex-end',
+        }}
+      >
+        <label style={{ display: 'grid', gap: '0.25rem' }}>
+          <span className="ad__sub">Format</span>
+          <select
+            className="nx-input"
+            aria-label="Export format"
+            value={format}
+            onChange={(e) => onFormatChange(e.target.value as ExportFormatOption)}
+          >
+            <option value="csv">Generic CSV</option>
+            <option value="xlsx">Excel (XLSX)</option>
+            <option value="pastel">Sage Pastel</option>
+            <option value="iif">QuickBooks Desktop (IIF)</option>
+          </select>
+        </label>
+
+        {format === 'pastel' ? (
+          <label style={{ display: 'grid', gap: '0.25rem' }}>
+            <span className="ad__sub">Pastel period (1–13)</span>
+            <input
+              type="text"
+              inputMode="numeric"
+              className="nx-input"
+              style={{ width: '8rem' }}
+              aria-label="Pastel period (1–13)"
+              value={pastelPeriod}
+              onChange={(e) => onPastelPeriodChange(e.target.value)}
+            />
+          </label>
+        ) : null}
+
+        {format === 'iif' ? (
+          <label style={{ display: 'grid', gap: '0.25rem' }}>
+            <span className="ad__sub">Date order</span>
+            <select
+              className="nx-input"
+              aria-label="Date order"
+              value={dateOrder}
+              onChange={(e) => onDateOrderChange(e.target.value as IifDateOrder)}
+            >
+              <option value="DMY">DD/MM/YYYY</option>
+              <option value="MDY">MM/DD/YYYY</option>
+            </select>
+          </label>
+        ) : null}
+
+        <button
+          type="button"
+          className="nx-btn nx-btn--primary"
+          disabled={disableDownload}
+          onClick={onDownload}
+        >
+          {isDownloading ? 'Downloading…' : 'Download'}
+        </button>
+      </div>
+
+      {format === 'pastel' ? (
+        <p className="ad__sub" style={{ margin: 0 }}>
+          The number of this month in your Pastel financial year.
+        </p>
+      ) : null}
+
+      {errorMessage ? (
+        <p className="ad__error" role="alert" style={{ margin: 0 }}>
+          {errorMessage}
+        </p>
+      ) : null}
+
+      {exportRows.length > 0 ? (
+        <div style={{ display: 'grid', gap: '0.5rem' }}>
+          <h3 style={{ margin: 0, fontSize: '0.95rem' }}>Exports of {formatPeriod(period)}</h3>
+          <table className="ad__table">
+            <thead>
+              <tr>
+                <th>When</th>
+                <th>Who</th>
+                <th>Format</th>
+                <th className="num">Entries</th>
+                <th className="num">Total</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {exportRows.map((row) => (
+                <tr key={row.id}>
+                  <td>{formatDateTime(row.createdAt)}</td>
+                  <td>{row.actor.name || '—'}</td>
+                  <td>{EXPORT_FORMAT_LABELS[row.format]}</td>
+                  <td className="num">{row.entryCount}</td>
+                  <td className="num">{formatKES(row.totalDebit)}</td>
+                  <td>
+                    {row.changedSince ? (
+                      <span
+                        title="Records in this month changed after this export. Export again and replace it in your accounting system."
+                        style={{ color: 'var(--destructive)' }}
+                      >
+                        Changed since
+                      </span>
+                    ) : (
+                      <span>Up to date</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 function JournalTab({ period }: { period: string }) {
   const [limit, setLimit] = useState(JOURNAL_PAGE_SIZE);
+  const [format, setFormat] = useState<ExportFormatOption>('csv');
+  const [pastelPeriodByMonth, setPastelPeriodByMonth] = useState<Record<string, string>>({});
+  const [dateOrder, setDateOrder] = useState<IifDateOrder>('DMY');
+  const [exportError, setExportError] = useState<string | null>(null);
+
   const q = useAccountingJournal(period);
+  const exportsQ = useAccountingExports(period, !q.isError || !isPropertyScopeError(q.error));
+  const download = useDownloadJournalExport(period);
 
-  if (q.isPending) return <TableSkeleton />;
-  if (q.isError) return <AccountingQueryError error={q.error} />;
-
-  const data = q.data.data;
-  if (data.entries.length === 0) {
-    return (
-      <div className="ad__tablewrap">
-        <EmptyState
-          title={`No journal entries in ${formatPeriod(period)}`}
-          detail="Choose another month to inspect its postings."
-        />
-      </div>
-    );
+  if (q.isError && isPropertyScopeError(q.error)) {
+    return <AccountingQueryError error={q.error} />;
   }
 
-  const shown = data.entries.slice(0, limit);
-  const remaining = data.entries.length - shown.length;
+  const pastelPeriod = pastelPeriodByMonth[period] ?? String(defaultPastelPeriod(period));
+  const entries = q.data?.data.entries ?? [];
+  const exportRows = exportsQ.data?.data.exports ?? [];
+
+  const handleDownload = () => {
+    setExportError(null);
+    download.mutate(
+      {
+        format,
+        pastelPeriod: format === 'pastel' ? Number(pastelPeriod.trim()) : undefined,
+        dateOrder: format === 'iif' ? dateOrder : undefined,
+      },
+      {
+        onError: (err) => setExportError(accountingErrorMessage(err)),
+      },
+    );
+  };
 
   return (
     <div style={{ display: 'grid', gap: '0.85rem' }}>
-      <div className="ad__sub">
-        Showing {shown.length} of {data.entries.length} entries · Totals:{' '}
-        <strong>{formatKES(data.totals.debit)}</strong> debit /{' '}
-        <strong>{formatKES(data.totals.credit)}</strong> credit
-      </div>
+      <JournalExportPanel
+        period={period}
+        format={format}
+        pastelPeriod={pastelPeriod}
+        dateOrder={dateOrder}
+        entryCount={entries.length}
+        isJournalLoading={q.isPending}
+        isDownloading={download.isPending}
+        errorMessage={exportError}
+        exports={exportRows}
+        onFormatChange={(next) => {
+          setFormat(next);
+          setExportError(null);
+        }}
+        onPastelPeriodChange={(next) => {
+          setPastelPeriodByMonth((cur) => ({ ...cur, [period]: next }));
+          setExportError(null);
+        }}
+        onDateOrderChange={(next) => {
+          setDateOrder(next);
+          setExportError(null);
+        }}
+        onDownload={handleDownload}
+      />
 
-      <div className="ad__tablewrap">
-        <table className="ad__table">
-          <thead>
-            <tr>
-              <th>Date</th>
-              <th>Entry / Account</th>
-              <th className="num">Debit</th>
-              <th className="num">Credit</th>
-            </tr>
-          </thead>
-          <tbody>
-            {shown.map((entry) => (
-              <JournalEntryRows key={`${entry.source.kind}-${entry.source.id}`} entry={entry} />
-            ))}
-          </tbody>
-        </table>
-      </div>
-
-      {remaining > 0 ? (
-        <div style={{ display: 'flex', justifyContent: 'center' }}>
-          <button
-            type="button"
-            className="nx-btn"
-            onClick={() => setLimit((cur) => cur + JOURNAL_PAGE_SIZE)}
-          >
-            Show more ({remaining} remaining)
-          </button>
+      {q.isPending ? (
+        <TableSkeleton />
+      ) : q.isError ? (
+        <AccountingQueryError error={q.error} />
+      ) : entries.length === 0 ? (
+        <div className="ad__tablewrap">
+          <EmptyState
+            title={`No journal entries in ${formatPeriod(period)}`}
+            detail="Choose another month to inspect its postings."
+          />
         </div>
-      ) : null}
+      ) : (
+        <>
+          <div className="ad__sub">
+            Showing {Math.min(limit, entries.length)} of {entries.length} entries · Totals:{' '}
+            <strong>{formatKES(q.data.data.totals.debit)}</strong> debit /{' '}
+            <strong>{formatKES(q.data.data.totals.credit)}</strong> credit
+          </div>
+
+          <div className="ad__tablewrap">
+            <table className="ad__table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Entry / Account</th>
+                  <th className="num">Debit</th>
+                  <th className="num">Credit</th>
+                </tr>
+              </thead>
+              <tbody>
+                {entries.slice(0, limit).map((entry) => (
+                  <JournalEntryRows key={`${entry.source.kind}-${entry.source.id}`} entry={entry} />
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {entries.length > limit ? (
+            <div style={{ display: 'flex', justifyContent: 'center' }}>
+              <button
+                type="button"
+                className="nx-btn"
+                onClick={() => setLimit((cur) => cur + JOURNAL_PAGE_SIZE)}
+              >
+                Show more ({entries.length - limit} remaining)
+              </button>
+            </div>
+          ) : null}
+        </>
+      )}
     </div>
   );
 }

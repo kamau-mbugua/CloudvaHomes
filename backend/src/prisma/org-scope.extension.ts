@@ -101,6 +101,7 @@ export const ORG_SCOPED_MODELS = new Set<string>([
   'VendorBill',
   'ChartAccount',
   'AccountMapping',
+  'JournalExport',
 ]);
 
 const WHERE_AND = new Set([

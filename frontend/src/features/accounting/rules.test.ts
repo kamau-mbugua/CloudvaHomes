@@ -1,10 +1,16 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../../lib/api/client';
+import { JournalExportPanel, type JournalExportPanelProps } from './AccountingPage';
 import {
   PROPERTY_SCOPE_ACCOUNTING_MESSAGE,
   canRemoveAccount,
   defaultAccountingPeriod,
+  defaultPastelPeriod,
+  exportFileName,
   isPropertyScopeError,
+  isValidPastelPeriod,
   readAccountingTab,
   validateChartDraft,
   type ChartDraftAccount,
@@ -135,5 +141,72 @@ describe('accounting rules', () => {
     expect(PROPERTY_SCOPE_ACCOUNTING_MESSAGE).toBe(
       "The accounting pages cover the whole organisation, so they're open only to staff who can see every property.",
     );
+  });
+
+  it('computes defaultPastelPeriod, validates Pastel period (1–13), and formats exportFileName (test 14)', () => {
+    expect(defaultPastelPeriod('2025-03')).toBe(3);
+    expect(defaultPastelPeriod('2025-12')).toBe(12);
+    expect(defaultPastelPeriod('bad')).toBe(1);
+
+    expect(isValidPastelPeriod('1')).toBe(true);
+    expect(isValidPastelPeriod('13')).toBe(true);
+    expect(isValidPastelPeriod('0')).toBe(false);
+    expect(isValidPastelPeriod('14')).toBe(false);
+    expect(isValidPastelPeriod('3.5')).toBe(false);
+    expect(isValidPastelPeriod('')).toBe(false);
+    expect(isValidPastelPeriod('abc')).toBe(false);
+
+    expect(exportFileName('2025-03', 'csv')).toBe('journal-2025-03.csv');
+    expect(exportFileName('2025-03', 'xlsx')).toBe('journal-2025-03.xlsx');
+    expect(exportFileName('2025-03', 'pastel')).toBe('journal-2025-03-pastel.csv');
+    expect(exportFileName('2025-03', 'iif')).toBe('journal-2025-03.iif');
+  });
+
+  it('shows Pastel period only for Sage Pastel, Date order only for IIF, and disables Download when empty or loading (test 15)', () => {
+    const baseProps: JournalExportPanelProps = {
+      period: '2025-03',
+      format: 'csv',
+      pastelPeriod: '3',
+      dateOrder: 'DMY',
+      entryCount: 5,
+      isJournalLoading: false,
+      isDownloading: false,
+      errorMessage: null,
+      exports: [],
+      onFormatChange: () => {},
+      onPastelPeriodChange: () => {},
+      onDateOrderChange: () => {},
+      onDownload: () => {},
+    };
+
+    const renderPanel = (overrides: Partial<JournalExportPanelProps>) =>
+      renderToStaticMarkup(createElement(JournalExportPanel, { ...baseProps, ...overrides }));
+
+    const csvHtml = renderPanel({ format: 'csv' });
+    expect(csvHtml).not.toContain('Pastel period (1–13)');
+    expect(csvHtml).not.toContain('Date order');
+
+    const xlsxHtml = renderPanel({ format: 'xlsx' });
+    expect(xlsxHtml).not.toContain('Pastel period (1–13)');
+    expect(xlsxHtml).not.toContain('Date order');
+
+    const pastelHtml = renderPanel({ format: 'pastel' });
+    expect(pastelHtml).toContain('Pastel period (1–13)');
+    expect(pastelHtml).toContain('The number of this month in your Pastel financial year.');
+    expect(pastelHtml).not.toContain('Date order');
+
+    const iifHtml = renderPanel({ format: 'iif' });
+    expect(iifHtml).toContain('Date order');
+    expect(iifHtml).not.toContain('Pastel period (1–13)');
+
+    const enabledHtml = renderPanel({ entryCount: 2, isJournalLoading: false });
+    expect(enabledHtml).toMatch(/<button[^>]*>Download<\/button>/);
+    expect(enabledHtml).not.toMatch(/<button[^>]*disabled=""[^>]*>Download<\/button>/);
+
+    const emptyHtml = renderPanel({ entryCount: 0, isJournalLoading: false });
+    expect(emptyHtml).toMatch(/<button[^>]*disabled=""[^>]*>Download<\/button>/);
+
+    const loadingHtml = renderPanel({ entryCount: 2, isJournalLoading: true });
+    expect(loadingHtml).toMatch(/<button[^>]*disabled=""[^>]*>Download<\/button>/);
   });
 });
