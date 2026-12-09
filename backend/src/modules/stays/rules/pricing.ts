@@ -1,6 +1,7 @@
 import { formatDateOnly, parseDateOnly } from '../../../common/dates/date-only.js';
 import type { Prisma } from '../../../generated/prisma/client.js';
 import { bookingTimeLabel, bookingTimeRule, leadDays } from './booking-time.js';
+import { promoDiscount, promoLabel, type PromoPriceInput } from './promo.js';
 import { applySeasonPrice, seasonCovers, type SeasonPriceRule } from './seasons.js';
 
 export interface PriceInput {
@@ -23,6 +24,8 @@ export interface PriceInput {
   lastMinuteBps?: number | null;
   earlyBirdDays?: number | null;
   earlyBirdBps?: number | null;
+  /** Phase 21, slice 4: validated promo code (public site only). */
+  promo?: PromoPriceInput;
 }
 
 export const LISTING_PRICE_INCLUDE = {
@@ -96,6 +99,7 @@ export interface QuoteLine {
     | 'EARLY_BIRD'
     | 'CLEANING'
     | 'EXTRA_GUESTS'
+    | 'PROMO'
     | 'ADJUSTMENT';
   date?: string;
   label: string;
@@ -210,7 +214,20 @@ export function quoteStay(checkIn: string, checkOut: string, p: PriceInput): Quo
     });
   }
 
-  const total = nightsSubtotal - discount + bookingTimeAmount + extraGuests + p.cleaningFee;
+  const roomPrice = nightsSubtotal - discount + bookingTimeAmount + extraGuests;
+  let promoOff = 0n;
+  if (p.promo) {
+    promoOff = promoDiscount(roomPrice, p.promo);
+    if (promoOff > 0n) {
+      lines.push({
+        kind: 'PROMO',
+        label: promoLabel(p.promo),
+        amount: (-promoOff).toString(),
+      });
+    }
+  }
+
+  const total = roomPrice + p.cleaningFee - promoOff;
   return {
     nights: nights.length,
     lines,

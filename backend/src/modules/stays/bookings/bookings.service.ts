@@ -28,6 +28,7 @@ import {
   type Quote,
   type QuoteLine,
 } from '../rules/pricing.js';
+import type { PromoPriceInput } from '../rules/promo.js';
 import { isGapStay, stayProblems, stayRulesFor } from '../rules/stay-rules.js';
 import { owedOn } from '../rules/balance.js';
 import { WebhookOutbox } from '../../webhooks/webhook-outbox.service.js';
@@ -153,6 +154,7 @@ export class BookingsService {
     checkOut: string,
     guests: number,
     orgId: string = orgContext().orgId,
+    promo?: PromoPriceInput,
   ): Promise<{
     quote: Quote;
     rules: StayRules;
@@ -183,7 +185,10 @@ export class BookingsService {
       (listing.rulesOverride as unknown as Partial<StayRules> | null) ?? null,
     );
 
-    const q = quoteStay(checkIn, checkOut, listingPriceInput(listing, nairobiToday(), guests));
+    const q = quoteStay(checkIn, checkOut, {
+      ...listingPriceInput(listing, nairobiToday(), guests),
+      ...(promo ? { promo } : {}),
+    });
 
     // Load bookings that overlap OR touch the boundaries (end on checkIn or start on checkOut)
     const touchingBookings = await this.db.booking.findMany({
@@ -233,8 +238,9 @@ export class BookingsService {
     checkOut: string,
     guests: number,
     orgId: string = orgContext().orgId,
+    promo?: PromoPriceInput,
   ) {
-    const res = await this.quote(listingId, checkIn, checkOut, guests, orgId);
+    const res = await this.quote(listingId, checkIn, checkOut, guests, orgId, promo);
     return {
       quote: {
         nights: res.quote.nights,

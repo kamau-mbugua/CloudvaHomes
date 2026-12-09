@@ -33,6 +33,12 @@ import { owedOn } from '../rules/balance.js';
 import { formatStayKes } from '../rules/messages.js';
 import { locationView } from '../rules/location.js';
 import { LISTING_PRICE_INCLUDE, listingPriceInput, quoteStay } from '../rules/pricing.js';
+import {
+  normalizePromoCode,
+  promoProblem,
+  RELEASED_BOOKING_STATUSES,
+  type PromoPriceInput,
+} from '../rules/promo.js';
 import { isGapStay, stayProblems, stayRulesFor } from '../rules/stay-rules.js';
 import { BLOCKING } from '../rules/status.js';
 import {
@@ -595,6 +601,46 @@ export class PublicSiteService {
     });
   }
 
+  private async lookupPromo(
+    orgId: string,
+    rawCode: string,
+    listingId: string,
+    nights: number,
+    today: string,
+  ) {
+    const code = normalizePromoCode(rawCode);
+    const row = await withoutOrgScope(() =>
+      this.prisma.promoCode.findUnique({
+        where: { orgId_code: { orgId, code } },
+      }),
+    );
+    const usesInHand = row
+      ? await withoutOrgScope(() =>
+          this.prisma.promoRedemption.count({
+            where: {
+              orgId,
+              promoCodeId: row.id,
+              booking: { status: { notIn: [...RELEASED_BOOKING_STATUSES] } },
+            },
+          }),
+        )
+      : 0;
+    const problem = promoProblem(
+      row
+        ? {
+            active: row.active,
+            listingId: row.listingId,
+            validFrom: row.validFrom !== null ? formatDateOnly(row.validFrom) : null,
+            validTo: row.validTo !== null ? formatDateOnly(row.validTo) : null,
+            minNights: row.minNights,
+            maxUses: row.maxUses,
+          }
+        : null,
+      { today, nights, listingId, usesInHand },
+    );
+    return { code, row, problem };
+  }
+
   async quote(slug: string, listingId: string, dto: PublicQuoteDto, ip: string) {
     await this.rateLimit.hit({ key: `pub:avail:ip:${ip}`, limit: 120, windowSeconds: 60 });
     const site = await this.requireHostSite(slug);
@@ -609,6 +655,36 @@ export class PublicSiteService {
       throw AppError.notFound('Listing');
     }
 
+    const rawPromo = dto.promoCode?.trim();
+    let promoResult: { code: string; applied: boolean; problem: string | null } | null = null;
+    let promoPrice: PromoPriceInput | undefined;
+    if (rawPromo) {
+      const checkInDate = parseDateOnly(dto.checkIn);
+      const checkOutDate = parseDateOnly(dto.checkOut);
+      if (checkOutDate.getTime() <= checkInDate.getTime()) {
+        throw AppError.fieldInvalid('checkOut', 'Check-out must be after check-in');
+      }
+      const nights = Math.round((checkOutDate.getTime() - checkInDate.getTime()) / 86_400_000);
+      const checked = await this.lookupPromo(
+        site.orgId,
+        rawPromo,
+        listing.id,
+        nights,
+        todayInNairobi(),
+      );
+      if (checked.problem === null && checked.row) {
+        promoPrice = {
+          code: checked.row.code,
+          kind: checked.row.kind,
+          percentBps: checked.row.percentBps,
+          amountOff: checked.row.amountOff,
+        };
+        promoResult = { code: checked.code, applied: true, problem: null };
+      } else {
+        promoResult = { code: checked.code, applied: false, problem: checked.problem };
+      }
+    }
+
     const canPayInApp = (await this.findDarajaChannel(site.orgId)) !== null;
     return runWithContext(emptyContext({ orgId: site.orgId }), async () => {
       const q = await this.bookings.quoteForApi(
@@ -617,6 +693,7 @@ export class PublicSiteService {
         dto.checkOut,
         dto.guests,
         site.orgId,
+        promoPrice,
       );
       // The flat shape the guest site reads (frontend/src/site/api.ts PublicQuoteResponse).
       return {
@@ -632,6 +709,7 @@ export class PublicSiteService {
         canPayInApp,
         available: q.available,
         problems: q.problems,
+        promo: promoResult,
       };
     });
   }
@@ -749,11 +827,45 @@ export class PublicSiteService {
       throw AppError.fieldInvalid('guests', `Maximum ${listing.maxGuests} guests`);
     }
 
-    const q = quoteStay(
-      dto.checkIn,
-      dto.checkOut,
-      listingPriceInput(listing, todayInNairobi(), dto.guests),
-    );
+    const today = todayInNairobi();
+    const nights = Math.round((checkOutDate.getTime() - checkInDate.getTime()) / 86_400_000);
+    const rawPromo = dto.promoCode?.trim();
+    let promoRow: {
+      id: string;
+      code: string;
+      kind: 'PERCENT' | 'AMOUNT';
+      percentBps: number | null;
+      amountOff: bigint | null;
+    } | null = null;
+    if (rawPromo) {
+      const checked = await this.lookupPromo(site.orgId, rawPromo, listing.id, nights, today);
+      if (checked.problem !== null || !checked.row) {
+        throw AppError.fieldInvalid('promoCode', checked.problem ?? "This code isn't valid");
+      }
+      promoRow = {
+        id: checked.row.id,
+        code: checked.row.code,
+        kind: checked.row.kind,
+        percentBps: checked.row.percentBps,
+        amountOff: checked.row.amountOff,
+      };
+    }
+
+    const q = quoteStay(dto.checkIn, dto.checkOut, {
+      ...listingPriceInput(listing, today, dto.guests),
+      ...(promoRow
+        ? {
+            promo: {
+              code: promoRow.code,
+              kind: promoRow.kind,
+              percentBps: promoRow.percentBps,
+              amountOff: promoRow.amountOff,
+            },
+          }
+        : {}),
+    });
+    const promoLine = q.lines.find((l) => l.kind === 'PROMO');
+    const promoOff = promoLine ? -BigInt(promoLine.amount) : 0n;
 
     const touchingBookings = listing.fillGapNights
       ? await withoutOrgScope(() =>
@@ -790,6 +902,35 @@ export class PublicSiteService {
     return runWithContext(emptyContext({ orgId: site.orgId }), async () => {
       const now = new Date();
       const created = await this.db.$transaction(async (tx) => {
+        if (promoRow) {
+          await tx.$queryRaw`SELECT id FROM "promo_codes" WHERE id = ${promoRow.id}::uuid FOR UPDATE`;
+          const locked = await tx.promoCode.findFirst({ where: { id: promoRow.id } });
+          const usesInHand = locked
+            ? await tx.promoRedemption.count({
+                where: {
+                  promoCodeId: locked.id,
+                  booking: { status: { notIn: [...RELEASED_BOOKING_STATUSES] } },
+                },
+              })
+            : 0;
+          const problem = promoProblem(
+            locked
+              ? {
+                  active: locked.active,
+                  listingId: locked.listingId,
+                  validFrom: locked.validFrom !== null ? formatDateOnly(locked.validFrom) : null,
+                  validTo: locked.validTo !== null ? formatDateOnly(locked.validTo) : null,
+                  minNights: locked.minNights,
+                  maxUses: locked.maxUses,
+                }
+              : null,
+            { today, nights, listingId: listing.id, usesInHand },
+          );
+          if (problem !== null) {
+            throw AppError.fieldInvalid('promoCode', problem);
+          }
+        }
+
         const code = await nextCode(tx, site.orgId, 'booking', 'B', 5);
         const guest = await this.bookings.upsertGuest(tx, site.orgId, {
           name: dto.name,
@@ -840,6 +981,17 @@ export class PublicSiteService {
           where: { id: row.id },
           data: { accessTokenHash: hashAccessToken(bookingLinkToken(this.cipher, row.id)) },
         });
+
+        if (promoRow && promoOff > 0n) {
+          await tx.promoRedemption.create({
+            data: {
+              orgId: site.orgId,
+              promoCodeId: promoRow.id,
+              bookingId: row.id,
+              amount: promoOff,
+            },
+          });
+        }
 
         await this.audit.record(
           {

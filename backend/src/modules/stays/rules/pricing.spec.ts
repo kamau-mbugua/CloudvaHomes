@@ -486,4 +486,107 @@ describe('quoteStay — seasons & labels (phase 21, slice 1, unit tests 3 & 4)',
       expect(pastCheckIn.lines.some((l) => l.kind === 'LAST_MINUTE')).toBe(false);
     });
   });
+
+  describe('promo codes (slice 4 unit test 3)', () => {
+    it('takes percentage off room price only (not cleaning), rounded toward zero, after CLEANING', () => {
+      // 7 nights × 200,000 = 1,400,000
+      // 7+ nights discount 10% = -140,000 -> 1,260,000
+      // Last-minute -15% = -189,000 -> 1,071,000
+      // 1 extra guest × 50,000 × 7 = +350,000 -> roomPrice = 1,421,000
+      // Cleaning = 100,000 (not discounted)
+      // Promo 10% of 1,421,000 = 142,100 -> total = 1,421,000 + 100,000 - 142,100 = 1,378,900
+      const q = quoteStay('2026-07-06', '2026-07-13', {
+        ...base,
+        weekend: null,
+        cleaningFee: 100_000n,
+        extraGuestFee: 50_000n,
+        guestsIncluded: 2,
+        guests: 3,
+        today: '2026-07-04',
+        lastMinuteDays: 3,
+        lastMinuteBps: -1500,
+        promo: { code: 'KARIBU10', kind: 'PERCENT', percentBps: 1000, amountOff: null },
+      });
+
+      expect(q.lines.map((l) => l.kind)).toEqual([
+        'NIGHT',
+        'NIGHT',
+        'NIGHT',
+        'NIGHT',
+        'NIGHT',
+        'NIGHT',
+        'NIGHT',
+        'DISCOUNT',
+        'LAST_MINUTE',
+        'EXTRA_GUESTS',
+        'CLEANING',
+        'PROMO',
+      ]);
+      expect(q.lines[11]).toEqual({
+        kind: 'PROMO',
+        label: 'Promo code KARIBU10 (10%)',
+        amount: '-142100',
+      });
+      expect(q.total).toBe(1_378_900n);
+
+      // Fractional shilling rounds toward zero: 333,300 × 5% = 16,665 -> -16,600 (cleaning 50,000 untouched)
+      const rounded = quoteStay('2026-07-06', '2026-07-07', {
+        nightly: 333_300n,
+        weekend: null,
+        weeklyDiscountBps: null,
+        cleaningFee: 50_000n,
+        special: [],
+        promo: { code: 'FIVE', kind: 'PERCENT', percentBps: 500, amountOff: null },
+      });
+      expect(rounded.lines[2]).toEqual({
+        kind: 'PROMO',
+        label: 'Promo code FIVE (5%)',
+        amount: '-16600',
+      });
+      expect(rounded.total).toBe(333_300n + 50_000n - 16_600n);
+    });
+
+    it('caps a fixed amount at room price so total equals the cleaning fee', () => {
+      const q = quoteStay('2026-07-06', '2026-07-07', {
+        nightly: 200_000n,
+        weekend: null,
+        weeklyDiscountBps: null,
+        cleaningFee: 50_000n,
+        special: [],
+        promo: { code: 'KARIBU', kind: 'AMOUNT', percentBps: null, amountOff: 500_000n },
+      });
+      expect(q.lines[2]).toEqual({
+        kind: 'PROMO',
+        label: 'Promo code KARIBU',
+        amount: '-200000',
+      });
+      expect(q.total).toBe(50_000n);
+    });
+
+    it('omits the PROMO line when the promo discount rounds to 0', () => {
+      // 1,000 minor units (KES 10) × 1% (100 bps) = 10 minor units -> rounds to 0 whole shillings
+      const q = quoteStay('2026-07-06', '2026-07-07', {
+        nightly: 1_000n,
+        weekend: null,
+        weeklyDiscountBps: null,
+        cleaningFee: 50_000n,
+        special: [],
+        promo: { code: 'TINY', kind: 'PERCENT', percentBps: 100, amountOff: null },
+      });
+      expect(q.lines.some((l) => l.kind === 'PROMO')).toBe(false);
+      expect(q.total).toBe(51_000n);
+    });
+
+    it('leaves the quote unchanged when no promo is given', () => {
+      const q = quoteStay('2026-07-06', '2026-07-07', {
+        nightly: 200_000n,
+        weekend: null,
+        weeklyDiscountBps: null,
+        cleaningFee: 50_000n,
+        special: [],
+      });
+      expect(q.lines.map((l) => l.kind)).toEqual(['NIGHT', 'CLEANING']);
+      expect(q.total).toBe(250_000n);
+    });
+  });
 });

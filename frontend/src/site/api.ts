@@ -157,6 +157,7 @@ export interface PublicQuoteResponse {
   /** False when the dates can't be booked as chosen; `problems` says why, in plain words. */
   available: boolean;
   problems: string[];
+  promo?: { code: string; applied: boolean; problem: string | null } | null;
 }
 
 export interface PublicBookingDetail {
@@ -260,7 +261,7 @@ export const publicSiteApi = {
   quote: (
     slug: string,
     listingId: string,
-    body: { checkIn: string; checkOut: string; guests: number },
+    body: { checkIn: string; checkOut: string; guests: number; promoCode?: string },
   ) =>
     req<PublicQuoteResponse>(
       `/sites/${encodeURIComponent(slug)}/listings/${encodeURIComponent(listingId)}/quote`,
@@ -285,6 +286,7 @@ export const publicSiteApi = {
       email?: string;
       note?: string;
       code: string;
+      promoCode?: string;
     },
   ) =>
     req<{ code: string; status: string; link: string }>(

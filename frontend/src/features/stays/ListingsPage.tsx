@@ -14,6 +14,7 @@ import { useAuthedBlobUrl } from '../uploads/api';
 import { staysErrorMessage, staysKeys } from './api';
 import { formatKES } from '../../lib/money';
 import { ListingsCsvImportSheet } from './ListingsCsvImportSheet';
+import { PromoCodesSheet } from './PromoCodesSheet';
 import type { Listing } from './types';
 
 const PAGE_SIZE = 20;
@@ -44,6 +45,7 @@ function CoverThumb({ uploadId, title }: { uploadId: string | null; title: strin
 
 export function ListingsPage() {
   const [importingCsv, setImportingCsv] = useState(false);
+  const [promoCodesOpen, setPromoCodesOpen] = useState(false);
   const queryClient = useQueryClient();
   const toast = useToast();
   const filters = useListFilters();
@@ -108,9 +110,17 @@ export function ListingsPage() {
           <option value="false">Draft / unpublished</option>
         </select>
 
+        <button
+          type="button"
+          className="nx-btn pg-push"
+          onClick={() => setPromoCodesOpen(true)}
+        >
+          Promo codes
+        </button>
+
         {canCreate ? (
           <>
-            <button type="button" className="nx-btn pg-push" onClick={() => setImportingCsv(true)}>
+            <button type="button" className="nx-btn" onClick={() => setImportingCsv(true)}>
               Import CSV
             </button>
             <Link to="/app/listings/new" className="nx-btn nx-btn--primary">
@@ -120,6 +130,7 @@ export function ListingsPage() {
         ) : null}
       </div>
       {importingCsv ? <ListingsCsvImportSheet onClose={() => setImportingCsv(false)} /> : null}
+      {promoCodesOpen ? <PromoCodesSheet onClose={() => setPromoCodesOpen(false)} /> : null}
 
       {list.isError ? (
         <p className="ad__error" role="alert">

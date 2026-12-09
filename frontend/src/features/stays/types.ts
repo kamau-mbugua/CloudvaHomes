@@ -180,10 +180,31 @@ export interface QuoteLine {
     | 'EARLY_BIRD'
     | 'CLEANING'
     | 'EXTRA_GUESTS'
+    | 'PROMO'
     | 'ADJUSTMENT';
   date?: string;
   label: string;
   amount: string;
+}
+
+export type PromoCodeKind = 'PERCENT' | 'AMOUNT';
+
+export interface PromoCode {
+  id: string;
+  code: string;
+  kind: PromoCodeKind;
+  percentBps: number | null;
+  amountOff: string | null;
+  listingId: string | null;
+  listingTitle: string | null;
+  validFrom: string | null;
+  validTo: string | null;
+  minNights: number | null;
+  maxUses: number | null;
+  active: boolean;
+  usesInHand: number;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface BookingQuoteResponse {

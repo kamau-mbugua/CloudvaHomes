@@ -2667,6 +2667,7 @@ model Listing {
   photos        ListingPhoto[]
   specialPrices SpecialPrice[]
   seasons       SeasonRule[]
+  promoCodes    PromoCode[]
   bookings      Booking[]
 
   @@index([orgId, propertyId])
@@ -2724,6 +2725,53 @@ model SeasonRule {
 
   @@index([listingId])
   @@map("season_rules")
+}
+
+enum PromoCodeKind {
+  PERCENT
+  AMOUNT
+}
+
+/// Phase 21, slice 4: organisation-level (or single-listing) promo codes for public bookings.
+/// DB check `promo_codes_valid_chk` enforces kind/value exclusivity, ranges, and date ordering.
+model PromoCode {
+  id         String        @id @default(uuid(7)) @db.Uuid
+  orgId      String        @db.Uuid
+  code       String
+  kind       PromoCodeKind
+  percentBps Int?
+  amountOff  BigInt?
+  listingId  String?       @db.Uuid
+  validFrom  DateTime?     @db.Date
+  validTo    DateTime?     @db.Date
+  minNights  Int?
+  maxUses    Int?
+  active     Boolean       @default(true)
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+
+  listing     Listing?          @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  redemptions PromoRedemption[]
+
+  @@unique([orgId, code])
+  @@index([listingId])
+  @@map("promo_codes")
+}
+
+/// One use of a promo code on a booking. DB check `promo_redemptions_amount_chk` enforces amount > 0.
+model PromoRedemption {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  orgId       String   @db.Uuid
+  promoCodeId String   @db.Uuid
+  bookingId   String   @unique @db.Uuid
+  amount      BigInt
+  createdAt   DateTime @default(now())
+
+  promoCode PromoCode @relation(fields: [promoCodeId], references: [id], onDelete: Restrict)
+  booking   Booking   @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@index([promoCodeId])
+  @@map("promo_redemptions")
 }
 
 model Guest {
@@ -2790,8 +2838,9 @@ model Booking {
   property     Property      @relation(fields: [propertyId], references: [id], onDelete: Restrict)
   listing      Listing       @relation(fields: [listingId], references: [id], onDelete: Restrict)
   guest        Guest?        @relation(fields: [guestId], references: [id], onDelete: SetNull)
-  payments     StayPayment[]
-  cleaningTask CleaningTask?
+  payments        StayPayment[]
+  cleaningTask    CleaningTask?
+  promoRedemption PromoRedemption?
 
   @@unique([orgId, code])
   @@index([orgId, status])

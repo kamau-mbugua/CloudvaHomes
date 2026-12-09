@@ -39,6 +39,8 @@ export function BookPage({ site }: BookPageProps) {
   const [note, setNote] = useState('');
   const [code, setCode] = useState('');
   const [codeSent, setCodeSent] = useState(false);
+  const [promoInput, setPromoInput] = useState('');
+  const [appliedPromoCode, setAppliedPromoCode] = useState('');
 
   const [listing, setListing] = useState<PublicListingDetail | null>(null);
   const [quote, setQuote] = useState<PublicQuoteResponse | null>(null);
@@ -52,7 +54,12 @@ export function BookPage({ site }: BookPageProps) {
     Promise.all([
       publicSiteApi.getListing(site.slug, listingId),
       checkIn && checkOut && !dateRangeProblem(checkIn, checkOut)
-        ? publicSiteApi.quote(site.slug, listingId, { checkIn, checkOut, guests })
+        ? publicSiteApi.quote(site.slug, listingId, {
+            checkIn,
+            checkOut,
+            guests,
+            ...(appliedPromoCode ? { promoCode: appliedPromoCode } : {}),
+          })
         : Promise.resolve(null),
     ])
       .then(([detail, q]) => {
@@ -71,7 +78,7 @@ export function BookPage({ site }: BookPageProps) {
     return () => {
       cancelled = true;
     };
-  }, [site.slug, listingId, checkIn, checkOut, guests]);
+  }, [site.slug, listingId, checkIn, checkOut, guests, appliedPromoCode]);
 
   const hasDates = Boolean(checkIn && checkOut && quote);
   const hasDetails = Boolean(name.trim().length >= 2 && phone.trim().length >= 9);
@@ -117,6 +124,7 @@ export function BookPage({ site }: BookPageProps) {
         ...(email.trim() ? { email: email.trim() } : {}),
         ...(note.trim() ? { note: note.trim() } : {}),
         code: code.trim(),
+        ...(quote.promo?.applied ? { promoCode: quote.promo.code } : {}),
       });
       const tokenPart = res.link.split('/b/')[1];
       if (tokenPart) {
@@ -306,6 +314,37 @@ export function BookPage({ site }: BookPageProps) {
                     <span>Due now</span>
                     <strong>{formatMinorKES(quote.dueNow)}</strong>
                   </div>
+                </div>
+                <div className="site-field" style={{ marginTop: '0.75rem' }}>
+                  <span>Promo code</span>
+                  <div style={{ display: 'flex', gap: '0.4rem' }}>
+                    <input
+                      type="text"
+                      maxLength={40}
+                      placeholder="Enter code"
+                      value={promoInput}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        setPromoInput(next);
+                        if (next.trim() === '' && appliedPromoCode !== '') {
+                          setAppliedPromoCode('');
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="site-btn site-btn--secondary"
+                      disabled={submitting}
+                      onClick={() => setAppliedPromoCode(promoInput.trim())}
+                    >
+                      Apply
+                    </button>
+                  </div>
+                  {quote.promo && !quote.promo.applied && quote.promo.problem ? (
+                    <p className="site-alert site-alert--error" role="alert" style={{ margin: '0.35rem 0 0' }}>
+                      {quote.promo.problem}
+                    </p>
+                  ) : null}
                 </div>
                 <p className="site-terms-note">{quote.payWhenText}</p>
                 <p className="site-terms-note">{quote.cancellationText}</p>

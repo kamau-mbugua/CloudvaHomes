@@ -46,6 +46,11 @@ export class PublicQuoteDto {
   @IsInt()
   @Min(1)
   guests!: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  promoCode?: string;
 }
 
 export class PublicVerifyPhoneDto {
@@ -90,6 +95,11 @@ export class PublicCreateBookingDto {
   @IsString()
   @MaxLength(12)
   code!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  promoCode?: string;
 }
 
 export class PublicBookingPayDto {

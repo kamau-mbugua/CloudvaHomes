@@ -49,6 +49,7 @@ export const staysKeys = {
   site: ['stays', 'site'] as const,
   listings: ['stays', 'listings'] as const,
   listing: (id: string) => ['stays', 'listings', id] as const,
+  promoCodes: ['stays', 'promo-codes'] as const,
   bookings: ['stays', 'bookings'] as const,
   booking: (id: string) => ['stays', 'bookings', id] as const,
   calendar: ['stays', 'calendar'] as const,

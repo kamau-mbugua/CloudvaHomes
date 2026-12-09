@@ -21,6 +21,8 @@ import {
   StayReceiptsController,
 } from './payments/stay-payments.controller.js';
 import { StayPaymentsService } from './payments/stay-payments.service.js';
+import { PromoCodesController } from './promo-codes/promo-codes.controller.js';
+import { PromoCodesService } from './promo-codes/promo-codes.service.js';
 import { PublicSiteController } from './public/public-site.controller.js';
 import { PublicSiteService } from './public/public-site.service.js';
 import { HostReportsController } from './reports/host-reports.controller.js';
@@ -33,6 +35,7 @@ import { HostSiteService } from './site/host-site.service.js';
   controllers: [
     HostSiteController,
     ListingsController,
+    PromoCodesController,
     BookingsController,
     StayPaymentsController,
     StayReceiptsController,
@@ -48,6 +51,7 @@ import { HostSiteService } from './site/host-site.service.js';
     GuestNoticesService,
     HostSiteService,
     ListingsService,
+    PromoCodesService,
     BookingsService,
     StayPaymentsService,
     PublicSiteService,
@@ -62,6 +66,7 @@ import { HostSiteService } from './site/host-site.service.js';
     GuestNoticesService,
     HostSiteService,
     ListingsService,
+    PromoCodesService,
     BookingsService,
     StayPaymentsService,
     PublicSiteService,
