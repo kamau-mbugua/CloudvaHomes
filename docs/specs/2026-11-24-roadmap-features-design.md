@@ -828,7 +828,16 @@ Excel.
   commission, landlord expenses, deposits, remittances and adjustments); stays, on a cash
   basis; and estate funds, with sinking, reserve and levy funds held on their own accounts.
   Hosts get the page too. Staff limited to some properties are refused.
-- [ ] Monthly journal export (CSV/XLSX).
+- [x] Monthly journal export (CSV/XLSX). *Done 2026-12-09 (slice 3):* a month's journal
+  downloads from the Journal tab:
+  - as a generic CSV;
+  - as an Excel workbook, with the journal and the trial balance;
+  - as a Sage Pastel batch import file;
+  - as a QuickBooks Desktop IIF file.
+
+  Each export is recorded with who ran it, when, and a hash of the month's journal and of the
+  file. The page shows which exports the books have changed since. Pastel and IIF exports
+  refuse account codes or names those programs can't take.
 - [ ] QuickBooks Online and Xero sync.
 - [ ] Period locking.
 
