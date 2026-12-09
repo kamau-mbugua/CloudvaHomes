@@ -651,7 +651,17 @@ Hosts also want seasons, length-of-stay discounts and promo codes without editin
     "Last-minute discount (15%)".
   - **Every quote uses it:** host and public quotes, host bookings and site bookings. Each
     booking keeps its lines as they were when made.
-- [ ] Promo codes.
+- [x] Promo codes. *Done 2026-12-09 (slice 4):*
+  - **Hosts make promo codes** from the listings page: a percentage (1% to 90%) or a fixed
+    amount off, for one listing or all of them. A code can have dates it can be used on, a
+    minimum stay and a maximum number of uses, and can be paused.
+  - **Guests enter a code on the site's booking page.** The quote shows it as the last line,
+    or says in plain words why it doesn't apply. A booking with a code that doesn't apply is
+    refused, so guests never pay a price they weren't shown.
+  - **Only the room price is discounted,** never cleaning. Host bookings don't take codes.
+  - **Each use is a `PromoRedemption`.** The maximum holds when two guests book at once (the
+    code is locked inside the booking's transaction). Cancelled, declined and expired
+    bookings give their use back.
 - [x] Stay rules per season (min/max nights, check-in days, gap nights). *Done 2026-12-08
   (slice 2):*
   - **A season can set stay rules:** minimum and maximum nights, and the weekdays guests can
