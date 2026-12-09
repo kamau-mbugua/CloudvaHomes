@@ -185,7 +185,7 @@ export const ORG_NAV: NavGroup[] = [
   {
     id: 'accounting',
     label: 'Accounting',
-    entry: { label: 'Accounting', to: '/app/accounting', permission: 'accounting:view', phase: '24', orgKinds: ['LANDLORD', 'AGENCY'], hint: 'Chart of accounts, monthly journal and trial balance' },
+    entry: { label: 'Accounting', to: '/app/accounting', permission: 'accounting:view', phase: '24', hint: 'Chart of accounts, monthly journal and trial balance' },
     children: [],
   },
   {

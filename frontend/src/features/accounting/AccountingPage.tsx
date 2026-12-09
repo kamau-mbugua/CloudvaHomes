@@ -16,8 +16,10 @@ import {
 } from './api';
 import {
   ACCOUNT_TYPE_LABELS,
+  PROPERTY_SCOPE_ACCOUNTING_MESSAGE,
   canRemoveAccount,
   defaultAccountingPeriod,
+  isPropertyScopeError,
   readAccountingTab,
   validateChartDraft,
 } from './rules';
@@ -82,17 +84,29 @@ export function AccountingPage() {
   );
 }
 
+function AccountingQueryError({ error }: { error: unknown }) {
+  if (isPropertyScopeError(error)) {
+    return (
+      <div className="ad__tablewrap">
+        <EmptyState
+          title="All-properties access required"
+          detail={PROPERTY_SCOPE_ACCOUNTING_MESSAGE}
+        />
+      </div>
+    );
+  }
+  return (
+    <p className="ad__error" role="alert">
+      {accountingErrorMessage(error)}
+    </p>
+  );
+}
+
 function TrialBalanceTab({ period }: { period: string }) {
   const q = useAccountingTrialBalance(period);
 
   if (q.isPending) return <TableSkeleton />;
-  if (q.isError) {
-    return (
-      <p className="ad__error" role="alert">
-        {accountingErrorMessage(q.error)}
-      </p>
-    );
-  }
+  if (q.isError) return <AccountingQueryError error={q.error} />;
 
   const data = q.data.data;
   if (data.rows.length === 0) {
@@ -146,13 +160,7 @@ function JournalTab({ period }: { period: string }) {
   const q = useAccountingJournal(period);
 
   if (q.isPending) return <TableSkeleton />;
-  if (q.isError) {
-    return (
-      <p className="ad__error" role="alert">
-        {accountingErrorMessage(q.error)}
-      </p>
-    );
-  }
+  if (q.isError) return <AccountingQueryError error={q.error} />;
 
   const data = q.data.data;
   if (data.entries.length === 0) {
@@ -239,13 +247,7 @@ function ChartTab() {
   const q = useAccountingChart();
 
   if (q.isPending) return <TableSkeleton />;
-  if (q.isError) {
-    return (
-      <p className="ad__error" role="alert">
-        {accountingErrorMessage(q.error)}
-      </p>
-    );
-  }
+  if (q.isError) return <AccountingQueryError error={q.error} />;
 
   return <ChartEditor key={JSON.stringify(q.data.data)} initial={q.data.data} canManage={canManage} />;
 }

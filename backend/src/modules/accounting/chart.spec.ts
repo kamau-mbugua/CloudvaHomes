@@ -13,6 +13,12 @@ const orgCtx: OrgChartContext = {
     { id: 'ch-cash', label: 'Office Cash', kind: 'CASH' },
   ],
   chargeNames: ['Water', '  water  ', 'Garbage'],
+  funds: [
+    { id: 'fund-sink', name: 'Roof Sinking', kind: 'SINKING', propertyName: 'Kilimani Estate' },
+    { id: 'fund-res', name: 'Emergency Reserve', kind: 'RESERVE', propertyName: 'Kilimani Estate' },
+    { id: 'fund-levy', name: 'Road Levy', kind: 'LEVY', propertyName: 'Westlands Court' },
+    { id: 'fund-op', name: 'Operating', kind: 'OPERATING', propertyName: 'Kilimani Estate' },
+  ],
 };
 
 describe('chart.ts (unit test 3)', () => {
@@ -163,5 +169,57 @@ describe('chart.ts (unit test 3)', () => {
     );
     expect(wrongType.ok).toBe(false);
     if (!wrongType.ok) expect(wrongType.errors[0]?.field).toBe('mappings[0].code');
+  });
+
+  it('generates FUND:<id> keys only for SINKING/RESERVE/LEVY, follows FUNDS_HELD until mapped, and refuses unknown fund keys (slice 2 unit test 4)', () => {
+    const chart = buildEffectiveChart([], [], orgCtx);
+
+    // SINKING, RESERVE, LEVY get keys; OPERATING does not
+    expect(chart.mappingByKey.has('FUND:fund-sink')).toBe(true);
+    expect(chart.mappingByKey.has('FUND:fund-res')).toBe(true);
+    expect(chart.mappingByKey.has('FUND:fund-levy')).toBe(true);
+    expect(chart.mappingByKey.has('FUND:fund-op')).toBe(false);
+
+    expect(chart.mappingByKey.get('FUND:fund-sink')).toMatchObject({
+      code: '2600',
+      type: 'LIABILITY',
+      parentKey: 'FUNDS_HELD',
+      label: 'Roof Sinking · Kilimani Estate (fund)',
+      isDefault: true,
+    });
+
+    // Follows FUNDS_HELD when FUNDS_HELD is remapped
+    const parentMoved = buildEffectiveChart(
+      [{ code: '2605', name: 'Estate Funds Control', type: 'LIABILITY' }],
+      [{ key: 'FUNDS_HELD', code: '2605' }],
+      orgCtx,
+    );
+    expect(parentMoved.resolve('FUND:fund-sink').code).toBe('2605');
+    expect(parentMoved.resolve('FUND:fund-res').code).toBe('2605');
+    expect(parentMoved.mappingByKey.get('FUND:fund-sink')?.isDefault).toBe(true);
+
+    // Explicitly mapped fund overrides FUNDS_HELD
+    const fundMapped = buildEffectiveChart(
+      [
+        { code: '2605', name: 'Estate Funds Control', type: 'LIABILITY' },
+        { code: '2610', name: 'Roof Sinking Fund', type: 'LIABILITY' },
+      ],
+      [
+        { key: 'FUNDS_HELD', code: '2605' },
+        { key: 'FUND:fund-sink', code: '2610' },
+      ],
+      orgCtx,
+    );
+    expect(fundMapped.resolve('FUND:fund-sink').code).toBe('2610');
+    expect(fundMapped.mappingByKey.get('FUND:fund-sink')?.isDefault).toBe(false);
+    expect(fundMapped.resolve('FUND:fund-res').code).toBe('2605');
+
+    // Another org's fund key (not in orgCtx.funds) is refused on save
+    const otherOrgFund = validateAndDiffChart(
+      { accounts: [], mappings: [{ key: 'FUND:other-org-fund', code: '2600' }] },
+      orgCtx,
+    );
+    expect(otherOrgFund.ok).toBe(false);
+    if (!otherOrgFund.ok) expect(otherOrgFund.errors[0]?.field).toBe('mappings[0].key');
   });
 });

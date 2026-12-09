@@ -14,16 +14,23 @@ const orgCtx: OrgChartContext = {
     { id: 'ch-fallback', label: 'KCB Fallback', kind: 'BANK_ACCOUNT' },
   ],
   chargeNames: ['Water'],
+  funds: [
+    { id: 'fund-sink', name: 'Roof Sinking', kind: 'SINKING', propertyName: 'Estate A' },
+    { id: 'fund-res', name: 'Reserve', kind: 'RESERVE', propertyName: 'Estate A' },
+    { id: 'fund-op', name: 'Operating', kind: 'OPERATING', propertyName: 'Estate A' },
+  ],
 };
 
 const chart = buildEffectiveChart(
   [
     { code: '1011', name: 'Dedicated Paybill', type: 'ASSET' },
     { code: '4110', name: 'Water income', type: 'INCOME' },
+    { code: '2610', name: 'Roof Sinking Fund', type: 'LIABILITY' },
   ],
   [
     { key: 'CHANNEL:ch-mapped', code: '1011' },
     { key: 'CHARGE:water', code: '4110' },
+    { key: 'FUND:fund-sink', code: '2610' },
   ],
   orgCtx,
 );
@@ -629,5 +636,624 @@ describe('journal-math.ts (added at review)', () => {
       },
     ];
     expect(buildJournal(r, chart)).toEqual([]);
+  });
+});
+
+describe('journal-math.ts (phase 24 slice 2: agencies, stays, estate funds)', () => {
+  const accounts = (e: { lines: { code: string; debit: bigint; credit: bigint }[] }) =>
+    e.lines.map((l) => `${l.code}:${l.debit}:${l.credit}`);
+
+  it('posts every landlord PAYABLE entry kind (both signs), paid-directly pair, DEPOSIT_HELD no-op, and invoice-dated COLLECTION (unit test 1)', () => {
+    const r = emptyRecords();
+    r.invoices = [
+      // holdDeposits = false sends refundable line on landlord property to 2300
+      {
+        id: 'inv-ll-nohold',
+        number: 'INV-LL-1',
+        issueDate: '2026-11-01',
+        propertyId: 'prop-ll',
+        isLandlordProperty: true,
+        holdDeposits: false,
+        lateFeeKeptBy: null,
+        tenantName: 'Tenant A',
+        total: 8_000_000n,
+        lines: [
+          { kind: 'RENT', amount: 5_000_000n, refundable: false, chargeTypeName: null },
+          { kind: 'MOVE_IN', amount: 3_000_000n, refundable: true, chargeTypeName: null },
+        ],
+      },
+      // holdDeposits = true keeps refundable line on 2200
+      {
+        id: 'inv-ll-hold',
+        number: 'INV-LL-2',
+        issueDate: '2026-11-01',
+        propertyId: 'prop-ll2',
+        isLandlordProperty: true,
+        holdDeposits: true,
+        lateFeeKeptBy: null,
+        tenantName: 'Tenant B',
+        total: 8_000_000n,
+        lines: [
+          { kind: 'RENT', amount: 5_000_000n, refundable: false, chargeTypeName: null },
+          { kind: 'MOVE_IN', amount: 3_000_000n, refundable: true, chargeTypeName: null },
+        ],
+      },
+    ];
+    r.landlordEntries = [
+      // COLLECTION positive, occurredAt before invoiceIssueDate -> dated invoiceIssueDate
+      {
+        id: 'le-col-pos',
+        kind: 'COLLECTION',
+        occurredAt: '2026-10-28',
+        invoiceIssueDate: '2026-11-01',
+        amount: 5_000_000n,
+        propertyId: 'prop-ll',
+        landlordName: 'Landlord One',
+        memo: 'Rent collected',
+        number: 'INV-LL-1',
+        expenseCategory: null,
+        remittanceMethod: null,
+        paidDirectlyToLandlord: false,
+        paymentMethod: null,
+        paymentChannelId: null,
+      },
+      // COLLECTION negative (reversal)
+      {
+        id: 'le-col-neg',
+        kind: 'COLLECTION',
+        occurredAt: '2026-11-05',
+        invoiceIssueDate: '2026-11-01',
+        amount: -1_000_000n,
+        propertyId: 'prop-ll',
+        landlordName: 'Landlord One',
+        memo: 'Reversal',
+        number: 'INV-LL-1',
+        expenseCategory: null,
+        remittanceMethod: null,
+        paidDirectlyToLandlord: false,
+        paymentMethod: null,
+        paymentChannelId: null,
+      },
+      // COMMISSION negative (normal) and positive (reversal)
+      {
+        id: 'le-comm-neg',
+        kind: 'COMMISSION',
+        occurredAt: '2026-11-02',
+        invoiceIssueDate: null,
+        amount: -500_000n,
+        propertyId: 'prop-ll',
+        landlordName: 'Landlord One',
+        memo: '10% commission',
+        number: 'INV-LL-1',
+        expenseCategory: null,
+        remittanceMethod: null,
+        paidDirectlyToLandlord: false,
+        paymentMethod: null,
+        paymentChannelId: null,
+      },
+      {
+        id: 'le-comm-pos',
+        kind: 'COMMISSION',
+        occurredAt: '2026-11-05',
+        invoiceIssueDate: null,
+        amount: 100_000n,
+        propertyId: 'prop-ll',
+        landlordName: 'Landlord One',
+        memo: 'Commission reversal',
+        number: 'INV-LL-1',
+        expenseCategory: null,
+        remittanceMethod: null,
+        paidDirectlyToLandlord: false,
+        paymentMethod: null,
+        paymentChannelId: null,
+      },
+      // EXPENSE negative (normal) and positive (void)
+      {
+        id: 'le-exp-neg',
+        kind: 'EXPENSE',
+        occurredAt: '2026-11-06',
+        invoiceIssueDate: null,
+        amount: -300_000n,
+        propertyId: 'prop-ll',
+        landlordName: 'Landlord One',
+        memo: 'Plumbing',
+        number: null,
+        expenseCategory: 'REPAIRS',
+        remittanceMethod: null,
+        paidDirectlyToLandlord: false,
+        paymentMethod: null,
+        paymentChannelId: null,
+      },
+      {
+        id: 'le-exp-pos',
+        kind: 'EXPENSE',
+        occurredAt: '2026-11-07',
+        invoiceIssueDate: null,
+        amount: 300_000n,
+        propertyId: 'prop-ll',
+        landlordName: 'Landlord One',
+        memo: 'Void plumbing',
+        number: null,
+        expenseCategory: 'REPAIRS',
+        remittanceMethod: null,
+        paidDirectlyToLandlord: false,
+        paymentMethod: null,
+        paymentChannelId: null,
+      },
+      // DEPOSIT_HELD bucket -> posts nothing
+      {
+        id: 'le-dep-held',
+        bucket: 'DEPOSIT_HELD',
+        kind: 'DEPOSIT',
+        occurredAt: '2026-11-03',
+        invoiceIssueDate: null,
+        amount: 3_000_000n,
+        propertyId: 'prop-ll2',
+        landlordName: 'Landlord One',
+        memo: 'Deposit held',
+        number: null,
+        expenseCategory: null,
+        remittanceMethod: null,
+        paidDirectlyToLandlord: false,
+        paymentMethod: null,
+        paymentChannelId: null,
+      },
+      // DEPOSIT (in PAYABLE bucket) positive and negative
+      {
+        id: 'le-dep-app-pos',
+        bucket: 'PAYABLE',
+        kind: 'DEPOSIT',
+        occurredAt: '2026-11-08',
+        invoiceIssueDate: null,
+        amount: 2_000_000n,
+        propertyId: 'prop-ll2',
+        landlordName: 'Landlord One',
+        memo: 'Deposit applied to damages',
+        number: null,
+        expenseCategory: null,
+        remittanceMethod: null,
+        paidDirectlyToLandlord: false,
+        paymentMethod: null,
+        paymentChannelId: null,
+      },
+      {
+        id: 'le-dep-app-neg',
+        bucket: 'PAYABLE',
+        kind: 'DEPOSIT',
+        occurredAt: '2026-11-09',
+        invoiceIssueDate: null,
+        amount: -500_000n,
+        propertyId: 'prop-ll2',
+        landlordName: 'Landlord One',
+        memo: 'Deposit applied reversal',
+        number: null,
+        expenseCategory: null,
+        remittanceMethod: null,
+        paidDirectlyToLandlord: false,
+        paymentMethod: null,
+        paymentChannelId: null,
+      },
+      // ADJUSTMENT manual (negative & positive)
+      {
+        id: 'le-adj-neg',
+        kind: 'ADJUSTMENT',
+        occurredAt: '2026-11-10',
+        invoiceIssueDate: null,
+        amount: -250_000n,
+        propertyId: 'prop-ll',
+        landlordName: 'Landlord One',
+        memo: 'Manual deduction',
+        number: null,
+        expenseCategory: null,
+        remittanceMethod: null,
+        paidDirectlyToLandlord: false,
+        paymentMethod: null,
+        paymentChannelId: null,
+      },
+      {
+        id: 'le-adj-pos',
+        kind: 'ADJUSTMENT',
+        occurredAt: '2026-11-11',
+        invoiceIssueDate: null,
+        amount: 150_000n,
+        propertyId: 'prop-ll',
+        landlordName: 'Landlord One',
+        memo: 'Manual credit',
+        number: null,
+        expenseCategory: null,
+        remittanceMethod: null,
+        paidDirectlyToLandlord: false,
+        paymentMethod: null,
+        paymentChannelId: null,
+      },
+      // COLLECTION paid directly to landlord (negative & positive reversal) against mapped channel
+      {
+        id: 'le-direct-neg',
+        kind: 'COLLECTION',
+        occurredAt: '2026-11-12',
+        invoiceIssueDate: null,
+        amount: -4_000_000n,
+        propertyId: 'prop-ll',
+        landlordName: 'Landlord One',
+        memo: 'Paid directly to the landlord',
+        number: 'RCT-1',
+        expenseCategory: null,
+        remittanceMethod: null,
+        paidDirectlyToLandlord: true,
+        paymentMethod: 'MPESA_PAYBILL',
+        paymentChannelId: 'ch-mapped',
+      },
+      {
+        id: 'le-direct-pos',
+        kind: 'COLLECTION',
+        occurredAt: '2026-11-13',
+        invoiceIssueDate: null,
+        amount: 4_000_000n,
+        propertyId: 'prop-ll',
+        landlordName: 'Landlord One',
+        memo: 'Paid directly to the landlord',
+        number: 'RCT-2',
+        expenseCategory: null,
+        remittanceMethod: null,
+        paidDirectlyToLandlord: true,
+        paymentMethod: 'BANK_ACCOUNT',
+        paymentChannelId: null,
+      },
+      // REMITTANCE by MPESA, BANK, CHEQUE, and positive reversal
+      {
+        id: 'le-rem-mpesa',
+        kind: 'REMITTANCE',
+        occurredAt: '2026-11-15',
+        invoiceIssueDate: null,
+        amount: -3_000_000n,
+        propertyId: null,
+        landlordName: 'Landlord One',
+        memo: 'Monthly payout',
+        number: 'REM-2026-0001',
+        expenseCategory: null,
+        remittanceMethod: 'MPESA',
+        paidDirectlyToLandlord: false,
+        paymentMethod: null,
+        paymentChannelId: null,
+      },
+      {
+        id: 'le-rem-bank',
+        kind: 'REMITTANCE',
+        occurredAt: '2026-11-16',
+        invoiceIssueDate: null,
+        amount: -1_000_000n,
+        propertyId: null,
+        landlordName: 'Landlord One',
+        memo: 'Bank payout',
+        number: 'REM-2026-0002',
+        expenseCategory: null,
+        remittanceMethod: 'BANK',
+        paidDirectlyToLandlord: false,
+        paymentMethod: null,
+        paymentChannelId: null,
+      },
+      {
+        id: 'le-rem-cheque-rev',
+        kind: 'REMITTANCE',
+        occurredAt: '2026-11-17',
+        invoiceIssueDate: null,
+        amount: 500_000n,
+        propertyId: null,
+        landlordName: 'Landlord One',
+        memo: 'Cheque reversal',
+        number: 'REM-2026-0003',
+        expenseCategory: null,
+        remittanceMethod: 'CHEQUE',
+        paidDirectlyToLandlord: false,
+        paymentMethod: null,
+        paymentChannelId: null,
+      },
+    ];
+
+    const entries = buildJournal(r, chart);
+    const byId = (id: string) => entries.find((e) => e.source.id === id);
+
+    // holdDeposits: false -> both RENT and refundable line go to 2300 (combined into one credit line)
+    expect(accounts(byId('inv-ll-nohold')!)).toEqual(['1100:8000000:0', '2300:0:8000000']);
+    // holdDeposits: true -> refundable goes to 2200
+    expect(accounts(byId('inv-ll-hold')!)).toEqual([
+      '1100:8000000:0',
+      '2300:0:5000000',
+      '2200:0:3000000',
+    ]);
+
+    expect(byId('le-col-pos')!.date).toBe('2026-11-01');
+    expect(accounts(byId('le-col-pos')!)).toEqual(['2300:5000000:0', '2310:0:5000000']);
+    expect(accounts(byId('le-col-neg')!)).toEqual(['2300:0:1000000', '2310:1000000:0']);
+    expect(accounts(byId('le-comm-neg')!)).toEqual(['2310:500000:0', '4500:0:500000']);
+    expect(accounts(byId('le-comm-pos')!)).toEqual(['2310:0:100000', '4500:100000:0']);
+    expect(accounts(byId('le-exp-neg')!)).toEqual(['2310:300000:0', '5000:0:300000']);
+    expect(accounts(byId('le-exp-pos')!)).toEqual(['2310:0:300000', '5000:300000:0']);
+    expect(byId('le-dep-held')).toBeUndefined();
+    expect(accounts(byId('le-dep-app-pos')!)).toEqual(['2200:2000000:0', '2310:0:2000000']);
+    expect(accounts(byId('le-dep-app-neg')!)).toEqual(['2200:0:500000', '2310:500000:0']);
+    expect(accounts(byId('le-adj-neg')!)).toEqual(['2310:250000:0', '5950:0:250000']);
+    expect(accounts(byId('le-adj-pos')!)).toEqual(['2310:0:150000', '5950:150000:0']);
+    expect(accounts(byId('le-direct-neg')!)).toEqual(['1011:0:4000000', '2310:4000000:0']);
+    expect(accounts(byId('le-direct-pos')!)).toEqual(['1020:4000000:0', '2310:0:4000000']);
+    expect(accounts(byId('le-rem-mpesa')!)).toEqual(['2310:3000000:0', '1015:0:3000000']);
+    expect(accounts(byId('le-rem-bank')!)).toEqual(['2310:1000000:0', '1020:0:1000000']);
+    expect(accounts(byId('le-rem-cheque-rev')!)).toEqual(['2310:0:500000', '1020:500000:0']);
+
+    for (const e of entries) {
+      const d = e.lines.reduce((s, l) => s + l.debit, 0n);
+      const c = e.lines.reduce((s, l) => s + l.credit, 0n);
+      expect(d).toBe(c);
+      for (const l of e.lines) {
+        expect(l.debit).toBeGreaterThanOrEqual(0n);
+        expect(l.credit).toBeGreaterThanOrEqual(0n);
+      }
+    }
+  });
+
+  it('posts stay payments (mapped channel and no channel), stay refunds by each method, and voids (unit test 2)', () => {
+    const r = emptyRecords();
+    r.stayPayments = [
+      {
+        id: 'sp-mapped',
+        number: 'SPY-1',
+        kind: 'PAYMENT',
+        date: '2026-11-01',
+        method: 'MPESA_PAYBILL',
+        channelId: 'ch-mapped',
+        amount: 1_500_000n,
+        propertyId: 'prop-stay',
+        bookingCode: 'BK-001',
+        guestName: 'Amina Ali',
+      },
+      {
+        id: 'sp-cash',
+        number: 'SPY-2',
+        kind: 'PAYMENT',
+        date: '2026-11-02',
+        method: 'CASH',
+        channelId: null,
+        amount: 800_000n,
+        propertyId: 'prop-stay',
+        bookingCode: 'BK-002',
+        guestName: 'John Doe',
+      },
+      {
+        id: 'sp-ref-mpesa',
+        number: 'SPY-3',
+        kind: 'REFUND',
+        date: '2026-11-03',
+        method: 'MPESA_PAYBILL',
+        channelId: null,
+        amount: 300_000n,
+        propertyId: 'prop-stay',
+        bookingCode: 'BK-001',
+        guestName: 'Amina Ali',
+      },
+      {
+        id: 'sp-ref-bank',
+        number: 'SPY-4',
+        kind: 'REFUND',
+        date: '2026-11-04',
+        method: 'BANK_ACCOUNT',
+        channelId: null,
+        amount: 200_000n,
+        propertyId: 'prop-stay',
+        bookingCode: 'BK-002',
+        guestName: 'John Doe',
+      },
+      {
+        id: 'sp-ref-cash',
+        number: 'SPY-5',
+        kind: 'REFUND',
+        date: '2026-11-05',
+        method: 'CASH',
+        channelId: null,
+        amount: 100_000n,
+        propertyId: 'prop-stay',
+        bookingCode: 'BK-002',
+        guestName: 'John Doe',
+      },
+    ];
+    r.voidedStayPayments = [
+      {
+        id: 'sp-mapped',
+        number: 'SPY-1',
+        kind: 'PAYMENT',
+        date: '2026-11-06',
+        method: 'MPESA_PAYBILL',
+        channelId: 'ch-mapped',
+        amount: 1_500_000n,
+        propertyId: 'prop-stay',
+        bookingCode: 'BK-001',
+        guestName: 'Amina Ali',
+      },
+      {
+        id: 'sp-ref-mpesa',
+        number: 'SPY-3',
+        kind: 'REFUND',
+        date: '2026-11-07',
+        method: 'MPESA_PAYBILL',
+        channelId: null,
+        amount: 300_000n,
+        propertyId: 'prop-stay',
+        bookingCode: 'BK-001',
+        guestName: 'Amina Ali',
+      },
+    ];
+
+    const entries = buildJournal(r, chart);
+    const find = (kind: string, id: string) =>
+      entries.find((e) => e.source.kind === kind && e.source.id === id)!;
+
+    expect(find('STAY_PAYMENT', 'sp-mapped').memo).toBe('SPY-1 · BK-001 · Amina Ali');
+    expect(accounts(find('STAY_PAYMENT', 'sp-mapped'))).toEqual([
+      '1011:1500000:0',
+      '4600:0:1500000',
+    ]);
+    expect(find('STAY_PAYMENT', 'sp-mapped').lines[0]?.propertyId).toBe('prop-stay');
+    expect(accounts(find('STAY_PAYMENT', 'sp-cash'))).toEqual(['1000:800000:0', '4600:0:800000']);
+    expect(accounts(find('STAY_REFUND', 'sp-ref-mpesa'))).toEqual([
+      '4600:300000:0',
+      '1015:0:300000',
+    ]);
+    expect(accounts(find('STAY_REFUND', 'sp-ref-bank'))).toEqual([
+      '4600:200000:0',
+      '1020:0:200000',
+    ]);
+    expect(accounts(find('STAY_REFUND', 'sp-ref-cash'))).toEqual([
+      '4600:100000:0',
+      '1000:0:100000',
+    ]);
+    expect(accounts(find('STAY_PAYMENT_VOID', 'sp-mapped'))).toEqual([
+      '4600:1500000:0',
+      '1011:0:1500000',
+    ]);
+    expect(accounts(find('STAY_PAYMENT_VOID', 'sp-ref-mpesa'))).toEqual([
+      '1015:300000:0',
+      '4600:0:300000',
+    ]);
+
+    const tb = buildTrialBalance(entries, chart);
+    expect(tb.totals.debit).toBe(tb.totals.credit);
+  });
+
+  it('posts estate fund charges, expenses, voids and adjustments for held funds only; OPERATING unchanged (unit test 3)', () => {
+    const r = emptyRecords();
+    r.invoices = [
+      {
+        id: 'inv-funds',
+        number: 'INV-F-1',
+        issueDate: '2026-11-01',
+        propertyId: 'prop-est',
+        isLandlordProperty: false,
+        lateFeeKeptBy: null,
+        tenantName: 'Owner 1',
+        total: 1_000_000n,
+        lines: [
+          // SINKING mapped to 2610
+          {
+            kind: 'CHARGE',
+            amount: 500_000n,
+            refundable: false,
+            chargeTypeName: 'Roof Sinking',
+            fundId: 'fund-sink',
+            fundKind: 'SINKING',
+          },
+          // RESERVE unmapped -> falls back to 2600
+          {
+            kind: 'CHARGE',
+            amount: 300_000n,
+            refundable: false,
+            chargeTypeName: 'Reserve Levy',
+            fundId: 'fund-res',
+            fundKind: 'RESERVE',
+          },
+          // OPERATING -> stays regular charge income (4100)
+          {
+            kind: 'CHARGE',
+            amount: 200_000n,
+            refundable: false,
+            chargeTypeName: 'Estate Ops',
+            fundId: 'fund-op',
+            fundKind: 'OPERATING',
+          },
+        ],
+      },
+    ];
+    r.expenses = [
+      {
+        id: 'exp-sink',
+        date: '2026-11-05',
+        category: 'REPAIRS',
+        name: 'Roof patch',
+        payee: 'Roof Co',
+        amount: 400_000n,
+        propertyId: 'prop-est',
+        hasVendorBill: false,
+        vendorBillNumber: null,
+        fundId: 'fund-sink',
+        fundKind: 'SINKING',
+      },
+      {
+        id: 'exp-op',
+        date: '2026-11-06',
+        category: 'CLEANING',
+        name: 'Sweeping',
+        payee: null,
+        amount: 100_000n,
+        propertyId: 'prop-est',
+        hasVendorBill: false,
+        vendorBillNumber: null,
+        fundId: 'fund-op',
+        fundKind: 'OPERATING',
+      },
+    ];
+    r.voidedExpenses = [
+      {
+        id: 'exp-sink-void',
+        date: '2026-11-07',
+        category: 'REPAIRS',
+        name: 'Roof patch dup',
+        payee: null,
+        amount: 150_000n,
+        propertyId: 'prop-est',
+        hasVendorBill: true,
+        vendorBillNumber: 'VB-1',
+        fundId: 'fund-res',
+        fundKind: 'RESERVE',
+      },
+    ];
+    r.fundAdjustments = [
+      {
+        id: 'fadj-pos',
+        date: '2026-11-01',
+        fundId: 'fund-sink',
+        fundName: 'Roof Sinking',
+        fundKind: 'SINKING',
+        propertyId: 'prop-est',
+        amount: 1_000_000n,
+        memo: 'Opening balance',
+      },
+      {
+        id: 'fadj-neg',
+        date: '2026-11-10',
+        fundId: 'fund-res',
+        fundName: 'Reserve',
+        fundKind: 'RESERVE',
+        propertyId: 'prop-est',
+        amount: -200_000n,
+        memo: 'Correction',
+      },
+      {
+        id: 'fadj-op',
+        date: '2026-11-11',
+        fundId: 'fund-op',
+        fundName: 'Operating',
+        fundKind: 'OPERATING',
+        propertyId: 'prop-est',
+        amount: 500_000n,
+        memo: 'Ignored operating adjustment',
+      },
+    ];
+
+    const entries = buildJournal(r, chart);
+    const byId = (id: string) => entries.find((e) => e.source.id === id);
+
+    expect(accounts(byId('inv-funds')!)).toEqual([
+      '1100:1000000:0',
+      '2610:0:500000',
+      '2600:0:300000',
+      '4100:0:200000',
+    ]);
+    expect(accounts(byId('exp-sink')!)).toEqual(['2610:400000:0', '1020:0:400000']);
+    expect(accounts(byId('exp-op')!)).toEqual(['5300:100000:0', '1020:0:100000']);
+    expect(accounts(byId('exp-sink-void')!)).toEqual(['2000:150000:0', '2600:0:150000']);
+    expect(accounts(byId('fadj-pos')!)).toEqual(['3000:1000000:0', '2610:0:1000000']);
+    expect(accounts(byId('fadj-neg')!)).toEqual(['3000:0:200000', '2600:200000:0']);
+    expect(byId('fadj-op')).toBeUndefined();
+
+    const tb = buildTrialBalance(entries, chart);
+    expect(tb.totals.debit).toBe(tb.totals.credit);
   });
 });

@@ -1,5 +1,13 @@
+import { ApiError } from '../../lib/api/client';
 import { todayInNairobi } from '../../lib/dates';
 import type { AccountMappingView, AccountType, ChartAccountView } from './types';
+
+export const PROPERTY_SCOPE_ACCOUNTING_MESSAGE =
+  "The accounting pages cover the whole organisation, so they're open only to staff who can see every property.";
+
+export function isPropertyScopeError(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 403 && error.code === 'PROPERTY_SCOPE';
+}
 
 export const ACCOUNT_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9.-]{0,19}$/;
 export const MAX_ACCOUNT_NAME_LEN = 80;

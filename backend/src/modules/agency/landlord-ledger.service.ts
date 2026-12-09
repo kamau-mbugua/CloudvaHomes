@@ -20,6 +20,13 @@ import type { AdjustmentDto, LedgerQueryDto } from './agency.dto.js';
 import { AgreementsService } from './agreements.service.js';
 import { activeOrgId } from './org.js';
 
+/**
+ * Fixed system memo written on the offsetting PAYABLE COLLECTION entry when an agreement uses
+ * `LANDLORD_COLLECTS` (the tenant paid the landlord directly). Exported so the accounting journal
+ * can distinguish it from an agency-collected entry without relying on user-typed text.
+ */
+export const PAID_DIRECTLY_TO_LANDLORD_MEMO = 'Paid directly to the landlord';
+
 export interface EntryInput {
   orgId: string;
   landlordId: string;
@@ -138,7 +145,7 @@ export class LandlordLedgerService {
           bucket: 'PAYABLE',
           kind: 'COLLECTION',
           amount: -collected,
-          memo: 'Paid directly to the landlord',
+          memo: PAID_DIRECTLY_TO_LANDLORD_MEMO,
         });
       }
     }

@@ -61,8 +61,6 @@ const RENT_ONLY_KEY_SET = new Set([
   ...GATE_PERMISSIONS.map((p) => p.key),
   'work-orders:approve',
   'vendor-bills:pay',
-  'accounting:view',
-  'accounting:manage',
 ]);
 
 export const PERMISSION_CATALOGUE: PermissionGroup[] = [
@@ -238,6 +236,7 @@ export function systemRoleDefaults(kind: OrgKind): SystemRoleDefaultsMap {
               'settings:update',
               'users:delete',
               'sms:manage',
+              'accounting:manage',
             ].includes(p),
         ),
       },
@@ -250,6 +249,7 @@ export function systemRoleDefaults(kind: OrgKind): SystemRoleDefaultsMap {
           'stay-payments:refund',
           'expenses:create',
           'expenses:update',
+          'accounting:manage',
         ],
       },
       CARETAKER: {

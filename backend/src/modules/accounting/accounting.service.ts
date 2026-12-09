@@ -2,6 +2,8 @@ import { Inject, Injectable } from '@nestjs/common';
 import { formatDateOnly } from '../../common/dates/date-only.js';
 import { AppError } from '../../common/errors/app-error.js';
 import { DB, type Db } from '../../prisma/prisma.module.js';
+import { covers } from '../agency/agency-math.js';
+import { PAID_DIRECTLY_TO_LANDLORD_MEMO } from '../agency/landlord-ledger.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { orgContext } from '../auth/decorators.js';
 import { PERIOD, periodOf, todayInNairobi } from '../billing/billing-math.js';
@@ -9,6 +11,7 @@ import { requireAllProperties } from '../portfolio/property-scope.js';
 import { monthBounds } from '../reports/report-math.js';
 import {
   buildEffectiveChart,
+  HELD_FUND_KINDS,
   validateAndDiffChart,
   type EffectiveChart,
   type OrgChartContext,
@@ -19,6 +22,7 @@ import {
   isDepositRefundPaidByPayout,
   journalTotals,
   type JournalInvoiceRecord,
+  type JournalLandlordEntryRecord,
   type JournalRecords,
 } from './journal-math.js';
 import type { PutChartDto } from './accounting.dto.js';
@@ -43,7 +47,7 @@ export class AccountingService {
   ) {}
 
   private async loadOrgChartContext(): Promise<OrgChartContext> {
-    const [channels, chargeTypes] = await Promise.all([
+    const [channels, chargeTypes, funds] = await Promise.all([
       this.db.paymentChannel.findMany({
         select: { id: true, name: true, shortcode: true, kind: true },
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
@@ -51,6 +55,16 @@ export class AccountingService {
       this.db.chargeType.findMany({
         select: { name: true },
         orderBy: [{ name: 'asc' }],
+      }),
+      this.db.fund.findMany({
+        where: { kind: { in: [...HELD_FUND_KINDS] } },
+        select: {
+          id: true,
+          name: true,
+          kind: true,
+          property: { select: { name: true } },
+        },
+        orderBy: [{ property: { name: 'asc' } }, { name: 'asc' }, { id: 'asc' }],
       }),
     ]);
 
@@ -61,6 +75,12 @@ export class AccountingService {
         label: c.shortcode && !c.name.includes(c.shortcode) ? `${c.name} (${c.shortcode})` : c.name,
       })),
       chargeNames: chargeTypes.map((c) => c.name),
+      funds: funds.map((f) => ({
+        id: f.id,
+        name: f.name,
+        kind: f.kind,
+        propertyName: f.property.name,
+      })),
     };
   }
 
@@ -173,8 +193,10 @@ export class AccountingService {
 
     // monthBounds returns inclusive [start, end] date-only bounds for YYYY-MM.
     const { start: fromDate, end: toDate } = monthBounds(period);
+    const fromDateStr = formatDateOnly(fromDate);
+    const toDateStr = formatDateOnly(toDate);
     const nextMonthStart = new Date(toDate.getTime() + 86_400_000);
-    const fromTs = new Date(`${formatDateOnly(fromDate)}T00:00:00+03:00`);
+    const fromTs = new Date(`${fromDateStr}T00:00:00+03:00`);
     const toTsExclusive = new Date(`${formatDateOnly(nextMonthStart)}T00:00:00+03:00`);
 
     // Known limit (phase 24 slice 1): expenses are edited in place, so a past month's journal
@@ -182,6 +204,8 @@ export class AccountingService {
     const [
       properties,
       chargeTypes,
+      funds,
+      agreementsRaw,
       issuedInvoices,
       voidedInvoices,
       creditNotes,
@@ -191,9 +215,25 @@ export class AccountingService {
       expenses,
       voidedExpenses,
       vendorBillsPaid,
+      stayPayments,
+      voidedStayPayments,
+      fundAdjustments,
     ] = await Promise.all([
       this.db.property.findMany({ select: { id: true, landlordId: true } }),
-      this.db.chargeType.findMany({ select: { id: true, name: true } }),
+      this.db.chargeType.findMany({ select: { id: true, name: true, fundId: true } }),
+      this.db.fund.findMany({ select: { id: true, kind: true } }),
+      isAgency
+        ? this.db.managementAgreement.findMany({
+            select: {
+              landlordId: true,
+              startDate: true,
+              endDate: true,
+              propertyIds: true,
+              holdDeposits: true,
+            },
+            orderBy: { startDate: 'desc' },
+          })
+        : Promise.resolve([]),
       this.db.invoice.findMany({
         where: { issueDate: { gte: fromDate, lte: toDate } },
         include: { lines: { orderBy: { position: 'asc' } } },
@@ -259,7 +299,74 @@ export class AccountingService {
           expense: { select: { name: true } },
         },
       }),
+      this.db.stayPayment.findMany({
+        where: { receivedAt: { gte: fromTs, lt: toTsExclusive } },
+        include: {
+          booking: {
+            select: {
+              code: true,
+              propertyId: true,
+              guest: { select: { name: true } },
+            },
+          },
+        },
+      }),
+      this.db.stayPayment.findMany({
+        where: { voidedAt: { gte: fromTs, lt: toTsExclusive } },
+        include: {
+          booking: {
+            select: {
+              code: true,
+              propertyId: true,
+              guest: { select: { name: true } },
+            },
+          },
+        },
+      }),
+      this.db.fundLedgerEntry.findMany({
+        where: {
+          kind: 'ADJUSTMENT',
+          occurredAt: { gte: fromDate, lte: toDate },
+          fund: { kind: { in: [...HELD_FUND_KINDS] } },
+        },
+        include: {
+          fund: { select: { id: true, name: true, kind: true, propertyId: true } },
+        },
+      }),
     ]);
+
+    const issuedInvoiceIds = issuedInvoices.map((i) => i.id);
+    const landlordEntriesRaw = isAgency
+      ? await this.db.landlordLedgerEntry.findMany({
+          where: {
+            bucket: 'PAYABLE',
+            OR: [
+              { occurredAt: { gte: fromDate, lte: toDate } },
+              ...(issuedInvoiceIds.length > 0
+                ? [
+                    {
+                      kind: 'COLLECTION' as const,
+                      invoiceId: { in: issuedInvoiceIds },
+                      occurredAt: { lte: toDate },
+                    },
+                  ]
+                : []),
+            ],
+          },
+          include: { landlord: { select: { name: true } } },
+        })
+      : [];
+
+    const leInvoiceIds = new Set<string>();
+    const lePaymentIds = new Set<string>();
+    const leExpenseIds = new Set<string>();
+    const leRemittanceIds = new Set<string>();
+    for (const le of landlordEntriesRaw) {
+      if (le.invoiceId) leInvoiceIds.add(le.invoiceId);
+      if (le.paymentId) lePaymentIds.add(le.paymentId);
+      if (le.expenseId) leExpenseIds.add(le.expenseId);
+      if (le.remittanceId) leRemittanceIds.add(le.remittanceId);
+    }
 
     const tenantIds = new Set<string>();
     for (const inv of issuedInvoices) tenantIds.add(inv.tenantId);
@@ -269,39 +376,142 @@ export class AccountingService {
     for (const a of allocations) tenantIds.add(a.invoice.tenantId);
     for (const d of depositTxs) tenantIds.add(d.tenancy.tenantId);
 
-    const tenants =
+    const [tenants, leInvoices, lePayments, leExpenses, leRemittances] = await Promise.all([
       tenantIds.size > 0
-        ? await this.db.tenant.findMany({
+        ? this.db.tenant.findMany({
             where: { id: { in: [...tenantIds] } },
             select: { id: true, firstName: true, lastName: true },
           })
-        : [];
+        : Promise.resolve([]),
+      leInvoiceIds.size > 0
+        ? this.db.invoice.findMany({
+            where: { id: { in: [...leInvoiceIds] } },
+            select: { id: true, number: true, issueDate: true },
+          })
+        : Promise.resolve([]),
+      lePaymentIds.size > 0
+        ? this.db.payment.findMany({
+            where: { id: { in: [...lePaymentIds] } },
+            select: { id: true, number: true, method: true, channelId: true },
+          })
+        : Promise.resolve([]),
+      leExpenseIds.size > 0
+        ? this.db.expense.findMany({
+            where: { id: { in: [...leExpenseIds] } },
+            select: { id: true, category: true },
+          })
+        : Promise.resolve([]),
+      leRemittanceIds.size > 0
+        ? this.db.remittance.findMany({
+            where: { id: { in: [...leRemittanceIds] } },
+            select: { id: true, number: true, method: true },
+          })
+        : Promise.resolve([]),
+    ]);
+
     const tenantNameById = new Map(
       tenants.map((t) => [t.id, `${t.firstName} ${t.lastName}`.trim()]),
     );
     const landlordByProperty = new Map(properties.map((p) => [p.id, p.landlordId]));
-    const chargeNameById = new Map(chargeTypes.map((c) => [c.id, c.name]));
+    const chargeById = new Map(chargeTypes.map((c) => [c.id, c]));
+    const fundKindById = new Map(funds.map((f) => [f.id, f.kind]));
+    const agreements = agreementsRaw.map((a) => ({
+      landlordId: a.landlordId,
+      startDate: formatDateOnly(a.startDate),
+      endDate: a.endDate ? formatDateOnly(a.endDate) : null,
+      propertyIds: a.propertyIds,
+      holdDeposits: a.holdDeposits,
+    }));
+
+    const leInvoiceById = new Map(leInvoices.map((i) => [i.id, i]));
+    const lePaymentById = new Map(lePayments.map((p) => [p.id, p]));
+    const leExpenseById = new Map(leExpenses.map((e) => [e.id, e]));
+    const leRemittanceById = new Map(leRemittances.map((r) => [r.id, r]));
 
     const isLandlordProp = (propertyId: string) =>
       isAgency && (landlordByProperty.get(propertyId) ?? null) !== null;
 
-    const mapInvoice = (inv: (typeof issuedInvoices)[number]): JournalInvoiceRecord => ({
-      id: inv.id,
-      number: inv.number,
-      issueDate: formatDateOnly(inv.issueDate),
-      voidedDate: inv.voidedAt ? todayInNairobi(inv.voidedAt) : null,
-      propertyId: inv.propertyId,
-      isLandlordProperty: isLandlordProp(inv.propertyId),
-      lateFeeKeptBy: inv.lateFeeKeptBy,
-      tenantName: tenantNameById.get(inv.tenantId) ?? '',
-      total: inv.total,
-      lines: inv.lines.map((l) => ({
-        kind: l.kind,
-        amount: l.amount,
-        refundable: l.refundable,
-        chargeTypeName: l.chargeTypeId ? (chargeNameById.get(l.chargeTypeId) ?? null) : null,
-      })),
-    });
+    const holdDepositsFor = (propertyId: string, issueDate: string): boolean => {
+      if (!isAgency) return true;
+      const landlordId = landlordByProperty.get(propertyId) ?? null;
+      if (!landlordId) return true;
+      const match = agreements.find(
+        (a) => a.landlordId === landlordId && covers(a, propertyId, issueDate),
+      );
+      return match ? match.holdDeposits : true;
+    };
+
+    const mapInvoice = (inv: (typeof issuedInvoices)[number]): JournalInvoiceRecord => {
+      const issueDate = formatDateOnly(inv.issueDate);
+      return {
+        id: inv.id,
+        number: inv.number,
+        issueDate,
+        voidedDate: inv.voidedAt ? todayInNairobi(inv.voidedAt) : null,
+        propertyId: inv.propertyId,
+        isLandlordProperty: isLandlordProp(inv.propertyId),
+        holdDeposits: holdDepositsFor(inv.propertyId, issueDate),
+        lateFeeKeptBy: inv.lateFeeKeptBy,
+        tenantName: tenantNameById.get(inv.tenantId) ?? '',
+        total: inv.total,
+        lines: inv.lines.map((l) => {
+          const ct = l.chargeTypeId ? chargeById.get(l.chargeTypeId) : undefined;
+          const fundId = ct?.fundId ?? null;
+          return {
+            kind: l.kind,
+            amount: l.amount,
+            refundable: l.refundable,
+            chargeTypeName: ct?.name ?? null,
+            fundId,
+            fundKind: fundId ? (fundKindById.get(fundId) ?? null) : null,
+          };
+        }),
+      };
+    };
+
+    const landlordEntries: JournalLandlordEntryRecord[] = [];
+    for (const le of landlordEntriesRaw) {
+      const occurredAt = formatDateOnly(le.occurredAt);
+      const inv = le.invoiceId ? leInvoiceById.get(le.invoiceId) : undefined;
+      const invoiceIssueDate = inv ? formatDateOnly(inv.issueDate) : null;
+      if (le.kind === 'COLLECTION' && invoiceIssueDate) {
+        const postDate = invoiceIssueDate > occurredAt ? invoiceIssueDate : occurredAt;
+        if (postDate < fromDateStr || postDate > toDateStr) continue;
+      }
+      const pay = le.paymentId ? lePaymentById.get(le.paymentId) : undefined;
+      const exp = le.expenseId ? leExpenseById.get(le.expenseId) : undefined;
+      const rem = le.remittanceId ? leRemittanceById.get(le.remittanceId) : undefined;
+      const number =
+        le.kind === 'REMITTANCE'
+          ? (rem?.number ?? null)
+          : le.kind === 'EXPENSE'
+            ? null
+            : (inv?.number ?? pay?.number ?? null);
+
+      landlordEntries.push({
+        id: le.id,
+        bucket: le.bucket,
+        kind: le.kind,
+        occurredAt,
+        invoiceIssueDate,
+        amount: le.amount,
+        propertyId: le.propertyId,
+        landlordName: le.landlord.name,
+        memo: le.memo,
+        number,
+        expenseCategory: exp?.category ?? null,
+        remittanceMethod: rem?.method ?? null,
+        // There is no dedicated column marking the offsetting entry written by LANDLORD_COLLECTS;
+        // LandlordLedgerService writes fixed system text PAID_DIRECTLY_TO_LANDLORD_MEMO on a
+        // COLLECTION entry, so we match that shared constant here.
+        paidDirectlyToLandlord:
+          le.kind === 'COLLECTION' &&
+          le.memo === PAID_DIRECTLY_TO_LANDLORD_MEMO &&
+          pay !== undefined,
+        paymentMethod: pay?.method ?? null,
+        paymentChannelId: pay?.channelId ?? null,
+      });
+    }
 
     return {
       invoices: issuedInvoices.map(mapInvoice),
@@ -357,6 +567,8 @@ export class AccountingService {
         propertyId: e.propertyId,
         hasVendorBill: e.vendorBill !== null,
         vendorBillNumber: e.vendorBill?.number ?? null,
+        fundId: e.fundId,
+        fundKind: e.fundId ? (fundKindById.get(e.fundId) ?? null) : null,
       })),
       voidedExpenses: voidedExpenses.map((e) => ({
         id: e.id,
@@ -368,6 +580,8 @@ export class AccountingService {
         propertyId: e.propertyId,
         hasVendorBill: e.vendorBill !== null,
         vendorBillNumber: e.vendorBill?.number ?? null,
+        fundId: e.fundId,
+        fundKind: e.fundId ? (fundKindById.get(e.fundId) ?? null) : null,
       })),
       vendorBillsPaid: vendorBillsPaid
         .filter((vb) => vb.paidOn !== null && vb.paidMethod !== null)
@@ -382,6 +596,41 @@ export class AccountingService {
           expenseName: vb.expense.name,
           vendorName: vb.vendor.name,
         })),
+      landlordEntries,
+      stayPayments: stayPayments.map((sp) => ({
+        id: sp.id,
+        number: sp.number,
+        kind: sp.kind,
+        date: todayInNairobi(sp.receivedAt),
+        method: sp.method,
+        channelId: sp.channelId,
+        amount: sp.amount,
+        propertyId: sp.booking.propertyId,
+        bookingCode: sp.booking.code,
+        guestName: sp.booking.guest?.name ?? '',
+      })),
+      voidedStayPayments: voidedStayPayments.map((sp) => ({
+        id: sp.id,
+        number: sp.number,
+        kind: sp.kind,
+        date: todayInNairobi(sp.voidedAt!),
+        method: sp.method,
+        channelId: sp.channelId,
+        amount: sp.amount,
+        propertyId: sp.booking.propertyId,
+        bookingCode: sp.booking.code,
+        guestName: sp.booking.guest?.name ?? '',
+      })),
+      fundAdjustments: fundAdjustments.map((adj) => ({
+        id: adj.id,
+        date: formatDateOnly(adj.occurredAt),
+        fundId: adj.fund.id,
+        fundName: adj.fund.name,
+        fundKind: adj.fund.kind,
+        propertyId: adj.fund.propertyId,
+        amount: adj.amount,
+        memo: adj.memo,
+      })),
     };
   }
 

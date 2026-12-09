@@ -1,13 +1,21 @@
 import type {
   AccountType,
   ExpenseCategory,
+  FundKind,
+  LedgerBucket,
+  LedgerKind,
   LineKind,
   PaymentMethod,
+  PayoutMethod,
+  StayPaymentKind,
   VendorBillPaidMethod,
 } from '../../generated/prisma/client.js';
 import {
   cashInKeyForPaymentMethod,
   chargePostingKey,
+  isHeldFundKind,
+  moneyOutKeyForRemittanceMethod,
+  moneyOutKeyForStayMethod,
   moneyOutKeyForVendorBillMethod,
   type EffectiveChart,
 } from './chart.js';
@@ -22,7 +30,17 @@ export type JournalSourceKind =
   | 'DEPOSIT_REFUND'
   | 'EXPENSE'
   | 'EXPENSE_VOID'
-  | 'VENDOR_BILL_PAID';
+  | 'VENDOR_BILL_PAID'
+  | 'LANDLORD_COLLECTION'
+  | 'LANDLORD_COMMISSION'
+  | 'LANDLORD_EXPENSE'
+  | 'LANDLORD_DEPOSIT'
+  | 'LANDLORD_ADJUSTMENT'
+  | 'REMITTANCE'
+  | 'STAY_PAYMENT'
+  | 'STAY_REFUND'
+  | 'STAY_PAYMENT_VOID'
+  | 'FUND_ADJUSTMENT';
 
 const SOURCE_ORDER: Record<JournalSourceKind, number> = {
   INVOICE: 0,
@@ -35,6 +53,16 @@ const SOURCE_ORDER: Record<JournalSourceKind, number> = {
   EXPENSE: 7,
   EXPENSE_VOID: 8,
   VENDOR_BILL_PAID: 9,
+  LANDLORD_COLLECTION: 10,
+  LANDLORD_COMMISSION: 11,
+  LANDLORD_EXPENSE: 12,
+  LANDLORD_DEPOSIT: 13,
+  LANDLORD_ADJUSTMENT: 14,
+  REMITTANCE: 15,
+  STAY_PAYMENT: 16,
+  STAY_REFUND: 17,
+  STAY_PAYMENT_VOID: 18,
+  FUND_ADJUSTMENT: 19,
 };
 
 export interface JournalInvoiceRecord {
@@ -44,6 +72,8 @@ export interface JournalInvoiceRecord {
   voidedDate?: string | null;
   propertyId: string;
   isLandlordProperty: boolean;
+  /** Whether the agency holds refundable deposits for this property on this issueDate (default true). */
+  holdDeposits?: boolean;
   lateFeeKeptBy: 'LANDLORD' | 'AGENCY' | null;
   tenantName: string;
   total: bigint;
@@ -52,7 +82,51 @@ export interface JournalInvoiceRecord {
     amount: bigint;
     refundable: boolean;
     chargeTypeName: string | null;
+    fundId?: string | null;
+    fundKind?: FundKind | null;
   }[];
+}
+
+export interface JournalLandlordEntryRecord {
+  id: string;
+  bucket?: LedgerBucket;
+  kind: LedgerKind;
+  occurredAt: string;
+  invoiceIssueDate: string | null;
+  amount: bigint;
+  propertyId: string | null;
+  landlordName: string;
+  memo: string | null;
+  number: string | null;
+  expenseCategory: ExpenseCategory | null;
+  remittanceMethod: PayoutMethod | null;
+  paidDirectlyToLandlord: boolean;
+  paymentMethod: PaymentMethod | null;
+  paymentChannelId: string | null;
+}
+
+export interface JournalStayPaymentRecord {
+  id: string;
+  number: string;
+  kind: StayPaymentKind;
+  date: string;
+  method: PaymentMethod;
+  channelId: string | null;
+  amount: bigint;
+  propertyId: string;
+  bookingCode: string;
+  guestName: string;
+}
+
+export interface JournalFundAdjustmentRecord {
+  id: string;
+  date: string;
+  fundId: string;
+  fundName: string;
+  fundKind: FundKind;
+  propertyId: string;
+  amount: bigint;
+  memo: string | null;
 }
 
 export interface JournalRecords {
@@ -107,6 +181,8 @@ export interface JournalRecords {
     propertyId: string;
     hasVendorBill: boolean;
     vendorBillNumber: string | null;
+    fundId?: string | null;
+    fundKind?: FundKind | null;
   }[];
   voidedExpenses: {
     id: string;
@@ -118,6 +194,8 @@ export interface JournalRecords {
     propertyId: string;
     hasVendorBill: boolean;
     vendorBillNumber: string | null;
+    fundId?: string | null;
+    fundKind?: FundKind | null;
   }[];
   vendorBillsPaid: {
     id: string;
@@ -130,6 +208,10 @@ export interface JournalRecords {
     expenseName: string;
     vendorName: string;
   }[];
+  landlordEntries?: JournalLandlordEntryRecord[];
+  stayPayments?: JournalStayPaymentRecord[];
+  voidedStayPayments?: JournalStayPaymentRecord[];
+  fundAdjustments?: JournalFundAdjustmentRecord[];
 }
 
 export interface JournalLine {
@@ -188,12 +270,23 @@ interface RawPosting {
 }
 
 function invoiceLineCreditKey(
-  inv: Pick<JournalInvoiceRecord, 'isLandlordProperty' | 'lateFeeKeptBy'>,
+  inv: Pick<JournalInvoiceRecord, 'isLandlordProperty' | 'holdDeposits' | 'lateFeeKeptBy'>,
   line: JournalInvoiceRecord['lines'][number],
 ): string {
-  if (line.refundable) return 'DEPOSITS_HELD';
+  if (line.refundable) {
+    if (inv.isLandlordProperty && inv.holdDeposits === false) {
+      return 'LANDLORD_BILLED';
+    }
+    return 'DEPOSITS_HELD';
+  }
   if (inv.isLandlordProperty && !(line.kind === 'LATE_FEE' && inv.lateFeeKeptBy === 'AGENCY')) {
     return 'LANDLORD_BILLED';
+  }
+  // Known limit (phase 24 slice 2): sinking/reserve/levy fund accounts are credited on billing
+  // while KodiHQ's fund balance counts collections, so they differ by unpaid amounts; credit
+  // notes on fund invoices still debit 4950 (INCOME_CREDIT_NOTES).
+  if (line.kind === 'CHARGE' && line.fundId && isHeldFundKind(line.fundKind)) {
+    return `FUND:${line.fundId}`;
   }
   switch (line.kind) {
     case 'RENT':
@@ -207,6 +300,17 @@ function invoiceLineCreditKey(
     case 'ADJUSTMENT':
       return 'INCOME_ADJUSTMENT';
   }
+}
+
+function resolveCashInKey(
+  method: PaymentMethod,
+  channelId: string | null,
+  chart: EffectiveChart,
+): string {
+  if (method === 'DEPOSIT') return 'DEPOSITS_HELD';
+  return channelId && chart.mappingByKey.has(`CHANNEL:${channelId}`)
+    ? `CHANNEL:${channelId}`
+    : cashInKeyForPaymentMethod(method);
 }
 
 function finalizeEntry(
@@ -394,6 +498,8 @@ export function buildJournal(records: JournalRecords, chart: EffectiveChart): Jo
   }
 
   for (const exp of records.expenses) {
+    const debitKey =
+      exp.fundId && isHeldFundKind(exp.fundKind) ? `FUND:${exp.fundId}` : `EXPENSE:${exp.category}`;
     const creditKey = exp.hasVendorBill ? 'ACCOUNTS_PAYABLE' : 'MONEY_OUT:BANK';
     push(
       finalizeEntry(
@@ -401,7 +507,7 @@ export function buildJournal(records: JournalRecords, chart: EffectiveChart): Jo
         { kind: 'EXPENSE', id: exp.id, number: exp.vendorBillNumber ?? exp.id.slice(0, 8) },
         expenseMemo(exp.name, exp.payee),
         [
-          { key: `EXPENSE:${exp.category}`, signed: exp.amount, propertyId: exp.propertyId },
+          { key: debitKey, signed: exp.amount, propertyId: exp.propertyId },
           { key: creditKey, signed: -exp.amount, propertyId: exp.propertyId },
         ],
         chart,
@@ -410,6 +516,8 @@ export function buildJournal(records: JournalRecords, chart: EffectiveChart): Jo
   }
 
   for (const exp of records.voidedExpenses) {
+    const expKey =
+      exp.fundId && isHeldFundKind(exp.fundKind) ? `FUND:${exp.fundId}` : `EXPENSE:${exp.category}`;
     const creditKey = exp.hasVendorBill ? 'ACCOUNTS_PAYABLE' : 'MONEY_OUT:BANK';
     push(
       finalizeEntry(
@@ -418,7 +526,7 @@ export function buildJournal(records: JournalRecords, chart: EffectiveChart): Jo
         `Void ${expenseMemo(exp.name, exp.payee)}`,
         [
           { key: creditKey, signed: exp.amount, propertyId: exp.propertyId },
-          { key: `EXPENSE:${exp.category}`, signed: -exp.amount, propertyId: exp.propertyId },
+          { key: expKey, signed: -exp.amount, propertyId: exp.propertyId },
         ],
         chart,
       ),
@@ -448,6 +556,207 @@ export function buildJournal(records: JournalRecords, chart: EffectiveChart): Jo
         { kind: 'VENDOR_BILL_PAID', id: vb.id, number: vb.number },
         `${vb.number} · ${vb.expenseName} · ${vb.vendorName}`,
         postings,
+        chart,
+      ),
+    );
+  }
+
+  for (const le of records.landlordEntries ?? []) {
+    if (le.amount === 0n || le.bucket === 'DEPOSIT_HELD') continue;
+    const number = le.number ?? le.id.slice(0, 8);
+    const memo = le.memo?.trim() ? `${le.landlordName} · ${le.memo.trim()}` : le.landlordName;
+
+    switch (le.kind) {
+      case 'COLLECTION': {
+        const date =
+          le.invoiceIssueDate && le.invoiceIssueDate > le.occurredAt
+            ? le.invoiceIssueDate
+            : le.occurredAt;
+        const otherKey =
+          le.paidDirectlyToLandlord && le.paymentMethod
+            ? resolveCashInKey(le.paymentMethod, le.paymentChannelId, chart)
+            : 'LANDLORD_BILLED';
+        push(
+          finalizeEntry(
+            date,
+            { kind: 'LANDLORD_COLLECTION', id: le.id, number },
+            memo,
+            [
+              { key: otherKey, signed: le.amount, propertyId: le.propertyId },
+              { key: 'LANDLORD_PAYABLE', signed: -le.amount, propertyId: le.propertyId },
+            ],
+            chart,
+          ),
+        );
+        break;
+      }
+      case 'COMMISSION': {
+        push(
+          finalizeEntry(
+            le.occurredAt,
+            { kind: 'LANDLORD_COMMISSION', id: le.id, number },
+            memo,
+            [
+              { key: 'LANDLORD_PAYABLE', signed: -le.amount, propertyId: le.propertyId },
+              { key: 'INCOME_COMMISSION', signed: le.amount, propertyId: le.propertyId },
+            ],
+            chart,
+          ),
+        );
+        break;
+      }
+      case 'EXPENSE': {
+        const expKey = `EXPENSE:${le.expenseCategory ?? 'OTHER'}`;
+        push(
+          finalizeEntry(
+            le.occurredAt,
+            { kind: 'LANDLORD_EXPENSE', id: le.id, number },
+            memo,
+            [
+              { key: 'LANDLORD_PAYABLE', signed: -le.amount, propertyId: le.propertyId },
+              { key: expKey, signed: le.amount, propertyId: le.propertyId },
+            ],
+            chart,
+          ),
+        );
+        break;
+      }
+      case 'DEPOSIT': {
+        push(
+          finalizeEntry(
+            le.occurredAt,
+            { kind: 'LANDLORD_DEPOSIT', id: le.id, number },
+            memo,
+            [
+              { key: 'DEPOSITS_HELD', signed: le.amount, propertyId: le.propertyId },
+              { key: 'LANDLORD_PAYABLE', signed: -le.amount, propertyId: le.propertyId },
+            ],
+            chart,
+          ),
+        );
+        break;
+      }
+      case 'ADJUSTMENT': {
+        push(
+          finalizeEntry(
+            le.occurredAt,
+            { kind: 'LANDLORD_ADJUSTMENT', id: le.id, number },
+            memo,
+            [
+              { key: 'LANDLORD_PAYABLE', signed: -le.amount, propertyId: le.propertyId },
+              { key: 'LANDLORD_ADJUSTMENTS', signed: le.amount, propertyId: le.propertyId },
+            ],
+            chart,
+          ),
+        );
+        break;
+      }
+      case 'REMITTANCE': {
+        push(
+          finalizeEntry(
+            le.occurredAt,
+            { kind: 'REMITTANCE', id: le.id, number },
+            memo,
+            [
+              { key: 'LANDLORD_PAYABLE', signed: -le.amount, propertyId: le.propertyId },
+              {
+                key: moneyOutKeyForRemittanceMethod(le.remittanceMethod ?? 'BANK'),
+                signed: le.amount,
+                propertyId: le.propertyId,
+              },
+            ],
+            chart,
+          ),
+        );
+        break;
+      }
+    }
+  }
+
+  for (const sp of records.stayPayments ?? []) {
+    const memo = `${sp.number} · ${sp.bookingCode} · ${sp.guestName}`;
+    if (sp.kind === 'PAYMENT') {
+      const debitKey = resolveCashInKey(sp.method, sp.channelId, chart);
+      push(
+        finalizeEntry(
+          sp.date,
+          { kind: 'STAY_PAYMENT', id: sp.id, number: sp.number },
+          memo,
+          [
+            { key: debitKey, signed: sp.amount, propertyId: sp.propertyId },
+            { key: 'STAY_INCOME', signed: -sp.amount, propertyId: sp.propertyId },
+          ],
+          chart,
+        ),
+      );
+    } else {
+      const creditKey = moneyOutKeyForStayMethod(
+        sp.method === 'DEPOSIT' ? 'BANK_ACCOUNT' : sp.method,
+      );
+      push(
+        finalizeEntry(
+          sp.date,
+          { kind: 'STAY_REFUND', id: sp.id, number: sp.number },
+          memo,
+          [
+            { key: 'STAY_INCOME', signed: sp.amount, propertyId: sp.propertyId },
+            { key: creditKey, signed: -sp.amount, propertyId: sp.propertyId },
+          ],
+          chart,
+        ),
+      );
+    }
+  }
+
+  for (const sp of records.voidedStayPayments ?? []) {
+    const memo = `Void ${sp.number} · ${sp.bookingCode} · ${sp.guestName}`;
+    if (sp.kind === 'PAYMENT') {
+      const cashKey = resolveCashInKey(sp.method, sp.channelId, chart);
+      push(
+        finalizeEntry(
+          sp.date,
+          { kind: 'STAY_PAYMENT_VOID', id: sp.id, number: sp.number },
+          memo,
+          [
+            { key: 'STAY_INCOME', signed: sp.amount, propertyId: sp.propertyId },
+            { key: cashKey, signed: -sp.amount, propertyId: sp.propertyId },
+          ],
+          chart,
+        ),
+      );
+    } else {
+      const moneyOutKey = moneyOutKeyForStayMethod(
+        sp.method === 'DEPOSIT' ? 'BANK_ACCOUNT' : sp.method,
+      );
+      push(
+        finalizeEntry(
+          sp.date,
+          { kind: 'STAY_PAYMENT_VOID', id: sp.id, number: sp.number },
+          memo,
+          [
+            { key: moneyOutKey, signed: sp.amount, propertyId: sp.propertyId },
+            { key: 'STAY_INCOME', signed: -sp.amount, propertyId: sp.propertyId },
+          ],
+          chart,
+        ),
+      );
+    }
+  }
+
+  for (const adj of records.fundAdjustments ?? []) {
+    if (adj.amount === 0n || !isHeldFundKind(adj.fundKind)) continue;
+    const memo = adj.memo?.trim()
+      ? `${adj.fundName} · ${adj.memo.trim()}`
+      : `${adj.fundName} · adjustment`;
+    push(
+      finalizeEntry(
+        adj.date,
+        { kind: 'FUND_ADJUSTMENT', id: adj.id, number: adj.id.slice(0, 8) },
+        memo,
+        [
+          { key: 'OPENING_BALANCES', signed: adj.amount, propertyId: adj.propertyId },
+          { key: `FUND:${adj.fundId}`, signed: -adj.amount, propertyId: adj.propertyId },
+        ],
         chart,
       ),
     );

@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { ApiError } from '../../lib/api/client';
 import {
+  PROPERTY_SCOPE_ACCOUNTING_MESSAGE,
   canRemoveAccount,
   defaultAccountingPeriod,
+  isPropertyScopeError,
   readAccountingTab,
   validateChartDraft,
   type ChartDraftAccount,
@@ -110,5 +113,27 @@ describe('accounting rules', () => {
         [{ code: '4100' }],
       ),
     ).toBe(true);
+  });
+
+  it('recognises 403 PROPERTY_SCOPE as the property-limited accounting refusal', () => {
+    expect(
+      isPropertyScopeError(
+        new ApiError({ status: 403, code: 'PROPERTY_SCOPE', message: 'All properties required' }),
+      ),
+    ).toBe(true);
+    expect(
+      isPropertyScopeError(
+        new ApiError({ status: 403, code: 'FORBIDDEN', message: 'Missing permission' }),
+      ),
+    ).toBe(false);
+    expect(
+      isPropertyScopeError(
+        new ApiError({ status: 500, code: 'PROPERTY_SCOPE', message: 'Server error' }),
+      ),
+    ).toBe(false);
+    expect(isPropertyScopeError(new Error('Network error'))).toBe(false);
+    expect(PROPERTY_SCOPE_ACCOUNTING_MESSAGE).toBe(
+      "The accounting pages cover the whole organisation, so they're open only to staff who can see every property.",
+    );
   });
 });

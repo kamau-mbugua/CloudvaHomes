@@ -2,9 +2,17 @@ import type {
   AccountType,
   ChannelKind,
   ExpenseCategory,
+  FundKind,
   PaymentMethod,
+  PayoutMethod,
   VendorBillPaidMethod,
 } from '../../generated/prisma/client.js';
+
+export const HELD_FUND_KINDS: readonly FundKind[] = ['SINKING', 'RESERVE', 'LEVY'] as const;
+
+export function isHeldFundKind(kind: FundKind | null | undefined): boolean {
+  return kind === 'SINKING' || kind === 'RESERVE' || kind === 'LEVY';
+}
 
 export const ACCOUNT_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9.-]{0,19}$/;
 export const MAX_ACCOUNT_NAME_LEN = 80;
@@ -25,12 +33,16 @@ export const DEFAULT_ACCOUNTS: readonly DefaultAccountDef[] = [
   { code: '2100', name: 'Tenant prepayments', type: 'LIABILITY' },
   { code: '2200', name: 'Tenant deposits held', type: 'LIABILITY' },
   { code: '2300', name: 'Rent billed for landlords', type: 'LIABILITY' },
+  { code: '2310', name: 'Landlord funds payable', type: 'LIABILITY' },
   { code: '2400', name: 'Withholding tax payable', type: 'LIABILITY' },
+  { code: '2600', name: 'Sinking and reserve funds held', type: 'LIABILITY' },
   { code: '3000', name: 'Opening balances', type: 'EQUITY' },
   { code: '4000', name: 'Rent income', type: 'INCOME' },
   { code: '4100', name: 'Service charges and utilities', type: 'INCOME' },
   { code: '4200', name: 'Move-in fees', type: 'INCOME' },
   { code: '4300', name: 'Late fees', type: 'INCOME' },
+  { code: '4500', name: 'Commission income', type: 'INCOME' },
+  { code: '4600', name: 'Stay income', type: 'INCOME' },
   { code: '4900', name: 'Other income', type: 'INCOME' },
   { code: '4950', name: 'Credit notes and allowances', type: 'INCOME' },
   { code: '5000', name: 'Repairs and maintenance', type: 'EXPENSE' },
@@ -43,6 +55,7 @@ export const DEFAULT_ACCOUNTS: readonly DefaultAccountDef[] = [
   { code: '5700', name: 'Management fees', type: 'EXPENSE' },
   { code: '5800', name: 'Rent paid', type: 'EXPENSE' },
   { code: '5900', name: 'Other expenses', type: 'EXPENSE' },
+  { code: '5950', name: 'Landlord adjustments', type: 'EXPENSE' },
 ] as const;
 
 export const DEFAULT_ACCOUNT_MAP = new Map<string, DefaultAccountDef>(
@@ -111,6 +124,20 @@ export const FIXED_POSTING_KEYS: readonly FixedPostingKeyDef[] = [
     group: 'Balances',
     type: 'LIABILITY',
     defaultCode: '2300',
+  },
+  {
+    key: 'LANDLORD_PAYABLE',
+    label: 'Landlord funds payable',
+    group: 'Balances',
+    type: 'LIABILITY',
+    defaultCode: '2310',
+  },
+  {
+    key: 'FUNDS_HELD',
+    label: 'Sinking and reserve funds held',
+    group: 'Balances',
+    type: 'LIABILITY',
+    defaultCode: '2600',
   },
   {
     key: 'ACCOUNTS_PAYABLE',
@@ -204,6 +231,20 @@ export const FIXED_POSTING_KEYS: readonly FixedPostingKeyDef[] = [
     defaultCode: '4300',
   },
   {
+    key: 'INCOME_COMMISSION',
+    label: 'Commission income',
+    group: 'Income',
+    type: 'INCOME',
+    defaultCode: '4500',
+  },
+  {
+    key: 'STAY_INCOME',
+    label: 'Stay income',
+    group: 'Income',
+    type: 'INCOME',
+    defaultCode: '4600',
+  },
+  {
     key: 'INCOME_ADJUSTMENT',
     label: 'Other income & adjustments',
     group: 'Income',
@@ -224,6 +265,13 @@ export const FIXED_POSTING_KEYS: readonly FixedPostingKeyDef[] = [
     type: 'EXPENSE' as AccountType,
     defaultCode: String(5000 + i * 100),
   })),
+  {
+    key: 'LANDLORD_ADJUSTMENTS',
+    label: 'Landlord adjustments',
+    group: 'Expenses',
+    type: 'EXPENSE',
+    defaultCode: '5950',
+  },
 ];
 
 export const FIXED_POSTING_KEY_MAP = new Map<string, FixedPostingKeyDef>(
@@ -259,6 +307,29 @@ export function moneyOutKeyForVendorBillMethod(method: VendorBillPaidMethod): st
   }
 }
 
+export function moneyOutKeyForRemittanceMethod(method: PayoutMethod): string {
+  switch (method) {
+    case 'MPESA':
+      return 'MONEY_OUT:MPESA';
+    case 'BANK':
+    case 'CHEQUE':
+      return 'MONEY_OUT:BANK';
+  }
+}
+
+export function moneyOutKeyForStayMethod(method: Exclude<PaymentMethod, 'DEPOSIT'>): string {
+  switch (method) {
+    case 'MPESA_PAYBILL':
+    case 'MPESA_TILL':
+      return 'MONEY_OUT:MPESA';
+    case 'BANK_ACCOUNT':
+    case 'CHEQUE':
+      return 'MONEY_OUT:BANK';
+    case 'CASH':
+      return 'MONEY_OUT:CASH';
+  }
+}
+
 export function chargePostingKey(chargeTypeName: string): string {
   return `CHARGE:${chargeTypeName.trim().toLowerCase()}`;
 }
@@ -266,6 +337,7 @@ export function chargePostingKey(chargeTypeName: string): string {
 export interface OrgChartContext {
   channels: { id: string; label: string; kind: ChannelKind }[];
   chargeNames: string[];
+  funds?: { id: string; name: string; propertyName: string; kind: FundKind }[];
 }
 
 export interface StoredAccount {
@@ -354,6 +426,18 @@ function buildKeySpecs(orgCtx: OrgChartContext): KeySpec[] {
     });
   }
 
+  for (const f of orgCtx.funds ?? []) {
+    if (!isHeldFundKind(f.kind)) continue;
+    specs.push({
+      key: `FUND:${f.id}`,
+      label: `${f.name} · ${f.propertyName} (fund)`,
+      group: 'Funds',
+      type: 'LIABILITY',
+      defaultCode: null,
+      parentKey: 'FUNDS_HELD',
+    });
+  }
+
   return specs;
 }
 
@@ -429,6 +513,9 @@ export function buildEffectiveChart(
     }
     if (key.startsWith('CHARGE:')) {
       return resolve('INCOME_CHARGE');
+    }
+    if (key.startsWith('FUND:')) {
+      return resolve('FUNDS_HELD');
     }
     throw new Error(`Unknown posting key: ${key}`);
   };
