@@ -670,7 +670,8 @@ export class PublicSiteService {
         limit: 20,
         windowSeconds: 3600,
       };
-      if (await this.rateLimit.isLimited(promoLimit)) {
+      const attempt = await this.rateLimit.take(promoLimit);
+      if (!attempt.ok) {
         promoResult = {
           code: normalizePromoCode(rawPromo),
           applied: false,
@@ -685,6 +686,7 @@ export class PublicSiteService {
           todayInNairobi(),
         );
         if (checked.problem === null && checked.row) {
+          await this.rateLimit.refund(promoLimit, attempt.windowStart);
           promoPrice = {
             code: checked.row.code,
             kind: checked.row.kind,
@@ -694,19 +696,6 @@ export class PublicSiteService {
           promoResult = { code: checked.code, applied: true, problem: null };
         } else {
           promoResult = { code: checked.code, applied: false, problem: checked.problem };
-          try {
-            await this.rateLimit.hit(promoLimit);
-          } catch (e) {
-            if (e instanceof AppError && e.code === 'RATE_LIMITED') {
-              promoResult = {
-                code: checked.code,
-                applied: false,
-                problem: 'Too many codes tried. Try again later.',
-              };
-            } else {
-              throw e;
-            }
-          }
         }
       }
     }

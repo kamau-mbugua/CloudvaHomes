@@ -814,4 +814,91 @@ describe('Phase 21, slice 4 — Promo codes (e2e)', () => {
     ).body.data;
     expect(otherSite.promo).toEqual({ code: 'OTHERORG10', applied: true, problem: null });
   });
+
+  it('11. burst of 30 simultaneous guesses gives exactly 20 invalid and 10 rate-limited, all 200 (slice 4c)', async () => {
+    const today = nairobiToday();
+    const checkIn = plusDays(today, 20);
+    const checkOut = plusDays(today, 22);
+    const burstIp = '198.51.100.20';
+
+    const results = await Promise.all(
+      Array.from({ length: 30 }, (_, i) =>
+        t
+          .http()
+          .post(`/api/v1/public/sites/${slug}/listings/${listingId}/quote`)
+          .set('X-Forwarded-For', burstIp)
+          .send({ checkIn, checkOut, guests: 2, promoCode: `BURST${i + 1}` }),
+      ),
+    );
+
+    expect(results.every((r) => r.status === 200)).toBe(true);
+    const problems = results.map((r) => r.body.data.promo.problem as string);
+    expect(problems.filter((p) => p === "This code isn't valid")).toHaveLength(20);
+    expect(problems.filter((p) => p === 'Too many codes tried. Try again later.')).toHaveLength(10);
+  });
+
+  it('12. applied codes refund their slot so only failures stay counted in rateLimitBucket (slice 4c)', async () => {
+    const today = nairobiToday();
+    const checkIn = plusDays(today, 20);
+    const checkOut = plusDays(today, 22);
+    const refundIp = '198.51.100.21';
+
+    // 19 failed guesses
+    for (let i = 1; i <= 19; i++) {
+      const q = (
+        await t
+          .http()
+          .post(`/api/v1/public/sites/${slug}/listings/${listingId}/quote`)
+          .set('X-Forwarded-For', refundIp)
+          .send({ checkIn, checkOut, guests: 2, promoCode: `MISS${i}` })
+          .expect(200)
+      ).body.data;
+      expect(q.promo.problem).toBe("This code isn't valid");
+    }
+
+    // 5 quotes with valid WELCOME10 all apply and refund their slots
+    for (let i = 0; i < 5; i++) {
+      const q = (
+        await t
+          .http()
+          .post(`/api/v1/public/sites/${slug}/listings/${listingId}/quote`)
+          .set('X-Forwarded-For', refundIp)
+          .send({ checkIn, checkOut, guests: 2, promoCode: 'WELCOME10' })
+          .expect(200)
+      ).body.data;
+      expect(q.promo).toEqual({ code: 'WELCOME10', applied: true, problem: null });
+    }
+
+    // 20th failed guess still gets "This code isn't valid"
+    const twentieth = (
+      await t
+        .http()
+        .post(`/api/v1/public/sites/${slug}/listings/${listingId}/quote`)
+        .set('X-Forwarded-For', refundIp)
+        .send({ checkIn, checkOut, guests: 2, promoCode: 'MISS20' })
+        .expect(200)
+    ).body.data;
+    expect(twentieth.promo.problem).toBe("This code isn't valid");
+
+    // Read the IP's rateLimitBucket right after the 20th failed guess: count is exactly 20
+    const bucket = await t.prisma.rateLimitBucket.findFirstOrThrow({
+      where: { key: `pub:promo:ip:${refundIp}:${orgId}` },
+    });
+    expect(bucket.count).toBe(20);
+
+    // Next quote, even with WELCOME10, is rate-limited
+    const limited = (
+      await t
+        .http()
+        .post(`/api/v1/public/sites/${slug}/listings/${listingId}/quote`)
+        .set('X-Forwarded-For', refundIp)
+        .send({ checkIn, checkOut, guests: 2, promoCode: 'WELCOME10' })
+        .expect(200)
+    ).body.data;
+    expect(limited.promo).toEqual({
+      code: 'WELCOME10',
+      applied: false,
+      problem: 'Too many codes tried. Try again later.',
+    });
+  });
 });

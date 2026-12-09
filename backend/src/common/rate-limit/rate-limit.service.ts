@@ -46,6 +46,27 @@ export class RateLimitService {
     }
   }
 
+  /** Atomically takes one slot from the current window without throwing. */
+  async take(rule: RateLimitRule, now = new Date()): Promise<{ ok: boolean; windowStart: Date }> {
+    const windowStart = windowStartFor(now, rule.windowSeconds);
+    const expiresAt = new Date(windowStart.getTime() + rule.windowSeconds * 1000);
+    const rows = await this.prisma.$queryRaw<{ count: number }[]>`
+      INSERT INTO rate_limit_buckets ("key", "windowStart", "count", "expiresAt")
+      VALUES (${rule.key}, ${windowStart}, 1, ${expiresAt})
+      ON CONFLICT ("key", "windowStart")
+      DO UPDATE SET "count" = rate_limit_buckets."count" + 1
+      RETURNING "count"`;
+    return { ok: (rows[0]?.count ?? 0) <= rule.limit, windowStart };
+  }
+
+  /** Gives back one slot taken from `windowStart` (no-op if no bucket exists). */
+  async refund(rule: RateLimitRule, windowStart: Date): Promise<void> {
+    await this.prisma.$executeRaw`
+      UPDATE rate_limit_buckets
+      SET "count" = GREATEST("count" - 1, 0)
+      WHERE "key" = ${rule.key} AND "windowStart" = ${windowStart}`;
+  }
+
   /** Read-only check: true when the bucket has already reached `rule.limit` in the current window. */
   async isLimited(rule: RateLimitRule, now = new Date()): Promise<boolean> {
     const windowStart = windowStartFor(now, rule.windowSeconds);
