@@ -821,7 +821,11 @@ Excel.
 (entity, externalId, hash), and `PeriodLock`.
 
 ### Progress (2026-11-25)
-- [ ] General-ledger view and chart-of-accounts mapping.
+- [ ] General-ledger view and chart-of-accounts mapping. *Slice 1 done 2026-12-09:* a chart of
+  accounts per organisation (defaults in code, the organisation's changes stored), and a
+  month's journal and trial balance on the new Accounting page. It covers invoices, credit
+  notes, payments, deposits, expenses and vendor bills. Agencies' landlord ledger, stays and
+  estate funds come in slice 2, which ticks this item.
 - [ ] Monthly journal export (CSV/XLSX).
 - [ ] QuickBooks Online and Xero sync.
 - [ ] Period locking.
