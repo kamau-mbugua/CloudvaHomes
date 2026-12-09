@@ -662,6 +662,8 @@ Hosts also want seasons, length-of-stay discounts and promo codes without editin
   - **Each use is a `PromoRedemption`.** The maximum holds when two guests book at once (the
     code is locked inside the booking's transaction). Cancelled, declined and expired
     bookings give their use back.
+  - **Guessing codes is slowed down** (follow-up, 2026-12-09): 20 failed tries an hour per IP
+    per site. After that the quote still works, priced without a code.
 - [x] Stay rules per season (min/max nights, check-in days, gap nights). *Done 2026-12-08
   (slice 2):*
   - **A season can set stay rules:** minimum and maximum nights, and the weekdays guests can
