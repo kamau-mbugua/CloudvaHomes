@@ -638,7 +638,19 @@ Hosts also want seasons, length-of-stay discounts and promo codes without editin
     made.
   - **Fixed:** the web's special prices sheet couldn't save. Its "to" date is now the last
     night, as in the API.
-- [ ] Last-minute and early-bird adjustments.
+- [x] Last-minute and early-bird adjustments. *Done 2026-12-09 (slice 3):*
+  - **Each listing can change its price by how far ahead the guest books,** both off by
+    default:
+    - **last-minute:** check-in is 0 to 30 days away or fewer;
+    - **early-bird:** check-in is 1 to 365 days away or more, always after the last-minute
+      days.
+  - **Each is a percentage up or down,** from −90% to +300%. "Today" is the Nairobi day of the
+    quote, and a check-in before today gets neither.
+  - **It comes after the length-of-stay discount,** before extra guests and cleaning. It is
+    rounded toward zero to whole shillings, and shown as its own line, such as
+    "Last-minute discount (15%)".
+  - **Every quote uses it:** host and public quotes, host bookings and site bookings. Each
+    booking keeps its lines as they were when made.
 - [ ] Promo codes.
 - [x] Stay rules per season (min/max nights, check-in days, gap nights). *Done 2026-12-08
   (slice 2):*
