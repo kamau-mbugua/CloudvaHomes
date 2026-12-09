@@ -664,6 +664,8 @@ Hosts also want seasons, length-of-stay discounts and promo codes without editin
     bookings give their use back.
   - **Guessing codes is slowed down** (follow-up, 2026-12-09): 20 failed tries an hour per IP
     per site. After that the quote still works, priced without a code.
+    Each attempt is counted before the lookup, and codes that apply give their count back, so a
+    burst of simultaneous guesses can't get past the 20 either.
 - [x] Stay rules per season (min/max nights, check-in days, gap nights). *Done 2026-12-08
   (slice 2):*
   - **A season can set stay rules:** minimum and maximum nights, and the weekdays guests can
