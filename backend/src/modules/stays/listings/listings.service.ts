@@ -18,6 +18,7 @@ import { propertyScope } from '../../portfolio/property-scope.js';
 import { assertHostOrg } from '../host-org.js';
 import { rulesProblem, type StayRules } from '../rules/terms.js';
 import { locationView } from '../rules/location.js';
+import { checkBookingTime } from '../rules/booking-time.js';
 import { checkSeasons } from '../rules/seasons.js';
 import type {
   ListingLocationDto,
@@ -130,6 +131,10 @@ export function toListingView(l: ListingRow) {
     cleaningFee: l.cleaningFee.toString(),
     weeklyDiscountBps: l.weeklyDiscountBps,
     monthlyDiscountBps: l.monthlyDiscountBps,
+    lastMinuteDays: l.lastMinuteDays,
+    lastMinuteBps: l.lastMinuteBps,
+    earlyBirdDays: l.earlyBirdDays,
+    earlyBirdBps: l.earlyBirdBps,
     extraGuestFee: l.extraGuestFee.toString(),
     guestsIncluded: l.guestsIncluded,
     minNights: l.minNights,
@@ -298,6 +303,16 @@ export class ListingsService {
       if (problem) throw AppError.fieldInvalid('rulesOverride', problem);
     }
 
+    const bookingTimeErrors = checkBookingTime({
+      lastMinuteDays: dto.lastMinuteDays ?? null,
+      lastMinuteBps: dto.lastMinuteBps ?? null,
+      earlyBirdDays: dto.earlyBirdDays ?? null,
+      earlyBirdBps: dto.earlyBirdBps ?? null,
+    });
+    if (bookingTimeErrors.length > 0) {
+      throw AppError.validation(bookingTimeErrors);
+    }
+
     const amenities = (dto.amenities ?? []).map((a) => a.trim()).filter(Boolean);
 
     try {
@@ -343,6 +358,10 @@ export class ListingsService {
             cleaningFee,
             weeklyDiscountBps: dto.weeklyDiscountBps ?? null,
             monthlyDiscountBps: dto.monthlyDiscountBps ?? null,
+            lastMinuteDays: dto.lastMinuteDays ?? null,
+            lastMinuteBps: dto.lastMinuteBps ?? null,
+            earlyBirdDays: dto.earlyBirdDays ?? null,
+            earlyBirdBps: dto.earlyBirdBps ?? null,
             extraGuestFee:
               dto.extraGuestFee !== undefined
                 ? parseWholeShillings(dto.extraGuestFee, 'extraGuestFee', { allowZero: true })
@@ -415,6 +434,16 @@ export class ListingsService {
       if (problem) throw AppError.fieldInvalid('rulesOverride', problem);
     }
 
+    const bookingTimeErrors = checkBookingTime({
+      lastMinuteDays: dto.lastMinuteDays !== undefined ? dto.lastMinuteDays : before.lastMinuteDays,
+      lastMinuteBps: dto.lastMinuteBps !== undefined ? dto.lastMinuteBps : before.lastMinuteBps,
+      earlyBirdDays: dto.earlyBirdDays !== undefined ? dto.earlyBirdDays : before.earlyBirdDays,
+      earlyBirdBps: dto.earlyBirdBps !== undefined ? dto.earlyBirdBps : before.earlyBirdBps,
+    });
+    if (bookingTimeErrors.length > 0) {
+      throw AppError.validation(bookingTimeErrors);
+    }
+
     try {
       const updated = await this.db.$transaction(async (tx) => {
         if (dto.unitNumber !== undefined) {
@@ -447,6 +476,10 @@ export class ListingsService {
             ...(dto.monthlyDiscountBps !== undefined
               ? { monthlyDiscountBps: dto.monthlyDiscountBps }
               : {}),
+            ...(dto.lastMinuteDays !== undefined ? { lastMinuteDays: dto.lastMinuteDays } : {}),
+            ...(dto.lastMinuteBps !== undefined ? { lastMinuteBps: dto.lastMinuteBps } : {}),
+            ...(dto.earlyBirdDays !== undefined ? { earlyBirdDays: dto.earlyBirdDays } : {}),
+            ...(dto.earlyBirdBps !== undefined ? { earlyBirdBps: dto.earlyBirdBps } : {}),
             ...(dto.extraGuestFee !== undefined
               ? {
                   extraGuestFee: parseWholeShillings(dto.extraGuestFee, 'extraGuestFee', {

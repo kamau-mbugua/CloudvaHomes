@@ -24,6 +24,7 @@ import { CalendarExport } from './CalendarExport';
 import { PhotoManager } from './PhotoManager';
 import { RulesFields } from './RulesFields';
 import { formatSeasonSummary } from './seasons';
+import { bookingTimeToDraft, parseBookingTimeForm } from './bookingTime';
 import { SeasonsSheet } from './SeasonsSheet';
 import { SpecialPricesSheet } from './SpecialPricesSheet';
 import type { Listing, StayRules } from './types';
@@ -80,6 +81,11 @@ function ListingEditorForm({
   const [monthlyDiscountPct, setMonthlyDiscountPct] = useState(
     existing?.monthlyDiscountBps ? Math.round(existing.monthlyDiscountBps / 100) : 0,
   );
+  const initialBookingTime = bookingTimeToDraft(existing);
+  const [lastMinuteDays, setLastMinuteDays] = useState(initialBookingTime.lastMinuteDays);
+  const [lastMinutePct, setLastMinutePct] = useState(initialBookingTime.lastMinutePct);
+  const [earlyBirdDays, setEarlyBirdDays] = useState(initialBookingTime.earlyBirdDays);
+  const [earlyBirdPct, setEarlyBirdPct] = useState(initialBookingTime.earlyBirdPct);
   const [extraGuestKes, setExtraGuestKes] = useState(
     existing?.extraGuestFee ? fromMinor(existing.extraGuestFee) : '0',
   );
@@ -177,6 +183,17 @@ function ListingEditorForm({
       return;
     }
 
+    const bookingTime = parseBookingTimeForm({
+      lastMinuteDays,
+      lastMinutePct,
+      earlyBirdDays,
+      earlyBirdPct,
+    });
+    if (!bookingTime.ok) {
+      setLocalError(bookingTime.errors[0].message);
+      return;
+    }
+
     if (!useDefaultRules) {
       const ruleErr = validateStayRules(rulesOverride);
       if (ruleErr) {
@@ -208,6 +225,10 @@ function ListingEditorForm({
       cleaningFee: cleaningMinor,
       weeklyDiscountBps: weeklyDiscountPct > 0 ? weeklyDiscountPct * 100 : null,
       monthlyDiscountBps: monthlyDiscountPct > 0 ? monthlyDiscountPct * 100 : null,
+      lastMinuteDays: bookingTime.values.lastMinuteDays,
+      lastMinuteBps: bookingTime.values.lastMinuteBps,
+      earlyBirdDays: bookingTime.values.earlyBirdDays,
+      earlyBirdBps: bookingTime.values.earlyBirdBps,
       extraGuestFee: extraGuestMinor,
       guestsIncluded: included,
       checkInInstructions: checkInInstructions.trim() || null,
@@ -449,6 +470,79 @@ function ListingEditorForm({
               disabled={!canEdit}
               onChange={(e) => setMonthlyDiscountPct(Number(e.target.value))}
             />
+          </div>
+          <div style={{ gridColumn: '1 / -1', display: 'grid', gap: '0.6rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+              <div className="au__field">
+                <div className="au__labelrow">
+                  <label htmlFor="listing-lm-days">Last-minute: Days before check-in (or fewer)</label>
+                </div>
+                <input
+                  id="listing-lm-days"
+                  className="au__input"
+                  type="number"
+                  min={0}
+                  max={30}
+                  step={1}
+                  placeholder="0–30"
+                  value={lastMinuteDays}
+                  disabled={!canEdit}
+                  onChange={(e) => setLastMinuteDays(e.target.value)}
+                />
+              </div>
+              <div className="au__field">
+                <div className="au__labelrow">
+                  <label htmlFor="listing-lm-pct">Last-minute: Price change (%)</label>
+                </div>
+                <input
+                  id="listing-lm-pct"
+                  className="au__input"
+                  type="number"
+                  step="any"
+                  placeholder="e.g. -15"
+                  value={lastMinutePct}
+                  disabled={!canEdit}
+                  onChange={(e) => setLastMinutePct(e.target.value)}
+                />
+              </div>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+              <div className="au__field">
+                <div className="au__labelrow">
+                  <label htmlFor="listing-eb-days">Early-bird: Days before check-in (or more)</label>
+                </div>
+                <input
+                  id="listing-eb-days"
+                  className="au__input"
+                  type="number"
+                  min={1}
+                  max={365}
+                  step={1}
+                  placeholder="1–365"
+                  value={earlyBirdDays}
+                  disabled={!canEdit}
+                  onChange={(e) => setEarlyBirdDays(e.target.value)}
+                />
+              </div>
+              <div className="au__field">
+                <div className="au__labelrow">
+                  <label htmlFor="listing-eb-pct">Early-bird: Price change (%)</label>
+                </div>
+                <input
+                  id="listing-eb-pct"
+                  className="au__input"
+                  type="number"
+                  step="any"
+                  placeholder="e.g. -10"
+                  value={earlyBirdPct}
+                  disabled={!canEdit}
+                  onChange={(e) => setEarlyBirdPct(e.target.value)}
+                />
+              </div>
+            </div>
+            <p className="ad__sub" style={{ margin: 0 }}>
+              Changes the price by how far ahead the guest books. Leave empty for no change.
+            </p>
           </div>
           <div className="au__field">
             <div className="au__labelrow">

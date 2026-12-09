@@ -2632,6 +2632,11 @@ model Listing {
   weeklyDiscountBps   Int?
   /// 28+ nights discount in basis points (phase 21); replaces the weekly one when it applies.
   monthlyDiscountBps  Int?
+  /// Phase 21, slice 3: last-minute & early-bird lead-time pricing (both pairs nullable; checked by listings_booking_time_chk).
+  lastMinuteDays      Int?
+  lastMinuteBps       Int?
+  earlyBirdDays       Int?
+  earlyBirdBps        Int?
   /// Per extra guest per night above `guestsIncluded` (phase 21). 0 = no fee.
   extraGuestFee       BigInt   @default(0)
   /// Guests the nightly price covers; null = all of them.

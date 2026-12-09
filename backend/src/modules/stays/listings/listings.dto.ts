@@ -173,6 +173,34 @@ export class CreateListingDto {
   @Max(9000)
   monthlyDiscountBps?: number | null;
 
+  @ApiPropertyOptional({ nullable: true, description: 'Last-minute window in days (0–30)' })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @Type(() => Number)
+  @IsInt()
+  lastMinuteDays?: number | null;
+
+  @ApiPropertyOptional({ nullable: true, description: 'Last-minute price change in basis points' })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @Type(() => Number)
+  @IsInt()
+  lastMinuteBps?: number | null;
+
+  @ApiPropertyOptional({ nullable: true, description: 'Early-bird window in days (1–365)' })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @Type(() => Number)
+  @IsInt()
+  earlyBirdDays?: number | null;
+
+  @ApiPropertyOptional({ nullable: true, description: 'Early-bird price change in basis points' })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @Type(() => Number)
+  @IsInt()
+  earlyBirdBps?: number | null;
+
   @ApiPropertyOptional({ description: 'Per extra guest per night, whole shillings in cents' })
   @IsOptional()
   @IsString()
@@ -363,6 +391,34 @@ export class UpdateListingDto {
   @Min(0)
   @Max(9000)
   monthlyDiscountBps?: number | null;
+
+  @ApiPropertyOptional({ nullable: true, description: 'Last-minute window in days (0–30)' })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @Type(() => Number)
+  @IsInt()
+  lastMinuteDays?: number | null;
+
+  @ApiPropertyOptional({ nullable: true, description: 'Last-minute price change in basis points' })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @Type(() => Number)
+  @IsInt()
+  lastMinuteBps?: number | null;
+
+  @ApiPropertyOptional({ nullable: true, description: 'Early-bird window in days (1–365)' })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @Type(() => Number)
+  @IsInt()
+  earlyBirdDays?: number | null;
+
+  @ApiPropertyOptional({ nullable: true, description: 'Early-bird price change in basis points' })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @Type(() => Number)
+  @IsInt()
+  earlyBirdBps?: number | null;
 
   @ApiPropertyOptional({ description: 'Per extra guest per night, whole shillings in cents' })
   @IsOptional()

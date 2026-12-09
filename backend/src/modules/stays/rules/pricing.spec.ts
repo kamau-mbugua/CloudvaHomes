@@ -241,7 +241,7 @@ describe('quoteStay — seasons & labels (phase 21, slice 1, unit tests 3 & 4)',
     expect(q.total).toBe(1_680_000n - 168_000n);
   });
 
-  it('listingPriceInput maps a listing row with special prices and seasons (unit test 4)', () => {
+  it('listingPriceInput maps a listing row with special prices, seasons, today, and booking-time fields (unit test 5)', () => {
     const input = listingPriceInput(
       {
         nightlyPrice: 400_000n,
@@ -251,6 +251,10 @@ describe('quoteStay — seasons & labels (phase 21, slice 1, unit tests 3 & 4)',
         cleaningFee: 50_000n,
         extraGuestFee: 100_000n,
         guestsIncluded: 2,
+        lastMinuteDays: 3,
+        lastMinuteBps: -1500,
+        earlyBirdDays: 60,
+        earlyBirdBps: -1000,
         specialPrices: [
           {
             fromDate: new Date('2026-12-24T00:00:00.000Z'),
@@ -269,6 +273,7 @@ describe('quoteStay — seasons & labels (phase 21, slice 1, unit tests 3 & 4)',
           },
         ],
       },
+      '2026-07-10',
       3,
     );
 
@@ -281,6 +286,11 @@ describe('quoteStay — seasons & labels (phase 21, slice 1, unit tests 3 & 4)',
       extraGuestFee: 100_000n,
       guestsIncluded: 2,
       guests: 3,
+      today: '2026-07-10',
+      lastMinuteDays: 3,
+      lastMinuteBps: -1500,
+      earlyBirdDays: 60,
+      earlyBirdBps: -1000,
       special: [{ from: '2026-12-24', to: '2026-12-25', nightly: 900_000n, label: 'Christmas' }],
       seasons: [
         {
@@ -313,5 +323,167 @@ describe('quoteStay — seasons & labels (phase 21, slice 1, unit tests 3 & 4)',
       { kind: 'NIGHT', date: '2026-12-18', label: 'Night of 2026-12-18', amount: '300000' },
     ]);
     expect(q.total).toBe(500_000n);
+  });
+
+  describe('booking-time pricing (slice 3 unit test 4)', () => {
+    it('applies last-minute discount after 7+ nights discount in the required line order', () => {
+      // 7 nights × 200,000 = 1,400,000; 10% weekly discount = -140,000 -> base 1,260,000
+      // -15% last-minute = -189,000; 1 extra guest × 50,000 × 7 = 350,000; cleaning = 100,000
+      const q = quoteStay('2026-07-06', '2026-07-13', {
+        ...base,
+        weekend: null,
+        cleaningFee: 100_000n,
+        extraGuestFee: 50_000n,
+        guestsIncluded: 2,
+        guests: 3,
+        today: '2026-07-04',
+        lastMinuteDays: 3,
+        lastMinuteBps: -1500,
+      });
+
+      expect(q.lines.map((l) => l.kind)).toEqual([
+        'NIGHT',
+        'NIGHT',
+        'NIGHT',
+        'NIGHT',
+        'NIGHT',
+        'NIGHT',
+        'NIGHT',
+        'DISCOUNT',
+        'LAST_MINUTE',
+        'EXTRA_GUESTS',
+        'CLEANING',
+      ]);
+      expect(q.lines[7]).toEqual({
+        kind: 'DISCOUNT',
+        label: '7+ nights discount',
+        amount: '-140000',
+      });
+      expect(q.lines[8]).toEqual({
+        kind: 'LAST_MINUTE',
+        label: 'Last-minute discount (15%)',
+        amount: '-189000',
+      });
+      expect(q.total).toBe(1_521_000n);
+    });
+
+    it('rounds both increases and discounts toward zero to whole shillings', () => {
+      // 333,300 × 5% = 16,665 -> +16,600 (increase) and -16,600 (discount, not -16,700)
+      const inc = quoteStay('2026-09-10', '2026-09-11', {
+        nightly: 333_300n,
+        weekend: null,
+        weeklyDiscountBps: null,
+        cleaningFee: 0n,
+        special: [],
+        today: '2026-07-01',
+        earlyBirdDays: 60,
+        earlyBirdBps: 500,
+      });
+      expect(inc.lines[1]).toEqual({
+        kind: 'EARLY_BIRD',
+        label: 'Early-bird increase (5%)',
+        amount: '16600',
+      });
+      expect(inc.total).toBe(349_900n);
+
+      const disc = quoteStay('2026-07-03', '2026-07-04', {
+        nightly: 333_300n,
+        weekend: null,
+        weeklyDiscountBps: null,
+        cleaningFee: 0n,
+        special: [],
+        today: '2026-07-01',
+        lastMinuteDays: 3,
+        lastMinuteBps: -500,
+      });
+      expect(disc.lines[1]).toEqual({
+        kind: 'LAST_MINUTE',
+        label: 'Last-minute discount (5%)',
+        amount: '-16600',
+      });
+      expect(disc.total).toBe(316_700n);
+    });
+
+    it('produces all four exact labels including 12.5%', () => {
+      const common = {
+        nightly: 200_000n,
+        weekend: null,
+        weeklyDiscountBps: null,
+        cleaningFee: 0n,
+        special: [],
+      };
+      const lmDisc = quoteStay('2026-07-02', '2026-07-03', {
+        ...common,
+        today: '2026-07-01',
+        lastMinuteDays: 3,
+        lastMinuteBps: -1500,
+      });
+      expect(lmDisc.lines[1]?.label).toBe('Last-minute discount (15%)');
+
+      const lmInc = quoteStay('2026-07-02', '2026-07-03', {
+        ...common,
+        today: '2026-07-01',
+        lastMinuteDays: 3,
+        lastMinuteBps: 2000,
+      });
+      expect(lmInc.lines[1]?.label).toBe('Last-minute increase (20%)');
+
+      const ebDisc = quoteStay('2026-09-10', '2026-09-11', {
+        ...common,
+        today: '2026-07-01',
+        earlyBirdDays: 60,
+        earlyBirdBps: -1250,
+      });
+      expect(ebDisc.lines[1]?.label).toBe('Early-bird discount (12.5%)');
+
+      const ebInc = quoteStay('2026-09-10', '2026-09-11', {
+        ...common,
+        today: '2026-07-01',
+        earlyBirdDays: 60,
+        earlyBirdBps: 500,
+      });
+      expect(ebInc.lines[1]?.label).toBe('Early-bird increase (5%)');
+    });
+
+    it('omits the line when the rounded amount is 0', () => {
+      // 100,000 × 1 bps = 10 minor units -> rounds to 0 whole shillings
+      const q = quoteStay('2026-07-01', '2026-07-02', {
+        nightly: 100_000n,
+        weekend: null,
+        weeklyDiscountBps: null,
+        cleaningFee: 0n,
+        special: [],
+        today: '2026-07-01',
+        lastMinuteDays: 0,
+        lastMinuteBps: 1,
+      });
+      expect(q.lines).toHaveLength(1);
+      expect(q.total).toBe(100_000n);
+    });
+
+    it('omits the line when today is omitted or check-in is before today', () => {
+      const noToday = quoteStay('2026-07-02', '2026-07-03', {
+        nightly: 200_000n,
+        weekend: null,
+        weeklyDiscountBps: null,
+        cleaningFee: 0n,
+        special: [],
+        lastMinuteDays: 3,
+        lastMinuteBps: -1500,
+      });
+      expect(noToday.lines.some((l) => l.kind === 'LAST_MINUTE')).toBe(false);
+
+      const pastCheckIn = quoteStay('2026-07-01', '2026-07-02', {
+        nightly: 200_000n,
+        weekend: null,
+        weeklyDiscountBps: null,
+        cleaningFee: 0n,
+        special: [],
+        today: '2026-07-02',
+        lastMinuteDays: 3,
+        lastMinuteBps: -1500,
+      });
+      expect(pastCheckIn.lines.some((l) => l.kind === 'LAST_MINUTE')).toBe(false);
+    });
   });
 });

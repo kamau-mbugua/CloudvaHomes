@@ -183,7 +183,7 @@ export class BookingsService {
       (listing.rulesOverride as unknown as Partial<StayRules> | null) ?? null,
     );
 
-    const q = quoteStay(checkIn, checkOut, listingPriceInput(listing, guests));
+    const q = quoteStay(checkIn, checkOut, listingPriceInput(listing, nairobiToday(), guests));
 
     // Load bookings that overlap OR touch the boundaries (end on checkIn or start on checkOut)
     const touchingBookings = await this.db.booking.findMany({
@@ -325,7 +325,11 @@ export class BookingsService {
       (listing.rulesOverride as unknown as Partial<StayRules> | null) ?? null,
     );
 
-    const q = quoteStay(dto.checkIn, dto.checkOut, listingPriceInput(listing, dto.guests));
+    const q = quoteStay(
+      dto.checkIn,
+      dto.checkOut,
+      listingPriceInput(listing, nairobiToday(), dto.guests),
+    );
 
     const lines: QuoteLine[] = [...q.lines];
     let total = q.total;

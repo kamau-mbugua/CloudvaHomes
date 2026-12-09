@@ -131,6 +131,10 @@ export interface Listing {
   weeklyDiscountBps: number | null;
   /** Phase 21: 28+ nights discount; extra-guest fee per night above guestsIncluded. */
   monthlyDiscountBps?: number | null;
+  lastMinuteDays: number | null;
+  lastMinuteBps: number | null;
+  earlyBirdDays: number | null;
+  earlyBirdBps: number | null;
   extraGuestFee?: string;
   guestsIncluded?: number | null;
   minNights: number;
@@ -169,7 +173,14 @@ export type BookingSource = 'GUEST' | 'HOST';
 export type StayPaymentMethod = 'CASH' | 'BANK_ACCOUNT' | 'MPESA_PAYBILL' | 'MPESA_TILL';
 
 export interface QuoteLine {
-  kind: 'NIGHT' | 'DISCOUNT' | 'CLEANING' | 'EXTRA_GUESTS' | 'ADJUSTMENT';
+  kind:
+    | 'NIGHT'
+    | 'DISCOUNT'
+    | 'LAST_MINUTE'
+    | 'EARLY_BIRD'
+    | 'CLEANING'
+    | 'EXTRA_GUESTS'
+    | 'ADJUSTMENT';
   date?: string;
   label: string;
   amount: string;

@@ -1,5 +1,6 @@
 import { formatDateOnly, parseDateOnly } from '../../../common/dates/date-only.js';
 import type { Prisma } from '../../../generated/prisma/client.js';
+import { bookingTimeLabel, bookingTimeRule, leadDays } from './booking-time.js';
 import { applySeasonPrice, seasonCovers, type SeasonPriceRule } from './seasons.js';
 
 export interface PriceInput {
@@ -16,6 +17,12 @@ export interface PriceInput {
   special: { from: string; to: string; nightly: bigint; label?: string | null }[];
   /** Phase 21, slice 1: recurring yearly seasonal price rules. */
   seasons?: SeasonPriceRule[];
+  /** Phase 21, slice 3: Nairobi date (`YYYY-MM-DD`) when quoting; omit for no booking-time rule. */
+  today?: string;
+  lastMinuteDays?: number | null;
+  lastMinuteBps?: number | null;
+  earlyBirdDays?: number | null;
+  earlyBirdBps?: number | null;
 }
 
 export const LISTING_PRICE_INCLUDE = {
@@ -31,6 +38,10 @@ export interface ListingForPrice {
   cleaningFee: bigint;
   extraGuestFee: bigint;
   guestsIncluded: number | null;
+  lastMinuteDays: number | null;
+  lastMinuteBps: number | null;
+  earlyBirdDays: number | null;
+  earlyBirdBps: number | null;
   specialPrices: { fromDate: Date; toDate: Date; nightlyPrice: bigint; label: string | null }[];
   seasons: {
     name: string;
@@ -42,7 +53,11 @@ export interface ListingForPrice {
 }
 
 /** Pure mapper from a listing row loaded with `LISTING_PRICE_INCLUDE` to `PriceInput`. */
-export function listingPriceInput(listing: ListingForPrice, guests?: number): PriceInput {
+export function listingPriceInput(
+  listing: ListingForPrice,
+  today: string,
+  guests?: number,
+): PriceInput {
   return {
     nightly: listing.nightlyPrice,
     weekend: listing.weekendPrice,
@@ -52,6 +67,11 @@ export function listingPriceInput(listing: ListingForPrice, guests?: number): Pr
     extraGuestFee: listing.extraGuestFee,
     guestsIncluded: listing.guestsIncluded,
     ...(guests !== undefined ? { guests } : {}),
+    today,
+    lastMinuteDays: listing.lastMinuteDays,
+    lastMinuteBps: listing.lastMinuteBps,
+    earlyBirdDays: listing.earlyBirdDays,
+    earlyBirdBps: listing.earlyBirdBps,
     special: listing.specialPrices.map((sp) => ({
       from: formatDateOnly(sp.fromDate),
       to: formatDateOnly(sp.toDate),
@@ -69,7 +89,14 @@ export function listingPriceInput(listing: ListingForPrice, guests?: number): Pr
 }
 
 export interface QuoteLine {
-  kind: 'NIGHT' | 'DISCOUNT' | 'CLEANING' | 'EXTRA_GUESTS' | 'ADJUSTMENT';
+  kind:
+    | 'NIGHT'
+    | 'DISCOUNT'
+    | 'LAST_MINUTE'
+    | 'EARLY_BIRD'
+    | 'CLEANING'
+    | 'EXTRA_GUESTS'
+    | 'ADJUSTMENT';
   date?: string;
   label: string;
   amount: string;
@@ -146,6 +173,23 @@ export function quoteStay(checkIn: string, checkOut: string, p: PriceInput): Quo
     }
   }
 
+  let bookingTimeAmount = 0n;
+  if (p.today !== undefined) {
+    const rule = bookingTimeRule(leadDays(p.today, checkIn), p);
+    if (rule) {
+      const base = nightsSubtotal - discount;
+      // BigInt division truncates toward zero, so both discounts and increases round toward zero to whole shillings.
+      bookingTimeAmount = ((base * BigInt(rule.bps)) / 10000n / 100n) * 100n;
+      if (bookingTimeAmount !== 0n) {
+        lines.push({
+          kind: rule.kind,
+          label: bookingTimeLabel(rule),
+          amount: bookingTimeAmount.toString(),
+        });
+      }
+    }
+  }
+
   let extraGuests = 0n;
   const extra =
     p.guestsIncluded != null && p.guests != null ? Math.max(0, p.guests - p.guestsIncluded) : 0;
@@ -166,7 +210,7 @@ export function quoteStay(checkIn: string, checkOut: string, p: PriceInput): Quo
     });
   }
 
-  const total = nightsSubtotal - discount + extraGuests + p.cleaningFee;
+  const total = nightsSubtotal - discount + bookingTimeAmount + extraGuests + p.cleaningFee;
   return {
     nights: nights.length,
     lines,

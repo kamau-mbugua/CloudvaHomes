@@ -749,7 +749,11 @@ export class PublicSiteService {
       throw AppError.fieldInvalid('guests', `Maximum ${listing.maxGuests} guests`);
     }
 
-    const q = quoteStay(dto.checkIn, dto.checkOut, listingPriceInput(listing, dto.guests));
+    const q = quoteStay(
+      dto.checkIn,
+      dto.checkOut,
+      listingPriceInput(listing, todayInNairobi(), dto.guests),
+    );
 
     const touchingBookings = listing.fillGapNights
       ? await withoutOrgScope(() =>
