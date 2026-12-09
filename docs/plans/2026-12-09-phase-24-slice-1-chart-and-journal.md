@@ -397,3 +397,18 @@ Antigravity's plan is approved with one change.
         `4000`;
       - test 16: a void at 00:30 Nairobi on the 1st is dated the 1st, in the new month.
   - All six, and a new mutant on the late-fee fix, are now killed.
+
+### Fixed after commit (Claude, security review)
+
+- **Staff limited to some properties could see and change the whole organisation's
+  accounting.** The journal ignored `Membership.propertyIds`, so such staff saw every
+  property's invoices, payments and tenant names. With `accounting:manage`, they could also
+  change the organisation's chart.
+  - The journal can't be cut down to some properties and still balance, because payments
+    carry no property.
+  - So all four accounting endpoints now call `requireAllProperties()`, as adding a property
+    does. Such staff get `403 PROPERTY_SCOPE`.
+  - The UI's single-property filter (`activePropertyId`) is not a limit and is ignored here:
+    the ledger is organisation-wide.
+- E2E test 17 invites an Accountant limited to one property and expects `403` on all four
+  routes. It fails without the guard.
