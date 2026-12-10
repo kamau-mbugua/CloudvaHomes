@@ -158,6 +158,10 @@ export class ListReferralsQueryDto {
   partnerId?: string;
 
   @IsOptional()
+  @IsEnum(FinancialProduct)
+  product?: FinancialProduct;
+
+  @IsOptional()
   @IsEnum(ReferralStatus)
   status?: ReferralStatus;
 }
@@ -194,6 +198,9 @@ export class CreateTenantReferralDto {
   @IsUUID()
   invoiceId!: string;
 
+  @IsEnum(FinancialProduct)
+  product!: FinancialProduct;
+
   /** Amount due (minor units) shown on the consent screen; mismatch returns 409 OFFER_NO_LONGER_AVAILABLE. */
   @IsOptional()
   @Type(() => Number)
@@ -205,6 +212,9 @@ export class CreateTenantReferralDto {
 export class PreviewPartnerOfferQueryDto {
   @IsUUID()
   invoiceId!: string;
+
+  @IsEnum(FinancialProduct)
+  product!: FinancialProduct;
 }
 
 export class ReportReferralPaymentDto {

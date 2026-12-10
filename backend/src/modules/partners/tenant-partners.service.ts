@@ -7,23 +7,28 @@ import {
 import { FieldCipher } from '../../common/crypto/field-cipher.js';
 import { formatDateOnly, parseDateOnly } from '../../common/dates/date-only.js';
 import { AppError } from '../../common/errors/app-error.js';
+import type { FinancialProduct } from '../../generated/prisma/client.js';
 import { violatesUnique } from '../../prisma/errors.js';
 import { DB, type Db } from '../../prisma/prisma.module.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { sessionContext } from '../auth/decorators.js';
 import { todayInNairobi } from '../billing/billing-math.js';
+import { LedgerService } from '../payments/ledger.service.js';
 import { certificateFigures } from '../tenant-portal/payment-certificate.js';
 import { lastMonths } from '../tenant-portal/tenant-insights.js';
 import type { CreateTenantReferralDto } from './partners.dto.js';
 import {
   OPEN_REFERRAL_STATUSES,
-  RENT_ADVANCE_CONSENT_VERSION,
+  buildDepositFinancingReferralData,
   buildPayTo,
   buildRentAdvanceReferralData,
-  consentTextForRentAdvance,
+  consentTextForProduct,
   consentTextHash,
+  consentVersionForProduct,
+  depositOwedMinor,
+  isDepositFinancingEligible,
   isRentAdvanceEligible,
-  type RentAdvanceReferralData,
+  type ReferralPayloadData,
 } from './partners.rules.js';
 import { referralPayloadContext } from './partners.service.js';
 
@@ -43,6 +48,7 @@ export class TenantPartnersService {
     @Inject(DB) private readonly db: Db,
     private readonly prisma: PrismaService,
     private readonly cipher: FieldCipher,
+    private readonly ledger: LedgerService,
   ) {}
 
   /** Resolves a tenant account owned by the signed-in human user; 404 otherwise. */
@@ -71,13 +77,14 @@ export class TenantPartnersService {
   }
 
   /**
-   * Computes the 12-month payment history figures and builds the exact §5 referral payload
-   * for a specific tenant and invoice. Used by BOTH preview and Agree (Plan review change 4).
+   * Computes eligibility and builds the exact referral payload for `product` on `invoiceId`.
+   * Shared by BOTH preview and Agree (Plan review change 4 of slice 1; Plan review changes 1 & 4 of slice 3).
    */
-  private async buildRentAdvanceSnapshot(
+  private async buildProductSnapshot(
     tx: Db,
     tenant: OwnedTenant,
     invoiceId: string,
+    product: FinancialProduct,
   ): Promise<{
     eligible: boolean;
     partner: {
@@ -92,30 +99,37 @@ export class TenantPartnersService {
       minAmount: bigint;
       maxAmount: bigint;
     } | null;
-    data: RentAdvanceReferralData | null;
+    data: ReferralPayloadData | null;
     amountDueMinor: bigint;
   }> {
     const [partner, orgProduct, invoice, openReferral, org] = await Promise.all([
       this.prisma.financialPartner.findFirst({
-        where: { product: 'RENT_ADVANCE', enabled: true },
+        where: { product, enabled: true },
       }),
       tx.orgFinancialProduct.findUnique({
-        where: { orgId_product: { orgId: tenant.orgId, product: 'RENT_ADVANCE' } },
+        where: { orgId_product: { orgId: tenant.orgId, product } },
       }),
       tx.invoice.findFirst({
         where: { id: invoiceId, tenantId: tenant.id },
         select: {
           id: true,
+          kind: true,
           propertyId: true,
           status: true,
           total: true,
           creditedAmount: true,
           amountPaid: true,
           dueDate: true,
+          lines: {
+            where: { refundable: true },
+            select: { amount: true },
+          },
           tenancy: {
             select: {
               status: true,
               rentAmount: true,
+              startDate: true,
+              leaseEndDate: true,
               unit: { select: { property: { select: { county: true } } } },
             },
           },
@@ -158,8 +172,75 @@ export class TenantPartnersService {
       orderBy: { createdAt: 'asc' },
     });
     const payTo = buildPayTo(channels, invoice.propertyId, tenant.code);
-
     const balanceMinor = invoice.total - invoice.creditedAmount - invoice.amountPaid;
+    const today = todayInNairobi();
+
+    if (product === 'DEPOSIT_FINANCING') {
+      const open = await this.ledger.openInvoices(tx, tenant.id);
+      const isFirstOpenInvoice = open.length > 0 && open[0]!.id === invoice.id;
+      const depositTotal = invoice.lines.reduce((sum, l) => sum + l.amount, 0n);
+      const depositOwed = depositOwedMinor(depositTotal, invoice.amountPaid, balanceMinor);
+      const eligible = Boolean(
+        partner &&
+        isDepositFinancingEligible({
+          orgProductEnabled: Boolean(orgProduct),
+          partnerEnabled: partner.enabled,
+          invoiceKind: invoice.kind,
+          invoiceStatus: invoice.status,
+          depositOwedMinor: depositOwed,
+          minAmount: partner.minAmount,
+          maxAmount: partner.maxAmount,
+          isFirstOpenInvoice,
+          tenancyStatus: invoice.tenancy.status,
+          tenancyStartDate: formatDateOnly(invoice.tenancy.startDate),
+          today,
+          hasOpenReferral: Boolean(openReferral),
+          hasPayTo: payTo.length > 0,
+        }),
+      );
+
+      if (!partner) {
+        return { eligible: false, partner: null, data: null, amountDueMinor: depositOwed };
+      }
+
+      const data = buildDepositFinancingReferralData({
+        firstName: tenant.firstName,
+        lastName: tenant.lastName,
+        phone: tenant.phone,
+        email: tenant.email,
+        organizationName: org.name,
+        county: invoice.tenancy.unit.property.county ?? null,
+        amountDueMinor: depositOwed,
+        depositMinor: depositTotal,
+        dueDate: formatDateOnly(invoice.dueDate),
+        moveInDate: formatDateOnly(invoice.tenancy.startDate),
+        monthlyRentMinor: invoice.tenancy.rentAmount,
+        leaseEndDate: invoice.tenancy.leaseEndDate
+          ? formatDateOnly(invoice.tenancy.leaseEndDate)
+          : null,
+        payTo,
+      });
+
+      return {
+        eligible,
+        partner: {
+          id: partner.id,
+          name: partner.name,
+          lenderName: partner.lenderName || partner.name,
+          licenceAuthority: partner.licenceAuthority,
+          licenceNumber: partner.licenceNumber,
+          costSummary: partner.costSummary,
+          repaymentTerms: partner.repaymentTerms,
+          privacyPolicyUrl: partner.privacyPolicyUrl,
+          minAmount: partner.minAmount,
+          maxAmount: partner.maxAmount,
+        },
+        data,
+        amountDueMinor: depositOwed,
+      };
+    }
+
+    // RENT_ADVANCE
     const eligible = Boolean(
       partner &&
       isRentAdvanceEligible({
@@ -179,7 +260,6 @@ export class TenantPartnersService {
       return { eligible: false, partner: null, data: null, amountDueMinor: balanceMinor };
     }
 
-    const today = todayInNairobi();
     const fromDate = parseDateOnly(`${lastMonths(today, 12)[0]}-01`);
     const toDate = parseDateOnly(today);
 
@@ -242,118 +322,165 @@ export class TenantPartnersService {
     };
   }
 
-  /** Lists eligible rent-advance offers (by invoiceId) and all of the tenant's referrals. */
+  /** Lists eligible partner offers per product and all of the tenant's referrals (§5). */
   async listOffers(accountId: string) {
     return this.asTenant(accountId, async (tenant) => {
-      const [partner, orgProduct, invoices, referrals, channels] = await Promise.all([
-        this.prisma.financialPartner.findFirst({
-          where: { product: 'RENT_ADVANCE', enabled: true },
-        }),
-        this.db.orgFinancialProduct.findUnique({
-          where: { orgId_product: { orgId: tenant.orgId, product: 'RENT_ADVANCE' } },
-        }),
-        this.db.invoice.findMany({
-          where: {
-            tenantId: tenant.id,
-            status: { notIn: ['PAID', 'VOID'] },
-          },
-          select: {
-            id: true,
-            propertyId: true,
-            number: true,
-            period: true,
-            status: true,
-            total: true,
-            creditedAmount: true,
-            amountPaid: true,
-            dueDate: true,
-            tenancy: { select: { status: true } },
-          },
-          orderBy: [{ dueDate: 'asc' }, { id: 'asc' }],
-        }),
-        this.db.referral.findMany({
-          where: { tenantId: tenant.id },
-          include: {
-            partner: { select: { id: true, name: true, lenderName: true } },
-            payment: { select: { number: true } },
-          },
-          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        }),
-        this.db.paymentChannel.findMany({
-          where: {
-            status: 'ACTIVE',
-            kind: { in: ['MPESA_PAYBILL', 'BANK_ACCOUNT'] },
-          },
-          select: {
-            kind: true,
-            name: true,
-            shortcode: true,
-            bankName: true,
-            accountNumber: true,
-            accountName: true,
-            propertyIds: true,
-            status: true,
-          },
-          orderBy: { createdAt: 'asc' },
-        }),
-      ]);
+      const [partners, orgProducts, org, invoices, openInOrder, referrals, channels] =
+        await Promise.all([
+          this.prisma.financialPartner.findMany({
+            where: { enabled: true },
+          }),
+          this.db.orgFinancialProduct.findMany({
+            select: { product: true },
+          }),
+          this.db.organization.findUniqueOrThrow({
+            where: { id: tenant.orgId },
+            select: { name: true },
+          }),
+          this.db.invoice.findMany({
+            where: {
+              tenantId: tenant.id,
+              status: { notIn: ['PAID', 'VOID'] },
+            },
+            select: {
+              id: true,
+              kind: true,
+              propertyId: true,
+              number: true,
+              period: true,
+              status: true,
+              total: true,
+              creditedAmount: true,
+              amountPaid: true,
+              dueDate: true,
+              lines: {
+                where: { refundable: true },
+                select: { amount: true },
+              },
+              tenancy: { select: { status: true, startDate: true } },
+            },
+            orderBy: [{ dueDate: 'asc' }, { id: 'asc' }],
+          }),
+          this.ledger.openInvoices(this.db, tenant.id),
+          this.db.referral.findMany({
+            where: { tenantId: tenant.id },
+            include: {
+              partner: { select: { id: true, name: true, lenderName: true } },
+              payment: { select: { number: true } },
+            },
+            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          }),
+          this.db.paymentChannel.findMany({
+            where: {
+              status: 'ACTIVE',
+              kind: { in: ['MPESA_PAYBILL', 'BANK_ACCOUNT'] },
+            },
+            select: {
+              kind: true,
+              name: true,
+              shortcode: true,
+              bankName: true,
+              accountNumber: true,
+              accountName: true,
+              propertyIds: true,
+              status: true,
+            },
+            orderBy: { createdAt: 'asc' },
+          }),
+        ]);
 
+      const enabledByOrg = new Set(orgProducts.map((p) => p.product));
       const openInvoiceIds = new Set(
         referrals.filter((r) => OPEN_REFERRAL_STATUSES.includes(r.status)).map((r) => r.invoiceId),
       );
+      const firstOpenInvoiceId = openInOrder[0]?.id ?? null;
+      const today = todayInNairobi();
 
-      const eligibleInvoices: {
-        invoiceId: string;
-        invoiceNumber: string;
-        period: string;
-        dueDate: string;
-        balanceMinor: number;
-      }[] = [];
+      const offers = partners
+        .filter((p) => enabledByOrg.has(p.product))
+        .map((partner) => {
+          const eligibleInvoices: {
+            invoiceId: string;
+            invoiceNumber: string;
+            period: string;
+            dueDate: string;
+            amountMinor: number;
+          }[] = [];
 
-      if (partner && orgProduct) {
-        for (const inv of invoices) {
-          const balance = inv.total - inv.creditedAmount - inv.amountPaid;
-          const payTo = buildPayTo(channels, inv.propertyId, tenant.code);
-          if (
-            isRentAdvanceEligible({
-              orgProductEnabled: true,
-              partnerEnabled: true,
-              invoiceStatus: inv.status,
-              balanceMinor: balance,
-              minAmount: partner.minAmount,
-              maxAmount: partner.maxAmount,
-              tenancyStatus: inv.tenancy.status,
-              hasOpenReferral: openInvoiceIds.has(inv.id),
-              hasPayTo: payTo.length > 0,
-            })
-          ) {
-            eligibleInvoices.push({
-              invoiceId: inv.id,
-              invoiceNumber: inv.number,
-              period: inv.period,
-              dueDate: formatDateOnly(inv.dueDate),
-              balanceMinor: Number(balance),
-            });
+          for (const inv of invoices) {
+            const balance = inv.total - inv.creditedAmount - inv.amountPaid;
+            const payTo = buildPayTo(channels, inv.propertyId, tenant.code);
+
+            if (partner.product === 'DEPOSIT_FINANCING') {
+              const depositTotal = inv.lines.reduce((sum, l) => sum + l.amount, 0n);
+              const depositOwed = depositOwedMinor(depositTotal, inv.amountPaid, balance);
+              if (
+                isDepositFinancingEligible({
+                  orgProductEnabled: true,
+                  partnerEnabled: true,
+                  invoiceKind: inv.kind,
+                  invoiceStatus: inv.status,
+                  depositOwedMinor: depositOwed,
+                  minAmount: partner.minAmount,
+                  maxAmount: partner.maxAmount,
+                  isFirstOpenInvoice: firstOpenInvoiceId === inv.id,
+                  tenancyStatus: inv.tenancy.status,
+                  tenancyStartDate: formatDateOnly(inv.tenancy.startDate),
+                  today,
+                  hasOpenReferral: openInvoiceIds.has(inv.id),
+                  hasPayTo: payTo.length > 0,
+                })
+              ) {
+                eligibleInvoices.push({
+                  invoiceId: inv.id,
+                  invoiceNumber: inv.number,
+                  period: inv.period,
+                  dueDate: formatDateOnly(inv.dueDate),
+                  amountMinor: Number(depositOwed),
+                });
+              }
+            } else if (partner.product === 'RENT_ADVANCE') {
+              if (
+                isRentAdvanceEligible({
+                  orgProductEnabled: true,
+                  partnerEnabled: true,
+                  invoiceStatus: inv.status,
+                  balanceMinor: balance,
+                  minAmount: partner.minAmount,
+                  maxAmount: partner.maxAmount,
+                  tenancyStatus: inv.tenancy.status,
+                  hasOpenReferral: openInvoiceIds.has(inv.id),
+                  hasPayTo: payTo.length > 0,
+                })
+              ) {
+                eligibleInvoices.push({
+                  invoiceId: inv.id,
+                  invoiceNumber: inv.number,
+                  period: inv.period,
+                  dueDate: formatDateOnly(inv.dueDate),
+                  amountMinor: Number(balance),
+                });
+              }
+            }
           }
-        }
-      }
+
+          return {
+            product: partner.product,
+            organizationName: org.name,
+            lenderName: partner.lenderName || partner.name,
+            licenceAuthority: partner.licenceAuthority,
+            licenceNumber: partner.licenceNumber,
+            costSummary: partner.costSummary,
+            repaymentTerms: partner.repaymentTerms,
+            privacyPolicyUrl: partner.privacyPolicyUrl,
+            minAmount: Number(partner.minAmount),
+            maxAmount: Number(partner.maxAmount),
+            eligibleInvoices,
+          };
+        });
 
       return {
-        offer:
-          partner && orgProduct
-            ? {
-                product: 'RENT_ADVANCE' as const,
-                lenderName: partner.lenderName || partner.name,
-                licenceAuthority: partner.licenceAuthority,
-                licenceNumber: partner.licenceNumber,
-                costSummary: partner.costSummary,
-                repaymentTerms: partner.repaymentTerms,
-                privacyPolicyUrl: partner.privacyPolicyUrl,
-                minAmount: Number(partner.minAmount),
-                maxAmount: Number(partner.maxAmount),
-                eligibleInvoices,
-              }
-            : null,
+        offers,
         referrals: referrals.map((r) => ({
           id: r.id,
           invoiceId: r.invoiceId,
@@ -375,20 +502,20 @@ export class TenantPartnersService {
   }
 
   /** Returns partner terms, consent text/version, and actual tenant values to be sent (§5). */
-  async previewOffer(accountId: string, invoiceId: string) {
+  async previewOffer(accountId: string, invoiceId: string, product: FinancialProduct) {
     return this.asTenant(accountId, async (tenant) => {
-      const snap = await this.buildRentAdvanceSnapshot(this.db, tenant, invoiceId);
+      const snap = await this.buildProductSnapshot(this.db, tenant, invoiceId, product);
       if (!snap.eligible || !snap.partner || !snap.data) {
         throw AppError.conflict(
-          'This rent-advance offer is no longer available for this invoice.',
+          'This partner offer is no longer available for this invoice.',
           'OFFER_NO_LONGER_AVAILABLE',
         );
       }
 
-      const consentText = consentTextForRentAdvance(snap.partner.lenderName);
+      const consentText = consentTextForProduct(product, snap.partner.lenderName);
       return {
         invoiceId,
-        product: 'RENT_ADVANCE' as const,
+        product,
         partner: {
           lenderName: snap.partner.lenderName,
           licenceAuthority: snap.partner.licenceAuthority,
@@ -398,7 +525,7 @@ export class TenantPartnersService {
           privacyPolicyUrl: snap.partner.privacyPolicyUrl,
         },
         consent: {
-          version: RENT_ADVANCE_CONSENT_VERSION,
+          version: consentVersionForProduct(product),
           text: consentText,
         },
         data: snap.data,
@@ -407,7 +534,7 @@ export class TenantPartnersService {
   }
 
   /**
-   * Records consent and creates a PENDING referral in one transaction (§5 + Plan review change 4).
+   * Records consent and creates a PENDING referral in one transaction (§5 + Plan review changes).
    * Rebuilds the snapshot inside the transaction; if no longer eligible or amountDue changed -> 409 OFFER_NO_LONGER_AVAILABLE.
    */
   async createReferral(
@@ -425,14 +552,15 @@ export class TenantPartnersService {
             SELECT id FROM "invoices" WHERE id = ${dto.invoiceId}::uuid AND "orgId" = ${tenant.orgId}::uuid FOR UPDATE
           `;
 
-          const snap = await this.buildRentAdvanceSnapshot(
+          const snap = await this.buildProductSnapshot(
             tx as unknown as Db,
             tenant,
             dto.invoiceId,
+            dto.product,
           );
           if (!snap.eligible || !snap.partner || !snap.data) {
             throw AppError.conflict(
-              'This rent-advance offer is no longer available for this invoice.',
+              'This partner offer is no longer available for this invoice.',
               'OFFER_NO_LONGER_AVAILABLE',
             );
           }
@@ -447,15 +575,15 @@ export class TenantPartnersService {
             );
           }
 
-          const consentText = consentTextForRentAdvance(snap.partner.lenderName);
+          const consentText = consentTextForProduct(dto.product, snap.partner.lenderName);
           const consent = await tx.partnerConsent.create({
             data: {
               orgId: tenant.orgId,
               userId: ctx.userId,
               tenantId: tenant.id,
               partnerId: snap.partner.id,
-              product: 'RENT_ADVANCE',
-              textVersion: RENT_ADVANCE_CONSENT_VERSION,
+              product: dto.product,
+              textVersion: consentVersionForProduct(dto.product),
               textHash: consentTextHash(consentText),
               ip: meta.ip,
               userAgent: meta.userAgent?.slice(0, 500) ?? null,
@@ -469,7 +597,7 @@ export class TenantPartnersService {
               orgId: tenant.orgId,
               tenantId: tenant.id,
               partnerId: snap.partner.id,
-              product: 'RENT_ADVANCE',
+              product: dto.product,
               consentId: consent.id,
               invoiceId: dto.invoiceId,
               status: 'PENDING',
@@ -546,11 +674,11 @@ export class TenantPartnersService {
   }
 
   /**
-   * Withdraws a consent (§5 + Plan review change 2):
+   * Withdraws a consent (§5 + Plan review change 2 of slice 1):
    * - sets withdrawnAt;
    * - moves any open undecided referral (PENDING | SENT) to WITHDRAWN;
    * - queues `referral.consent_withdrawn` for API partners whenever `sentAt` is set
-   *   (including after APPROVED/DECLINED/EXPIRED, which keep their status), and NEVER
+   *   (including after APPROVED/PAID/DECLINED/EXPIRED, which keep their status), and NEVER
    *   for an unsent PENDING referral.
    */
   async withdrawConsent(accountId: string, consentId: string) {

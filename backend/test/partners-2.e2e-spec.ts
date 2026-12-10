@@ -309,7 +309,7 @@ describe('Phase 23, slice 2 — Partner payments and commission (e2e)', () => {
       await post(
         tenant.tenantSession,
         `/tenant/accounts/${tenant.tenantId}/partner-offers/referrals`,
-        { invoiceId: tenant.invoiceId },
+        { invoiceId: tenant.invoiceId, product: 'RENT_ADVANCE' },
         201,
       )
     ).data;
@@ -396,7 +396,7 @@ describe('Phase 23, slice 2 — Partner payments and commission (e2e)', () => {
     const preview = (
       await get(
         a.tenantSession,
-        `/tenant/accounts/${a.tenantId}/partner-offers/preview?invoiceId=${a.invoiceId}`,
+        `/tenant/accounts/${a.tenantId}/partner-offers/preview?invoiceId=${a.invoiceId}&product=RENT_ADVANCE`,
       )
     ).data;
     expect(preview.consent.version).toBe('RENT_ADVANCE_CONSENT_V2');
@@ -414,7 +414,7 @@ describe('Phase 23, slice 2 — Partner payments and commission (e2e)', () => {
     await post(
       a.tenantSession,
       `/tenant/accounts/${a.tenantId}/partner-offers/referrals`,
-      { invoiceId: a.invoiceId },
+      { invoiceId: a.invoiceId, product: 'RENT_ADVANCE' },
       201,
     );
     await jobService.runDue();
@@ -434,7 +434,7 @@ describe('Phase 23, slice 2 — Partner payments and commission (e2e)', () => {
     const offers = (
       await get(tillOnly.tenantSession, `/tenant/accounts/${tillOnly.tenantId}/partner-offers`)
     ).data;
-    expect(offers.offer.eligibleInvoices).toEqual([]);
+    expect(offers.offers[0].eligibleInvoices).toEqual([]);
   });
 
   // -------------------------------------------------------------------------
@@ -565,7 +565,7 @@ describe('Phase 23, slice 2 — Partner payments and commission (e2e)', () => {
       await post(
         a.tenantSession,
         `/tenant/accounts/${a.tenantId}/partner-offers/referrals`,
-        { invoiceId: a.invoiceId },
+        { invoiceId: a.invoiceId, product: 'RENT_ADVANCE' },
         201,
       )
     ).data.id as string;
@@ -599,7 +599,7 @@ describe('Phase 23, slice 2 — Partner payments and commission (e2e)', () => {
       await post(
         b.tenantSession,
         `/tenant/accounts/${b.tenantId}/partner-offers/referrals`,
-        { invoiceId: b.invoiceId },
+        { invoiceId: b.invoiceId, product: 'RENT_ADVANCE' },
         201,
       )
     ).data;
@@ -819,7 +819,7 @@ describe('Phase 23, slice 2 — Partner payments and commission (e2e)', () => {
       await post(
         tenant.tenantSession,
         `/tenant/accounts/${tenant.tenantId}/partner-offers/referrals`,
-        { invoiceId: tenant.invoiceId },
+        { invoiceId: tenant.invoiceId, product: 'RENT_ADVANCE' },
         201,
       )
     ).data;
@@ -1056,7 +1056,7 @@ describe('Phase 23, slice 2 — Partner payments and commission (e2e)', () => {
       await post(
         tenant.tenantSession,
         `/tenant/accounts/${tenant.tenantId}/partner-offers/referrals`,
-        { invoiceId: tenant.invoiceId },
+        { invoiceId: tenant.invoiceId, product: 'RENT_ADVANCE' },
         201,
       )
     ).data;
@@ -1078,7 +1078,7 @@ describe('Phase 23, slice 2 — Partner payments and commission (e2e)', () => {
     const dup = await post(
       tenant.tenantSession,
       `/tenant/accounts/${tenant.tenantId}/partner-offers/referrals`,
-      { invoiceId: tenant.invoiceId },
+      { invoiceId: tenant.invoiceId, product: 'RENT_ADVANCE' },
       409,
     );
     expect(dup.error.code).toBe('OFFER_NO_LONGER_AVAILABLE');
@@ -1121,7 +1121,7 @@ describe('Phase 23, slice 2 — Partner payments and commission (e2e)', () => {
       await post(
         tenant.tenantSession,
         `/tenant/accounts/${tenant.tenantId}/partner-offers/referrals`,
-        { invoiceId: tenant.invoiceId },
+        { invoiceId: tenant.invoiceId, product: 'RENT_ADVANCE' },
         201,
       )
     ).data;
@@ -1279,13 +1279,13 @@ describe('Phase 23, slice 2 — Partner payments and commission (e2e)', () => {
     });
     await get(
       till.tenantSession,
-      `/tenant/accounts/${till.tenantId}/partner-offers/preview?invoiceId=${till.invoiceId}`,
+      `/tenant/accounts/${till.tenantId}/partner-offers/preview?invoiceId=${till.invoiceId}&product=RENT_ADVANCE`,
       409,
     );
     await post(
       till.tenantSession,
       `/tenant/accounts/${till.tenantId}/partner-offers/referrals`,
-      { invoiceId: till.invoiceId },
+      { invoiceId: till.invoiceId, product: 'RENT_ADVANCE' },
       409,
     );
 
@@ -1297,7 +1297,7 @@ describe('Phase 23, slice 2 — Partner payments and commission (e2e)', () => {
       await post(
         c.tenantSession,
         `/tenant/accounts/${c.tenantId}/partner-offers/referrals`,
-        { invoiceId: c.invoiceId },
+        { invoiceId: c.invoiceId, product: 'RENT_ADVANCE' },
         201,
       )
     ).data.id as string;

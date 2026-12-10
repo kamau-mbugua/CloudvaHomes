@@ -10,6 +10,9 @@ import type {
 import type { CertFigures } from '../tenant-portal/payment-certificate.js';
 
 export const RENT_ADVANCE_CONSENT_VERSION = 'RENT_ADVANCE_CONSENT_V2';
+export const DEPOSIT_FINANCING_CONSENT_VERSION = 'DEPOSIT_FINANCING_CONSENT_V1';
+export const DEPOSIT_FINANCING_WINDOW_DAYS = 30;
+export const LOAN_PRODUCTS: readonly FinancialProduct[] = ['RENT_ADVANCE', 'DEPOSIT_FINANCING'];
 export const PARTNER_KEY_PREFIX = 'kpp_';
 export const MAX_PARTNER_LINK_LENGTH = 2048;
 export const MAX_PARTNER_MESSAGE_LENGTH = 280;
@@ -63,6 +66,23 @@ export interface RentAdvanceReferralData {
   payTo: PayToOption[];
 }
 
+export interface DepositFinancingReferralData {
+  fullName: string;
+  phone: string;
+  email: string | null;
+  organizationName: string;
+  county: string | null;
+  amountDueMinor: number;
+  depositMinor: number;
+  dueDate: string; // YYYY-MM-DD
+  moveInDate: string; // YYYY-MM-DD
+  monthlyRentMinor: number;
+  leaseEndDate: string | null; // YYYY-MM-DD | null
+  payTo: PayToOption[];
+}
+
+export type ReferralPayloadData = RentAdvanceReferralData | DepositFinancingReferralData;
+
 export function sha256Hex(raw: string): string {
   return createHash('sha256').update(raw, 'utf8').digest('hex');
 }
@@ -76,6 +96,29 @@ export function consentTextForRentAdvance(lenderName: string): string {
     `KodiHQ doesn't lend money. ${lenderName} decides and sets the terms, and handles your details ` +
     `under its own privacy policy from then on.`
   );
+}
+
+export function consentTextForDepositFinancing(lenderName: string): string {
+  return (
+    `I agree that KodiHQ may share my name, phone number, email address, landlord or agency name, ` +
+    `property county, the deposit amount and its due date, my move-in date, monthly rent and lease end date, ` +
+    `and where ${lenderName} pays my deposit (my landlord's paybill or bank account and my account number) ` +
+    `with ${lenderName} so they can consider my deposit-financing request. ` +
+    `KodiHQ doesn't lend money. ${lenderName} decides and sets the terms, and handles my details ` +
+    `under its own privacy policy from then on.`
+  );
+}
+
+export function consentVersionForProduct(product: FinancialProduct): string {
+  return product === 'DEPOSIT_FINANCING'
+    ? DEPOSIT_FINANCING_CONSENT_VERSION
+    : RENT_ADVANCE_CONSENT_VERSION;
+}
+
+export function consentTextForProduct(product: FinancialProduct, lenderName: string): string {
+  return product === 'DEPOSIT_FINANCING'
+    ? consentTextForDepositFinancing(lenderName)
+    : consentTextForRentAdvance(lenderName);
 }
 
 /**
@@ -177,6 +220,101 @@ export function isRentAdvanceEligible(params: {
   return true;
 }
 
+/**
+ * Single builder for deposit-financing preview and encrypted referral payload (§3).
+ * Deliberately includes ONLY the §3 fields — never ID numbers or payment history.
+ */
+export function buildDepositFinancingReferralData(input: {
+  firstName: string;
+  lastName: string;
+  phone: string;
+  email: string | null;
+  organizationName: string;
+  county: string | null;
+  amountDueMinor: bigint;
+  depositMinor: bigint;
+  dueDate: string;
+  moveInDate: string;
+  monthlyRentMinor: bigint;
+  leaseEndDate: string | null;
+  payTo: PayToOption[];
+}): DepositFinancingReferralData {
+  return {
+    fullName: `${input.firstName} ${input.lastName}`.trim(),
+    phone: input.phone,
+    email: input.email ?? null,
+    organizationName: input.organizationName,
+    county: input.county ?? null,
+    amountDueMinor: Number(input.amountDueMinor),
+    depositMinor: Number(input.depositMinor),
+    dueDate: input.dueDate,
+    moveInDate: input.moveInDate,
+    monthlyRentMinor: Number(input.monthlyRentMinor),
+    leaseEndDate: input.leaseEndDate ?? null,
+    payTo: input.payTo,
+  };
+}
+
+/**
+ * Computes the deposit still owed on a move-in invoice (§2):
+ * - depositPaid = min(amountPaid, depositTotal) (refundable lines are paid first)
+ * - amount = min(depositTotal - depositPaid, invoiceBalance), clamped to >= 0n.
+ */
+export function depositOwedMinor(
+  depositTotal: bigint,
+  amountPaid: bigint,
+  invoiceBalance: bigint,
+): bigint {
+  if (depositTotal <= 0n || invoiceBalance <= 0n) return 0n;
+  const depositPaid = amountPaid < depositTotal ? amountPaid : depositTotal;
+  const depositLeft = depositTotal - depositPaid;
+  if (depositLeft <= 0n) return 0n;
+  return depositLeft < invoiceBalance ? depositLeft : invoiceBalance;
+}
+
+function addDaysDateOnly(isoDate: string, days: number): string {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y!, m! - 1, d! + days));
+  return dt.toISOString().slice(0, 10);
+}
+
+/**
+ * Eligibility check for deposit financing on a move-in invoice (§2 + Plan review changes 4 & 5).
+ * Compares Nairobi date-only YYYY-MM-DD strings: day 30 after startDate is eligible, day 31 is not,
+ * and a future startDate is eligible.
+ */
+export function isDepositFinancingEligible(params: {
+  orgProductEnabled: boolean;
+  partnerEnabled: boolean;
+  invoiceKind: string;
+  invoiceStatus: string;
+  depositOwedMinor: bigint;
+  minAmount: bigint;
+  maxAmount: bigint;
+  isFirstOpenInvoice: boolean;
+  tenancyStatus: string;
+  tenancyStartDate: string; // YYYY-MM-DD (Nairobi)
+  today: string; // YYYY-MM-DD (Nairobi)
+  hasOpenReferral: boolean;
+  hasPayTo: boolean;
+}): boolean {
+  if (!params.orgProductEnabled) return false;
+  if (!params.partnerEnabled) return false;
+  if (params.invoiceKind !== 'MOVE_IN') return false;
+  if (params.invoiceStatus === 'VOID' || params.invoiceStatus === 'PAID') return false;
+  if (params.depositOwedMinor <= 0n) return false;
+  if (params.depositOwedMinor < params.minAmount || params.depositOwedMinor > params.maxAmount) {
+    return false;
+  }
+  if (!params.isFirstOpenInvoice) return false;
+  if (params.tenancyStatus !== 'ACTIVE') return false;
+  const lastEligibleDay = addDaysDateOnly(params.tenancyStartDate, DEPOSIT_FINANCING_WINDOW_DAYS);
+  if (params.today > lastEligibleDay) return false;
+  if (params.hasOpenReferral) return false;
+  if (!params.hasPayTo) return false;
+  return true;
+}
+
 export type StatusTransitionCheck =
   { kind: 'ok' } | { kind: 'noop' } | { kind: 'withdrawn' } | { kind: 'invalid'; message: string };
 
@@ -241,7 +379,7 @@ export function checkPartnerEnableRequirements(partner: {
   if (!partner.licenceNumber?.trim()) {
     issues.push({ field: 'licenceNumber', message: 'Licence number is required before enabling' });
   }
-  if (partner.product === 'RENT_ADVANCE' && partner.licenceAuthority !== 'CBK') {
+  if (LOAN_PRODUCTS.includes(partner.product) && partner.licenceAuthority !== 'CBK') {
     issues.push({
       field: 'licenceAuthority',
       message: 'Loan products require a CBK digital credit provider licence',

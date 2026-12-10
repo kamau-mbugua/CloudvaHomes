@@ -169,7 +169,7 @@ export class TenantPartnerOffersController {
     @Param('id', new ParseUUIDPipe()) id: string,
     @Query() q: PreviewPartnerOfferQueryDto,
   ) {
-    return ok(await this.tenantPartners.previewOffer(id, q.invoiceId));
+    return ok(await this.tenantPartners.previewOffer(id, q.invoiceId, q.product));
   }
 
   @Post(':id/partner-offers/referrals')

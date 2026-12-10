@@ -404,7 +404,7 @@ describe('Phase 23, slice 1 — Partners, opt-in, consent and rent-advance refer
 
     // Offer is hidden while off
     const offersOff = await get(tenantSession, `/tenant/accounts/${tenantId}/partner-offers`);
-    expect(offersOff.data.offer).toBeNull();
+    expect(offersOff.data.offers).toEqual([]);
 
     // Non-owner manager gets 403
     const manager = await addMember(t, owner, {
@@ -430,8 +430,8 @@ describe('Phase 23, slice 1 — Partners, opt-in, consent and rent-advance refer
     // Owner with step-up turns it on
     await enableOrgRentAdvance();
     const offersOn = await get(tenantSession, `/tenant/accounts/${tenantId}/partner-offers`);
-    expect(offersOn.data.offer).not.toBeNull();
-    expect(offersOn.data.offer.eligibleInvoices).toHaveLength(1);
+    expect(offersOn.data.offers).toHaveLength(1);
+    expect(offersOn.data.offers[0].eligibleInvoices).toHaveLength(1);
 
     // Superadmin org detail shows enabled financialProducts
     const orgDetail = await get(pa, `/platform/organizations/${ownerOrgId}`);
@@ -448,7 +448,7 @@ describe('Phase 23, slice 1 — Partners, opt-in, consent and rent-advance refer
       await ownerStepUp(),
     );
     const offersOffAgain = await get(tenantSession, `/tenant/accounts/${tenantId}/partner-offers`);
-    expect(offersOffAgain.data.offer).toBeNull();
+    expect(offersOffAgain.data.offers).toEqual([]);
 
     const audits = await t.prisma.auditLog.findMany({
       where: {
@@ -478,7 +478,7 @@ describe('Phase 23, slice 1 — Partners, opt-in, consent and rent-advance refer
 
     const preview = await get(
       tenantSession,
-      `/tenant/accounts/${tenantId}/partner-offers/preview?invoiceId=${invoiceId}`,
+      `/tenant/accounts/${tenantId}/partner-offers/preview?invoiceId=${invoiceId}&product=RENT_ADVANCE`,
     );
     expect(preview.data.data.fullName).toBe('Amina Ochieng');
     expect(preview.data.data.county).toBe('Kiambu');
@@ -489,7 +489,7 @@ describe('Phase 23, slice 1 — Partners, opt-in, consent and rent-advance refer
     const staleAmt = await post(
       tenantSession,
       `/tenant/accounts/${tenantId}/partner-offers/referrals`,
-      { invoiceId, expectedAmountDueMinor: KES(20_000) },
+      { invoiceId, product: 'RENT_ADVANCE', expectedAmountDueMinor: KES(20_000) },
       409,
     );
     expect(staleAmt.error.code).toBe('OFFER_NO_LONGER_AVAILABLE');
@@ -500,7 +500,7 @@ describe('Phase 23, slice 1 — Partners, opt-in, consent and rent-advance refer
       .post(`/api/v1/tenant/accounts/${tenantId}/partner-offers/referrals`)
       .set(auth(tenantSession))
       .set('User-Agent', 'KodiHQ-Test-Browser/1.0')
-      .send({ invoiceId, expectedAmountDueMinor: KES(30_000) })
+      .send({ invoiceId, product: 'RENT_ADVANCE', expectedAmountDueMinor: KES(30_000) })
       .expect(201);
     expect(res.body.data.status).toBe('PENDING');
 
@@ -515,7 +515,7 @@ describe('Phase 23, slice 1 — Partners, opt-in, consent and rent-advance refer
     await post(
       tenantSession,
       `/tenant/accounts/${tenantId}/partner-offers/referrals`,
-      { invoiceId },
+      { invoiceId, product: 'RENT_ADVANCE' },
       409,
     );
 
@@ -540,7 +540,7 @@ describe('Phase 23, slice 1 — Partners, opt-in, consent and rent-advance refer
       await post(
         tenantSession,
         `/tenant/accounts/${tenantId}/partner-offers/referrals`,
-        { invoiceId },
+        { invoiceId, product: 'RENT_ADVANCE' },
         201,
       )
     ).data;
@@ -573,7 +573,7 @@ describe('Phase 23, slice 1 — Partners, opt-in, consent and rent-advance refer
       await post(
         second.tenantSession,
         `/tenant/accounts/${second.tenantId}/partner-offers/referrals`,
-        { invoiceId: second.invoiceId },
+        { invoiceId: second.invoiceId, product: 'RENT_ADVANCE' },
         201,
       )
     ).data;
@@ -606,7 +606,7 @@ describe('Phase 23, slice 1 — Partners, opt-in, consent and rent-advance refer
       await post(
         tenantSession,
         `/tenant/accounts/${tenantId}/partner-offers/referrals`,
-        { invoiceId },
+        { invoiceId, product: 'RENT_ADVANCE' },
         201,
       )
     ).data;
@@ -678,7 +678,7 @@ describe('Phase 23, slice 1 — Partners, opt-in, consent and rent-advance refer
       await post(
         other.tenantSession,
         `/tenant/accounts/${other.tenantId}/partner-offers/referrals`,
-        { invoiceId: other.invoiceId },
+        { invoiceId: other.invoiceId, product: 'RENT_ADVANCE' },
         201,
       )
     ).data;
@@ -740,7 +740,7 @@ describe('Phase 23, slice 1 — Partners, opt-in, consent and rent-advance refer
       await post(
         tA.tenantSession,
         `/tenant/accounts/${tA.tenantId}/partner-offers/referrals`,
-        { invoiceId: tA.invoiceId },
+        { invoiceId: tA.invoiceId, product: 'RENT_ADVANCE' },
         201,
       )
     ).data;
@@ -774,7 +774,7 @@ describe('Phase 23, slice 1 — Partners, opt-in, consent and rent-advance refer
       await post(
         tB.tenantSession,
         `/tenant/accounts/${tB.tenantId}/partner-offers/referrals`,
-        { invoiceId: tB.invoiceId },
+        { invoiceId: tB.invoiceId, product: 'RENT_ADVANCE' },
         201,
       )
     ).data;
@@ -822,7 +822,7 @@ describe('Phase 23, slice 1 — Partners, opt-in, consent and rent-advance refer
       await post(
         tenantSession,
         `/tenant/accounts/${tenantId}/partner-offers/referrals`,
-        { invoiceId },
+        { invoiceId, product: 'RENT_ADVANCE' },
         201,
       )
     ).data;
@@ -886,7 +886,7 @@ describe('Phase 23, slice 1 — Partners, opt-in, consent and rent-advance refer
     await post(
       tenantSession,
       `/tenant/accounts/${tenantId}/partner-offers/referrals`,
-      { invoiceId },
+      { invoiceId, product: 'RENT_ADVANCE' },
       201,
     );
 
@@ -907,7 +907,7 @@ describe('Phase 23, slice 1 — Partners, opt-in, consent and rent-advance refer
       otherTenant.tenantSession,
       `/tenant/accounts/${otherTenant.tenantId}/partner-offers`,
     );
-    expect(otherOffers.data.offer).toBeNull();
+    expect(otherOffers.data.offers).toEqual([]);
     expect(otherOffers.data.referrals).toEqual([]);
     await get(otherTenant.tenantSession, `/tenant/accounts/${tenantId}/partner-offers`, 404);
   });
@@ -962,7 +962,7 @@ describe('Phase 23, slice 1 — Partners, opt-in, consent and rent-advance refer
       await post(
         tenantSession,
         `/tenant/accounts/${tenantId}/partner-offers/referrals`,
-        { invoiceId },
+        { invoiceId, product: 'RENT_ADVANCE' },
         201,
       )
     ).data;
@@ -994,7 +994,7 @@ describe('Phase 23, slice 1 — Partners, opt-in, consent and rent-advance refer
       await post(
         s.tenantSession,
         `/tenant/accounts/${s.tenantId}/partner-offers/referrals`,
-        { invoiceId: s.invoiceId },
+        { invoiceId: s.invoiceId, product: 'RENT_ADVANCE' },
         201,
       )
     ).data as { id: string; consentId: string };
@@ -1132,7 +1132,7 @@ describe('Phase 23, slice 1 — Partners, opt-in, consent and rent-advance refer
     await post(
       d.tenantSession,
       `/tenant/accounts/${d.tenantId}/partner-offers/referrals`,
-      { invoiceId: d.invoiceId },
+      { invoiceId: d.invoiceId, product: 'RENT_ADVANCE' },
       404,
     );
   });
@@ -1172,11 +1172,11 @@ describe('Phase 23, slice 1 — Partners, opt-in, consent and rent-advance refer
     const e = await seedTenantWithUnpaidInvoice(owner, { phone: '0711223320' });
     const before = await get(e.tenantSession, `/tenant/accounts/${e.tenantId}/partner-offers`);
     expect(
-      before.data.offer.eligibleInvoices.map((i: { invoiceId: string }) => i.invoiceId),
+      before.data.offers[0].eligibleInvoices.map((i: { invoiceId: string }) => i.invoiceId),
     ).toEqual([e.invoiceId]);
     const ref = await createReferral(e);
     const after = await get(e.tenantSession, `/tenant/accounts/${e.tenantId}/partner-offers`);
-    expect(after.data.offer.eligibleInvoices).toEqual([]);
+    expect(after.data.offers[0].eligibleInvoices).toEqual([]);
 
     // Another API partner can't decide on this partner's referral.
     await jobService.runDue();
@@ -1194,7 +1194,7 @@ describe('Phase 23, slice 1 — Partners, opt-in, consent and rent-advance refer
     const f = await seedTenantWithUnpaidInvoice(owner, { phone: '0711223321' });
     const preview = await get(
       f.tenantSession,
-      `/tenant/accounts/${f.tenantId}/partner-offers/preview?invoiceId=${f.invoiceId}`,
+      `/tenant/accounts/${f.tenantId}/partner-offers/preview?invoiceId=${f.invoiceId}&product=RENT_ADVANCE`,
     );
     await put(
       owner,
@@ -1206,7 +1206,11 @@ describe('Phase 23, slice 1 — Partners, opt-in, consent and rent-advance refer
     const refused = await post(
       f.tenantSession,
       `/tenant/accounts/${f.tenantId}/partner-offers/referrals`,
-      { invoiceId: f.invoiceId, expectedAmountDueMinor: preview.data.data.amountDueMinor },
+      {
+        invoiceId: f.invoiceId,
+        product: 'RENT_ADVANCE',
+        expectedAmountDueMinor: preview.data.data.amountDueMinor,
+      },
       409,
     );
     expect(refused.error.code).toBe('OFFER_NO_LONGER_AVAILABLE');

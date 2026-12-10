@@ -146,7 +146,15 @@ function OrganizationDetail({ org }: { org: PlatformOrganization }) {
         <Fact label="No suspension until">{org.noSuspendUntil ? formatDayish(org.noSuspendUntil) : null}</Fact>
         <Fact label="Partner offers">
           {org.financialProducts && org.financialProducts.length > 0
-            ? org.financialProducts.map((p) => (p === 'RENT_ADVANCE' ? 'Rent advance' : p)).join(', ')
+            ? org.financialProducts
+                .map((p) =>
+                  p === 'RENT_ADVANCE'
+                    ? 'Rent advance'
+                    : p === 'DEPOSIT_FINANCING'
+                      ? 'Deposit financing'
+                      : p,
+                )
+                .join(', ')
             : 'None'}
         </Fact>
       </dl>

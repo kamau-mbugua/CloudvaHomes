@@ -56,6 +56,34 @@ KodiHQ posts JSON over HTTPS to your configured endpoint with:
 
 To disburse an approved rent advance, pay into the paybill or bank account in `payTo`, with the account number given, then report the M-Pesa code or bank reference using `POST /api/partners/v1/referrals/:id/payment`.
 
+#### `DEPOSIT_FINANCING`
+
+For `product: "DEPOSIT_FINANCING"` (move-in security deposit financing), `data` carries the deposit and lease details instead of 12-month payment history:
+
+```json
+{
+  "type": "referral.created",
+  "id": "019...",
+  "product": "DEPOSIT_FINANCING",
+  "data": {
+    "fullName": "Amina Ochieng",
+    "phone": "+254712000001",
+    "email": "amina@example.com",
+    "organizationName": "Kilimani Estates",
+    "county": "Nairobi",
+    "amountDueMinor": 5000000,
+    "depositMinor": 5000000,
+    "dueDate": "2027-01-01",
+    "moveInDate": "2027-01-01",
+    "monthlyRentMinor": 2500000,
+    "leaseEndDate": "2027-12-31",
+    "payTo": [{ "kind": "MPESA_PAYBILL", "paybill": "522522", "account": "T00042" }]
+  }
+}
+```
+
+Disbursement, status updates, and payment reporting (`POST /api/partners/v1/referrals/:id/payment`) work identically to `RENT_ADVANCE`: pay into the paybill or bank account in `payTo` with the tenant's account number, then report the M-Pesa code or bank reference. `amountDueMinor` is the deposit still owed and caps the reportable payment amount.
+
 ### `referral.consent_withdrawn`
 
 Sent whenever a tenant withdraws consent for a referral that was already delivered to you:

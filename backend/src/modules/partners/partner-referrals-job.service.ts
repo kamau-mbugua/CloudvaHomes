@@ -12,7 +12,7 @@ import { todayInNairobi } from '../billing/billing-math.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { computeNextAttemptAt } from '../webhooks/webhooks.rules.js';
 import { signWebhookPayload } from '../webhooks/webhooks.signing.js';
-import { simulatedPaymentReference, type RentAdvanceReferralData } from './partners.rules.js';
+import { simulatedPaymentReference, type ReferralPayloadData } from './partners.rules.js';
 import {
   PartnersService,
   partnerSigningContext,
@@ -116,7 +116,7 @@ export class PartnerReferralsJobService {
               Buffer.from(ref.payloadEnc),
               referralPayloadContext(ref.orgId, ref.id),
             ),
-          ) as RentAdvanceReferralData;
+          ) as ReferralPayloadData;
 
           const res = await this.partners.reportSimulatedPayment(
             ref.id,

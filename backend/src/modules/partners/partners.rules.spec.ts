@@ -1,10 +1,15 @@
 import {
+  DEPOSIT_FINANCING_CONSENT_VERSION,
+  buildDepositFinancingReferralData,
   buildPayTo,
   buildRentAdvanceReferralData,
   checkPartnerEnableRequirements,
   checkPaymentReportStatus,
   checkStatusTransition,
   computeCommission,
+  consentTextForDepositFinancing,
+  depositOwedMinor,
+  isDepositFinancingEligible,
   isPaymentLinkable,
   isRentAdvanceEligible,
 } from './partners.rules.js';
@@ -384,5 +389,133 @@ describe('partners.rules', () => {
     expect(isPaymentLinkable(ref, { ...basePayment, reversesId: 'pay-orig' })).toBe(false);
     expect(isPaymentLinkable(ref, { ...basePayment, isReversed: true })).toBe(false);
     expect(isPaymentLinkable(ref, { ...basePayment, linkedReferralId: 'ref-other' })).toBe(false);
+  });
+
+  // -------------------------------------------------------------------------
+  // Slice 3 unit tests (1–5)
+  // -------------------------------------------------------------------------
+
+  // Slice 3, test 1: deposit amount
+  it('slice 3 (1). depositOwedMinor handles nothing paid, part paid, paid beyond deposit, and credit note below deposit owed', () => {
+    // Nothing paid: whole deposit
+    expect(depositOwedMinor(50_000_00n, 0n, 75_000_00n)).toBe(50_000_00n);
+    // Part paid: the rest
+    expect(depositOwedMinor(50_000_00n, 20_000_00n, 55_000_00n)).toBe(30_000_00n);
+    // Paid beyond the deposit: 0
+    expect(depositOwedMinor(50_000_00n, 55_000_00n, 20_000_00n)).toBe(0n);
+    // Credit note leaving invoice balance below deposit owed: capped at balance
+    expect(depositOwedMinor(50_000_00n, 10_000_00n, 15_000_00n)).toBe(15_000_00n);
+    // No refundable lines: 0
+    expect(depositOwedMinor(0n, 0n, 25_000_00n)).toBe(0n);
+  });
+
+  // Slice 3, test 2: deposit-financing eligibility (each condition alone + window edge)
+  it('slice 3 (2). isDepositFinancingEligible: each condition alone hides offer; day 30 and future start eligible, day 31 not', () => {
+    const base = {
+      orgProductEnabled: true,
+      partnerEnabled: true,
+      invoiceKind: 'MOVE_IN',
+      invoiceStatus: 'ISSUED',
+      depositOwedMinor: 50_000_00n,
+      minAmount: 10_000_00n,
+      maxAmount: 200_000_00n,
+      isFirstOpenInvoice: true,
+      tenancyStatus: 'ACTIVE',
+      tenancyStartDate: '2026-12-01',
+      today: '2026-12-10',
+      hasOpenReferral: false,
+      hasPayTo: true,
+    };
+
+    expect(isDepositFinancingEligible(base)).toBe(true);
+    // Window edges (Plan review change 5): day 30 eligible, day 31 not, future start eligible
+    expect(isDepositFinancingEligible({ ...base, today: '2026-12-31' })).toBe(true);
+    expect(isDepositFinancingEligible({ ...base, today: '2027-01-01' })).toBe(false);
+    expect(
+      isDepositFinancingEligible({ ...base, tenancyStartDate: '2027-01-15', today: '2026-12-10' }),
+    ).toBe(true);
+
+    // Each condition alone hides the offer
+    expect(isDepositFinancingEligible({ ...base, orgProductEnabled: false })).toBe(false);
+    expect(isDepositFinancingEligible({ ...base, partnerEnabled: false })).toBe(false);
+    expect(isDepositFinancingEligible({ ...base, invoiceKind: 'MONTHLY' })).toBe(false);
+    expect(isDepositFinancingEligible({ ...base, invoiceStatus: 'PAID' })).toBe(false);
+    expect(isDepositFinancingEligible({ ...base, invoiceStatus: 'VOID' })).toBe(false);
+    expect(isDepositFinancingEligible({ ...base, depositOwedMinor: 0n })).toBe(false);
+    expect(isDepositFinancingEligible({ ...base, depositOwedMinor: 9_999_99n })).toBe(false);
+    expect(isDepositFinancingEligible({ ...base, depositOwedMinor: 200_000_01n })).toBe(false);
+    expect(isDepositFinancingEligible({ ...base, isFirstOpenInvoice: false })).toBe(false);
+    expect(isDepositFinancingEligible({ ...base, tenancyStatus: 'NOTICE' })).toBe(false);
+    expect(isDepositFinancingEligible({ ...base, tenancyStatus: 'ENDED' })).toBe(false);
+    expect(isDepositFinancingEligible({ ...base, hasOpenReferral: true })).toBe(false);
+    expect(isDepositFinancingEligible({ ...base, hasPayTo: false })).toBe(false);
+  });
+
+  // Slice 3, test 3: CBK licence required for DEPOSIT_FINANCING
+  it('slice 3 (3). deposit-financing partner cannot be enabled without a CBK licence', () => {
+    const issues = checkPartnerEnableRequirements({
+      product: 'DEPOSIT_FINANCING',
+      connection: 'MANUAL',
+      licenceAuthority: 'IRA',
+      licenceNumber: 'IRA/001',
+      privacyPolicyUrl: 'https://lender.example/privacy',
+      lenderName: 'DepositLend Ltd',
+      costSummary: '6% fee',
+      repaymentTerms: '6 monthly instalments',
+      minAmount: 10_000_00n,
+      maxAmount: 200_000_00n,
+      endpointUrl: null,
+      hasSigningSecret: false,
+    });
+    expect(issues.map((i) => i.field)).toContain('licenceAuthority');
+  });
+
+  // Slice 3, test 4: DepositFinancingReferralData has exact §3 keys, no idNumber, no paymentHistory12m
+  it('slice 3 (4). deposit financing payload has exact §3 keys and never an ID number', () => {
+    const payTo = [{ kind: 'MPESA_PAYBILL' as const, paybill: '522522', account: 'T00042' }];
+    const data = buildDepositFinancingReferralData({
+      firstName: 'Amina',
+      lastName: 'Ochieng',
+      phone: '+254712000001',
+      email: 'amina@example.com',
+      organizationName: 'Kilimani Estates',
+      county: 'Nairobi',
+      amountDueMinor: 50_000_00n,
+      depositMinor: 50_000_00n,
+      dueDate: '2027-01-01',
+      moveInDate: '2027-01-01',
+      monthlyRentMinor: 25_000_00n,
+      leaseEndDate: '2027-12-31',
+      payTo,
+    });
+
+    expect(Object.keys(data).sort()).toEqual([
+      'amountDueMinor',
+      'county',
+      'depositMinor',
+      'dueDate',
+      'email',
+      'fullName',
+      'leaseEndDate',
+      'monthlyRentMinor',
+      'moveInDate',
+      'organizationName',
+      'payTo',
+      'phone',
+    ]);
+    expect(JSON.stringify(data)).not.toContain('idNumber');
+    expect(JSON.stringify(data)).not.toContain('paymentHistory');
+  });
+
+  // Slice 3, test 5: consent text names lender & every shared field, version is V1
+  it('slice 3 (5). deposit financing consent text names lender and shared fields; version is V1', () => {
+    expect(DEPOSIT_FINANCING_CONSENT_VERSION).toBe('DEPOSIT_FINANCING_CONSENT_V1');
+    const text = consentTextForDepositFinancing('DepositLend Ltd');
+    expect(text).toContain('DepositLend Ltd');
+    expect(text).toContain('deposit amount and its due date');
+    expect(text).toContain('move-in date');
+    expect(text).toContain('monthly rent and lease end date');
+    expect(text).toContain('paybill or bank account and my account number');
+    expect(text).toContain("KodiHQ doesn't lend money");
   });
 });

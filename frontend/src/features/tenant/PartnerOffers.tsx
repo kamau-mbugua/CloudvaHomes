@@ -8,6 +8,8 @@ import { useToast } from '../../lib/useToast';
 import { Sheet } from '../../components/Sheet';
 import { keys } from './api';
 
+export type FinancialProduct = 'RENT_ADVANCE' | 'DEPOSIT_FINANCING';
+
 export type ReferralStatus =
   | 'PENDING'
   | 'SENT'
@@ -33,11 +35,12 @@ export interface EligibleOfferInvoice {
   invoiceNumber: string;
   period: string;
   dueDate: string;
-  balanceMinor: number;
+  amountMinor: number;
 }
 
 export interface TenantPartnerOffer {
-  product: 'RENT_ADVANCE';
+  product: FinancialProduct;
+  organizationName: string;
   lenderName: string;
   licenceAuthority: string | null;
   licenceNumber: string | null;
@@ -52,7 +55,7 @@ export interface TenantPartnerOffer {
 export interface TenantReferral {
   id: string;
   invoiceId: string;
-  product: 'RENT_ADVANCE';
+  product: FinancialProduct;
   lenderName: string;
   status: ReferralStatus;
   partnerReference: string | null;
@@ -67,7 +70,7 @@ export interface TenantReferral {
 }
 
 export interface TenantOffersResponse {
-  offer: TenantPartnerOffer | null;
+  offers: TenantPartnerOffer[];
   referrals: TenantReferral[];
 }
 
@@ -89,9 +92,26 @@ export interface RentAdvanceReferralData {
   payTo?: PayToOption[];
 }
 
+export interface DepositFinancingReferralData {
+  fullName: string;
+  phone: string;
+  email: string | null;
+  organizationName: string;
+  county: string | null;
+  amountDueMinor: number;
+  depositMinor: number;
+  dueDate: string;
+  moveInDate: string;
+  monthlyRentMinor: number;
+  leaseEndDate: string | null;
+  payTo?: PayToOption[];
+}
+
+export type ReferralPayloadData = RentAdvanceReferralData | DepositFinancingReferralData;
+
 export interface TenantOfferPreview {
   invoiceId: string;
-  product: 'RENT_ADVANCE';
+  product: FinancialProduct;
   partner: {
     lenderName: string;
     licenceAuthority: string | null;
@@ -104,16 +124,20 @@ export interface TenantOfferPreview {
     version: string;
     text: string;
   };
-  data: RentAdvanceReferralData;
+  data: ReferralPayloadData;
 }
 
 export interface TenantConsentRow {
   id: string;
-  product: 'RENT_ADVANCE';
+  product: FinancialProduct;
   lenderName: string;
   textVersion: string;
   givenAt: string;
   withdrawnAt: string | null;
+}
+
+function productLabel(product: FinancialProduct): string {
+  return product === 'DEPOSIT_FINANCING' ? 'Deposit financing' : 'Rent advance';
 }
 
 function referralStatusSentence(
@@ -186,6 +210,63 @@ export function RentAdvanceOfferCard({
   );
 }
 
+export function DepositFinancingOfferCard({
+  lenderName,
+  organizationName,
+  licenceAuthority,
+  licenceNumber,
+  costSummary,
+  repaymentTerms,
+  invoiceNumber,
+  amountMinor,
+  dueDate,
+  onOpen,
+}: {
+  lenderName: string;
+  organizationName: string;
+  licenceAuthority?: string | null;
+  licenceNumber?: string | null;
+  costSummary?: string | null;
+  repaymentTerms?: string | null;
+  invoiceNumber?: string;
+  amountMinor: number;
+  dueDate: string;
+  onOpen: () => void;
+}) {
+  const licence = [licenceAuthority, licenceNumber].filter(Boolean).join(' · ');
+  return (
+    <div
+      className="ag__card"
+      style={{
+        padding: '0.9rem 1rem',
+        display: 'flex',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        gap: 12,
+        flexWrap: 'wrap',
+      }}
+    >
+      <div>
+        <strong>Pay your deposit over time?</strong>
+        <div className="ad__sub">
+          {lenderName} can pay your {formatKES(amountMinor)} deposit to {organizationName}. You
+          repay {lenderName} on their terms.
+        </div>
+        <div className="ad__sub">
+          {invoiceNumber ? `${invoiceNumber} · ` : ''}
+          Due {formatDay(dueDate)}
+          {costSummary ? ` · ${costSummary}` : ''}
+          {repaymentTerms ? ` · ${repaymentTerms}` : ''}
+          {licence ? ` · Licence: ${licence}` : ''}
+        </div>
+      </div>
+      <button type="button" className="nx-btn nx-btn--sm nx-btn--primary" onClick={onOpen}>
+        See offer
+      </button>
+    </div>
+  );
+}
+
 export function RentAdvanceConsentContent({
   preview,
   submitting,
@@ -226,16 +307,29 @@ export function RentAdvanceConsentContent({
           <div><dt>Email</dt><dd>{data.email ?? '—'}</dd></div>
           <div><dt>Landlord / Agency</dt><dd>{data.organizationName}</dd></div>
           <div><dt>County</dt><dd>{data.county ?? '—'}</dd></div>
-          <div><dt>Amount due</dt><dd className="num">{formatKES(data.amountDueMinor)}</dd></div>
-          <div><dt>Due date</dt><dd>{formatDay(data.dueDate)}</dd></div>
-          <div><dt>Monthly rent</dt><dd className="num">{formatKES(data.monthlyRentMinor)}</dd></div>
-          <div>
-            <dt>Last 12 months</dt>
-            <dd>
-              {data.paymentHistory12m.invoices} invoices · {data.paymentHistory12m.paidOnTime} paid on time ·{' '}
-              {data.paymentHistory12m.paidLate} paid late · {data.paymentHistory12m.unpaid} unpaid
-            </dd>
-          </div>
+          {'depositMinor' in data ? (
+            <>
+              <div><dt>Deposit amount</dt><dd className="num">{formatKES(data.amountDueMinor)}</dd></div>
+              <div><dt>Total deposit</dt><dd className="num">{formatKES(data.depositMinor)}</dd></div>
+              <div><dt>Due date</dt><dd>{formatDay(data.dueDate)}</dd></div>
+              <div><dt>Move-in date</dt><dd>{formatDay(data.moveInDate)}</dd></div>
+              <div><dt>Monthly rent</dt><dd className="num">{formatKES(data.monthlyRentMinor)}</dd></div>
+              <div><dt>Lease end date</dt><dd>{data.leaseEndDate ? formatDay(data.leaseEndDate) : '—'}</dd></div>
+            </>
+          ) : (
+            <>
+              <div><dt>Amount due</dt><dd className="num">{formatKES(data.amountDueMinor)}</dd></div>
+              <div><dt>Due date</dt><dd>{formatDay(data.dueDate)}</dd></div>
+              <div><dt>Monthly rent</dt><dd className="num">{formatKES(data.monthlyRentMinor)}</dd></div>
+              <div>
+                <dt>Last 12 months</dt>
+                <dd>
+                  {data.paymentHistory12m.invoices} invoices · {data.paymentHistory12m.paidOnTime} paid on time ·{' '}
+                  {data.paymentHistory12m.paidLate} paid late · {data.paymentHistory12m.unpaid} unpaid
+                </dd>
+              </div>
+            </>
+          )}
           {data.payTo && data.payTo.length > 0 ? (
             <div>
               <dt>Where {partner.lenderName} pays</dt>
@@ -283,6 +377,7 @@ export function ReferralStatusCard({ referral }: { referral: TenantReferral }) {
       }}
     >
       <div>
+        <div className="ad__sub">{productLabel(referral.product)}</div>
         <strong>{sentence}</strong>
         {referral.partnerMessage ? <div className="ad__sub">{referral.partnerMessage}</div> : null}
         {referral.partnerReference ? (
@@ -323,7 +418,7 @@ export function ConsentsListCard({
             <li key={c.id} className="tp__row tp__row--static">
               <span className="tp__rowmain">
                 <strong>
-                  Rent advance · {c.lenderName}
+                  {productLabel(c.product)} · {c.lenderName}
                 </strong>
                 <span className="ad__sub">
                   Given {formatDay(c.givenAt.slice(0, 10))} ·{' '}
@@ -351,10 +446,12 @@ export function ConsentsListCard({
 function OfferConsentModal({
   accountId,
   invoiceId,
+  product,
   onClose,
 }: {
   accountId: string;
   invoiceId: string;
+  product: FinancialProduct;
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -362,11 +459,11 @@ function OfferConsentModal({
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const previewQuery = useQuery({
-    queryKey: [...keys.account(accountId), 'partner-offer-preview', invoiceId],
+    queryKey: [...keys.account(accountId), 'partner-offer-preview', invoiceId, product],
     queryFn: () =>
       api
         .get<DataEnvelope<TenantOfferPreview>>(
-          `/tenant/accounts/${encodeURIComponent(accountId)}/partner-offers/preview?invoiceId=${encodeURIComponent(invoiceId)}`,
+          `/tenant/accounts/${encodeURIComponent(accountId)}/partner-offers/preview?invoiceId=${encodeURIComponent(invoiceId)}&product=${encodeURIComponent(product)}`,
         )
         .then((r) => r.data),
   });
@@ -375,7 +472,7 @@ function OfferConsentModal({
     mutationFn: (expectedAmountDueMinor: number) =>
       api.post<DataEnvelope<TenantReferral>>(
         `/tenant/accounts/${encodeURIComponent(accountId)}/partner-offers/referrals`,
-        { invoiceId, expectedAmountDueMinor },
+        { invoiceId, product, expectedAmountDueMinor },
       ),
     onSuccess: async () => {
       toast.saved('Your request has been sent.');
@@ -395,7 +492,7 @@ function OfferConsentModal({
   });
 
   return (
-    <Sheet title="Rent advance" onClose={onClose}>
+    <Sheet title={productLabel(product)} onClose={onClose}>
       {previewQuery.isPending ? (
         <p className="ad__muted">Loading offer details…</p>
       ) : previewQuery.isError ? (
@@ -423,7 +520,11 @@ function OfferConsentModal({
 }
 
 export function TenantDashboardPartnerOffers({ accountIds }: { accountIds: string[] }) {
-  const [openTarget, setOpenTarget] = useState<{ accountId: string; invoiceId: string } | null>(null);
+  const [openTarget, setOpenTarget] = useState<{
+    accountId: string;
+    invoiceId: string;
+    product: FinancialProduct;
+  } | null>(null);
 
   const queries = useQueries({
     queries: accountIds.map((id) => ({
@@ -438,21 +539,20 @@ export function TenantDashboardPartnerOffers({ accountIds }: { accountIds: strin
   });
 
   const referrals: TenantReferral[] = [];
-  const eligible: { accountId: string; lenderName: string; costSummary: string | null; inv: EligibleOfferInvoice }[] = [];
+  const eligible: {
+    accountId: string;
+    offer: TenantPartnerOffer;
+    inv: EligibleOfferInvoice;
+  }[] = [];
 
   for (const q of queries) {
     if (!q.data) continue;
     for (const r of q.data.referrals) {
       if (r.status !== 'WITHDRAWN') referrals.push(r);
     }
-    if (q.data.offer) {
-      for (const inv of q.data.offer.eligibleInvoices) {
-        eligible.push({
-          accountId: q.data.accountId,
-          lenderName: q.data.offer.lenderName,
-          costSummary: q.data.offer.costSummary,
-          inv,
-        });
+    for (const offer of q.data.offers ?? []) {
+      for (const inv of offer.eligibleInvoices) {
+        eligible.push({ accountId: q.data.accountId, offer, inv });
       }
     }
   }
@@ -460,25 +560,46 @@ export function TenantDashboardPartnerOffers({ accountIds }: { accountIds: strin
   if (referrals.length === 0 && eligible.length === 0) return null;
 
   return (
-    <section aria-label="Rent advance" style={{ display: 'grid', gap: '0.5rem' }}>
+    <section aria-label="Partner offers" style={{ display: 'grid', gap: '0.5rem' }}>
       {referrals.map((r) => (
         <ReferralStatusCard key={r.id} referral={r} />
       ))}
-      {eligible.map(({ accountId, lenderName, costSummary, inv }) => (
-        <RentAdvanceOfferCard
-          key={`${accountId}-${inv.invoiceId}`}
-          lenderName={lenderName}
-          costSummary={costSummary}
-          invoiceNumber={inv.invoiceNumber}
-          balanceMinor={inv.balanceMinor}
-          dueDate={inv.dueDate}
-          onOpen={() => setOpenTarget({ accountId, invoiceId: inv.invoiceId })}
-        />
-      ))}
+      {eligible.map(({ accountId, offer, inv }) =>
+        offer.product === 'DEPOSIT_FINANCING' ? (
+          <DepositFinancingOfferCard
+            key={`${accountId}-${offer.product}-${inv.invoiceId}`}
+            lenderName={offer.lenderName}
+            organizationName={offer.organizationName}
+            licenceAuthority={offer.licenceAuthority}
+            licenceNumber={offer.licenceNumber}
+            costSummary={offer.costSummary}
+            repaymentTerms={offer.repaymentTerms}
+            invoiceNumber={inv.invoiceNumber}
+            amountMinor={inv.amountMinor}
+            dueDate={inv.dueDate}
+            onOpen={() =>
+              setOpenTarget({ accountId, invoiceId: inv.invoiceId, product: offer.product })
+            }
+          />
+        ) : (
+          <RentAdvanceOfferCard
+            key={`${accountId}-${offer.product}-${inv.invoiceId}`}
+            lenderName={offer.lenderName}
+            costSummary={offer.costSummary}
+            invoiceNumber={inv.invoiceNumber}
+            balanceMinor={inv.amountMinor}
+            dueDate={inv.dueDate}
+            onOpen={() =>
+              setOpenTarget({ accountId, invoiceId: inv.invoiceId, product: offer.product })
+            }
+          />
+        ),
+      )}
       {openTarget ? (
         <OfferConsentModal
           accountId={openTarget.accountId}
           invoiceId={openTarget.invoiceId}
+          product={openTarget.product}
           onClose={() => setOpenTarget(null)}
         />
       ) : null}
@@ -493,7 +614,7 @@ export function TenantInvoicePartnerOffer({
   accountId: string;
   invoiceId: string;
 }) {
-  const [open, setOpen] = useState(false);
+  const [openProduct, setOpenProduct] = useState<FinancialProduct | null>(null);
 
   const query = useQuery({
     queryKey: [...keys.account(accountId), 'partner-offers'],
@@ -510,24 +631,52 @@ export function TenantInvoicePartnerOffer({
   const existing = query.data.referrals.find(
     (r) => r.invoiceId === invoiceId && r.status !== 'WITHDRAWN',
   );
-  const eligible = query.data.offer?.eligibleInvoices.find((i) => i.invoiceId === invoiceId);
+  const matchingOffers = (query.data.offers ?? [])
+    .map((offer) => ({
+      offer,
+      inv: offer.eligibleInvoices.find((i) => i.invoiceId === invoiceId),
+    }))
+    .filter((x): x is { offer: TenantPartnerOffer; inv: EligibleOfferInvoice } => Boolean(x.inv));
 
-  if (!existing && !eligible) return null;
+  if (!existing && matchingOffers.length === 0) return null;
 
   return (
     <>
       {existing ? <ReferralStatusCard referral={existing} /> : null}
-      {!existing && eligible && query.data.offer ? (
-        <RentAdvanceOfferCard
-          lenderName={query.data.offer.lenderName}
-          costSummary={query.data.offer.costSummary}
-          balanceMinor={eligible.balanceMinor}
-          dueDate={eligible.dueDate}
-          onOpen={() => setOpen(true)}
+      {!existing
+        ? matchingOffers.map(({ offer, inv }) =>
+            offer.product === 'DEPOSIT_FINANCING' ? (
+              <DepositFinancingOfferCard
+                key={offer.product}
+                lenderName={offer.lenderName}
+                organizationName={offer.organizationName}
+                licenceAuthority={offer.licenceAuthority}
+                licenceNumber={offer.licenceNumber}
+                costSummary={offer.costSummary}
+                repaymentTerms={offer.repaymentTerms}
+                amountMinor={inv.amountMinor}
+                dueDate={inv.dueDate}
+                onOpen={() => setOpenProduct(offer.product)}
+              />
+            ) : (
+              <RentAdvanceOfferCard
+                key={offer.product}
+                lenderName={offer.lenderName}
+                costSummary={offer.costSummary}
+                balanceMinor={inv.amountMinor}
+                dueDate={inv.dueDate}
+                onOpen={() => setOpenProduct(offer.product)}
+              />
+            ),
+          )
+        : null}
+      {openProduct ? (
+        <OfferConsentModal
+          accountId={accountId}
+          invoiceId={invoiceId}
+          product={openProduct}
+          onClose={() => setOpenProduct(null)}
         />
-      ) : null}
-      {open ? (
-        <OfferConsentModal accountId={accountId} invoiceId={invoiceId} onClose={() => setOpen(false)} />
       ) : null}
     </>
   );

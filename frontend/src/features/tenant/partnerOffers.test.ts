@@ -3,12 +3,14 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import {
   ConsentsListCard,
+  DepositFinancingOfferCard,
   ReferralStatusCard,
   RentAdvanceConsentContent,
   RentAdvanceOfferCard,
   type TenantOfferPreview,
   type TenantReferral,
 } from './PartnerOffers';
+import { PartnerOffersSettingsView } from '../settings/PartnerOffersSection';
 
 const noop = () => {};
 
@@ -261,5 +263,114 @@ describe('Tenant partner offers UI (Test 14)', () => {
       }),
     );
     expect(linkedHtml).toContain('Paid by KodiLend: receipt RCT-2026-000042');
+  });
+
+  it('slice 3 (Test 13): renders deposit financing offer wording, deposit consent §3 fields, deposit referral label, and both settings rows', () => {
+    const depOfferHtml = renderToStaticMarkup(
+      createElement(DepositFinancingOfferCard, {
+        lenderName: 'DepositLend',
+        organizationName: 'Kilimani Estates',
+        licenceAuthority: 'CBK',
+        licenceNumber: 'CBK/DCP/2026/010',
+        costSummary: '6% facilitation fee',
+        repaymentTerms: '6 monthly instalments',
+        invoiceNumber: 'INV-2027-000001',
+        amountMinor: 5000000,
+        dueDate: '2027-01-01',
+        onOpen: noop,
+      }),
+    );
+    expect(depOfferHtml).toContain('Pay your deposit over time?');
+    expect(depOfferHtml).toContain(
+      'DepositLend can pay your KES 50,000.00 deposit to Kilimani Estates. You repay DepositLend on their terms.',
+    );
+    expect(depOfferHtml).toContain('6% facilitation fee');
+    expect(depOfferHtml).toContain('6 monthly instalments');
+    expect(depOfferHtml).toContain('CBK · CBK/DCP/2026/010');
+
+    const depPreview: TenantOfferPreview = {
+      invoiceId: 'inv-mi',
+      product: 'DEPOSIT_FINANCING',
+      partner: {
+        lenderName: 'DepositLend',
+        licenceAuthority: 'CBK',
+        licenceNumber: 'CBK/DCP/2026/010',
+        costSummary: '6% facilitation fee',
+        repaymentTerms: '6 monthly instalments',
+        privacyPolicyUrl: 'https://depositlend.example/privacy',
+      },
+      consent: {
+        version: 'DEPOSIT_FINANCING_CONSENT_V1',
+        text: 'I agree that KodiHQ may share my deposit details with DepositLend.',
+      },
+      data: {
+        fullName: 'Grace Wanjiku',
+        phone: '+254722300060',
+        email: 'grace@example.test',
+        organizationName: 'Kilimani Estates',
+        county: 'Nairobi',
+        amountDueMinor: 5000000,
+        depositMinor: 5000000,
+        dueDate: '2027-01-01',
+        moveInDate: '2027-01-01',
+        monthlyRentMinor: 2500000,
+        leaseEndDate: '2027-12-31',
+        payTo: [{ kind: 'MPESA_PAYBILL', paybill: '522522', account: 'T00042' }],
+      },
+    };
+    const depConsentHtml = renderToStaticMarkup(
+      createElement(RentAdvanceConsentContent, {
+        preview: depPreview,
+        submitting: false,
+        onAgree: noop,
+        onCancel: noop,
+      }),
+    );
+    expect(depConsentHtml).toContain('Grace Wanjiku');
+    expect(depConsentHtml).toContain('Deposit amount');
+    expect(depConsentHtml).toContain('50,000.00');
+    expect(depConsentHtml).toContain('Move-in date');
+    expect(depConsentHtml).toContain('Lease end date');
+    expect(depConsentHtml).toContain('Where DepositLend pays');
+    expect(depConsentHtml).toContain('M-Pesa Paybill 522522 · Account T00042');
+    expect(depConsentHtml).not.toContain('Last 12 months');
+
+    const depRefHtml = renderToStaticMarkup(
+      createElement(ReferralStatusCard, {
+        referral: {
+          id: 'ref-dep',
+          invoiceId: 'inv-mi',
+          product: 'DEPOSIT_FINANCING',
+          lenderName: 'DepositLend',
+          status: 'SENT',
+          partnerReference: null,
+          partnerLink: null,
+          partnerMessage: null,
+          statusAt: '2027-01-01T08:00:00Z',
+          createdAt: '2027-01-01T08:00:00Z',
+        },
+      }),
+    );
+    expect(depRefHtml).toContain('Deposit financing');
+    expect(depRefHtml).toContain('Sent to DepositLend');
+
+    const settingsHtml = renderToStaticMarkup(
+      createElement(PartnerOffersSettingsView, {
+        products: [
+          { product: 'RENT_ADVANCE', partnerName: 'M-Rent Credit', enabled: true, enabledAt: null },
+          {
+            product: 'DEPOSIT_FINANCING',
+            partnerName: 'DepositLend',
+            enabled: false,
+            enabledAt: null,
+          },
+        ],
+        isOwner: true,
+        busy: false,
+        onToggle: noop,
+      }),
+    );
+    expect(settingsHtml).toContain('Rent advance (M-Rent Credit)');
+    expect(settingsHtml).toContain('Deposit financing (DepositLend)');
   });
 });

@@ -4,14 +4,75 @@ import type { DataEnvelope } from '../../lib/api/types';
 import { useToast } from '../../lib/useToast';
 import { settingsErrorMessage } from './api';
 
+export type FinancialProduct = 'RENT_ADVANCE' | 'DEPOSIT_FINANCING';
+
 export interface OrgFinancialProductRow {
-  product: 'RENT_ADVANCE';
+  product: FinancialProduct;
   partnerName: string;
   enabled: boolean;
   enabledAt: string | null;
 }
 
 const ORG_FINANCIAL_PRODUCTS_KEY = ['organization', 'financial-products'] as const;
+
+function productTitle(product: FinancialProduct): string {
+  return product === 'DEPOSIT_FINANCING' ? 'Deposit financing' : 'Rent advance';
+}
+
+function productSavedMessage(product: FinancialProduct, enabled: boolean): string {
+  if (product === 'DEPOSIT_FINANCING') {
+    return enabled
+      ? 'Deposit financing offers turned on for your tenants.'
+      : 'Deposit financing offers turned off.';
+  }
+  return enabled
+    ? 'Rent advance offers turned on for your tenants.'
+    : 'Rent advance offers turned off.';
+}
+
+export function PartnerOffersSettingsView({
+  products,
+  isOwner,
+  busy,
+  onToggle,
+}: {
+  products: OrgFinancialProductRow[];
+  isOwner: boolean;
+  busy: boolean;
+  onToggle: (product: FinancialProduct, enabled: boolean) => void;
+}) {
+  if (products.length === 0) return null;
+
+  return (
+    <section className="fm__section">
+      <h2>Partner offers</h2>
+      <p>
+        With partner offers, a licensed partner pays the rent or deposit and the tenant repays the
+        partner. Your organisation never sees who asks.
+      </p>
+      {products.map((item) => (
+        <label key={item.product} className="tm__toggle">
+          <input
+            type="checkbox"
+            checked={item.enabled}
+            disabled={!isOwner || busy}
+            onChange={(e) => onToggle(item.product, e.target.checked)}
+          />
+          <span>
+            <strong>
+              {productTitle(item.product)} ({item.partnerName})
+            </strong>
+            <span className="ad__muted">
+              {isOwner
+                ? 'Requires a confirmation code to turn on or off.'
+                : 'Only an organisation owner can change this setting.'}
+            </span>
+          </span>
+        </label>
+      ))}
+    </section>
+  );
+}
 
 export function PartnerOffersSection({ isOwner }: { isOwner: boolean }) {
   const queryClient = useQueryClient();
@@ -26,7 +87,7 @@ export function PartnerOffersSection({ isOwner }: { isOwner: boolean }) {
   });
 
   const toggle = useMutation({
-    mutationFn: (body: { product: 'RENT_ADVANCE'; enabled: boolean }) =>
+    mutationFn: (body: { product: FinancialProduct; enabled: boolean }) =>
       api
         .put<DataEnvelope<OrgFinancialProductRow[]>>('/organization/financial-products', body, {
           stepUp: true,
@@ -34,11 +95,7 @@ export function PartnerOffersSection({ isOwner }: { isOwner: boolean }) {
         .then((r) => r.data),
     onSuccess: async (rows, vars) => {
       queryClient.setQueryData(ORG_FINANCIAL_PRODUCTS_KEY, rows);
-      toast.saved(
-        vars.enabled
-          ? 'Rent advance offers turned on for your tenants.'
-          : 'Rent advance offers turned off.',
-      );
+      toast.saved(productSavedMessage(vars.product, vars.enabled));
       await queryClient.invalidateQueries({ queryKey: ORG_FINANCIAL_PRODUCTS_KEY });
     },
     onError: (err) => toast.failed(settingsErrorMessage(err)),
@@ -50,30 +107,11 @@ export function PartnerOffersSection({ isOwner }: { isOwner: boolean }) {
   }
 
   return (
-    <section className="fm__section">
-      <h2>Partner offers</h2>
-      <p>
-        With rent advance, a licensed partner pays the rent and the tenant repays the partner.
-        Your organisation never sees who asks.
-      </p>
-      {products.map((item) => (
-        <label key={item.product} className="tm__toggle">
-          <input
-            type="checkbox"
-            checked={item.enabled}
-            disabled={!isOwner || toggle.isPending}
-            onChange={(e) => toggle.mutate({ product: item.product, enabled: e.target.checked })}
-          />
-          <span>
-            <strong>Rent advance ({item.partnerName})</strong>
-            <span className="ad__muted">
-              {isOwner
-                ? 'Requires a confirmation code to turn on or off.'
-                : 'Only an organisation owner can change this setting.'}
-            </span>
-          </span>
-        </label>
-      ))}
-    </section>
+    <PartnerOffersSettingsView
+      products={products}
+      isOwner={isOwner}
+      busy={toggle.isPending}
+      onToggle={(product, enabled) => toggle.mutate({ product, enabled })}
+    />
   );
 }

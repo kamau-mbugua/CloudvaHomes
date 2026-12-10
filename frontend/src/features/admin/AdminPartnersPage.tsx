@@ -21,9 +21,14 @@ import {
   type AdminReferralRowView,
   type CommissionReportView,
   type FinancialPartnerView,
+  type FinancialProduct,
   type PartnerConnectionKind,
   type PartnerLicenceAuthority,
 } from './partnersApi';
+
+function adminProductLabel(product: FinancialProduct): string {
+  return product === 'DEPOSIT_FINANCING' ? 'Deposit financing' : 'Rent advance';
+}
 
 export interface OneTimeSecretBannerProps {
   label: string;
@@ -77,6 +82,7 @@ export function AdminReferralsTable({
         <tr>
           <th>Created</th>
           <th>Partner</th>
+          <th>Product</th>
           <th>Status</th>
           <th>Reference</th>
           <th>Payment</th>
@@ -92,6 +98,7 @@ export function AdminReferralsTable({
               {r.partnerName}{' '}
               <span className="ad__sub">({r.partnerConnection})</span>
             </td>
+            <td>{adminProductLabel(r.product)}</td>
             <td>
               <span className="pill">{r.status}</span>
               {r.partnerConnection === 'MANUAL' && r.consentWithdrawnAt ? (
@@ -234,6 +241,7 @@ export function AdminPartnersPage() {
   const [oneTimeSecret, setOneTimeSecret] = useState<{ label: string; value: string } | null>(null);
   const [editing, setEditing] = useState<FinancialPartnerView | 'new' | null>(null);
   const [filterPartnerId, setFilterPartnerId] = useState('');
+  const [filterProduct, setFilterProduct] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
   const [outcomeTarget, setOutcomeTarget] = useState<AdminReferralRowView | null>(null);
   const [paymentTarget, setPaymentTarget] = useState<AdminReferralRowView | null>(null);
@@ -242,7 +250,11 @@ export function AdminPartnersPage() {
 
   const toast = useToast();
   const partnersQ = useAdminPartners();
-  const referralsQ = useAdminReferrals(filterPartnerId || undefined, filterStatus || undefined);
+  const referralsQ = useAdminReferrals(
+    filterPartnerId || undefined,
+    filterStatus || undefined,
+    filterProduct || undefined,
+  );
   const commissionQ = usePartnerCommission(commFrom, commTo, tab === 'commission');
   const toggleMut = useTogglePartner();
   const secretMut = useRotatePartnerSigningSecret();
@@ -380,7 +392,7 @@ export function AdminPartnersPage() {
                   <tr key={p.id}>
                     <td>
                       <strong>{p.name}</strong>
-                      <div className="ad__sub">{p.product}</div>
+                      <div className="ad__sub">{adminProductLabel(p.product)}</div>
                     </td>
                     <td>
                       {p.connection}
@@ -461,6 +473,16 @@ export function AdminPartnersPage() {
                   {p.name}
                 </option>
               ))}
+            </select>
+            <select
+              className="inp"
+              aria-label="Filter by product"
+              value={filterProduct}
+              onChange={(e) => setFilterProduct(e.target.value)}
+            >
+              <option value="">All products</option>
+              <option value="RENT_ADVANCE">Rent advance</option>
+              <option value="DEPOSIT_FINANCING">Deposit financing</option>
             </select>
             <select
               className="inp"
@@ -650,6 +672,31 @@ function RecordManualPaymentCard({
   );
 }
 
+export function PartnerProductSelect({
+  value,
+  disabled,
+  onChange,
+}: {
+  value: FinancialProduct;
+  disabled?: boolean;
+  onChange: (product: FinancialProduct) => void;
+}) {
+  return (
+    <label className="ad__field">
+      <span>Product</span>
+      <select
+        className="inp"
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value as FinancialProduct)}
+      >
+        <option value="RENT_ADVANCE">Rent advance</option>
+        <option value="DEPOSIT_FINANCING">Deposit financing</option>
+      </select>
+    </label>
+  );
+}
+
 function PartnerEditorCard({
   partner,
   onClose,
@@ -662,6 +709,7 @@ function PartnerEditorCard({
   const updateMut = useUpdatePartner();
 
   const [name, setName] = useState(partner?.name ?? '');
+  const [product, setProduct] = useState<FinancialProduct>(partner?.product ?? 'RENT_ADVANCE');
   const [connection, setConnection] = useState<PartnerConnectionKind>(partner?.connection ?? 'API');
   const [licenceAuthority, setLicenceAuthority] = useState<PartnerLicenceAuthority>(
     partner?.licenceAuthority ?? 'CBK',
@@ -684,7 +732,7 @@ function PartnerEditorCard({
     e.preventDefault();
     const body = {
       name,
-      ...(partner ? {} : { product: 'RENT_ADVANCE' }),
+      ...(partner ? {} : { product }),
       connection,
       licenceAuthority,
       licenceNumber: licenceNumber || null,
@@ -725,6 +773,7 @@ function PartnerEditorCard({
           <span>Partner name</span>
           <input className="inp" required value={name} onChange={(e) => setName(e.target.value)} />
         </label>
+        <PartnerProductSelect value={product} disabled={Boolean(partner)} onChange={setProduct} />
         <label className="ad__field">
           <span>Connection</span>
           <select

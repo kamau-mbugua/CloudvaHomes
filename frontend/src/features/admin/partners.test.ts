@@ -1,7 +1,12 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { AdminCommissionTable, AdminReferralsTable, OneTimeSecretBanner } from './AdminPartnersPage';
+import {
+  AdminCommissionTable,
+  AdminReferralsTable,
+  OneTimeSecretBanner,
+  PartnerProductSelect,
+} from './AdminPartnersPage';
 
 describe('Superadmin Partners page (test 15)', () => {
   it('shows secrets once with warning, renders Download only for MANUAL partners, and shows withdrawal date', () => {
@@ -210,5 +215,44 @@ describe('Superadmin Partners page (test 15)', () => {
     expect(commHtml).toContain('55,000.00');
     expect(commHtml).toContain('30,000.00');
     expect(commHtml).toContain('875.00');
+  });
+
+  it('slice 3 (test 13): partner form product select offers Rent advance and Deposit financing, and referrals table shows product', () => {
+    const selectHtml = renderToStaticMarkup(
+      createElement(PartnerProductSelect, {
+        value: 'DEPOSIT_FINANCING',
+        onChange: () => {},
+      }),
+    );
+    expect(selectHtml).toContain('Rent advance');
+    expect(selectHtml).toContain('Deposit financing');
+
+    const refHtml = renderToStaticMarkup(
+      createElement(AdminReferralsTable, {
+        referrals: [
+          {
+            id: 'r-dep',
+            partnerId: 'p3',
+            partnerName: 'DepositLend',
+            partnerConnection: 'API',
+            product: 'DEPOSIT_FINANCING',
+            status: 'SENT',
+            partnerReference: null,
+            partnerLink: null,
+            partnerMessage: null,
+            attempts: 1,
+            lastError: null,
+            sentAt: '2027-01-01T08:00:00Z',
+            statusAt: '2027-01-01T08:00:00Z',
+            createdAt: '2027-01-01T08:00:00Z',
+            consentWithdrawnAt: null,
+          },
+        ],
+        busyId: null,
+        onDownload: () => {},
+        onOpenOutcome: () => {},
+      }),
+    );
+    expect(refHtml).toContain('Deposit financing');
   });
 });

@@ -4153,6 +4153,7 @@ model AccountingConnectAttempt {
 
 enum FinancialProduct {
   RENT_ADVANCE
+  DEPOSIT_FINANCING
 }
 
 enum PartnerConnectionKind {

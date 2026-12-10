@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, api } from '../../lib/api/client';
 import type { DataEnvelope } from '../../lib/api/types';
 
-export type FinancialProduct = 'RENT_ADVANCE';
+export type FinancialProduct = 'RENT_ADVANCE' | 'DEPOSIT_FINANCING';
 export type PartnerConnectionKind = 'API' | 'MANUAL' | 'SIMULATED';
 export type PartnerLicenceAuthority = 'CBK' | 'IRA';
 export type CommissionSource = 'REPORTED' | 'REVENUE_SHARE';
@@ -96,8 +96,8 @@ export interface CommissionReportView {
 export const partnerKeys = {
   all: ['admin', 'partners'] as const,
   list: ['admin', 'partners', 'list'] as const,
-  referrals: (partnerId?: string, status?: string) =>
-    ['admin', 'partners', 'referrals', partnerId ?? '', status ?? ''] as const,
+  referrals: (partnerId?: string, status?: string, product?: string) =>
+    ['admin', 'partners', 'referrals', partnerId ?? '', status ?? '', product ?? ''] as const,
   commission: (from: string, to: string) =>
     ['admin', 'partners', 'commission', from, to] as const,
 };
@@ -119,13 +119,14 @@ export function useAdminPartners() {
   });
 }
 
-export function useAdminReferrals(partnerId?: string, status?: string) {
+export function useAdminReferrals(partnerId?: string, status?: string, product?: string) {
   return useQuery({
-    queryKey: partnerKeys.referrals(partnerId, status),
+    queryKey: partnerKeys.referrals(partnerId, status, product),
     queryFn: () =>
       api.get<DataEnvelope<AdminReferralRowView[]>>('/platform/partners/referrals', {
         ...(partnerId ? { partnerId } : {}),
         ...(status ? { status } : {}),
+        ...(product ? { product } : {}),
       }),
   });
 }

@@ -42,7 +42,7 @@ import {
   isPaymentLinkable,
   isValidHttpsUrl,
   normalizePaymentReference,
-  type RentAdvanceReferralData,
+  type ReferralPayloadData,
 } from './partners.rules.js';
 
 export function partnerSigningContext(partnerId: string): string {
@@ -449,6 +449,7 @@ export class PartnersService {
       const rows = await this.prisma.referral.findMany({
         where: {
           ...(q.partnerId ? { partnerId: q.partnerId } : {}),
+          ...(q.product ? { product: q.product } : {}),
           ...(q.status ? { status: q.status } : {}),
         },
         include: {
@@ -533,7 +534,7 @@ export class PartnersService {
         Buffer.from(ref.payloadEnc),
         referralPayloadContext(ref.orgId, ref.id),
       );
-      const data = JSON.parse(raw) as RentAdvanceReferralData;
+      const data = JSON.parse(raw) as ReferralPayloadData;
       const now = new Date();
 
       await this.db.$transaction(async (tx) => {
@@ -736,7 +737,7 @@ export class PartnersService {
       Buffer.from(ref.payloadEnc),
       referralPayloadContext(ref.orgId, ref.id),
     );
-    const payload = JSON.parse(payloadJson) as RentAdvanceReferralData;
+    const payload = JSON.parse(payloadJson) as ReferralPayloadData;
     const maxAmountDue = BigInt(payload.amountDueMinor);
     if (amountMinor > maxAmountDue) {
       throw AppError.fieldInvalid(
