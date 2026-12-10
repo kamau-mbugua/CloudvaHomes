@@ -69,6 +69,9 @@ export class PartnerReferralsJobService {
     // Pass 5 (slice 5): expire REQUESTED partner consent requests past expiresAt.
     const requestsExpired = await this.expireConsentRequests(now);
 
+    // Pass 6 (slice 7): deliver due partner event webhooks (repayment_deducted, repayment_paid, repayment_stopped).
+    const eventWebhooks = await this.deliverEventWebhooks(now, leaseUntil);
+
     return {
       simulatedPaid: simPaid,
       simulatedApproved: simApproved,
@@ -77,6 +80,8 @@ export class PartnerReferralsJobService {
       withdrawalsFailed: withdrawals.failed,
       paymentsLinked: linked,
       requestsExpired,
+      eventWebhooksSent: eventWebhooks.sent,
+      eventWebhooksFailed: eventWebhooks.failed,
     };
   }
 
@@ -671,6 +676,125 @@ export class PartnerReferralsJobService {
           this.log.warn(
             `Partner withdrawal notice retry scheduled for referral ${ref.id}: ${errMsg}`,
           );
+        }
+      });
+    }
+
+    return { sent, failed };
+  }
+
+  /**
+   * Phase 23, slice 7 (Plan review change 2): delivers queued `partner_webhook_deliveries`
+   * using the same signing, WEBHOOK_TRANSPORT, backoff, and attempt limit as referral delivery.
+   * Adds `eventId` (delivery id) to the payload so lenders can deduplicate repeats.
+   */
+  private async deliverEventWebhooks(
+    now: Date,
+    leaseUntil: Date,
+  ): Promise<{ sent: number; failed: number }> {
+    const claimedIds = await this.prisma.$queryRaw<{ id: string }[]>`
+      WITH due AS (
+        SELECT d.id
+        FROM "partner_webhook_deliveries" d
+        JOIN "financial_partners" p ON p.id = d."partnerId"
+        WHERE d.status = 'PENDING'
+          AND p.connection = 'API'
+          AND d."nextAttemptAt" <= ${now}
+          AND (d."claimedUntil" IS NULL OR d."claimedUntil" < ${now})
+        ORDER BY d."nextAttemptAt" ASC
+        LIMIT ${BATCH_LIMIT}
+        FOR UPDATE OF d SKIP LOCKED
+      )
+      UPDATE "partner_webhook_deliveries" d
+      SET "claimedUntil" = ${leaseUntil}
+      FROM due
+      WHERE d.id = due.id
+      RETURNING d.id
+    `;
+
+    let sent = 0;
+    let failed = 0;
+
+    for (const { id } of claimedIds) {
+      await withoutOrgScope(async () => {
+        const d = await this.prisma.partnerWebhookDelivery.findUnique({
+          where: { id },
+          include: { partner: true },
+        });
+        if (!d || d.status !== 'PENDING') return;
+        if (!d.partner.endpointUrl || !d.partner.signingSecretEnc) {
+          await this.prisma.partnerWebhookDelivery.update({
+            where: { id: d.id },
+            data: {
+              status: 'FAILED',
+              lastError: 'Partner endpoint URL or signing secret is not configured',
+              claimedUntil: null,
+            },
+          });
+          failed += 1;
+          return;
+        }
+
+        const secret = this.cipher.decrypt(
+          Buffer.from(d.partner.signingSecretEnc),
+          partnerSigningContext(d.partnerId),
+        );
+        const rawPayload =
+          d.payload && typeof d.payload === 'object' && !Array.isArray(d.payload)
+            ? { ...(d.payload as Record<string, unknown>), eventId: d.id }
+            : { type: d.eventType, id: d.referralId, eventId: d.id };
+        const body = Buffer.from(JSON.stringify(rawPayload), 'utf8');
+        const tsSec = Math.floor(now.getTime() / 1000);
+        const signature = signWebhookPayload(secret, tsSec, body);
+
+        const result = await this.transport.send({
+          url: d.partner.endpointUrl,
+          event: d.eventType,
+          deliveryId: d.id,
+          signature,
+          body,
+        });
+
+        const nextAttempts = d.attempts + 1;
+        if (result.ok) {
+          await this.prisma.partnerWebhookDelivery.update({
+            where: { id: d.id },
+            data: {
+              status: 'SENT',
+              sentAt: now,
+              attempts: nextAttempts,
+              lastError: null,
+              claimedUntil: null,
+            },
+          });
+          sent += 1;
+          return;
+        }
+
+        const errMsg = result.error ?? `HTTP ${result.statusCode ?? 'error'}`;
+        const nextAt = computeNextAttemptAt(d.createdAt, nextAttempts, now);
+        if (nextAt === null) {
+          await this.prisma.partnerWebhookDelivery.update({
+            where: { id: d.id },
+            data: {
+              status: 'FAILED',
+              attempts: nextAttempts,
+              lastError: errMsg,
+              claimedUntil: null,
+            },
+          });
+          failed += 1;
+        } else {
+          await this.prisma.partnerWebhookDelivery.update({
+            where: { id: d.id },
+            data: {
+              attempts: nextAttempts,
+              nextAttemptAt: nextAt,
+              lastError: errMsg,
+              claimedUntil: null,
+            },
+          });
+          this.log.warn(`Partner event webhook retry scheduled for delivery ${d.id}: ${errMsg}`);
         }
       });
     }

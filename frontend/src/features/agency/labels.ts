@@ -37,6 +37,7 @@ export const LEDGER_KIND: Record<LedgerKind, string> = {
   REMITTANCE: 'Payout',
   ADJUSTMENT: 'Adjustment',
   REVERSAL: 'Reversal',
+  LOAN_REPAYMENT: 'Advance repayment',
 };
 
 export const REMITTANCE_STATUS: Record<RemittanceStatus, Label> = {

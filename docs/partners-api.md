@@ -147,7 +147,9 @@ Status updates (`/status`), policy reporting (`/policy`), and policy cancellatio
 
 #### `LANDLORD_FINANCING`
 
-For `product: "LANDLORD_FINANCING"` (landlord rent advance for agencies), **the borrower is the landlord** (not a tenant). There is no `payTo`: the lender deals with the landlord directly, pays the landlord directly, and collects repayments directly. ID numbers, KRA PINs, payout details, tenant details, and staff details are never sent:
+For `product: "LANDLORD_FINANCING"` (landlord rent advance for agencies), **the borrower is the landlord** (not a tenant). There is no `payTo`: the lender deals with the landlord directly and pays the landlord directly. ID numbers, KRA PINs, payout details, tenant details, and staff details are never sent.
+
+`data.repayment` is `"DIRECT"` (landlord repays the lender directly) or `"FROM_REMITTANCES"` (the agency deducts instalments from the landlord's `TO_LANDLORD` remittances and pays the lender):
 
 ```json
 {
@@ -170,12 +172,23 @@ For `product: "LANDLORD_FINANCING"` (landlord rent advance for agencies), **the 
     "remittances12m": [
       { "period": "2026-11", "netMinor": 41000000 },
       { "period": "2026-10", "netMinor": 39500000 }
-    ]
+    ],
+    "repayment": "FROM_REMITTANCES"
   }
 }
 ```
 
-Report your decision via `/status` and disbursement via `/payment` (amount capped at `requestedAmountMinor`, no payment matching in KodiHQ). `/policy` returns `409 POLICY_NOT_APPLICABLE`.
+Report your decision via `/status` and disbursement via `/payment` (amount capped at `requestedAmountMinor`, no payment matching in KodiHQ). When `repayment` is `"FROM_REMITTANCES"`, report the monthly repayment plan via `POST /api/partners/v1/referrals/:id/repayment-plan`. `/policy` returns `409 POLICY_NOT_APPLICABLE`.
+
+### Repayment webhooks (`FROM_REMITTANCES` only)
+
+Each event includes `id` (the referral id) and `eventId` (the unique delivery id for deduplication), signed with `X-KodiHQ-Signature`:
+
+- **`referral.repayment_deducted`**: sent when a remittance with a deduction is paid:
+  `{ "type": "referral.repayment_deducted", "id": "019...", "eventId": "019...", "amountMinor": 10000000, "period": "2027-01", "remittanceNumber": "REM-2027-000001", "collectedMinor": 10000000, "remainingMinor": 40000000 }`
+- **`referral.repayment_paid`**: sent when the agency records payment of a deducted instalment to the lender:
+  `{ "type": "referral.repayment_paid", "id": "019...", "eventId": "019...", "amountMinor": 10000000, "reference": "SJR4XK2L9P", "paidAt": "2027-01-06" }`
+- **`referral.repayment_stopped`**: sent when the landlord withdraws consent and the lender's `withdrawalStopsDeductions` setting is `true`. Deductions stop from the next remittance drafted and the landlord repays the lender directly. When `withdrawalStopsDeductions` is `false`, deductions continue until repaid and only `referral.consent_withdrawn` is sent.
 
 ### `referral.consent_withdrawn`
 
@@ -273,3 +286,33 @@ Record cancellation of an issued insurance policy.
 - Only applicable to insurance referrals with an issued policy (`409 POLICY_NOT_APPLICABLE` / `409 POLICY_NOT_ISSUED`).
 - Repeating the exact same `cancelledOn` returns `200` with no change; a second cancellation with a different date returns `409 POLICY_ALREADY_CANCELLED`.
 - Commission recorded on issue is not modified on cancellation.
+
+### `POST /api/partners/v1/referrals/:id/repayment-plan`
+
+Report or update the monthly repayment plan for a `PAID` `LANDLORD_FINANCING` referral with `repayment: "FROM_REMITTANCES"`.
+
+```json
+{
+  "installment": 10000000,
+  "total": 55000000,
+  "startPeriod": "2027-01"
+}
+```
+
+- `installment`, `total`: minor units (whole shillings, multiples of 100), `0 < installment <= total <= 3 × paidAmount`.
+- `startPeriod`: `YYYY-MM`, between 1 and 3 months after the payment month.
+- Not applicable to `DIRECT` or unpaid referrals (`409 REPAYMENT_PLAN_NOT_APPLICABLE`).
+- Repeating the exact same plan returns `200` with no change. Replacing an `ACTIVE` plan applies from the next remittance drafted; `total` cannot be lower than `collectedMinor + pendingMinor` (deductions on open `DRAFT`/`APPROVED`/`SENDING` remittances), otherwise `422`.
+
+### `POST /api/partners/v1/referrals/:id/repayment-plan/end`
+
+End an `ACTIVE` repayment plan from the next remittance drafted.
+
+```json
+{
+  "reason": "REPAID"
+}
+```
+
+- `reason`: `"REPAID"` or `"OTHER"`.
+- Moves `ACTIVE` → `ENDED`; repeating on an already `ENDED` plan returns `200` with no change.

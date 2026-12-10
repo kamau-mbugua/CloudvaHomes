@@ -34,13 +34,17 @@ import {
   CreateOwnerReferralDto,
   CreatePartnerDto,
   CreateTenantReferralDto,
+  EndRepaymentPlanDto,
+  ListLenderPaymentsQueryDto,
   ListReferralsQueryDto,
+  PayLenderPaymentDto,
   PreviewOwnerPartnerOfferQueryDto,
   PreviewPartnerOfferQueryDto,
   PutOrgFinancialProductDto,
   RecordReferralOutcomeDto,
   ReportReferralPaymentDto,
   ReportReferralPolicyDto,
+  ReportRepaymentPlanDto,
   UpdatePartnerDto,
 } from './partners.dto.js';
 import { PartnersService } from './partners.service.js';
@@ -355,6 +359,46 @@ export class PartnerApiController {
     @Body() dto: CancelReferralPolicyDto,
   ) {
     return ok(await this.partners.cancelPolicyFromPartner(req.financialPartner!, id, dto));
+  }
+
+  @Post('referrals/:id/repayment-plan')
+  @HttpCode(200)
+  async reportRepaymentPlan(
+    @Req() req: PartnerRequest,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: ReportRepaymentPlanDto,
+  ) {
+    return ok(await this.partners.reportRepaymentPlanFromPartner(req.financialPartner!, id, dto));
+  }
+
+  @Post('referrals/:id/repayment-plan/end')
+  @HttpCode(200)
+  async endRepaymentPlan(
+    @Req() req: PartnerRequest,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: EndRepaymentPlanDto,
+  ) {
+    return ok(await this.partners.endRepaymentPlanFromPartner(req.financialPartner!, id, dto));
+  }
+}
+
+@ApiTags('Lender payments')
+@ApiBearerAuth()
+@Controller('lender-payments')
+export class LenderPaymentsController {
+  constructor(private readonly partners: PartnersService) {}
+
+  @Get()
+  @RequirePermission('remittances:view')
+  async list(@Query() q: ListLenderPaymentsQueryDto) {
+    return ok(await this.partners.listLenderPayments(q));
+  }
+
+  @Post(':id/pay')
+  @HttpCode(200)
+  @RequirePermission('remittances:pay')
+  async pay(@Param('id', new ParseUUIDPipe()) id: string, @Body() dto: PayLenderPaymentDto) {
+    return ok(await this.partners.payLenderPayment(id, dto));
   }
 }
 

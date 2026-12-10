@@ -23,6 +23,8 @@ export type ReferralStatus =
   | 'FAILED'
   | 'WITHDRAWN';
 
+export type LandlordRepaymentMode = 'DIRECT' | 'FROM_REMITTANCES';
+
 export interface FinancialPartnerView {
   id: string;
   name: string;
@@ -40,6 +42,13 @@ export interface FinancialPartnerView {
   endpointUrl: string | null;
   hasSigningSecret: boolean;
   inboundKeyPrefix: string | null;
+  landlordRepayment?: LandlordRepaymentMode;
+  withdrawalStopsDeductions?: boolean;
+  paybillShortcode?: string | null;
+  paybillAccount?: string | null;
+  bankName?: string | null;
+  bankAccountNumber?: string | null;
+  bankAccountName?: string | null;
   enabled: boolean;
   enabledAt: string | null;
   createdAt: string;
@@ -72,6 +81,29 @@ export interface AdminReferralRowView {
   notReceivedDays?: number | null;
   commissionAmount?: number | null;
   commissionSource?: CommissionSource | null;
+  landlordRepayment?: LandlordRepaymentMode;
+  withdrawalStopsDeductions?: boolean;
+  repaymentPlan?: {
+    id: string;
+    installmentMinor: number;
+    totalMinor: number;
+    collectedMinor: number;
+    remainingMinor: number;
+    startPeriod: string;
+    status: 'ACTIVE' | 'COMPLETED' | 'ENDED' | 'STOPPED';
+    endedAt: string | null;
+    endedReason: 'REPAID' | 'OTHER' | null;
+    lenderPayments: {
+      id: string;
+      remittanceNumber: string;
+      period: string;
+      amountMinor: number;
+      status: 'DUE' | 'PAID';
+      method: string | null;
+      reference: string | null;
+      paidAt: string | null;
+    }[];
+  } | null;
   policy?: {
     policyNumber: string;
     coverStart: string;
@@ -159,10 +191,11 @@ export function useCreatePartner() {
 export function useUpdatePartner() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (params: { id: string; body: Record<string, unknown> }) =>
+    mutationFn: (params: { id: string; body: Record<string, unknown>; stepUp?: boolean }) =>
       api.patch<DataEnvelope<FinancialPartnerView>>(
         `/platform/partners/${encodeURIComponent(params.id)}`,
         params.body,
+        params.stepUp ? { stepUp: true } : undefined,
       ),
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: partnerKeys.all });

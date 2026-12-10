@@ -38,6 +38,8 @@ export type JournalSourceKind =
   | 'LANDLORD_DEPOSIT'
   | 'LANDLORD_ADJUSTMENT'
   | 'REMITTANCE'
+  | 'LANDLORD_LOAN_REPAYMENT'
+  | 'LENDER_PAYMENT'
   | 'STAY_PAYMENT'
   | 'STAY_REFUND'
   | 'STAY_PAYMENT_VOID'
@@ -60,10 +62,12 @@ const SOURCE_ORDER: Record<JournalSourceKind, number> = {
   LANDLORD_DEPOSIT: 13,
   LANDLORD_ADJUSTMENT: 14,
   REMITTANCE: 15,
-  STAY_PAYMENT: 16,
-  STAY_REFUND: 17,
-  STAY_PAYMENT_VOID: 18,
-  FUND_ADJUSTMENT: 19,
+  LANDLORD_LOAN_REPAYMENT: 16,
+  LENDER_PAYMENT: 17,
+  STAY_PAYMENT: 18,
+  STAY_REFUND: 19,
+  STAY_PAYMENT_VOID: 20,
+  FUND_ADJUSTMENT: 21,
 };
 
 export interface JournalInvoiceRecord {
@@ -134,6 +138,17 @@ export interface JournalFundAdjustmentRecord {
   propertyId: string;
   amount: bigint;
   memo: string | null;
+}
+
+export interface JournalLenderPaymentRecord {
+  id: string;
+  date: string;
+  lateFrom?: string | null;
+  remittanceNumber: string;
+  lenderName: string;
+  reference: string;
+  method: PayoutMethod;
+  amount: bigint;
 }
 
 export interface JournalRecords {
@@ -222,6 +237,7 @@ export interface JournalRecords {
     vendorName: string;
   }[];
   landlordEntries?: JournalLandlordEntryRecord[];
+  lenderPayments?: JournalLenderPaymentRecord[];
   stayPayments?: JournalStayPaymentRecord[];
   voidedStayPayments?: JournalStayPaymentRecord[];
   fundAdjustments?: JournalFundAdjustmentRecord[];
@@ -701,7 +717,44 @@ export function buildJournal(records: JournalRecords, chart: EffectiveChart): Jo
         );
         break;
       }
+      case 'LOAN_REPAYMENT': {
+        push(
+          finalizeEntry(
+            le.postingDate ?? le.occurredAt,
+            { kind: 'LANDLORD_LOAN_REPAYMENT', id: le.id, number },
+            memo,
+            [
+              { key: 'LANDLORD_PAYABLE', signed: -le.amount, propertyId: le.propertyId },
+              { key: 'DUE_TO_LENDERS', signed: le.amount, propertyId: le.propertyId },
+            ],
+            chart,
+            le.lateFrom,
+          ),
+        );
+        break;
+      }
     }
+  }
+
+  for (const lp of records.lenderPayments ?? []) {
+    const memo = `${lp.remittanceNumber} paid to ${lp.lenderName}, ref ${lp.reference}`;
+    push(
+      finalizeEntry(
+        lp.date,
+        { kind: 'LENDER_PAYMENT', id: lp.id, number: lp.remittanceNumber },
+        memo,
+        [
+          { key: 'DUE_TO_LENDERS', signed: lp.amount, propertyId: null },
+          {
+            key: moneyOutKeyForRemittanceMethod(lp.method),
+            signed: -lp.amount,
+            propertyId: null,
+          },
+        ],
+        chart,
+        lp.lateFrom,
+      ),
+    );
   }
 
   for (const sp of records.stayPayments ?? []) {

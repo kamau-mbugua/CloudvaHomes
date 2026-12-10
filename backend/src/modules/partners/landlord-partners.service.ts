@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { FieldCipher } from '../../common/crypto/field-cipher.js';
-import { formatDateOnly } from '../../common/dates/date-only.js';
+import { formatDateOnly, parseDateOnly } from '../../common/dates/date-only.js';
 import { AppError } from '../../common/errors/app-error.js';
 import { violatesUnique } from '../../prisma/errors.js';
 import { DB, type Db } from '../../prisma/prisma.module.js';
@@ -11,11 +11,13 @@ import { todayInNairobi } from '../billing/billing-math.js';
 import { lastMonths } from '../tenant-portal/tenant-insights.js';
 import type { CreateOwnerReferralDto, PreviewOwnerPartnerOfferQueryDto } from './partners.dto.js';
 import {
+  LANDLORD_FINANCING_CONSENT_VERSION,
+  LANDLORD_FINANCING_REMITTANCE_CONSENT_VERSION,
   OPEN_LANDLORD_REFERRAL_STATUSES,
   buildLandlordFinancingReferralData,
-  consentTextForProduct,
+  consentTextForLandlordFinancing,
+  consentTextForLandlordFinancingRemittance,
   consentTextHash,
-  consentVersionForProduct,
   isLandlordFinancingEligible,
   isValidLandlordFinancingAmount,
   type LandlordFinancingReferralData,
@@ -48,6 +50,8 @@ export class LandlordPartnersService {
       privacyPolicyUrl: string | null;
       minAmount: bigint;
       maxAmount: bigint;
+      landlordRepayment: 'DIRECT' | 'FROM_REMITTANCES';
+      withdrawalStopsDeductions: boolean;
     };
     agencyName: string;
     data: LandlordFinancingReferralData;
@@ -87,7 +91,7 @@ export class LandlordPartnersService {
         }),
         tx.orgFinancialProduct.findFirst({
           where: { product: 'LANDLORD_FINANCING' },
-          select: { id: true },
+          select: { id: true, remittanceDeductions: true },
         }),
         this.prisma.financialPartner.findFirst({
           where: { product: 'LANDLORD_FINANCING', enabled: true },
@@ -102,9 +106,8 @@ export class LandlordPartnersService {
         }),
         tx.managementAgreement.findMany({
           where: { landlordId },
-          select: { startDate: true },
+          select: { startDate: true, endDate: true, collection: true },
           orderBy: { startDate: 'asc' },
-          take: 1,
         }),
         tx.property.findMany({
           where: { landlordId },
@@ -139,6 +142,14 @@ export class LandlordPartnersService {
       partner && (requiredPartnerId === null || partner.id === requiredPartnerId),
     );
 
+    const todayDate = parseDateOnly(today);
+    const hasAgencyCollectsAgreement = agreements.some(
+      (a) =>
+        a.collection === 'AGENCY_COLLECTS' &&
+        a.startDate <= todayDate &&
+        (a.endDate === null || a.endDate >= todayDate),
+    );
+
     const eligible =
       partnerMatches &&
       isLandlordFinancingEligible({
@@ -149,6 +160,9 @@ export class LandlordPartnersService {
         hasPortalAccess: Boolean(landlord.userId),
         hasPaidRemittance12m: remittances.length > 0,
         hasOpenReferral: Boolean(openReferral),
+        landlordRepayment: partner?.landlordRepayment,
+        remittanceDeductionsEnabled: Boolean(orgProduct?.remittanceDeductions),
+        hasAgencyCollectsAgreement,
       });
 
     if (!eligible || !partner) {
@@ -189,6 +203,7 @@ export class LandlordPartnersService {
       occupiedUnits,
       windowPeriods,
       remittances,
+      repayment: partner.landlordRepayment,
     });
 
     return {
@@ -203,6 +218,8 @@ export class LandlordPartnersService {
         privacyPolicyUrl: partner.privacyPolicyUrl,
         minAmount: partner.minAmount,
         maxAmount: partner.maxAmount,
+        landlordRepayment: partner.landlordRepayment,
+        withdrawalStopsDeductions: partner.withdrawalStopsDeductions,
       },
       agencyName: landlord.organization.name,
       data,
@@ -214,14 +231,17 @@ export class LandlordPartnersService {
       const today = todayInNairobi();
       const windowPeriods = lastMonths(today, 12);
 
+      const todayDate = parseDateOnly(today);
       const [
         landlord,
         orgProduct,
         partner,
         openReferralCount,
         paidRemittanceCount,
+        agencyCollectsCount,
         requests,
         referrals,
+        repaymentPlan,
       ] = await Promise.all([
         this.db.landlord.findUnique({
           where: { id: landlordId },
@@ -233,7 +253,7 @@ export class LandlordPartnersService {
         }),
         this.db.orgFinancialProduct.findFirst({
           where: { product: 'LANDLORD_FINANCING' },
-          select: { id: true },
+          select: { id: true, remittanceDeductions: true },
         }),
         this.prisma.financialPartner.findFirst({
           where: { product: 'LANDLORD_FINANCING', enabled: true },
@@ -253,6 +273,14 @@ export class LandlordPartnersService {
             period: { in: windowPeriods },
           },
         }),
+        this.db.managementAgreement.count({
+          where: {
+            landlordId,
+            collection: 'AGENCY_COLLECTS',
+            startDate: { lte: todayDate },
+            OR: [{ endDate: null }, { endDate: { gte: todayDate } }],
+          },
+        }),
         this.db.partnerConsentRequest.findMany({
           where: { landlordId, product: 'LANDLORD_FINANCING', status: 'REQUESTED' },
           include: { partner: true },
@@ -261,6 +289,14 @@ export class LandlordPartnersService {
         this.db.referral.findMany({
           where: { landlordId, product: 'LANDLORD_FINANCING' },
           include: { partner: { select: { id: true, name: true, lenderName: true } } },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        }),
+        this.db.repaymentPlan.findFirst({
+          where: { landlordId },
+          include: {
+            partner: { select: { name: true, lenderName: true } },
+            referral: { select: { withdrawalStopsDeductions: true } },
+          },
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         }),
       ]);
@@ -275,6 +311,9 @@ export class LandlordPartnersService {
         hasPortalAccess: Boolean(landlord.userId),
         hasPaidRemittance12m: paidRemittanceCount > 0,
         hasOpenReferral: openReferralCount > 0,
+        landlordRepayment: partner?.landlordRepayment,
+        remittanceDeductionsEnabled: Boolean(orgProduct?.remittanceDeductions),
+        hasAgencyCollectsAgreement: agencyCollectsCount > 0,
       });
 
       const offers =
@@ -332,6 +371,19 @@ export class LandlordPartnersService {
           statusAt: r.statusAt.toISOString(),
           createdAt: r.createdAt.toISOString(),
         })),
+        repaymentPlan: repaymentPlan
+          ? {
+              id: repaymentPlan.id,
+              lenderName: repaymentPlan.partner.lenderName || repaymentPlan.partner.name,
+              installmentMinor: Number(repaymentPlan.installmentMinor),
+              totalMinor: Number(repaymentPlan.totalMinor),
+              collectedMinor: Number(repaymentPlan.collectedMinor),
+              remainingMinor: Number(repaymentPlan.totalMinor - repaymentPlan.collectedMinor),
+              startPeriod: repaymentPlan.startPeriod,
+              status: repaymentPlan.status,
+              withdrawalStopsDeductions: repaymentPlan.referral.withdrawalStopsDeductions,
+            }
+          : null,
       };
     });
   }
@@ -345,11 +397,17 @@ export class LandlordPartnersService {
     }
     return this.owner.as(landlordId, async () => {
       const snap = await this.loadSnapshot(this.db, landlordId, BigInt(q.amount), q.requestId);
-      const consentText = consentTextForProduct(
-        'LANDLORD_FINANCING',
-        snap.partner.lenderName,
-        snap.agencyName,
-      );
+      const isFromRemittances = snap.partner.landlordRepayment === 'FROM_REMITTANCES';
+      const consentVersion = isFromRemittances
+        ? LANDLORD_FINANCING_REMITTANCE_CONSENT_VERSION
+        : LANDLORD_FINANCING_CONSENT_VERSION;
+      const consentText = isFromRemittances
+        ? consentTextForLandlordFinancingRemittance(
+            snap.partner.lenderName,
+            snap.agencyName,
+            snap.partner.withdrawalStopsDeductions,
+          )
+        : consentTextForLandlordFinancing(snap.partner.lenderName, snap.agencyName);
       return {
         product: 'LANDLORD_FINANCING' as const,
         requestId: q.requestId ?? null,
@@ -364,9 +422,11 @@ export class LandlordPartnersService {
           privacyPolicyUrl: snap.partner.privacyPolicyUrl,
           minAmount: Number(snap.partner.minAmount),
           maxAmount: Number(snap.partner.maxAmount),
+          landlordRepayment: snap.partner.landlordRepayment,
+          withdrawalStopsDeductions: snap.partner.withdrawalStopsDeductions,
         },
         consent: {
-          version: consentVersionForProduct('LANDLORD_FINANCING'),
+          version: consentVersion,
           text: consentText,
         },
         data: snap.data,
@@ -417,11 +477,17 @@ export class LandlordPartnersService {
             select: { orgId: true },
           });
 
-          const consentText = consentTextForProduct(
-            'LANDLORD_FINANCING',
-            snap.partner.lenderName,
-            snap.agencyName,
-          );
+          const isFromRemittances = snap.partner.landlordRepayment === 'FROM_REMITTANCES';
+          const consentVersion = isFromRemittances
+            ? LANDLORD_FINANCING_REMITTANCE_CONSENT_VERSION
+            : LANDLORD_FINANCING_CONSENT_VERSION;
+          const consentText = isFromRemittances
+            ? consentTextForLandlordFinancingRemittance(
+                snap.partner.lenderName,
+                snap.agencyName,
+                snap.partner.withdrawalStopsDeductions,
+              )
+            : consentTextForLandlordFinancing(snap.partner.lenderName, snap.agencyName);
           const consent = await tx.partnerConsent.create({
             data: {
               orgId: landlordRow.orgId,
@@ -430,7 +496,7 @@ export class LandlordPartnersService {
               landlordId,
               partnerId: snap.partner.id,
               product: 'LANDLORD_FINANCING',
-              textVersion: consentVersionForProduct('LANDLORD_FINANCING'),
+              textVersion: consentVersion,
               textHash: consentTextHash(consentText),
               ip: meta.ip,
               userAgent: meta.userAgent?.slice(0, 500) ?? null,
@@ -448,6 +514,8 @@ export class LandlordPartnersService {
               consentId: consent.id,
               invoiceId: null,
               tenancyId: null,
+              landlordRepayment: snap.partner.landlordRepayment,
+              withdrawalStopsDeductions: snap.partner.withdrawalStopsDeductions,
               status: 'PENDING',
               payloadEnc: Uint8Array.from(Buffer.alloc(0)),
               nextAttemptAt: now,
@@ -528,7 +596,14 @@ export class LandlordPartnersService {
     return this.owner.as(landlordId, async () => {
       const rows = await this.db.partnerConsent.findMany({
         where: { landlordId },
-        include: { partner: { select: { name: true, lenderName: true } } },
+        include: {
+          partner: { select: { name: true, lenderName: true } },
+          referrals: {
+            select: { landlordRepayment: true, withdrawalStopsDeductions: true },
+            take: 1,
+            orderBy: { createdAt: 'desc' },
+          },
+        },
         orderBy: [{ givenAt: 'desc' }, { id: 'desc' }],
       });
       return rows.map((c) => ({
@@ -536,6 +611,8 @@ export class LandlordPartnersService {
         product: c.product,
         lenderName: c.partner.lenderName || c.partner.name,
         textVersion: c.textVersion,
+        landlordRepayment: c.referrals[0]?.landlordRepayment ?? 'DIRECT',
+        withdrawalStopsDeductions: c.referrals[0]?.withdrawalStopsDeductions ?? true,
         givenAt: c.givenAt.toISOString(),
         withdrawnAt: c.withdrawnAt ? c.withdrawnAt.toISOString() : null,
       }));
@@ -595,6 +672,43 @@ export class LandlordPartnersService {
             withdrawalNoticeNextAttemptAt: now,
           },
         });
+
+        // Phase 23, slice 7 (§4): if withdrawalStopsDeductions is true on a referral with an
+        // ACTIVE repayment plan, move ACTIVE -> STOPPED (endedReason null, Plan review change 3)
+        // and queue referral.repayment_stopped for API partners (Plan review change 2).
+        const stoppable = await tx.referral.findMany({
+          where: {
+            consentId,
+            withdrawalStopsDeductions: true,
+            repaymentPlan: { status: 'ACTIVE' },
+          },
+          select: {
+            id: true,
+            partnerId: true,
+            partner: { select: { connection: true } },
+            repaymentPlan: { select: { id: true } },
+          },
+        });
+        for (const r of stoppable) {
+          if (!r.repaymentPlan) continue;
+          const stopped = await tx.repaymentPlan.updateMany({
+            where: { id: r.repaymentPlan.id, status: 'ACTIVE' },
+            data: { status: 'STOPPED', endedAt: now, endedReason: null },
+          });
+          if (stopped.count > 0 && r.partner.connection === 'API') {
+            await tx.partnerWebhookDelivery.create({
+              data: {
+                partnerId: r.partnerId,
+                referralId: r.id,
+                eventType: 'referral.repayment_stopped',
+                payload: {
+                  type: 'referral.repayment_stopped',
+                  id: r.id,
+                },
+              },
+            });
+          }
+        }
       });
 
       return { id: consentId, withdrawnAt: now.toISOString() };

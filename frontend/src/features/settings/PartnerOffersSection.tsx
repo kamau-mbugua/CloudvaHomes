@@ -16,6 +16,8 @@ export interface OrgFinancialProductRow {
   partnerName: string;
   enabled: boolean;
   enabledAt: string | null;
+  landlordRepayment?: 'DIRECT' | 'FROM_REMITTANCES';
+  remittanceDeductions?: boolean;
 }
 
 const ORG_FINANCIAL_PRODUCTS_KEY = ['organization', 'financial-products'] as const;
@@ -64,7 +66,11 @@ export function PartnerOffersSettingsView({
   isOwner: boolean;
   orgKind?: string;
   busy: boolean;
-  onToggle: (product: FinancialProduct, enabled: boolean) => void;
+  onToggle: (
+    product: FinancialProduct,
+    enabled: boolean,
+    remittanceDeductions?: boolean,
+  ) => void;
 }) {
   const visible = products.filter(
     (item) => item.product !== 'LANDLORD_FINANCING' || !orgKind || orgKind === 'AGENCY',
@@ -79,24 +85,45 @@ export function PartnerOffersSettingsView({
         partner. Your organisation never sees who asks.
       </p>
       {visible.map((item) => (
-        <label key={item.product} className="tm__toggle">
-          <input
-            type="checkbox"
-            checked={item.enabled}
-            disabled={!isOwner || busy}
-            onChange={(e) => onToggle(item.product, e.target.checked)}
-          />
-          <span>
-            <strong>
-              {productTitle(item.product)} ({item.partnerName})
-            </strong>
-            <span className="ad__muted">
-              {isOwner
-                ? 'Requires a confirmation code to turn on or off.'
-                : 'Only an organisation owner can change this setting.'}
+        <div key={item.product} style={{ display: 'grid', gap: 6 }}>
+          <label className="tm__toggle">
+            <input
+              type="checkbox"
+              checked={item.enabled}
+              disabled={!isOwner || busy}
+              onChange={(e) => onToggle(item.product, e.target.checked, item.remittanceDeductions)}
+            />
+            <span>
+              <strong>
+                {productTitle(item.product)} ({item.partnerName})
+              </strong>
+              <span className="ad__muted">
+                {isOwner
+                  ? 'Requires a confirmation code to turn on or off.'
+                  : 'Only an organisation owner can change this setting.'}
+              </span>
             </span>
-          </span>
-        </label>
+          </label>
+          {item.product === 'LANDLORD_FINANCING' &&
+          item.enabled &&
+          item.landlordRepayment === 'FROM_REMITTANCES' ? (
+            <label className="tm__toggle" style={{ marginLeft: '1.5rem' }}>
+              <input
+                type="checkbox"
+                checked={Boolean(item.remittanceDeductions)}
+                disabled={!isOwner || busy}
+                onChange={(e) => onToggle(item.product, true, e.target.checked)}
+              />
+              <span>
+                <strong>Repay advances from remittances</strong>
+                <span className="ad__muted">
+                  Deduct lender-reported instalments from the landlord&rsquo;s rent remittances.
+                  Turning this off stops new advances only; plans already running continue.
+                </span>
+              </span>
+            </label>
+          ) : null}
+        </div>
       ))}
     </section>
   );
@@ -121,7 +148,11 @@ export function PartnerOffersSection({
   });
 
   const toggle = useMutation({
-    mutationFn: (body: { product: FinancialProduct; enabled: boolean }) =>
+    mutationFn: (body: {
+      product: FinancialProduct;
+      enabled: boolean;
+      remittanceDeductions?: boolean;
+    }) =>
       api
         .put<DataEnvelope<OrgFinancialProductRow[]>>('/organization/financial-products', body, {
           stepUp: true,
@@ -146,7 +177,15 @@ export function PartnerOffersSection({
       isOwner={isOwner}
       orgKind={orgKind}
       busy={toggle.isPending}
-      onToggle={(product, enabled) => toggle.mutate({ product, enabled })}
+      onToggle={(product, enabled, remittanceDeductions) =>
+        toggle.mutate({
+          product,
+          enabled,
+          ...(product === 'LANDLORD_FINANCING' && remittanceDeductions !== undefined
+            ? { remittanceDeductions }
+            : {}),
+        })
+      }
     />
   );
 }

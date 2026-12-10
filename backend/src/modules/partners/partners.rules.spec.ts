@@ -2,6 +2,7 @@ import {
   CONTENTS_INSURANCE_CONSENT_VERSION,
   DEPOSIT_FINANCING_CONSENT_VERSION,
   LANDLORD_FINANCING_CONSENT_VERSION,
+  LANDLORD_FINANCING_REMITTANCE_CONSENT_VERSION,
   RENT_GUARANTEE_CONSENT_VERSION,
   buildContentsInsuranceReferralData,
   buildDepositFinancingReferralData,
@@ -14,9 +15,11 @@ import {
   checkPolicyReportStatus,
   checkStatusTransition,
   computeCommission,
+  computeLoanRepaymentDeduction,
   consentTextForContentsInsurance,
   consentTextForDepositFinancing,
   consentTextForLandlordFinancing,
+  consentTextForLandlordFinancingRemittance,
   consentTextForRentGuarantee,
   depositOwedMinor,
   isContentsInsuranceEligible,
@@ -29,6 +32,7 @@ import {
   isValidLandlordFinancingAmount,
   normalizePolicyNumber,
   policyStatusOf,
+  validateRepaymentPlan,
 } from './partners.rules.js';
 
 describe('partners.rules', () => {
@@ -1036,6 +1040,7 @@ describe('partners.rules', () => {
       'phone',
       'properties',
       'remittances12m',
+      'repayment',
       'requestedAmountMinor',
       'units',
     ]);
@@ -1093,5 +1098,137 @@ describe('partners.rules', () => {
 
     const badRange = checkPartnerEnableRequirements({ ...base, minAmount: 0n, maxAmount: 0n });
     expect(badRange.map((i) => i.field)).toContain('minAmount');
+  });
+
+  // Slice 7, test 1: Deduction rules
+  it('slice 7 (1). computeLoanRepaymentDeduction: min(instalment, remaining - pending, balance); 0 when <=0, before startPeriod, or inactive', () => {
+    const activePlan = {
+      status: 'ACTIVE',
+      startPeriod: '2027-01',
+      installmentMinor: 100_000_00n,
+      totalMinor: 250_000_00n,
+      collectedMinor: 0n,
+    };
+
+    // Normal deduction: instalment < remaining < balance
+    const d1 = computeLoanRepaymentDeduction(activePlan, '2027-01', 400_000_00n);
+    expect(d1).toBe(100_000_00n);
+    expect(400_000_00n - d1 + d1).toBe(400_000_00n);
+
+    // Capped by balance
+    const d2 = computeLoanRepaymentDeduction(activePlan, '2027-01', 60_000_00n);
+    expect(d2).toBe(60_000_00n);
+    expect(60_000_00n - d2 + d2).toBe(60_000_00n);
+
+    // Capped by remaining (total - collected - pending)
+    const d3 = computeLoanRepaymentDeduction(
+      { ...activePlan, collectedMinor: 100_000_00n },
+      '2027-02',
+      400_000_00n,
+      100_000_00n,
+    );
+    expect(d3).toBe(50_000_00n);
+
+    // Zero or negative balance -> 0
+    expect(computeLoanRepaymentDeduction(activePlan, '2027-01', 0n)).toBe(0n);
+    expect(computeLoanRepaymentDeduction(activePlan, '2027-01', -10_000_00n)).toBe(0n);
+
+    // Before startPeriod -> 0
+    expect(computeLoanRepaymentDeduction(activePlan, '2026-12', 400_000_00n)).toBe(0n);
+
+    // Non-ACTIVE plan -> 0
+    expect(
+      computeLoanRepaymentDeduction({ ...activePlan, status: 'STOPPED' }, '2027-01', 400_000_00n),
+    ).toBe(0n);
+    expect(
+      computeLoanRepaymentDeduction({ ...activePlan, status: 'ENDED' }, '2027-01', 400_000_00n),
+    ).toBe(0n);
+    expect(
+      computeLoanRepaymentDeduction({ ...activePlan, status: 'COMPLETED' }, '2027-01', 400_000_00n),
+    ).toBe(0n);
+  });
+
+  // Slice 7, test 2: Plan validation
+  it('slice 7 (2). validateRepaymentPlan: enforces whole shillings, <= total, <= 3x paid, 1-3 months startPeriod, and >= collected+pending', () => {
+    const base = {
+      installmentMinor: 100_000_00n,
+      totalMinor: 550_000_00n,
+      startPeriod: '2027-01',
+      paidAmountMinor: 500_000_00n,
+      paidAtDate: '2026-12-10',
+    };
+    expect(validateRepaymentPlan(base)).toEqual([]);
+    expect(validateRepaymentPlan({ ...base, startPeriod: '2027-03' })).toEqual([]);
+
+    // Non-whole shillings
+    expect(
+      validateRepaymentPlan({ ...base, installmentMinor: 100_000_50n }).map((i) => i.field),
+    ).toContain('installment');
+    expect(
+      validateRepaymentPlan({ ...base, totalMinor: 550_000_50n }).map((i) => i.field),
+    ).toContain('total');
+
+    // installment > total
+    expect(
+      validateRepaymentPlan({ ...base, installmentMinor: 600_000_00n }).map((i) => i.field),
+    ).toContain('installment');
+
+    // total > 3x paidAmount
+    expect(
+      validateRepaymentPlan({ ...base, totalMinor: 1_500_001_00n }).map((i) => i.field),
+    ).toContain('total');
+
+    // startPeriod out of [paidMonth+1, paidMonth+3]
+    expect(
+      validateRepaymentPlan({ ...base, startPeriod: '2026-12' }).map((i) => i.field),
+    ).toContain('startPeriod');
+    expect(
+      validateRepaymentPlan({ ...base, startPeriod: '2027-04' }).map((i) => i.field),
+    ).toContain('startPeriod');
+
+    // Replacement cannot go below collected + pending
+    expect(
+      validateRepaymentPlan({
+        ...base,
+        totalMinor: 200_000_00n,
+        collectedMinor: 150_000_00n,
+        pendingMinor: 100_000_00n,
+      }).map((i) => i.field),
+    ).toContain('total');
+  });
+
+  // Slice 7, test 3: Consent texts
+  it('slice 7 (3). consent texts: remittance V1 names deductions, agency visibility, and withdrawal sentence per setting; DIRECT keeps V1', () => {
+    expect(LANDLORD_FINANCING_CONSENT_VERSION).toBe('LANDLORD_FINANCING_CONSENT_V1');
+    expect(LANDLORD_FINANCING_REMITTANCE_CONSENT_VERSION).toBe(
+      'LANDLORD_FINANCING_REMITTANCE_CONSENT_V1',
+    );
+
+    const stopTrue = consentTextForLandlordFinancingRemittance(
+      'KodiAdvance Kenya',
+      'Kilimani Estates',
+      true,
+    );
+    expect(stopTrue).toContain(
+      'Kilimani Estates may take the repayments KodiAdvance Kenya tells KodiHQ about out of my rent remittances',
+    );
+    expect(stopTrue).toContain(
+      'Kilimani Estates will see the amount of each repayment and how much is left.',
+    );
+    expect(stopTrue).toContain(
+      'If I withdraw this consent, the deductions stop from my next remittance and I repay KodiAdvance Kenya directly.',
+    );
+
+    const stopFalse = consentTextForLandlordFinancingRemittance(
+      'KodiAdvance Kenya',
+      'Kilimani Estates',
+      false,
+    );
+    expect(stopFalse).toContain(
+      'Withdrawing this consent stops further sharing of my details, but the deductions continue until KodiAdvance Kenya has been repaid.',
+    );
+
+    const direct = consentTextForLandlordFinancing('KodiAdvance Kenya', 'Kilimani Estates');
+    expect(direct).not.toContain('take the repayments');
   });
 });

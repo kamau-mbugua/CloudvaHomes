@@ -8,6 +8,7 @@ import { LandlordPartnersService } from './landlord-partners.service.js';
 import { PartnerApiGuard } from './partner-api.guard.js';
 import { PartnerReferralsJobService } from './partner-referrals-job.service.js';
 import {
+  LenderPaymentsController,
   OrgFinancialProductsController,
   OwnerPartnerOffersController,
   PartnerApiController,
@@ -25,6 +26,7 @@ import { TenantPartnersService } from './tenant-partners.service.js';
     OrgFinancialProductsController,
     TenantPartnerOffersController,
     OwnerPartnerOffersController,
+    LenderPaymentsController,
     PartnerApiController,
     PartnerReferralsJobsController,
   ],

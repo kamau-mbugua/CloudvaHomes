@@ -10,6 +10,7 @@ const KIND = {
   DEPOSIT: 'Deposit',
   REMITTANCE: 'Payout',
   ADJUSTMENT: 'Adjustment',
+  LOAN_REPAYMENT: 'Advance repayment',
 } as const;
 
 /** Owner statement, A4. Payable entries in the main table; deposits held summarised below. */
@@ -170,13 +171,17 @@ export function renderOwnerStatementPdf(s: Statement): Promise<Buffer> {
   doc.font('Helvetica-Bold').fontSize(10).fillColor(PDF_BRAND.ink).text('Summary', left, y);
   y = doc.y + 4;
   doc.font('Helvetica').fontSize(9).fillColor(PDF_BRAND.ink);
-  for (const [k, v] of [
+  const summaryRows: [string, bigint][] = [
     ['Collected', s.totals.collections],
     ['Commission', -s.totals.commission],
     ['Expenses', -s.totals.expenses],
     ['Adjustments', s.totals.adjustments],
+    ...(s.totals.loanRepayments > 0n
+      ? ([['Advance repayments', -s.totals.loanRepayments]] as [string, bigint][])
+      : []),
     ['Paid out to you', -s.totals.remittances],
-  ] as const) {
+  ];
+  for (const [k, v] of summaryRows) {
     doc.font('Helvetica').text(k, left, y, { width: 170, align: 'left', lineBreak: false });
     doc
       .font('Helvetica-Bold')

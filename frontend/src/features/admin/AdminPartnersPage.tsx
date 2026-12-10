@@ -24,6 +24,7 @@ import {
   type CommissionReportView,
   type FinancialPartnerView,
   type FinancialProduct,
+  type LandlordRepaymentMode,
   type PartnerConnectionKind,
   type PartnerLicenceAuthority,
 } from './partnersApi';
@@ -150,6 +151,18 @@ export function AdminReferralsTable({
                           ? ` · Not received (${r.notReceivedDays} days)`
                           : ' · Waiting'}
                   </div>
+                  {r.repaymentPlan ? (
+                    <div className="ad__sub">
+                      Plan ({r.repaymentPlan.status}):{' '}
+                      <span className="num">{formatKES(r.repaymentPlan.collectedMinor)}</span>{' '}
+                      collected,{' '}
+                      <span className="num">{formatKES(r.repaymentPlan.remainingMinor)}</span>{' '}
+                      remaining
+                      {r.repaymentPlan.lenderPayments.length > 0
+                        ? ` · ${r.repaymentPlan.lenderPayments.length} lender payment${r.repaymentPlan.lenderPayments.length === 1 ? '' : 's'} (${r.repaymentPlan.lenderPayments.filter((lp) => lp.status === 'PAID').length} paid)`
+                        : ''}
+                    </div>
+                  ) : null}
                 </div>
               ) : (
                 '—'
@@ -955,6 +968,13 @@ export function PartnerEditorFields({
   endpointUrl,
   costSummary,
   repaymentTerms,
+  landlordRepayment = 'DIRECT',
+  withdrawalStopsDeductions = true,
+  paybillShortcode = '',
+  paybillAccount = '',
+  bankName = '',
+  bankAccountNumber = '',
+  bankAccountName = '',
   onName,
   onProduct,
   onConnection,
@@ -968,6 +988,13 @@ export function PartnerEditorFields({
   onEndpointUrl,
   onCostSummary,
   onRepaymentTerms,
+  onLandlordRepayment,
+  onWithdrawalStopsDeductions,
+  onPaybillShortcode,
+  onPaybillAccount,
+  onBankName,
+  onBankAccountNumber,
+  onBankAccountName,
 }: {
   product: FinancialProduct;
   isNew: boolean;
@@ -983,6 +1010,13 @@ export function PartnerEditorFields({
   endpointUrl: string;
   costSummary: string;
   repaymentTerms: string;
+  landlordRepayment?: LandlordRepaymentMode;
+  withdrawalStopsDeductions?: boolean;
+  paybillShortcode?: string;
+  paybillAccount?: string;
+  bankName?: string;
+  bankAccountNumber?: string;
+  bankAccountName?: string;
   onName: (v: string) => void;
   onProduct: (v: FinancialProduct) => void;
   onConnection: (v: PartnerConnectionKind) => void;
@@ -996,6 +1030,13 @@ export function PartnerEditorFields({
   onEndpointUrl: (v: string) => void;
   onCostSummary: (v: string) => void;
   onRepaymentTerms: (v: string) => void;
+  onLandlordRepayment?: (v: LandlordRepaymentMode) => void;
+  onWithdrawalStopsDeductions?: (v: boolean) => void;
+  onPaybillShortcode?: (v: string) => void;
+  onPaybillAccount?: (v: string) => void;
+  onBankName?: (v: string) => void;
+  onBankAccountNumber?: (v: string) => void;
+  onBankAccountName?: (v: string) => void;
 }) {
   const isInsurance = isInsuranceProduct(product);
   return (
@@ -1115,6 +1156,100 @@ export function PartnerEditorFields({
           onChange={(e) => onRepaymentTerms(e.target.value)}
         />
       </label>
+      {product === 'LANDLORD_FINANCING' ? (
+        <div
+          style={{
+            border: '1px solid var(--nx-border, #e2e8f0)',
+            borderRadius: 6,
+            padding: '0.75rem',
+            display: 'grid',
+            gap: '0.75rem',
+          }}
+        >
+          <label className="ad__field">
+            <span>Landlord repayment</span>
+            <select
+              className="inp"
+              value={landlordRepayment}
+              onChange={(e) => onLandlordRepayment?.(e.target.value as LandlordRepaymentMode)}
+            >
+              <option value="DIRECT">Direct (landlord repays lender directly)</option>
+              <option value="FROM_REMITTANCES" disabled={connection === 'MANUAL'}>
+                From remittances (deducted from agency remittances)
+              </option>
+            </select>
+            {connection === 'MANUAL' ? (
+              <span className="hint">Manual partners cannot use repayment from remittances.</span>
+            ) : null}
+          </label>
+          {landlordRepayment === 'FROM_REMITTANCES' ? (
+            <>
+              <label className="tm__toggle">
+                <input
+                  type="checkbox"
+                  checked={withdrawalStopsDeductions}
+                  onChange={(e) => onWithdrawalStopsDeductions?.(e.target.checked)}
+                />
+                <span>
+                  <strong>Withdrawing consent stops deductions</strong>
+                  <span className="ad__muted">
+                    Unticking this (deductions continue until repaid) requires Legal approval before
+                    enabling the lender.
+                  </span>
+                </span>
+              </label>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+                  gap: '0.75rem',
+                }}
+              >
+                <label className="ad__field">
+                  <span>M-Pesa paybill shortcode</span>
+                  <input
+                    className="inp"
+                    value={paybillShortcode}
+                    onChange={(e) => onPaybillShortcode?.(e.target.value)}
+                  />
+                </label>
+                <label className="ad__field">
+                  <span>M-Pesa paybill account</span>
+                  <input
+                    className="inp"
+                    value={paybillAccount}
+                    onChange={(e) => onPaybillAccount?.(e.target.value)}
+                  />
+                </label>
+                <label className="ad__field">
+                  <span>Bank name</span>
+                  <input
+                    className="inp"
+                    value={bankName}
+                    onChange={(e) => onBankName?.(e.target.value)}
+                  />
+                </label>
+                <label className="ad__field">
+                  <span>Bank account number</span>
+                  <input
+                    className="inp"
+                    value={bankAccountNumber}
+                    onChange={(e) => onBankAccountNumber?.(e.target.value)}
+                  />
+                </label>
+                <label className="ad__field">
+                  <span>Bank account name</span>
+                  <input
+                    className="inp"
+                    value={bankAccountName}
+                    onChange={(e) => onBankAccountName?.(e.target.value)}
+                  />
+                </label>
+              </div>
+            </>
+          ) : null}
+        </div>
+      ) : null}
     </>
   );
 }
@@ -1149,6 +1284,17 @@ function PartnerEditorCard({
     partner ? String(Math.round(partner.maxAmount / 100)) : '100000',
   );
   const [revenueShareBps, setRevenueShareBps] = useState(String(partner?.revenueShareBps ?? 0));
+  const [landlordRepayment, setLandlordRepayment] = useState<LandlordRepaymentMode>(
+    partner?.landlordRepayment ?? 'DIRECT',
+  );
+  const [withdrawalStopsDeductions, setWithdrawalStopsDeductions] = useState<boolean>(
+    partner?.withdrawalStopsDeductions ?? true,
+  );
+  const [paybillShortcode, setPaybillShortcode] = useState(partner?.paybillShortcode ?? '');
+  const [paybillAccount, setPaybillAccount] = useState(partner?.paybillAccount ?? '');
+  const [bankName, setBankName] = useState(partner?.bankName ?? '');
+  const [bankAccountNumber, setBankAccountNumber] = useState(partner?.bankAccountNumber ?? '');
+  const [bankAccountName, setBankAccountName] = useState(partner?.bankAccountName ?? '');
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -1167,10 +1313,26 @@ function PartnerEditorCard({
       minAmount: isInsurance ? 0 : Math.max(0, Math.round(Number(minShillings) * 100)),
       maxAmount: isInsurance ? 0 : Math.max(0, Math.round(Number(maxShillings) * 100)),
       revenueShareBps: Math.max(0, Math.round(Number(revenueShareBps))),
+      ...(product === 'LANDLORD_FINANCING'
+        ? {
+            landlordRepayment,
+            withdrawalStopsDeductions,
+            paybillShortcode: paybillShortcode || null,
+            paybillAccount: paybillAccount || null,
+            bankName: bankName || null,
+            bankAccountNumber: bankAccountNumber || null,
+            bankAccountName: bankAccountName || null,
+          }
+        : {}),
     };
+    const needsStepUp =
+      Boolean(partner) &&
+      product === 'LANDLORD_FINANCING' &&
+      (landlordRepayment !== (partner?.landlordRepayment ?? 'DIRECT') ||
+        withdrawalStopsDeductions !== (partner?.withdrawalStopsDeductions ?? true));
     try {
       if (partner) {
-        await updateMut.mutateAsync({ id: partner.id, body });
+        await updateMut.mutateAsync({ id: partner.id, body, stepUp: needsStepUp });
         toast.saved('Partner updated.');
       } else {
         await createMut.mutateAsync(body);
@@ -1206,7 +1368,21 @@ function PartnerEditorCard({
         endpointUrl={endpointUrl}
         costSummary={costSummary}
         repaymentTerms={repaymentTerms}
+        landlordRepayment={landlordRepayment}
+        withdrawalStopsDeductions={withdrawalStopsDeductions}
+        paybillShortcode={paybillShortcode}
+        paybillAccount={paybillAccount}
+        bankName={bankName}
+        bankAccountNumber={bankAccountNumber}
+        bankAccountName={bankAccountName}
         onName={setName}
+        onLandlordRepayment={setLandlordRepayment}
+        onWithdrawalStopsDeductions={setWithdrawalStopsDeductions}
+        onPaybillShortcode={setPaybillShortcode}
+        onPaybillAccount={setPaybillAccount}
+        onBankName={setBankName}
+        onBankAccountNumber={setBankAccountNumber}
+        onBankAccountName={setBankAccountName}
         onProduct={(next) => {
           setProduct(next);
           if (!partner) {

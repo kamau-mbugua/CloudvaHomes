@@ -20,15 +20,21 @@ import { AuditService } from '../audit/audit.service.js';
 import { orgContext, requireStepUp } from '../auth/decorators.js';
 import { todayInNairobi } from '../billing/billing-math.js';
 import { formatKesMinor, NotificationsService } from '../notifications/notifications.service.js';
+import { requireAgency } from '../portfolio/fields.js';
+import { landlordScope } from '../portfolio/property-scope.js';
 import type {
   CancelReferralPolicyDto,
   CommissionReportQueryDto,
   CreatePartnerDto,
+  EndRepaymentPlanDto,
+  ListLenderPaymentsQueryDto,
   ListReferralsQueryDto,
+  PayLenderPaymentDto,
   PutOrgFinancialProductDto,
   RecordReferralOutcomeDto,
   ReportReferralPaymentDto,
   ReportReferralPolicyDto,
+  ReportRepaymentPlanDto,
   UpdatePartnerDto,
 } from './partners.dto.js';
 import {
@@ -49,6 +55,7 @@ import {
   normalizePaymentReference,
   normalizePolicyNumber,
   policyStatusOf,
+  validateRepaymentPlan,
   type InsurancePolicyStatus,
   type ReferralPayloadData,
 } from './partners.rules.js';
@@ -163,6 +170,13 @@ export class PartnersService {
       endpointUrl: p.endpointUrl,
       hasSigningSecret: Boolean(p.signingSecretEnc),
       inboundKeyPrefix: p.inboundKeyPrefix,
+      landlordRepayment: p.landlordRepayment,
+      withdrawalStopsDeductions: p.withdrawalStopsDeductions,
+      paybillShortcode: p.paybillShortcode,
+      paybillAccount: p.paybillAccount,
+      bankName: p.bankName,
+      bankAccountNumber: p.bankAccountNumber,
+      bankAccountName: p.bankAccountName,
       enabled: p.enabled,
       enabledAt: p.enabledAt ? p.enabledAt.toISOString() : null,
       createdAt: p.createdAt.toISOString(),
@@ -197,6 +211,16 @@ export class PartnersService {
 
   async createPartner(dto: CreatePartnerDto) {
     this.assertConnectionAllowed(dto.connection);
+    const landlordRepayment =
+      dto.product === 'LANDLORD_FINANCING' ? (dto.landlordRepayment ?? 'DIRECT') : 'DIRECT';
+    const withdrawalStopsDeductions =
+      dto.product === 'LANDLORD_FINANCING' ? (dto.withdrawalStopsDeductions ?? true) : true;
+    if (dto.connection === 'MANUAL' && landlordRepayment === 'FROM_REMITTANCES') {
+      throw AppError.fieldInvalid(
+        'landlordRepayment',
+        'Manual partners cannot use repayment from remittances.',
+      );
+    }
     const endpointUrl = this.cleanEndpointUrl(dto.endpointUrl);
     const minAmount = BigInt(dto.minAmount ?? 0);
     const maxAmount = BigInt(dto.maxAmount ?? 0);
@@ -218,6 +242,13 @@ export class PartnersService {
             minAmount,
             maxAmount,
             endpointUrl,
+            landlordRepayment,
+            withdrawalStopsDeductions,
+            paybillShortcode: dto.paybillShortcode?.trim() || null,
+            paybillAccount: dto.paybillAccount?.trim() || null,
+            bankName: dto.bankName?.trim() || null,
+            bankAccountNumber: dto.bankAccountNumber?.trim() || null,
+            bankAccountName: dto.bankAccountName?.trim() || null,
             enabled: false,
           },
         });
@@ -232,6 +263,8 @@ export class PartnersService {
               connection: row.connection,
               licenceAuthority: row.licenceAuthority,
               licenceNumber: row.licenceNumber,
+              landlordRepayment: row.landlordRepayment,
+              withdrawalStopsDeductions: row.withdrawalStopsDeductions,
             },
           },
           tx,
@@ -249,6 +282,36 @@ export class PartnersService {
 
     if (dto.connection !== undefined) {
       this.assertConnectionAllowed(dto.connection);
+    }
+
+    const nextConnection = dto.connection ?? existing.connection;
+    const nextLandlordRepayment =
+      dto.landlordRepayment !== undefined ? dto.landlordRepayment : existing.landlordRepayment;
+    const nextWithdrawalStops =
+      dto.withdrawalStopsDeductions !== undefined
+        ? dto.withdrawalStopsDeductions
+        : existing.withdrawalStopsDeductions;
+
+    if (
+      (dto.landlordRepayment !== undefined &&
+        dto.landlordRepayment !== existing.landlordRepayment) ||
+      (dto.withdrawalStopsDeductions !== undefined &&
+        dto.withdrawalStopsDeductions !== existing.withdrawalStopsDeductions)
+    ) {
+      requireStepUp();
+    }
+
+    if (existing.product !== 'LANDLORD_FINANCING' && nextLandlordRepayment === 'FROM_REMITTANCES') {
+      throw AppError.fieldInvalid(
+        'landlordRepayment',
+        'Repayment from remittances is only available for landlord financing.',
+      );
+    }
+    if (nextConnection === 'MANUAL' && nextLandlordRepayment === 'FROM_REMITTANCES') {
+      throw AppError.fieldInvalid(
+        'landlordRepayment',
+        'Manual partners cannot use repayment from remittances.',
+      );
     }
 
     const endpointUrl =
@@ -280,6 +343,25 @@ export class PartnersService {
               : {}),
             ...(dto.minAmount !== undefined ? { minAmount: BigInt(dto.minAmount) } : {}),
             ...(dto.maxAmount !== undefined ? { maxAmount: BigInt(dto.maxAmount) } : {}),
+            ...(dto.landlordRepayment !== undefined
+              ? { landlordRepayment: nextLandlordRepayment }
+              : {}),
+            ...(dto.withdrawalStopsDeductions !== undefined
+              ? { withdrawalStopsDeductions: nextWithdrawalStops }
+              : {}),
+            ...(dto.paybillShortcode !== undefined
+              ? { paybillShortcode: dto.paybillShortcode?.trim() || null }
+              : {}),
+            ...(dto.paybillAccount !== undefined
+              ? { paybillAccount: dto.paybillAccount?.trim() || null }
+              : {}),
+            ...(dto.bankName !== undefined ? { bankName: dto.bankName?.trim() || null } : {}),
+            ...(dto.bankAccountNumber !== undefined
+              ? { bankAccountNumber: dto.bankAccountNumber?.trim() || null }
+              : {}),
+            ...(dto.bankAccountName !== undefined
+              ? { bankAccountName: dto.bankAccountName?.trim() || null }
+              : {}),
             endpointUrl,
           },
         });
@@ -301,12 +383,16 @@ export class PartnersService {
               connection: existing.connection,
               licenceNumber: existing.licenceNumber,
               endpointUrl: existing.endpointUrl,
+              landlordRepayment: existing.landlordRepayment,
+              withdrawalStopsDeductions: existing.withdrawalStopsDeductions,
             },
             after: {
               name: row.name,
               connection: row.connection,
               licenceNumber: row.licenceNumber,
               endpointUrl: row.endpointUrl,
+              landlordRepayment: row.landlordRepayment,
+              withdrawalStopsDeductions: row.withdrawalStopsDeductions,
             },
           },
           tx,
@@ -337,6 +423,12 @@ export class PartnersService {
       maxAmount: existing.maxAmount,
       endpointUrl: existing.endpointUrl,
       hasSigningSecret: Boolean(existing.signingSecretEnc),
+      landlordRepayment: existing.landlordRepayment,
+      paybillShortcode: existing.paybillShortcode,
+      paybillAccount: existing.paybillAccount,
+      bankName: existing.bankName,
+      bankAccountNumber: existing.bankAccountNumber,
+      bankAccountName: existing.bankAccountName,
     });
     if (issues.length > 0) {
       throw AppError.validation(issues);
@@ -490,6 +582,14 @@ export class PartnersService {
             },
           },
           insurancePolicy: true,
+          repaymentPlan: {
+            include: {
+              lenderPayments: {
+                include: { remittance: { select: { number: true, period: true } } },
+                orderBy: { createdAt: 'desc' },
+              },
+            },
+          },
         },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         take: 100,
@@ -540,6 +640,31 @@ export class PartnersService {
           notReceivedDays,
           commissionAmount: r.commissionAmount !== null ? Number(r.commissionAmount) : null,
           commissionSource: r.commissionSource,
+          landlordRepayment: r.landlordRepayment,
+          withdrawalStopsDeductions: r.withdrawalStopsDeductions,
+          repaymentPlan: r.repaymentPlan
+            ? {
+                id: r.repaymentPlan.id,
+                installmentMinor: Number(r.repaymentPlan.installmentMinor),
+                totalMinor: Number(r.repaymentPlan.totalMinor),
+                collectedMinor: Number(r.repaymentPlan.collectedMinor),
+                remainingMinor: Number(r.repaymentPlan.totalMinor - r.repaymentPlan.collectedMinor),
+                startPeriod: r.repaymentPlan.startPeriod,
+                status: r.repaymentPlan.status,
+                endedAt: r.repaymentPlan.endedAt ? r.repaymentPlan.endedAt.toISOString() : null,
+                endedReason: r.repaymentPlan.endedReason,
+                lenderPayments: r.repaymentPlan.lenderPayments.map((lp) => ({
+                  id: lp.id,
+                  remittanceNumber: lp.remittance.number,
+                  period: lp.remittance.period,
+                  amountMinor: Number(lp.amountMinor),
+                  status: lp.status,
+                  method: lp.method,
+                  reference: lp.reference,
+                  paidAt: lp.paidAt ? formatDateOnly(lp.paidAt) : null,
+                })),
+              }
+            : null,
           policy: r.insurancePolicy
             ? {
                 policyNumber: r.insurancePolicy.policyNumber,
@@ -739,7 +864,7 @@ export class PartnersService {
     return withoutOrgScope(async () => {
       const ref = await this.prisma.referral.findFirst({
         where: { id: referralId, partnerId: partner.id },
-        include: { insurancePolicy: true },
+        include: { insurancePolicy: true, repaymentPlan: true },
       });
       if (!ref) throw AppError.notFound('Referral');
 
@@ -796,9 +921,406 @@ export class PartnersService {
                 source: ref.commissionSource,
               }
             : null,
+        repaymentPlan: ref.repaymentPlan
+          ? {
+              installmentMinor: Number(ref.repaymentPlan.installmentMinor),
+              totalMinor: Number(ref.repaymentPlan.totalMinor),
+              collectedMinor: Number(ref.repaymentPlan.collectedMinor),
+              remainingMinor: Number(
+                ref.repaymentPlan.totalMinor - ref.repaymentPlan.collectedMinor,
+              ),
+              startPeriod: ref.repaymentPlan.startPeriod,
+              status: ref.repaymentPlan.status,
+              endedAt: ref.repaymentPlan.endedAt ? ref.repaymentPlan.endedAt.toISOString() : null,
+              endedReason: ref.repaymentPlan.endedReason,
+            }
+          : null,
         received: ref.paymentId !== null,
       };
     });
+  }
+
+  /**
+   * Phase 23, slice 7 (§4 + Plan review change 1): lender reports or replaces an ACTIVE
+   * repayment plan on a PAID FROM_REMITTANCES LANDLORD_FINANCING referral.
+   */
+  async reportRepaymentPlanFromPartner(
+    partner: FinancialPartner,
+    referralId: string,
+    dto: ReportRepaymentPlanDto,
+  ) {
+    return withoutOrgScope(async () => {
+      const installmentMinor = BigInt(dto.installment);
+      const totalMinor = BigInt(dto.total);
+
+      const saved = await this.db.$transaction(async (tx) => {
+        const locked = await tx.$queryRaw<{ id: string }[]>`
+          SELECT id FROM "referrals"
+          WHERE id = ${referralId}::uuid AND "partnerId" = ${partner.id}::uuid
+          FOR UPDATE
+        `;
+        if (!locked[0]) throw AppError.notFound('Referral');
+
+        const ref = await tx.referral.findUniqueOrThrow({
+          where: { id: referralId },
+          include: { repaymentPlan: true, consent: { select: { withdrawnAt: true } } },
+        });
+
+        if (
+          ref.product !== 'LANDLORD_FINANCING' ||
+          ref.status !== 'PAID' ||
+          ref.landlordRepayment !== 'FROM_REMITTANCES' ||
+          !ref.landlordId ||
+          ref.paymentAmount === null ||
+          !ref.paymentPaidAt ||
+          // A landlord whose withdrawal stops deductions can't be put on them afterwards.
+          (!ref.repaymentPlan && ref.consent.withdrawnAt !== null && ref.withdrawalStopsDeductions)
+        ) {
+          throw AppError.conflict(
+            'A repayment plan can only be reported on a paid remittance-repaid landlord advance.',
+            'REPAYMENT_PLAN_NOT_APPLICABLE',
+          );
+        }
+
+        const existing = ref.repaymentPlan;
+        if (existing) {
+          await tx.$queryRaw`
+            SELECT id FROM "repayment_plans" WHERE id = ${existing.id}::uuid FOR UPDATE
+          `;
+          const live = await tx.repaymentPlan.findUniqueOrThrow({ where: { id: existing.id } });
+          if (
+            live.installmentMinor === installmentMinor &&
+            live.totalMinor === totalMinor &&
+            live.startPeriod === dto.startPeriod
+          ) {
+            return live;
+          }
+          if (live.status !== 'ACTIVE') {
+            throw AppError.conflict(
+              'Only an active repayment plan can be updated.',
+              'REPAYMENT_PLAN_NOT_ACTIVE',
+            );
+          }
+
+          // Plan review change 1: include deductions already scheduled on open remittances.
+          const pendingAgg = await tx.remittance.aggregate({
+            where: {
+              repaymentPlanId: live.id,
+              status: { in: ['DRAFT', 'APPROVED', 'SENDING'] },
+            },
+            _sum: { loanRepayment: true },
+          });
+          const pendingMinor = pendingAgg._sum.loanRepayment ?? 0n;
+
+          const issues = validateRepaymentPlan({
+            installmentMinor,
+            totalMinor,
+            startPeriod: dto.startPeriod,
+            paidAmountMinor: ref.paymentAmount,
+            paidAtDate: formatDateOnly(ref.paymentPaidAt),
+            collectedMinor: live.collectedMinor,
+            pendingMinor,
+          });
+          if (issues.length > 0) throw AppError.validation(issues);
+
+          const updated = await tx.repaymentPlan.update({
+            where: { id: live.id },
+            data: { installmentMinor, totalMinor, startPeriod: dto.startPeriod },
+          });
+          await this.audit.record(
+            {
+              action: 'partner.repayment_plan.report',
+              entity: 'repayment_plan',
+              entityId: updated.id,
+              orgId: ref.orgId,
+              before: {
+                installmentMinor: Number(live.installmentMinor),
+                totalMinor: Number(live.totalMinor),
+                startPeriod: live.startPeriod,
+              },
+              after: {
+                installmentMinor: Number(updated.installmentMinor),
+                totalMinor: Number(updated.totalMinor),
+                startPeriod: updated.startPeriod,
+              },
+            },
+            tx,
+          );
+          return updated;
+        }
+
+        const issues = validateRepaymentPlan({
+          installmentMinor,
+          totalMinor,
+          startPeriod: dto.startPeriod,
+          paidAmountMinor: ref.paymentAmount,
+          paidAtDate: formatDateOnly(ref.paymentPaidAt),
+        });
+        if (issues.length > 0) throw AppError.validation(issues);
+
+        let created;
+        try {
+          created = await tx.repaymentPlan.create({
+            data: {
+              orgId: ref.orgId,
+              referralId: ref.id,
+              landlordId: ref.landlordId,
+              partnerId: partner.id,
+              installmentMinor,
+              totalMinor,
+              startPeriod: dto.startPeriod,
+              status: 'ACTIVE',
+            },
+          });
+        } catch (err) {
+          if (violatesUnique(err, 'repayment_plans_landlord_active_uidx')) {
+            throw AppError.conflict(
+              'This landlord already has an active repayment plan.',
+              'REPAYMENT_PLAN_ALREADY_ACTIVE',
+            );
+          }
+          throw err;
+        }
+
+        await this.audit.record(
+          {
+            action: 'partner.repayment_plan.report',
+            entity: 'repayment_plan',
+            entityId: created.id,
+            orgId: ref.orgId,
+            after: {
+              referralId: ref.id,
+              installmentMinor: Number(created.installmentMinor),
+              totalMinor: Number(created.totalMinor),
+              startPeriod: created.startPeriod,
+            },
+          },
+          tx,
+        );
+        return created;
+      });
+
+      return {
+        id: saved.id,
+        installmentMinor: Number(saved.installmentMinor),
+        totalMinor: Number(saved.totalMinor),
+        collectedMinor: Number(saved.collectedMinor),
+        remainingMinor: Number(saved.totalMinor - saved.collectedMinor),
+        startPeriod: saved.startPeriod,
+        status: saved.status,
+        endedAt: saved.endedAt ? saved.endedAt.toISOString() : null,
+        endedReason: saved.endedReason,
+      };
+    });
+  }
+
+  /**
+   * Phase 23, slice 7 (§4 + Plan review change 3): lender ends an active repayment plan.
+   */
+  async endRepaymentPlanFromPartner(
+    partner: FinancialPartner,
+    referralId: string,
+    dto: EndRepaymentPlanDto,
+  ) {
+    return withoutOrgScope(async () => {
+      const saved = await this.db.$transaction(async (tx) => {
+        const ref = await tx.referral.findFirst({
+          where: { id: referralId, partnerId: partner.id },
+          include: { repaymentPlan: true },
+        });
+        if (!ref) throw AppError.notFound('Referral');
+        if (!ref.repaymentPlan) {
+          throw AppError.conflict(
+            'This referral does not have a repayment plan.',
+            'REPAYMENT_PLAN_NOT_APPLICABLE',
+          );
+        }
+        const planId = ref.repaymentPlan.id;
+        await tx.$queryRaw`SELECT id FROM "repayment_plans" WHERE id = ${planId}::uuid FOR UPDATE`;
+        const live = await tx.repaymentPlan.findUniqueOrThrow({ where: { id: planId } });
+
+        if (live.status === 'ENDED') {
+          return live;
+        }
+        const now = new Date();
+        const changed = await tx.repaymentPlan.updateMany({
+          where: { id: planId, status: 'ACTIVE' },
+          data: { status: 'ENDED', endedAt: now, endedReason: dto.reason },
+        });
+        if (changed.count === 0) {
+          throw AppError.conflict(
+            'Only an active repayment plan can be ended.',
+            'REPAYMENT_PLAN_NOT_ACTIVE',
+          );
+        }
+        await this.audit.record(
+          {
+            action: 'partner.repayment_plan.end',
+            entity: 'repayment_plan',
+            entityId: planId,
+            orgId: ref.orgId,
+            after: { status: 'ENDED', endedReason: dto.reason },
+          },
+          tx,
+        );
+        return tx.repaymentPlan.findUniqueOrThrow({ where: { id: planId } });
+      });
+
+      return {
+        id: saved.id,
+        installmentMinor: Number(saved.installmentMinor),
+        totalMinor: Number(saved.totalMinor),
+        collectedMinor: Number(saved.collectedMinor),
+        remainingMinor: Number(saved.totalMinor - saved.collectedMinor),
+        startPeriod: saved.startPeriod,
+        status: saved.status,
+        endedAt: saved.endedAt ? saved.endedAt.toISOString() : null,
+        endedReason: saved.endedReason,
+      };
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // Agency lender payments (/api/v1/lender-payments) — Plan review change 4
+  // -------------------------------------------------------------------------
+
+  async listLenderPayments(q: ListLenderPaymentsQueryDto) {
+    await requireAgency(this.db);
+    const rows = await this.db.lenderPayment.findMany({
+      where: {
+        landlord: landlordScope(),
+        ...(q.status ? { status: q.status } : {}),
+        ...(q.landlordId ? { landlordId: q.landlordId } : {}),
+      },
+      include: {
+        landlord: { select: { id: true, code: true, name: true } },
+        remittance: { select: { id: true, number: true, period: true } },
+        partner: {
+          select: {
+            id: true,
+            name: true,
+            lenderName: true,
+            paybillShortcode: true,
+            paybillAccount: true,
+            bankName: true,
+            bankAccountNumber: true,
+            bankAccountName: true,
+          },
+        },
+        repaymentPlan: {
+          select: {
+            referral: { select: { partnerReference: true } },
+          },
+        },
+      },
+      orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
+    });
+
+    return rows.map((lp) => ({
+      id: lp.id,
+      status: lp.status,
+      amountMinor: Number(lp.amountMinor),
+      lenderName: lp.partner.lenderName || lp.partner.name,
+      partnerReference: lp.repaymentPlan.referral.partnerReference,
+      payTo: {
+        paybillShortcode: lp.partner.paybillShortcode,
+        paybillAccount: lp.partner.paybillAccount,
+        bankName: lp.partner.bankName,
+        bankAccountNumber: lp.partner.bankAccountNumber,
+        bankAccountName: lp.partner.bankAccountName,
+      },
+      landlord: lp.landlord,
+      remittance: lp.remittance,
+      method: lp.method,
+      reference: lp.reference,
+      paidAt: lp.paidAt ? formatDateOnly(lp.paidAt) : null,
+      createdAt: lp.createdAt.toISOString(),
+    }));
+  }
+
+  async payLenderPayment(id: string, dto: PayLenderPaymentDto) {
+    await requireAgency(this.db);
+    const ctx = orgContext();
+    const paidAt = dto.paidAt ?? todayInNairobi();
+    if (paidAt > todayInNairobi()) {
+      throw AppError.fieldInvalid('paidAt', 'The date can’t be in the future');
+    }
+    requireStepUp();
+
+    const lp = await this.db.lenderPayment.findFirst({
+      where: { id, landlord: landlordScope() },
+      include: {
+        partner: { select: { id: true, connection: true, name: true, lenderName: true } },
+        repaymentPlan: { select: { referralId: true } },
+        remittance: { select: { number: true, period: true } },
+      },
+    });
+    if (!lp) throw AppError.notFound('Lender payment');
+
+    const reference = dto.reference.trim();
+    const updated = await this.db.$transaction(async (tx) => {
+      const changed = await tx.lenderPayment.updateMany({
+        where: { id, status: 'DUE' },
+        data: {
+          status: 'PAID',
+          method: dto.method,
+          reference,
+          paidAt: parseDateOnly(paidAt),
+          paidById: ctx.userId,
+        },
+      });
+      if (changed.count === 0) {
+        throw AppError.conflict(
+          'This lender payment has already been recorded as paid.',
+          'LENDER_PAYMENT_NOT_DUE',
+        );
+      }
+
+      await this.audit.record(
+        {
+          action: 'lender_payment.pay',
+          entity: 'lender_payment',
+          entityId: id,
+          after: {
+            remittanceNumber: lp.remittance.number,
+            amountMinor: Number(lp.amountMinor),
+            method: dto.method,
+            reference,
+            paidAt,
+          },
+        },
+        tx,
+      );
+
+      // Plan review change 2: only API partners get partner_webhook_deliveries rows.
+      if (lp.partner.connection === 'API') {
+        await tx.partnerWebhookDelivery.create({
+          data: {
+            partnerId: lp.partner.id,
+            referralId: lp.repaymentPlan.referralId,
+            eventType: 'referral.repayment_paid',
+            payload: {
+              type: 'referral.repayment_paid',
+              id: lp.repaymentPlan.referralId,
+              amountMinor: Number(lp.amountMinor),
+              reference,
+              paidAt,
+            },
+          },
+        });
+      }
+
+      return tx.lenderPayment.findUniqueOrThrow({ where: { id } });
+    });
+
+    return {
+      id: updated.id,
+      status: updated.status,
+      amountMinor: Number(updated.amountMinor),
+      method: updated.method,
+      reference: updated.reference,
+      paidAt: updated.paidAt ? formatDateOnly(updated.paidAt) : null,
+    };
   }
 
   async reportPolicyFromPartner(
@@ -2053,27 +2575,43 @@ export class PartnersService {
       }),
       this.prisma.financialPartner.findMany({
         where: { enabled: true },
-        select: { product: true, lenderName: true, name: true },
+        select: { product: true, lenderName: true, name: true, landlordRepayment: true },
       }),
       this.db.orgFinancialProduct.findMany({
-        select: { product: true, enabledAt: true },
+        select: { product: true, enabledAt: true, remittanceDeductions: true },
       }),
     ]);
 
-    const enabledByOrg = new Map(orgProducts.map((p) => [p.product, p.enabledAt]));
+    const enabledByOrg = new Map(orgProducts.map((p) => [p.product, p]));
     return enabledPartners
       .filter((partner) => partner.product !== 'LANDLORD_FINANCING' || org.kind === 'AGENCY')
-      .map((partner) => ({
-        product: partner.product,
-        partnerName: partner.lenderName || partner.name,
-        enabled: enabledByOrg.has(partner.product),
-        enabledAt: enabledByOrg.get(partner.product)?.toISOString() ?? null,
-      }));
+      .map((partner) => {
+        const row = enabledByOrg.get(partner.product);
+        return {
+          product: partner.product,
+          partnerName: partner.lenderName || partner.name,
+          enabled: Boolean(row),
+          enabledAt: row?.enabledAt.toISOString() ?? null,
+          ...(partner.product === 'LANDLORD_FINANCING'
+            ? {
+                landlordRepayment: partner.landlordRepayment,
+                remittanceDeductions: row?.remittanceDeductions ?? false,
+              }
+            : {}),
+        };
+      });
   }
 
   async setOrgFinancialProduct(dto: PutOrgFinancialProductDto) {
     requireStepUp();
     const ctx = orgContext();
+
+    if (dto.remittanceDeductions !== undefined && dto.product !== 'LANDLORD_FINANCING') {
+      throw AppError.fieldInvalid(
+        'remittanceDeductions',
+        'Remittance deductions only apply to landlord financing.',
+      );
+    }
 
     if (dto.product === 'LANDLORD_FINANCING') {
       const org = await this.db.organization.findUniqueOrThrow({
@@ -2106,9 +2644,14 @@ export class PartnersService {
             orgId: ctx.orgId,
             product: dto.product,
             enabledById: ctx.userId,
+            remittanceDeductions:
+              dto.product === 'LANDLORD_FINANCING' ? (dto.remittanceDeductions ?? false) : false,
           },
           update: {
             enabledById: ctx.userId,
+            ...(dto.product === 'LANDLORD_FINANCING' && dto.remittanceDeductions !== undefined
+              ? { remittanceDeductions: dto.remittanceDeductions }
+              : {}),
           },
         });
       } else {
@@ -2122,7 +2665,13 @@ export class PartnersService {
           action: dto.enabled ? 'org.financial_product.on' : 'org.financial_product.off',
           entity: 'organization',
           entityId: ctx.orgId,
-          after: { product: dto.product, enabled: dto.enabled },
+          after: {
+            product: dto.product,
+            enabled: dto.enabled,
+            ...(dto.product === 'LANDLORD_FINANCING' && dto.remittanceDeductions !== undefined
+              ? { remittanceDeductions: dto.remittanceDeductions }
+              : {}),
+          },
         },
         tx,
       );

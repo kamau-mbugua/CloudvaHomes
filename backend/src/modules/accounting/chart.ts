@@ -34,6 +34,7 @@ export const DEFAULT_ACCOUNTS: readonly DefaultAccountDef[] = [
   { code: '2200', name: 'Tenant deposits held', type: 'LIABILITY' },
   { code: '2300', name: 'Rent billed for landlords', type: 'LIABILITY' },
   { code: '2310', name: 'Landlord funds payable', type: 'LIABILITY' },
+  { code: '2320', name: 'Due to lenders', type: 'LIABILITY' },
   { code: '2400', name: 'Withholding tax payable', type: 'LIABILITY' },
   { code: '2600', name: 'Sinking and reserve funds held', type: 'LIABILITY' },
   { code: '3000', name: 'Opening balances', type: 'EQUITY' },
@@ -131,6 +132,13 @@ export const FIXED_POSTING_KEYS: readonly FixedPostingKeyDef[] = [
     group: 'Balances',
     type: 'LIABILITY',
     defaultCode: '2310',
+  },
+  {
+    key: 'DUE_TO_LENDERS',
+    label: 'Due to lenders',
+    group: 'Balances',
+    type: 'LIABILITY',
+    defaultCode: '2320',
   },
   {
     key: 'FUNDS_HELD',

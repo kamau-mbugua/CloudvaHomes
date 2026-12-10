@@ -15,7 +15,7 @@ export type CommissionBasis = 'PERCENT_OF_COLLECTED' | 'PERCENT_OF_INVOICED' | '
 export type CollectionMode = 'AGENCY_COLLECTS' | 'LANDLORD_COLLECTS';
 export type CommissionableLine = 'RENT' | 'CHARGE' | 'MOVE_IN' | 'ADJUSTMENT';
 export type LedgerBucket = 'PAYABLE' | 'DEPOSIT_HELD';
-export type LedgerKind = 'COLLECTION' | 'COMMISSION' | 'EXPENSE' | 'DEPOSIT' | 'REMITTANCE' | 'ADJUSTMENT' | 'REVERSAL';
+export type LedgerKind = 'COLLECTION' | 'COMMISSION' | 'EXPENSE' | 'DEPOSIT' | 'REMITTANCE' | 'ADJUSTMENT' | 'REVERSAL' | 'LOAN_REPAYMENT';
 /** `SENDING` (phase 10): an M-Pesa payout is on its way; it can't be paid or cancelled meanwhile. */
 export type RemittanceStatus = 'DRAFT' | 'APPROVED' | 'SENDING' | 'PAID' | 'CANCELLED';
 /** An M-Pesa B2C payout. `UNCERTAIN`: M-Pesa didn't confirm either way — a person must check. */
@@ -120,6 +120,9 @@ export interface Remittance {
   commission: number;
   expenses: number;
   adjustments: number;
+  loanRepayment?: number;
+  repaymentPlanId?: string | null;
+  lenderName?: string | null;
   /** The payable balance when drafted: + the agency pays out, − the landlord owes. */
   net: number;
   /** Signed balance carried in from before this remittance's activity. */
@@ -188,7 +191,7 @@ export interface OwnerStatement {
   opening: Balances;
   closing: Balances;
   entries: LedgerEntry[];
-  totals: { collections: number; commission: number; expenses: number; remittances: number; adjustments: number };
+  totals: { collections: number; commission: number; expenses: number; remittances: number; loanRepayments?: number; adjustments: number };
   occupancy?: OccupancyReport;
   arrears?: { totals?: { total?: number; overdue?: number }; rows: StatementArrearsRow[] };
 }

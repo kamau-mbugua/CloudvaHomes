@@ -172,6 +172,12 @@ export function RemittanceDetailPage() {
             <Line label="Commission" minor={-Math.abs(r.commission)} />
             <Line label="Expenses" minor={-Math.abs(r.expenses)} />
             {r.adjustments ? <Line label="Adjustments" minor={r.adjustments} /> : null}
+            {r.loanRepayment && r.loanRepayment > 0 ? (
+              <Line
+                label={`Advance repayment${r.lenderName ? ` to ${r.lenderName}` : ''}`}
+                minor={-Math.abs(r.loanRepayment)}
+              />
+            ) : null}
             <li className="ag__line ag__line--edge">
               <span className="ag__linelabel">{toLandlord ? 'To pay the landlord' : 'Landlord owes the agency'}</span>
               <SignedAmount minor={r.net} />

@@ -1256,4 +1256,51 @@ describe('journal-math.ts (phase 24 slice 2: agencies, stays, estate funds)', ()
     const tb = buildTrialBalance(entries, chart);
     expect(tb.totals.debit).toBe(tb.totals.credit);
   });
+
+  it('posts LOAN_REPAYMENT deduction to Due to lenders (2320) and LENDER_PAYMENT clearing it (Phase 23 slice 7, unit test 4)', () => {
+    const r = emptyRecords();
+    r.landlordEntries = [
+      {
+        id: 'le-loan-rep-1',
+        kind: 'LOAN_REPAYMENT',
+        occurredAt: '2026-11-15',
+        invoiceIssueDate: null,
+        amount: -10_000_000n,
+        propertyId: null,
+        landlordName: 'Wanjiru Holdings Ltd',
+        memo: 'REM-2026-000001 advance repayment to KodiAdvance Kenya',
+        number: 'REM-2026-000001',
+        expenseCategory: null,
+        remittanceMethod: 'BANK',
+        paidDirectlyToLandlord: false,
+        paymentMethod: null,
+        paymentChannelId: null,
+      },
+    ];
+    r.lenderPayments = [
+      {
+        id: 'lp-1',
+        date: '2026-11-16',
+        remittanceNumber: 'REM-2026-000001',
+        lenderName: 'KodiAdvance Kenya',
+        reference: 'MPESA-LP-01',
+        method: 'MPESA',
+        amount: 10_000_000n,
+      },
+    ];
+
+    const entries = buildJournal(r, chart);
+    const ded = entries.find((e) => e.source.kind === 'LANDLORD_LOAN_REPAYMENT')!;
+    const pay = entries.find((e) => e.source.kind === 'LENDER_PAYMENT')!;
+
+    expect(accounts(ded)).toEqual(['2310:10000000:0', '2320:0:10000000']);
+    expect(accounts(pay)).toEqual(['2320:10000000:0', '1015:0:10000000']);
+
+    const tb = buildTrialBalance(entries, chart);
+    expect(tb.totals.debit).toBe(tb.totals.credit);
+    // 2320 (Due to lenders) nets to 0 after the lender is paid
+    const dueRow = tb.rows.find((row) => row.code === '2320')!;
+    expect(dueRow.debit).toBe(10_000_000n);
+    expect(dueRow.credit).toBe(10_000_000n);
+  });
 });

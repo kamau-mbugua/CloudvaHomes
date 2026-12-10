@@ -849,6 +849,7 @@ export class PayoutsService {
         where: { id: p.remittanceId },
         include: { landlord: true },
       });
+      let paidLenderName: string | null = null;
       await this.db.$transaction(async (tx) => {
         const { count } = await tx.payout.updateMany({
           where: { id: payoutId, state: { in: ['PENDING', 'UNCERTAIN'] } },
@@ -860,7 +861,7 @@ export class PayoutsService {
           },
         });
         if (!count) return; // a retried callback
-        await this.remittances.markPaid(tx, r, 'SENDING', {
+        const paidMeta = await this.remittances.markPaid(tx, r, 'SENDING', {
           method: 'MPESA',
           reference: receipt,
           paidAt: todayInNairobi(),
@@ -868,7 +869,11 @@ export class PayoutsService {
           userId: userId ?? p.requestedById,
           masked: r.landlord.payoutHint,
         });
+        paidLenderName = paidMeta.lenderName;
       });
+      if (paidLenderName && r.loanRepayment > 0n) {
+        await this.remittances.notifyLenderPaymentDue(r.orgId, r.loanRepayment, paidLenderName);
+      }
       return;
     }
 

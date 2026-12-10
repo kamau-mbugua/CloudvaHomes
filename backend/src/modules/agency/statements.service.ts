@@ -51,6 +51,7 @@ export class StatementsService {
       commission: 0n,
       expenses: 0n,
       remittances: 0n,
+      loanRepayments: 0n,
       adjustments: 0n,
     };
     let payable = open('PAYABLE');
@@ -62,6 +63,7 @@ export class StatementsService {
         else if (e.kind === 'COMMISSION') totals.commission -= e.amount;
         else if (e.kind === 'EXPENSE') totals.expenses -= e.amount;
         else if (e.kind === 'REMITTANCE') totals.remittances -= e.amount;
+        else if (e.kind === 'LOAN_REPAYMENT') totals.loanRepayments -= e.amount;
         else totals.adjustments += e.amount;
       } else deposits += e.amount;
       return { ...e, balance: e.bucket === 'PAYABLE' ? payable : deposits };

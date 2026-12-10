@@ -463,6 +463,7 @@ describe('Phase 23, slice 6 — Landlord financing for agencies (e2e)', () => {
       'phone',
       'properties',
       'remittances12m',
+      'repayment',
       'requestedAmountMinor',
       'units',
     ]);
@@ -527,6 +528,7 @@ describe('Phase 23, slice 6 — Landlord financing for agencies (e2e)', () => {
       'phone',
       'properties',
       'remittances12m',
+      'repayment',
       'requestedAmountMinor',
       'units',
     ]);

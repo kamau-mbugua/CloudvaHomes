@@ -15,9 +15,12 @@ import {
 } from 'class-validator';
 import {
   FinancialProduct,
+  LandlordRepaymentMode,
   PartnerConnectionKind,
   PartnerLicenceAuthority,
+  PayoutMethod,
   ReferralStatus,
+  RepaymentPlanEndReason,
 } from '../../generated/prisma/client.js';
 import { MAX_PARTNER_LINK_LENGTH, MAX_PARTNER_MESSAGE_LENGTH } from './partners.rules.js';
 
@@ -85,6 +88,39 @@ export class CreatePartnerDto {
   @IsString()
   @MaxLength(2048)
   endpointUrl?: string | null;
+
+  @IsOptional()
+  @IsEnum(LandlordRepaymentMode)
+  landlordRepayment?: LandlordRepaymentMode;
+
+  @IsOptional()
+  @IsBoolean()
+  withdrawalStopsDeductions?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  paybillShortcode?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  paybillAccount?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  bankName?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  bankAccountNumber?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  bankAccountName?: string | null;
 }
 
 export class UpdatePartnerDto {
@@ -150,6 +186,39 @@ export class UpdatePartnerDto {
   @IsString()
   @MaxLength(2048)
   endpointUrl?: string | null;
+
+  @IsOptional()
+  @IsEnum(LandlordRepaymentMode)
+  landlordRepayment?: LandlordRepaymentMode;
+
+  @IsOptional()
+  @IsBoolean()
+  withdrawalStopsDeductions?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  paybillShortcode?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  paybillAccount?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  bankName?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  bankAccountNumber?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  bankAccountName?: string | null;
 }
 
 export class ListReferralsQueryDto {
@@ -192,6 +261,10 @@ export class PutOrgFinancialProductDto {
 
   @IsBoolean()
   enabled!: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  remittanceDeductions?: boolean;
 }
 
 export class CreateTenantReferralDto {
@@ -335,4 +408,50 @@ export class CreateOwnerReferralDto {
   @IsOptional()
   @IsUUID()
   requestId?: string;
+}
+
+export class ReportRepaymentPlanDto {
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  installment!: number;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  total!: number;
+
+  @IsString()
+  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, { message: 'startPeriod must be YYYY-MM' })
+  startPeriod!: string;
+}
+
+export class EndRepaymentPlanDto {
+  @IsEnum(RepaymentPlanEndReason)
+  reason!: RepaymentPlanEndReason;
+}
+
+export class ListLenderPaymentsQueryDto {
+  @IsOptional()
+  @IsIn(['DUE', 'PAID'])
+  status?: 'DUE' | 'PAID';
+
+  @IsOptional()
+  @IsUUID()
+  landlordId?: string;
+}
+
+export class PayLenderPaymentDto {
+  @IsEnum(PayoutMethod)
+  method!: PayoutMethod;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(120)
+  reference!: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'paidAt must be a YYYY-MM-DD date' })
+  paidAt?: string;
 }

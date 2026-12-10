@@ -14,6 +14,7 @@ import { AuditService } from '../audit/audit.service.js';
 import { orgContext, requireStepUp } from '../auth/decorators.js';
 import { periodOf, todayInNairobi } from '../billing/billing-math.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
+import { computeLoanRepaymentDeduction } from '../partners/partners.rules.js';
 import { nextCode } from '../portfolio/codes.js';
 import { landlordScope } from '../portfolio/property-scope.js';
 import { monthBounds } from '../reports/report-math.js';
@@ -31,6 +32,11 @@ const LANDLORD = {
   landlord: {
     select: { id: true, code: true, name: true, payoutMethod: true, payoutHint: true },
   },
+  repaymentPlan: {
+    select: {
+      partner: { select: { name: true, lenderName: true } },
+    },
+  },
 } as const;
 type Row = Remittance & {
   landlord: {
@@ -40,6 +46,9 @@ type Row = Remittance & {
     payoutMethod: PayoutMethod | null;
     payoutHint: string | null;
   };
+  repaymentPlan: {
+    partner: { name: string; lenderName: string | null };
+  } | null;
 };
 
 /** How a remittance was (or is being) paid, for `markPaid`. */
@@ -109,11 +118,16 @@ export class RemittancesService {
           : null,
         period: r.period,
         direction: r.direction,
-        broughtForward: signedNet - activity,
+        broughtForward: signedNet + r.loanRepayment - activity,
         collections: r.collections,
         commission: r.commission,
         expenses: r.expenses,
         adjustments: r.adjustments,
+        loanRepayment: r.loanRepayment,
+        repaymentPlanId: r.repaymentPlanId,
+        lenderName: r.repaymentPlan
+          ? r.repaymentPlan.partner.lenderName || r.repaymentPlan.partner.name
+          : null,
         net: r.net,
         status: r.status,
         draftedBy: who(r.draftedById),
@@ -216,13 +230,51 @@ export class RemittancesService {
             landlordId: l.id,
             bucket: 'PAYABLE',
             createdAt: { lte: cutoff, ...(previous ? { gt: previous.cutoff } : {}) },
-            kind: { not: 'REMITTANCE' },
+            kind: { notIn: ['REMITTANCE', 'LOAN_REPAYMENT'] },
           },
           _sum: { amount: true },
         });
         const sum = (k: string) => since.find((s) => s.kind === k)?._sum.amount ?? 0n;
         const balance = (await this.ledger.balances(tx, l.id, cutoff)).payable;
-        const { direction, net } = remittanceFor(balance);
+        const base = remittanceFor(balance);
+        let net = base.net;
+        let loanRepayment = 0n;
+        let repaymentPlanId: string | null = null;
+        if (base.direction === 'TO_LANDLORD' && balance > 0n) {
+          const activePlan = await tx.repaymentPlan.findFirst({
+            where: { landlordId: l.id, status: 'ACTIVE' },
+            select: { id: true },
+          });
+          if (activePlan) {
+            // Plan review change 1: lock plan row FOR UPDATE after landlord lock and subtract
+            // pending deductions on DRAFT/APPROVED/SENDING remittances.
+            await tx.$queryRaw`
+              SELECT id FROM "repayment_plans" WHERE id = ${activePlan.id}::uuid FOR UPDATE
+            `;
+            const livePlan = await tx.repaymentPlan.findUnique({ where: { id: activePlan.id } });
+            if (livePlan) {
+              const pendingAgg = await tx.remittance.aggregate({
+                where: {
+                  repaymentPlanId: livePlan.id,
+                  status: { in: ['DRAFT', 'APPROVED', 'SENDING'] },
+                },
+                _sum: { loanRepayment: true },
+              });
+              const pendingMinor = pendingAgg._sum.loanRepayment ?? 0n;
+              loanRepayment = computeLoanRepaymentDeduction(
+                livePlan,
+                period,
+                balance,
+                pendingMinor,
+              );
+              if (loanRepayment > 0n) {
+                net = balance - loanRepayment;
+                repaymentPlanId = livePlan.id;
+              }
+            }
+          }
+        }
+        const direction = base.direction;
         const year = period.slice(0, 4);
         const row = await tx.remittance.create({
           data: {
@@ -235,6 +287,8 @@ export class RemittancesService {
             commission: -sum('COMMISSION'),
             expenses: -sum('EXPENSE'),
             adjustments: sum('ADJUSTMENT') + sum('DEPOSIT'),
+            loanRepayment,
+            repaymentPlanId,
             net,
             cutoff,
             draftedById: userId,
@@ -245,7 +299,7 @@ export class RemittancesService {
             action: 'remittance.draft',
             entity: 'remittance',
             entityId: row.id,
-            after: { number: row.number, period, direction, net },
+            after: { number: row.number, period, direction, net, loanRepayment },
           },
           tx,
         );
@@ -364,7 +418,7 @@ export class RemittancesService {
     requireStepUp();
     const landlord = await this.db.landlord.findUniqueOrThrow({ where: { id: r.landlordId } });
     const masked = landlord.payoutMethod === dto.method ? landlord.payoutHint : null;
-    await this.db.$transaction((tx) =>
+    const paidMeta = await this.db.$transaction((tx) =>
       this.markPaid(tx, r, 'APPROVED', {
         method: dto.method,
         reference: dto.reference.trim(),
@@ -373,19 +427,54 @@ export class RemittancesService {
         masked,
       }),
     );
+    if (paidMeta?.lenderName && r.loanRepayment > 0n) {
+      await this.notifyLenderPaymentDue(r.orgId, r.loanRepayment, paidMeta.lenderName);
+    }
     return this.get(id);
   }
 
+  /** Notifies staff with remittances:pay when a remittance with a loan repayment deduction is paid (§6). */
+  async notifyLenderPaymentDue(orgId: string, amountMinor: bigint, lenderName: string) {
+    if (!this.notifications || amountMinor <= 0n) return;
+    try {
+      const recipients = await this.notifications.findStaffWithPermission(orgId, {
+        permission: 'remittances:pay',
+        requireAllProperties: true,
+      });
+      await this.notifications.notifyUsers(recipients, {
+        orgId,
+        kind: 'APPROVALS_PENDING',
+        title: `Advance repayment of ${smsKes(amountMinor)} due to ${lenderName}`,
+        body: `Record the payment to ${lenderName} once sent.`,
+        actionUrl: '/app/remittances?tab=lender-payments',
+      });
+    } catch (err) {
+      this.log.warn({ err, orgId }, 'Lender payment due notification failed');
+    }
+  }
+
   /**
-   * PAID + the REMITTANCE ledger entry, from `from` (APPROVED for a manual payment, SENDING
-   * for an M-Pesa payout). Throws if someone else changed it first.
+   * PAID + the REMITTANCE ledger entry (and LOAN_REPAYMENT + LenderPayment if deducted), from
+   * `from` (APPROVED for a manual payment, SENDING for an M-Pesa payout). Throws if someone else
+   * changed it first.
    */
   async markPaid(
     tx: Tx,
-    r: Pick<Remittance, 'id' | 'orgId' | 'number' | 'landlordId' | 'direction' | 'net'>,
+    r: Pick<
+      Remittance,
+      | 'id'
+      | 'orgId'
+      | 'number'
+      | 'period'
+      | 'landlordId'
+      | 'direction'
+      | 'net'
+      | 'loanRepayment'
+      | 'repaymentPlanId'
+    >,
     from: 'APPROVED' | 'SENDING',
     paid: PaidWith,
-  ) {
+  ): Promise<{ lenderName: string | null }> {
     const { count } = await tx.remittance.updateMany({
       where: { id: r.id, status: from },
       data: {
@@ -409,13 +498,95 @@ export class RemittancesService {
       memo: `${r.number} ${r.direction === 'TO_LANDLORD' ? 'paid to the landlord' : 'received from the landlord'}, ref ${paid.reference}`,
       userId: paid.userId,
     });
+
+    let lenderName: string | null = null;
+    if (r.loanRepayment > 0n && r.repaymentPlanId) {
+      await tx.$queryRaw`
+        SELECT id FROM "repayment_plans" WHERE id = ${r.repaymentPlanId}::uuid FOR UPDATE
+      `;
+      const plan = await tx.repaymentPlan.findUniqueOrThrow({
+        where: { id: r.repaymentPlanId },
+        include: {
+          partner: { select: { id: true, name: true, lenderName: true, connection: true } },
+        },
+      });
+      lenderName = plan.partner.lenderName || plan.partner.name;
+
+      await this.ledger.write(tx, {
+        orgId: r.orgId,
+        landlordId: r.landlordId,
+        bucket: 'PAYABLE',
+        kind: 'LOAN_REPAYMENT',
+        amount: -r.loanRepayment,
+        remittanceId: r.id,
+        occurredAt: paid.paidAt,
+        memo: `${r.number} advance repayment to ${lenderName}`,
+        userId: paid.userId,
+      });
+
+      // Plan review change 1: add uncapped so collectedMinor <= totalMinor constraint fails loudly
+      // if anything ever attempted to over-collect.
+      const newCollected = plan.collectedMinor + r.loanRepayment;
+      const reachedTotal = newCollected >= plan.totalMinor;
+      const planUpdated = await tx.repaymentPlan.updateMany({
+        where: { id: plan.id, collectedMinor: plan.collectedMinor },
+        data: {
+          collectedMinor: newCollected,
+          ...(reachedTotal && plan.status === 'ACTIVE'
+            ? { status: 'COMPLETED', endedAt: new Date(), endedReason: null }
+            : {}),
+        },
+      });
+      if (planUpdated.count === 0) {
+        throw stateError('Someone else just updated the repayment plan');
+      }
+
+      await tx.lenderPayment.create({
+        data: {
+          orgId: r.orgId,
+          repaymentPlanId: plan.id,
+          remittanceId: r.id,
+          landlordId: r.landlordId,
+          partnerId: plan.partnerId,
+          amountMinor: r.loanRepayment,
+          status: 'DUE',
+        },
+      });
+
+      // Plan review change 2: only API partners get partner_webhook_deliveries rows.
+      if (plan.partner.connection === 'API') {
+        await tx.partnerWebhookDelivery.create({
+          data: {
+            partnerId: plan.partnerId,
+            referralId: plan.referralId,
+            eventType: 'referral.repayment_deducted',
+            payload: {
+              type: 'referral.repayment_deducted',
+              id: plan.referralId,
+              amountMinor: Number(r.loanRepayment),
+              period: r.period,
+              remittanceNumber: r.number,
+              collectedMinor: Number(newCollected),
+              remainingMinor: Number(plan.totalMinor - newCollected),
+            },
+          },
+        });
+      }
+    }
+
     await this.audit.record(
       {
         action: 'remittance.pay',
         entity: 'remittance',
         entityId: r.id,
         actorId: paid.userId,
-        after: { number: r.number, net: r.net, method: paid.method, reference: paid.reference },
+        after: {
+          number: r.number,
+          net: r.net,
+          loanRepayment: r.loanRepayment,
+          method: paid.method,
+          reference: paid.reference,
+        },
       },
       tx,
     );
@@ -424,6 +595,7 @@ export class RemittancesService {
       type: 'remittance.paid',
       entityId: r.id,
     });
+    return { lenderName };
   }
 
   async cancel(id: string, dto: CancelRemittanceDto) {

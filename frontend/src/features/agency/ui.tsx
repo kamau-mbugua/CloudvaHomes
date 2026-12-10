@@ -143,6 +143,7 @@ export function StatementView({ statement: s, audience = 'agency' }: { statement
           <Line label="Commission" minor={-t.commission} />
           <Line label="Expenses on the properties" minor={-t.expenses} />
           {t.adjustments ? <Line label="Adjustments" minor={t.adjustments} /> : null}
+          {t.loanRepayments ? <Line label="Advance repayments" minor={-t.loanRepayments} /> : null}
           <Line label="Paid out" minor={-t.remittances} />
           <Line tone="edge" label="Closing balance" minor={s.closing.payable} />
         </ul>
@@ -226,6 +227,11 @@ export function PayoutCards({ rows }: { rows: Remittance[] }) {
             <Badge table={REMITTANCE_STATUS} value={r.status} />
           </div>
           <p className={`ag__payoutamt num ${r.direction === 'FROM_LANDLORD' ? 'py__neg' : ''}`}>{describeNet(r, 'owner')}</p>
+          {r.loanRepayment && r.loanRepayment > 0 ? (
+            <p className="ad__sub">
+              Advance repayment{r.lenderName ? ` to ${r.lenderName}` : ''}: <span className="num">−{formatKES(r.loanRepayment)}</span>
+            </p>
+          ) : null}
           {r.status === 'PAID' ? (
             <p className="ad__muted">
               Paid {formatDateTime(r.paidAt)}{r.method ? ` · ${PAYOUT_METHOD[r.method] ?? r.method}` : ''}

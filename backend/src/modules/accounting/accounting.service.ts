@@ -772,7 +772,7 @@ export class AccountingService {
       const exp = le.expenseId ? leExpenseById.get(le.expenseId) : undefined;
       const rem = le.remittanceId ? leRemittanceById.get(le.remittanceId) : undefined;
       const number =
-        le.kind === 'REMITTANCE'
+        le.kind === 'REMITTANCE' || le.kind === 'LOAN_REPAYMENT'
           ? (rem?.number ?? null)
           : le.kind === 'EXPENSE'
             ? null
@@ -804,6 +804,43 @@ export class AccountingService {
         paymentChannelId: pay?.channelId ?? null,
       });
     }
+
+    const lenderPaymentsRaw = await this.db.lenderPayment.findMany({
+      where: {
+        status: 'PAID',
+        paidAt: { not: null },
+        method: { not: null },
+        ...(late
+          ? {
+              OR: [
+                { paidAt: { gte: fromDate, lte: toDate } },
+                { paidAt: { lt: fromDate }, OR: createdInWindows },
+              ],
+            }
+          : { paidAt: { gte: fromDate, lte: toDate } }),
+      },
+      include: {
+        partner: { select: { name: true, lenderName: true } },
+        remittance: { select: { number: true } },
+      },
+    });
+    const lenderPayments = lenderPaymentsRaw
+      .map((lp) => {
+        const natural = formatDateOnly(lp.paidAt!);
+        const posted = postingDateWithLate(natural, lp.updatedAt, lockEvents);
+        return { lp, posted };
+      })
+      .filter(({ posted }) => inMonth(posted.date))
+      .map(({ lp, posted }) => ({
+        id: lp.id,
+        date: posted.date,
+        lateFrom: posted.lateFrom,
+        remittanceNumber: lp.remittance.number,
+        lenderName: lp.partner.lenderName || lp.partner.name,
+        reference: lp.reference ?? '',
+        method: lp.method!,
+        amount: lp.amountMinor,
+      }));
 
     return {
       invoices: issuedInvoices.map(({ inv, natural, posted }) =>
@@ -897,6 +934,7 @@ export class AccountingService {
         vendorName: vb.vendor.name,
       })),
       landlordEntries,
+      lenderPayments,
       stayPayments: stayPayments.map(({ sp, posted }) => ({
         id: sp.id,
         number: sp.number,

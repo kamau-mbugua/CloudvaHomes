@@ -6,6 +6,7 @@ import { api } from '../../lib/api/client';
 import type { DataEnvelope, PageEnvelope } from '../../lib/api/types';
 import { useCan } from '../../lib/auth/useAuth';
 import { formatDay, todayInNairobi } from '../../lib/dates';
+import { formatKES } from '../../lib/money';
 import { useToast } from '../../lib/useToast';
 import { ConfirmDelete } from '../../components/ConfirmDelete';
 import { EmptyState } from '../../components/EmptyState';
@@ -39,6 +40,31 @@ export interface LandlordFinancingState {
     expiresAt: string;
     answeredAt: string | null;
   } | null;
+  repaymentPlan?: {
+    id: string;
+    lenderName: string;
+    installmentMinor: number;
+    totalMinor: number;
+    collectedMinor: number;
+    remainingMinor: number;
+    startPeriod: string;
+    status: 'ACTIVE' | 'COMPLETED' | 'ENDED' | 'STOPPED';
+  } | null;
+}
+
+function repaymentPlanStatusLabel(status: string): string {
+  switch (status) {
+    case 'ACTIVE':
+      return 'Active';
+    case 'COMPLETED':
+      return 'Repaid';
+    case 'ENDED':
+      return 'Ended by lender';
+    case 'STOPPED':
+      return 'Stopped';
+    default:
+      return status;
+  }
 }
 
 export function LandlordFinancingLine({
@@ -56,48 +82,61 @@ export function LandlordFinancingLine({
   onSuggest: () => void;
   onCancel: (requestId: string) => void;
 }) {
-  const { available, request } = financing;
-  if (!available && !request) return null;
+  const { available, request, repaymentPlan } = financing;
+  if (!available && !request && !repaymentPlan) return null;
 
   return (
     <Fact label="Landlord financing">
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-        {request?.status === 'REQUESTED' ? (
-          <>
+      <div style={{ display: 'grid', gap: 6 }}>
+        {repaymentPlan ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <span>
-              Waiting for {landlordName} (until {formatDay(todayInNairobi(new Date(request.expiresAt)))})
+              Advance from {repaymentPlan.lenderName}:{' '}
+              <span className="num">{formatKES(repaymentPlan.installmentMinor)}</span> a month,{' '}
+              <span className="num">{formatKES(repaymentPlan.collectedMinor)}</span> of{' '}
+              <span className="num">{formatKES(repaymentPlan.totalMinor)}</span> repaid
             </span>
-            {canUpdate ? (
-              <button
-                type="button"
-                className="nx-btn nx-btn--sm"
-                disabled={busy}
-                onClick={() => onCancel(request.id)}
-              >
-                Cancel request
-              </button>
-            ) : null}
-          </>
-        ) : request?.status === 'AGREED' ? (
-          <span>{landlordName} agreed</span>
-        ) : request?.status === 'DECLINED' ? (
-          <span>{landlordName} declined</span>
-        ) : request?.status === 'EXPIRED' ? (
-          <span>The request expired</span>
-        ) : request?.status === 'CANCELLED' ? (
-          <span>Cancelled</span>
+            <span className="nx-badge">{repaymentPlanStatusLabel(repaymentPlan.status)}</span>
+          </div>
         ) : null}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {request?.status === 'REQUESTED' ? (
+            <>
+              <span>
+                Waiting for {landlordName} (until {formatDay(todayInNairobi(new Date(request.expiresAt)))})
+              </span>
+              {canUpdate ? (
+                <button
+                  type="button"
+                  className="nx-btn nx-btn--sm"
+                  disabled={busy}
+                  onClick={() => onCancel(request.id)}
+                >
+                  Cancel request
+                </button>
+              ) : null}
+            </>
+          ) : request?.status === 'AGREED' && !repaymentPlan ? (
+            <span>{landlordName} agreed</span>
+          ) : request?.status === 'DECLINED' ? (
+            <span>{landlordName} declined</span>
+          ) : request?.status === 'EXPIRED' ? (
+            <span>The request expired</span>
+          ) : request?.status === 'CANCELLED' ? (
+            <span>Cancelled</span>
+          ) : null}
 
-        {available && canUpdate ? (
-          <button
-            type="button"
-            className="nx-btn nx-btn--sm"
-            disabled={busy}
-            onClick={onSuggest}
-          >
-            Suggest an advance
-          </button>
-        ) : null}
+          {available && canUpdate ? (
+            <button
+              type="button"
+              className="nx-btn nx-btn--sm"
+              disabled={busy}
+              onClick={onSuggest}
+            >
+              Suggest an advance
+            </button>
+          ) : null}
+        </div>
       </div>
     </Fact>
   );

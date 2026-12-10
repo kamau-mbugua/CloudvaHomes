@@ -1,4 +1,5 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
+import { parseDateOnly } from '../../../common/dates/date-only.js';
 import { AppError } from '../../../common/errors/app-error.js';
 import { toSkipTake } from '../../../common/http/pagination.js';
 import { paginated } from '../../../common/http/response.js';
@@ -218,53 +219,84 @@ export class LandlordsService {
   async getFinancing(id: string) {
     await requireAgency(this.db);
     const l = await this.find(id);
-    const windowPeriods = lastMonths(todayInNairobi(), 12);
+    const today = todayInNairobi();
+    const todayDate = parseDateOnly(today);
+    const windowPeriods = lastMonths(today, 12);
 
-    const [orgProduct, partner, paidRemittances12m, openRefCount, openReqCount, latestRequest] =
-      await Promise.all([
-        this.db.orgFinancialProduct.findFirst({
-          where: { product: 'LANDLORD_FINANCING' },
-          select: { id: true },
-        }),
-        this.db.financialPartner.findFirst({
-          where: { product: 'LANDLORD_FINANCING', enabled: true },
-          select: { id: true },
-        }),
-        this.db.remittance.count({
-          where: {
-            landlordId: id,
-            direction: 'TO_LANDLORD',
-            status: 'PAID',
-            period: { in: windowPeriods },
-          },
-        }),
-        this.db.referral.count({
-          where: {
-            landlordId: id,
-            product: 'LANDLORD_FINANCING',
-            status: { in: [...OPEN_LANDLORD_REFERRAL_STATUSES] },
-          },
-        }),
-        this.db.partnerConsentRequest.count({
-          where: {
-            landlordId: id,
-            product: 'LANDLORD_FINANCING',
-            status: 'REQUESTED',
-          },
-        }),
-        this.db.partnerConsentRequest.findFirst({
-          where: { landlordId: id, product: 'LANDLORD_FINANCING' },
-          orderBy: [{ requestedAt: 'desc' }, { id: 'desc' }],
-          select: {
-            id: true,
-            status: true,
-            requestedAt: true,
-            expiresAt: true,
-            answeredAt: true,
-            partner: { select: { name: true, lenderName: true } },
-          },
-        }),
-      ]);
+    const [
+      orgProduct,
+      partner,
+      paidRemittances12m,
+      agencyCollectsCount,
+      openRefCount,
+      openReqCount,
+      latestRequest,
+      repaymentPlan,
+    ] = await Promise.all([
+      this.db.orgFinancialProduct.findFirst({
+        where: { product: 'LANDLORD_FINANCING' },
+        select: { id: true, remittanceDeductions: true },
+      }),
+      this.db.financialPartner.findFirst({
+        where: { product: 'LANDLORD_FINANCING', enabled: true },
+        select: { id: true, landlordRepayment: true },
+      }),
+      this.db.remittance.count({
+        where: {
+          landlordId: id,
+          direction: 'TO_LANDLORD',
+          status: 'PAID',
+          period: { in: windowPeriods },
+        },
+      }),
+      this.db.managementAgreement.count({
+        where: {
+          landlordId: id,
+          collection: 'AGENCY_COLLECTS',
+          startDate: { lte: todayDate },
+          OR: [{ endDate: null }, { endDate: { gte: todayDate } }],
+        },
+      }),
+      this.db.referral.count({
+        where: {
+          landlordId: id,
+          product: 'LANDLORD_FINANCING',
+          status: { in: [...OPEN_LANDLORD_REFERRAL_STATUSES] },
+        },
+      }),
+      this.db.partnerConsentRequest.count({
+        where: {
+          landlordId: id,
+          product: 'LANDLORD_FINANCING',
+          status: 'REQUESTED',
+        },
+      }),
+      this.db.partnerConsentRequest.findFirst({
+        where: { landlordId: id, product: 'LANDLORD_FINANCING' },
+        orderBy: [{ requestedAt: 'desc' }, { id: 'desc' }],
+        select: {
+          id: true,
+          status: true,
+          requestedAt: true,
+          expiresAt: true,
+          answeredAt: true,
+          partner: { select: { name: true, lenderName: true } },
+        },
+      }),
+      this.db.repaymentPlan.findFirst({
+        where: { landlordId: id, referral: { landlordRepayment: 'FROM_REMITTANCES' } },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        select: {
+          id: true,
+          installmentMinor: true,
+          totalMinor: true,
+          collectedMinor: true,
+          startPeriod: true,
+          status: true,
+          partner: { select: { name: true, lenderName: true } },
+        },
+      }),
+    ]);
 
     const available = isLandlordFinancingEligible({
       orgKind: 'AGENCY',
@@ -276,6 +308,9 @@ export class LandlordsService {
       hasOpenReferral: openRefCount > 0,
       hasOpenRequest: openReqCount > 0,
       forStaffRequest: true,
+      landlordRepayment: partner?.landlordRepayment,
+      remittanceDeductionsEnabled: Boolean(orgProduct?.remittanceDeductions),
+      hasAgencyCollectsAgreement: agencyCollectsCount > 0,
     });
 
     return {
@@ -290,6 +325,20 @@ export class LandlordsService {
             answeredAt: latestRequest.answeredAt ? latestRequest.answeredAt.toISOString() : null,
           }
         : null,
+      ...(repaymentPlan
+        ? {
+            repaymentPlan: {
+              id: repaymentPlan.id,
+              lenderName: repaymentPlan.partner.lenderName || repaymentPlan.partner.name,
+              installmentMinor: Number(repaymentPlan.installmentMinor),
+              totalMinor: Number(repaymentPlan.totalMinor),
+              collectedMinor: Number(repaymentPlan.collectedMinor),
+              remainingMinor: Number(repaymentPlan.totalMinor - repaymentPlan.collectedMinor),
+              startPeriod: repaymentPlan.startPeriod,
+              status: repaymentPlan.status,
+            },
+          }
+        : {}),
     };
   }
 
@@ -302,7 +351,9 @@ export class LandlordsService {
     await requireAgency(this.db);
     const ctx = orgContext();
     await this.find(id);
-    const windowPeriods = lastMonths(todayInNairobi(), 12);
+    const today = todayInNairobi();
+    const todayDate = parseDateOnly(today);
+    const windowPeriods = lastMonths(today, 12);
     const now = new Date();
     const expiresAt = new Date(now.getTime() + CONSENT_REQUEST_DAYS * 86_400_000);
 
@@ -320,43 +371,58 @@ export class LandlordsService {
       created = await this.db.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM "landlords" WHERE id = ${id}::uuid FOR UPDATE`;
 
-        const [liveLandlord, orgProduct, partner, paidRemittances12m, openRefCount, openReqCount] =
-          await Promise.all([
-            tx.landlord.findUnique({
-              where: { id },
-              select: { status: true, userId: true },
-            }),
-            tx.orgFinancialProduct.findFirst({
-              where: { product: 'LANDLORD_FINANCING' },
-              select: { id: true },
-            }),
-            tx.financialPartner.findFirst({
-              where: { product: 'LANDLORD_FINANCING', enabled: true },
-              select: { id: true, name: true, lenderName: true },
-            }),
-            tx.remittance.count({
-              where: {
-                landlordId: id,
-                direction: 'TO_LANDLORD',
-                status: 'PAID',
-                period: { in: windowPeriods },
-              },
-            }),
-            tx.referral.count({
-              where: {
-                landlordId: id,
-                product: 'LANDLORD_FINANCING',
-                status: { in: [...OPEN_LANDLORD_REFERRAL_STATUSES] },
-              },
-            }),
-            tx.partnerConsentRequest.count({
-              where: {
-                landlordId: id,
-                product: 'LANDLORD_FINANCING',
-                status: 'REQUESTED',
-              },
-            }),
-          ]);
+        const [
+          liveLandlord,
+          orgProduct,
+          partner,
+          paidRemittances12m,
+          agencyCollectsCount,
+          openRefCount,
+          openReqCount,
+        ] = await Promise.all([
+          tx.landlord.findUnique({
+            where: { id },
+            select: { status: true, userId: true },
+          }),
+          tx.orgFinancialProduct.findFirst({
+            where: { product: 'LANDLORD_FINANCING' },
+            select: { id: true, remittanceDeductions: true },
+          }),
+          tx.financialPartner.findFirst({
+            where: { product: 'LANDLORD_FINANCING', enabled: true },
+            select: { id: true, name: true, lenderName: true, landlordRepayment: true },
+          }),
+          tx.remittance.count({
+            where: {
+              landlordId: id,
+              direction: 'TO_LANDLORD',
+              status: 'PAID',
+              period: { in: windowPeriods },
+            },
+          }),
+          tx.managementAgreement.count({
+            where: {
+              landlordId: id,
+              collection: 'AGENCY_COLLECTS',
+              startDate: { lte: todayDate },
+              OR: [{ endDate: null }, { endDate: { gte: todayDate } }],
+            },
+          }),
+          tx.referral.count({
+            where: {
+              landlordId: id,
+              product: 'LANDLORD_FINANCING',
+              status: { in: [...OPEN_LANDLORD_REFERRAL_STATUSES] },
+            },
+          }),
+          tx.partnerConsentRequest.count({
+            where: {
+              landlordId: id,
+              product: 'LANDLORD_FINANCING',
+              status: 'REQUESTED',
+            },
+          }),
+        ]);
 
         const ok =
           liveLandlord &&
@@ -371,6 +437,9 @@ export class LandlordsService {
             hasOpenReferral: openRefCount > 0,
             hasOpenRequest: openReqCount > 0,
             forStaffRequest: true,
+            landlordRepayment: partner.landlordRepayment,
+            remittanceDeductionsEnabled: Boolean(orgProduct?.remittanceDeductions),
+            hasAgencyCollectsAgreement: agencyCollectsCount > 0,
           });
 
         if (!ok) {

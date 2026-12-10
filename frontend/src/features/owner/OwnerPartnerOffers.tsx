@@ -49,10 +49,23 @@ export interface OwnerPartnerReferralView {
   updatedAt: string;
 }
 
+export interface OwnerRepaymentPlanView {
+  id: string;
+  lenderName: string;
+  installmentMinor: number;
+  totalMinor: number;
+  collectedMinor: number;
+  remainingMinor: number;
+  startPeriod: string;
+  status: 'ACTIVE' | 'COMPLETED' | 'ENDED' | 'STOPPED';
+  withdrawalStopsDeductions: boolean;
+}
+
 export interface OwnerPartnerOffersResponse {
   offers: OwnerPartnerOfferView[];
   requests: OwnerPartnerRequestView[];
   referrals: OwnerPartnerReferralView[];
+  repaymentPlan?: OwnerRepaymentPlanView | null;
 }
 
 export interface LandlordFinancingReferralDataView {
@@ -100,6 +113,8 @@ export interface OwnerConsentView {
   givenAt: string;
   withdrawnAt: string | null;
   textVersion: string;
+  landlordRepayment?: 'DIRECT' | 'FROM_REMITTANCES';
+  withdrawalStopsDeductions?: boolean;
 }
 
 function ownerPartnerErrorMessage(err: unknown): string {
@@ -439,6 +454,48 @@ function referralStatusLabel(status: string): string {
   }
 }
 
+export function LandlordRepaymentPlanCard({ plan }: { plan: OwnerRepaymentPlanView }) {
+  const statusLabel =
+    plan.status === 'ACTIVE'
+      ? 'Active'
+      : plan.status === 'COMPLETED'
+        ? 'Repaid'
+        : plan.status === 'ENDED'
+          ? 'Ended by lender'
+          : 'Stopped';
+
+  return (
+    <section className="ag__card" aria-label="Advance repayment plan">
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+        <h3 style={{ margin: 0 }}>Repayment plan · {plan.lenderName}</h3>
+        <span className="nx-badge">{statusLabel}</span>
+      </div>
+      <dl className="pf__facts" style={{ marginTop: '0.5rem' }}>
+        <div>
+          <dt>Monthly instalment</dt>
+          <dd className="num">{formatKES(plan.installmentMinor)}</dd>
+        </div>
+        <div>
+          <dt>Collected so far</dt>
+          <dd className="num">{formatKES(plan.collectedMinor)}</dd>
+        </div>
+        <div>
+          <dt>Remaining</dt>
+          <dd className="num">{formatKES(plan.remainingMinor)}</dd>
+        </div>
+        <div>
+          <dt>Total</dt>
+          <dd className="num">{formatKES(plan.totalMinor)}</dd>
+        </div>
+      </dl>
+      <p className="hint" style={{ margin: '0.35rem 0 0' }}>
+        Changes apply from the next remittance drafted; a remittance already drafted keeps its
+        deduction.
+      </p>
+    </section>
+  );
+}
+
 export function LandlordConsentsCard({
   consents,
   busyId,
@@ -454,39 +511,52 @@ export function LandlordConsentsCard({
     <section className="ag__card" aria-label="Your consents">
       <h3>Your consents</h3>
       <div style={{ display: 'grid', gap: '0.5rem' }}>
-        {consents.map((c) => (
-          <div
-            key={c.id}
-            style={{
-              border: '1px solid var(--nx-border, #e2e8f0)',
-              borderRadius: 6,
-              padding: '0.6rem',
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: 8,
-              flexWrap: 'wrap',
-            }}
-          >
-            <div>
-              <strong>{c.lenderName}</strong>
-              <p className="ad__sub" style={{ margin: '0.15rem 0 0' }}>
-                Agreed on {formatDay(c.givenAt)}
-                {c.withdrawnAt ? ` · Withdrawn on ${formatDay(c.withdrawnAt)}` : ''}
-              </p>
+        {consents.map((c) => {
+          const withdrawalNote =
+            c.landlordRepayment === 'FROM_REMITTANCES' && !c.withdrawnAt
+              ? c.withdrawalStopsDeductions !== false
+                ? `Withdrawing stops deductions from your next remittance; you repay ${c.lenderName} directly.`
+                : `Withdrawing stops further sharing of your details, but remittance deductions continue until ${c.lenderName} is repaid.`
+              : null;
+          return (
+            <div
+              key={c.id}
+              style={{
+                border: '1px solid var(--nx-border, #e2e8f0)',
+                borderRadius: 6,
+                padding: '0.6rem',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 8,
+                flexWrap: 'wrap',
+              }}
+            >
+              <div>
+                <strong>{c.lenderName}</strong>
+                <p className="ad__sub" style={{ margin: '0.15rem 0 0' }}>
+                  Agreed on {formatDay(todayInNairobi(new Date(c.givenAt)))}
+                  {c.withdrawnAt ? ` · Withdrawn on ${formatDay(todayInNairobi(new Date(c.withdrawnAt)))}` : ''}
+                </p>
+                {withdrawalNote ? (
+                  <p className="hint" style={{ margin: '0.2rem 0 0' }}>
+                    {withdrawalNote}
+                  </p>
+                ) : null}
+              </div>
+              {!c.withdrawnAt ? (
+                <button
+                  type="button"
+                  className="nx-btn nx-btn--sm"
+                  disabled={busyId === c.id}
+                  onClick={() => onWithdraw(c.id)}
+                >
+                  {busyId === c.id ? 'Withdrawing…' : 'Withdraw'}
+                </button>
+              ) : null}
             </div>
-            {!c.withdrawnAt ? (
-              <button
-                type="button"
-                className="nx-btn nx-btn--sm"
-                disabled={busyId === c.id}
-                onClick={() => onWithdraw(c.id)}
-              >
-                {busyId === c.id ? 'Withdrawing…' : 'Withdraw'}
-              </button>
-            ) : null}
-          </div>
-        ))}
+          );
+        })}
       </div>
     </section>
   );
@@ -598,12 +668,14 @@ export function OwnerDashboardPartnerOffers({ landlordId }: { landlordId: string
   const offers = offersQuery.data?.offers ?? [];
   const requests = offersQuery.data?.requests ?? [];
   const referrals = offersQuery.data?.referrals ?? [];
+  const repaymentPlan = offersQuery.data?.repaymentPlan ?? null;
   const consents = consentsQuery.data ?? [];
 
   if (
     offers.length === 0 &&
     requests.length === 0 &&
     referrals.length === 0 &&
+    !repaymentPlan &&
     consents.length === 0
   ) {
     return null;
@@ -655,6 +727,8 @@ export function OwnerDashboardPartnerOffers({ landlordId }: { landlordId: string
             ))}
         </>
       )}
+
+      {repaymentPlan ? <LandlordRepaymentPlanCard plan={repaymentPlan} /> : null}
 
       <LandlordReferralStatusCard referrals={referrals} />
 

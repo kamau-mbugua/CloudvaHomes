@@ -19,6 +19,7 @@ import { useListFilters } from '../portfolio/hooks';
 import { Badge, Field } from '../portfolio/ui';
 import { agencyErrorMessage, agencyKeys, downloadBulkPaymentFile, useRemittances } from './api';
 import { REMITTANCE_DIRECTION, REMITTANCE_STATUS } from './labels';
+import { LenderPaymentsSection } from './LenderPaymentsSection';
 import { bulkSelectable } from './rules';
 import type { Remittance, RemittanceStatus } from './types';
 
@@ -44,6 +45,7 @@ const STATUS_TABS: { id: '' | RemittanceStatus; label: string }[] = [
 
 export function RemittancesPage() {
   const filters = useListFilters();
+  const activeTab = filters.get('tab') === 'lender-payments' ? 'lender-payments' : 'remittances';
   const status = filters.get('status');
   const landlordId = filters.get('landlordId');
   const period = isPeriod(filters.get('period')) ? filters.get('period') : '';
@@ -83,13 +85,40 @@ export function RemittancesPage() {
   return (
     <div className="pg">
       <div className="pf__tabsrow">
-        <div className="pf__tabs" role="tablist" aria-label="Status">
-          {STATUS_TABS.map((t) => (
-            <button key={t.id || 'all'} type="button" role="tab" aria-selected={status === t.id} className="pf__tab"
-              onClick={() => filters.setFilter({ status: t.id })}>{t.label}</button>
-          ))}
+        <div className="pf__tabs" role="tablist" aria-label="Payouts section">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'remittances'}
+            className="pf__tab"
+            onClick={() => filters.setFilter({ tab: '' })}
+          >
+            Remittances
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'lender-payments'}
+            className="pf__tab"
+            onClick={() => filters.setFilter({ tab: 'lender-payments' })}
+          >
+            Lender payments
+          </button>
         </div>
       </div>
+
+      {activeTab === 'lender-payments' ? (
+        <LenderPaymentsSection canPay={canPay} />
+      ) : (
+        <>
+          <div className="pf__tabsrow">
+            <div className="pf__tabs" role="tablist" aria-label="Status">
+              {STATUS_TABS.map((t) => (
+                <button key={t.id || 'all'} type="button" role="tab" aria-selected={status === t.id} className="pf__tab"
+                  onClick={() => filters.setFilter({ status: t.id })}>{t.label}</button>
+              ))}
+            </div>
+          </div>
       <div className="ad__filters">
         <select className="ad__select" aria-label="Landlord" value={landlordId} onChange={(e) => filters.setFilter({ landlordId: e.target.value })}>
           <option value="">All landlords</option>
@@ -144,6 +173,8 @@ export function RemittancesPage() {
 
       <Pager meta={list.data?.meta} onPage={(next) => filters.setFilter({ page: String(next) })} />
       {drafting ? <DraftRemittanceSheet landlordId={landlordId} onClose={() => setDrafting(false)} /> : null}
+        </>
+      )}
     </div>
   );
 }

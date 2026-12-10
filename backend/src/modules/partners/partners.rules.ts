@@ -14,6 +14,8 @@ export const DEPOSIT_FINANCING_CONSENT_VERSION = 'DEPOSIT_FINANCING_CONSENT_V1';
 export const CONTENTS_INSURANCE_CONSENT_VERSION = 'CONTENTS_INSURANCE_CONSENT_V1';
 export const RENT_GUARANTEE_CONSENT_VERSION = 'RENT_GUARANTEE_CONSENT_V1';
 export const LANDLORD_FINANCING_CONSENT_VERSION = 'LANDLORD_FINANCING_CONSENT_V1';
+export const LANDLORD_FINANCING_REMITTANCE_CONSENT_VERSION =
+  'LANDLORD_FINANCING_REMITTANCE_CONSENT_V1';
 export const DEPOSIT_FINANCING_WINDOW_DAYS = 30;
 export const CONTENTS_INSURANCE_RENEWAL_DAYS = 30;
 export const CONSENT_REQUEST_DAYS = 14;
@@ -162,6 +164,7 @@ export interface LandlordFinancingReferralData {
   units: number;
   occupiedUnits: number;
   remittances12m: { period: string; netMinor: number }[];
+  repayment: 'DIRECT' | 'FROM_REMITTANCES';
 }
 
 export type ReferralPayloadData =
@@ -229,6 +232,22 @@ export function consentTextForLandlordFinancing(lenderName: string, agencyName: 
     `of each rent remittance ${agencyName} paid me over the last 12 months with ${lenderName} so they ` +
     `can offer me an advance. KodiHQ doesn't lend money. ${lenderName} handles my details under its ` +
     `own privacy policy and sets its own terms.`
+  );
+}
+
+export function consentTextForLandlordFinancingRemittance(
+  lenderName: string,
+  agencyName: string,
+  withdrawalStopsDeductions: boolean,
+): string {
+  const withdrawalSentence = withdrawalStopsDeductions
+    ? `If I withdraw this consent, the deductions stop from my next remittance and I repay ${lenderName} directly.`
+    : `Withdrawing this consent stops further sharing of my details, but the deductions continue until ${lenderName} has been repaid.`;
+  return (
+    `${consentTextForLandlordFinancing(lenderName, agencyName)} ` +
+    `I also agree that ${agencyName} may take the repayments ${lenderName} tells KodiHQ about out of my rent ` +
+    `remittances, and pay them to ${lenderName}, until ${lenderName} has been repaid. ` +
+    `${agencyName} will see the amount of each repayment and how much is left. ${withdrawalSentence}`
   );
 }
 
@@ -516,10 +535,17 @@ export function isLandlordFinancingEligible(params: {
   hasOpenReferral: boolean;
   hasOpenRequest?: boolean;
   forStaffRequest?: boolean;
+  landlordRepayment?: 'DIRECT' | 'FROM_REMITTANCES';
+  remittanceDeductionsEnabled?: boolean;
+  hasAgencyCollectsAgreement?: boolean;
 }): boolean {
   if (params.orgKind !== 'AGENCY') return false;
   if (!params.orgProductEnabled) return false;
   if (!params.partnerEnabled) return false;
+  if (params.landlordRepayment === 'FROM_REMITTANCES') {
+    if (!params.remittanceDeductionsEnabled) return false;
+    if (!params.hasAgencyCollectsAgreement) return false;
+  }
   if (params.landlordStatus !== 'ACTIVE') return false;
   if (!params.hasPortalAccess) return false;
   if (!params.hasPaidRemittance12m) return false;
@@ -568,6 +594,7 @@ export function buildLandlordFinancingReferralData(input: {
     status: string;
     net: bigint;
   }[];
+  repayment?: 'DIRECT' | 'FROM_REMITTANCES';
 }): LandlordFinancingReferralData {
   const windowSet = new Set(input.windowPeriods);
   const remittances12m = input.remittances
@@ -589,6 +616,7 @@ export function buildLandlordFinancingReferralData(input: {
     units: input.units,
     occupiedUnits: input.occupiedUnits,
     remittances12m,
+    repayment: input.repayment ?? 'DIRECT',
   };
 }
 
@@ -745,6 +773,12 @@ export function checkPartnerEnableRequirements(partner: {
   maxAmount: bigint;
   endpointUrl: string | null;
   hasSigningSecret: boolean;
+  landlordRepayment?: 'DIRECT' | 'FROM_REMITTANCES';
+  paybillShortcode?: string | null;
+  paybillAccount?: string | null;
+  bankName?: string | null;
+  bankAccountNumber?: string | null;
+  bankAccountName?: string | null;
 }): PartnerEnableIssue[] {
   const issues: PartnerEnableIssue[] = [];
 
@@ -803,7 +837,151 @@ export function checkPartnerEnableRequirements(partner: {
       });
     }
   }
+  if (
+    partner.product === 'LANDLORD_FINANCING' &&
+    partner.landlordRepayment === 'FROM_REMITTANCES'
+  ) {
+    if (partner.connection === 'MANUAL') {
+      issues.push({
+        field: 'landlordRepayment',
+        message: 'Manual partners cannot use repayment from remittances',
+      });
+    }
+    if (!hasLenderPayToAccount(partner)) {
+      issues.push({
+        field: 'paybillShortcode',
+        message:
+          'Provide an M-Pesa paybill and account, or a bank name, account number and account name',
+      });
+    }
+  }
 
+  return issues;
+}
+
+export function hasLenderPayToAccount(partner: {
+  paybillShortcode?: string | null;
+  paybillAccount?: string | null;
+  bankName?: string | null;
+  bankAccountNumber?: string | null;
+  bankAccountName?: string | null;
+}): boolean {
+  const hasPaybill = Boolean(partner.paybillShortcode?.trim() && partner.paybillAccount?.trim());
+  const hasBank = Boolean(
+    partner.bankName?.trim() &&
+    partner.bankAccountNumber?.trim() &&
+    partner.bankAccountName?.trim(),
+  );
+  return hasPaybill || hasBank;
+}
+
+/** Shifts a YYYY-MM period by `delta` months. */
+export function addMonthsPeriod(period: string, delta: number): string {
+  const [y, m] = period.split('-').map(Number);
+  const totalMonths = y! * 12 + (m! - 1) + delta;
+  const ny = Math.floor(totalMonths / 12);
+  const nm = (totalMonths % 12) + 1;
+  return `${String(ny).padStart(4, '0')}-${String(nm).padStart(2, '0')}`;
+}
+
+/**
+ * Computes the loan repayment deduction for a remittance draft (§5 + Plan review change 1).
+ * `pendingMinor` is the sum of `loanRepayment` on this plan's DRAFT/APPROVED/SENDING remittances.
+ */
+export function computeLoanRepaymentDeduction(
+  plan: {
+    status: string;
+    startPeriod: string;
+    installmentMinor: bigint;
+    totalMinor: bigint;
+    collectedMinor: bigint;
+  } | null,
+  period: string,
+  balance: bigint,
+  pendingMinor = 0n,
+): bigint {
+  if (!plan || plan.status !== 'ACTIVE') return 0n;
+  if (period < plan.startPeriod) return 0n;
+  if (balance <= 0n) return 0n;
+  const remaining = plan.totalMinor - plan.collectedMinor - pendingMinor;
+  if (remaining <= 0n) return 0n;
+  let d = plan.installmentMinor;
+  if (remaining < d) d = remaining;
+  if (balance < d) d = balance;
+  return d > 0n ? d : 0n;
+}
+
+export interface RepaymentPlanValidationIssue {
+  field: string;
+  message: string;
+}
+
+/**
+ * Validates a lender-reported repayment plan (§4 + Plan review change 1).
+ */
+export function validateRepaymentPlan(input: {
+  installmentMinor: bigint;
+  totalMinor: bigint;
+  startPeriod: string;
+  paidAmountMinor: bigint;
+  paidAtDate: string; // YYYY-MM-DD
+  collectedMinor?: bigint;
+  pendingMinor?: bigint;
+}): RepaymentPlanValidationIssue[] {
+  const issues: RepaymentPlanValidationIssue[] = [];
+  if (input.installmentMinor <= 0n || input.installmentMinor % 100n !== 0n) {
+    issues.push({
+      field: 'installment',
+      message:
+        'installment must be a positive whole number of shillings (multiple of 100 minor units)',
+    });
+  }
+  if (input.totalMinor <= 0n || input.totalMinor % 100n !== 0n) {
+    issues.push({
+      field: 'total',
+      message: 'total must be a positive whole number of shillings (multiple of 100 minor units)',
+    });
+  }
+  if (
+    input.installmentMinor > 0n &&
+    input.totalMinor > 0n &&
+    input.installmentMinor > input.totalMinor
+  ) {
+    issues.push({
+      field: 'installment',
+      message: 'installment must not exceed total',
+    });
+  }
+  if (input.totalMinor > input.paidAmountMinor * 3n) {
+    issues.push({
+      field: 'total',
+      message: 'total must not exceed 3× the paid advance amount',
+    });
+  }
+  const minCommitted = (input.collectedMinor ?? 0n) + (input.pendingMinor ?? 0n);
+  if (input.totalMinor < minCommitted) {
+    issues.push({
+      field: 'total',
+      message:
+        'total cannot be less than what has already been collected or scheduled on open remittances',
+    });
+  }
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(input.startPeriod)) {
+    issues.push({
+      field: 'startPeriod',
+      message: 'startPeriod must be YYYY-MM',
+    });
+  } else {
+    const paidMonth = input.paidAtDate.slice(0, 7);
+    const earliest = addMonthsPeriod(paidMonth, 1);
+    const latest = addMonthsPeriod(paidMonth, 3);
+    if (input.startPeriod < earliest || input.startPeriod > latest) {
+      issues.push({
+        field: 'startPeriod',
+        message: `startPeriod must be between ${earliest} and ${latest}`,
+      });
+    }
+  }
   return issues;
 }
 
