@@ -839,7 +839,13 @@ Excel.
   file. The page shows which exports the books have changed since. Pastel and IIF exports
   refuse account codes or names those programs can't take.
 - [ ] QuickBooks Online and Xero sync.
-- [ ] Period locking.
+- [x] Period locking. *Done 2026-12-10 (slice 4):* the Locks tab locks the books through an
+  ended month. Records added later for a locked month keep their own dates but are booked on
+  the 1st of the first open month, marked as booked late, so a locked month's journal never
+  changes. Expenses in a locked month can't have their amounts, dates or accounts edited. Each
+  locked month's journal is fingerprinted, and the page flags a month whose journal has changed
+  since (after a chart remap, say). Unlocking needs a step-up code and a reason, or, with the
+  "Unlocking the books" approval rule on, a second person's approval.
 
 ---
 
