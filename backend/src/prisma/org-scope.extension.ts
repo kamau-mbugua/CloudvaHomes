@@ -114,6 +114,7 @@ export const ORG_SCOPED_MODELS = new Set<string>([
   'OrgFinancialProduct',
   'PartnerConsent',
   'Referral',
+  'InsurancePolicy',
 ]);
 
 const WHERE_AND = new Set([

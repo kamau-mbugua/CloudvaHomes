@@ -1,17 +1,25 @@
 import {
+  CONTENTS_INSURANCE_CONSENT_VERSION,
   DEPOSIT_FINANCING_CONSENT_VERSION,
+  buildContentsInsuranceReferralData,
   buildDepositFinancingReferralData,
   buildPayTo,
   buildRentAdvanceReferralData,
   checkPartnerEnableRequirements,
   checkPaymentReportStatus,
+  checkPolicyReportStatus,
   checkStatusTransition,
   computeCommission,
+  consentTextForContentsInsurance,
   consentTextForDepositFinancing,
   depositOwedMinor,
+  isContentsInsuranceEligible,
   isDepositFinancingEligible,
   isPaymentLinkable,
   isRentAdvanceEligible,
+  isValidCoverRange,
+  normalizePolicyNumber,
+  policyStatusOf,
 } from './partners.rules.js';
 
 describe('partners.rules', () => {
@@ -517,5 +525,253 @@ describe('partners.rules', () => {
     expect(text).toContain('monthly rent and lease end date');
     expect(text).toContain('paybill or bank account and my account number');
     expect(text).toContain("KodiHQ doesn't lend money");
+  });
+
+  // Slice 4, test 1: Enabling a partner (IRA licence, no amount range; loans still need CBK + range)
+  it('slice 4 (1). enabling a contents insurance partner requires IRA licence and no amount range; loan partners still require CBK and amount range', () => {
+    const baseInsurance = {
+      product: 'CONTENTS_INSURANCE' as const,
+      connection: 'MANUAL' as const,
+      licenceAuthority: 'IRA' as const,
+      licenceNumber: 'IRA/001/2026',
+      privacyPolicyUrl: 'https://insurer.example/privacy',
+      lenderName: 'BimaSure Kenya',
+      costSummary: 'From KES 1,200/year',
+      repaymentTerms: 'Fire, theft, water damage',
+      minAmount: 0n,
+      maxAmount: 0n,
+      endpointUrl: null,
+      hasSigningSecret: false,
+    };
+
+    // Valid IRA insurance partner with 0/0 amount range succeeds
+    expect(checkPartnerEnableRequirements(baseInsurance)).toEqual([]);
+
+    // CBK licence refused for insurance
+    const badAuthority = checkPartnerEnableRequirements({
+      ...baseInsurance,
+      licenceAuthority: 'CBK',
+    });
+    expect(badAuthority.map((i) => i.field)).toContain('licenceAuthority');
+
+    // Missing licence number refused
+    const noLicence = checkPartnerEnableRequirements({
+      ...baseInsurance,
+      licenceNumber: null,
+    });
+    expect(noLicence.map((i) => i.field)).toContain('licenceNumber');
+
+    // Loan partner still requires CBK licence and amount range
+    const loanIssues = checkPartnerEnableRequirements({
+      ...baseInsurance,
+      product: 'RENT_ADVANCE',
+      licenceAuthority: 'IRA',
+      minAmount: 0n,
+      maxAmount: 0n,
+    });
+    expect(loanIssues.map((i) => i.field)).toContain('licenceAuthority');
+    expect(loanIssues.map((i) => i.field)).toContain('minAmount');
+
+    const loanRangeIssues = checkPartnerEnableRequirements({
+      ...baseInsurance,
+      product: 'RENT_ADVANCE',
+      licenceAuthority: 'CBK',
+      minAmount: 50_000_00n,
+      maxAmount: 10_000_00n,
+    });
+    expect(loanRangeIssues.map((i) => i.field)).toContain('minAmount');
+  });
+
+  // Slice 4, test 2: Eligibility for contents insurance (§3 + Plan review change 2)
+  it('slice 4 (2). isContentsInsuranceEligible: each condition alone hides offer, including policy covering today+30d (even with consent withdrawn)', () => {
+    const base = {
+      orgProductEnabled: true,
+      partnerEnabled: true,
+      tenancyStatus: 'ACTIVE',
+      tenancyKind: 'OCCUPANCY',
+      hasOpenReferral: false,
+      policies: [] as { coverEnd: string; cancelledOn: string | null }[],
+      today: '2026-12-10',
+    };
+
+    expect(isContentsInsuranceEligible(base)).toBe(true);
+    expect(isContentsInsuranceEligible({ ...base, orgProductEnabled: false })).toBe(false);
+    expect(isContentsInsuranceEligible({ ...base, partnerEnabled: false })).toBe(false);
+    expect(isContentsInsuranceEligible({ ...base, tenancyStatus: 'NOTICE' })).toBe(false);
+    expect(isContentsInsuranceEligible({ ...base, tenancyStatus: 'ENDED' })).toBe(false);
+    expect(isContentsInsuranceEligible({ ...base, tenancyKind: 'BOOKING' })).toBe(false);
+    expect(isContentsInsuranceEligible({ ...base, hasOpenReferral: true })).toBe(false);
+
+    // Policy covering today + 30 days (2027-01-09) hides offer
+    expect(
+      isContentsInsuranceEligible({
+        ...base,
+        policies: [{ coverEnd: '2027-01-09', cancelledOn: null }],
+      }),
+    ).toBe(false);
+
+    // Policy ending in 29 days (2027-01-08) allows renewal offer
+    expect(
+      isContentsInsuranceEligible({
+        ...base,
+        policies: [{ coverEnd: '2027-01-08', cancelledOn: null }],
+      }),
+    ).toBe(true);
+
+    // Cancelled policy does not hide offer
+    expect(
+      isContentsInsuranceEligible({
+        ...base,
+        policies: [{ coverEnd: '2027-12-09', cancelledOn: '2026-12-10' }],
+      }),
+    ).toBe(true);
+
+    // Plan review change 2: a non-cancelled policy whose consent was withdrawn still counts
+    // (eligibility ignores consent.withdrawnAt; any non-cancelled policy in policies hides the offer)
+    const withdrawnConsentPolicy = {
+      coverEnd: '2027-12-09',
+      cancelledOn: null,
+      consentWithdrawnAt: '2026-12-10T10:00:00Z',
+    };
+    expect(
+      isContentsInsuranceEligible({
+        ...base,
+        policies: [withdrawnConsentPolicy],
+      }),
+    ).toBe(false);
+  });
+
+  // Slice 4, test 3: Contents insurance payload has exact §4 keys, no ID number
+  it('slice 4 (3). contents insurance payload has exact §4 keys and never an ID number', () => {
+    const data = buildContentsInsuranceReferralData({
+      firstName: 'Amina',
+      lastName: 'Ochieng',
+      phone: '+254712000001',
+      email: 'amina@example.com',
+      organizationName: 'Kilimani Estates',
+      propertyName: 'Acacia Court',
+      location: 'Kilimani',
+      county: 'Nairobi',
+      unitNumber: 'A1',
+      monthlyRentMinor: 35_000_00n,
+      tenancyStartDate: '2026-06-01',
+    });
+
+    expect(Object.keys(data).sort()).toEqual([
+      'county',
+      'email',
+      'fullName',
+      'location',
+      'monthlyRentMinor',
+      'organizationName',
+      'phone',
+      'propertyName',
+      'tenancyStartDate',
+      'unitNumber',
+    ]);
+    expect(JSON.stringify(data)).not.toContain('idNumber');
+    expect(JSON.stringify(data)).not.toContain('payTo');
+  });
+
+  // Slice 4, test 4: Contents insurance consent text & version
+  it('slice 4 (4). contents insurance consent text names insurer, shared fields, landlord visibility; version is V1', () => {
+    expect(CONTENTS_INSURANCE_CONSENT_VERSION).toBe('CONTENTS_INSURANCE_CONSENT_V1');
+    const text = consentTextForContentsInsurance('BimaSure Kenya');
+    expect(text).toContain('BimaSure Kenya');
+    expect(text).toContain('name, phone number, email address');
+    expect(text).toContain("my home's property name, location, county and unit number");
+    expect(text).toContain('my monthly rent and my tenancy start date');
+    expect(text).toContain(
+      'KodiHQ will show my landlord or agency the insurer, the policy number and the cover dates',
+    );
+    expect(text).toContain("KodiHQ doesn't sell insurance");
+  });
+
+  // Slice 4, test 5: Policy report rules (APPROVED only, ISSUED final, policy number, cover dates, commission)
+  it('slice 4 (5). policy report validation: APPROVED only, ISSUED final, policy number format, cover dates, commission bounds', () => {
+    const incoming = {
+      policyNumber: 'POL-2026/001',
+      coverStart: '2026-12-10',
+      coverEnd: '2027-12-09',
+      premiumMinor: 120_000n,
+      sumInsuredMinor: 50_000_000n,
+    };
+
+    // Only from APPROVED
+    expect(checkPolicyReportStatus('APPROVED', null, incoming)).toEqual({ kind: 'ok' });
+    expect(checkPolicyReportStatus('SENT', null, incoming)).toEqual({ kind: 'not_approved' });
+    expect(checkPolicyReportStatus('PENDING', null, incoming)).toEqual({ kind: 'not_approved' });
+    expect(checkPolicyReportStatus('DECLINED', null, incoming)).toEqual({ kind: 'not_approved' });
+    expect(checkPolicyReportStatus('EXPIRED', null, incoming)).toEqual({ kind: 'not_approved' });
+    expect(checkPolicyReportStatus('WITHDRAWN', null, incoming)).toEqual({ kind: 'not_approved' });
+
+    // Repeating exact same report on ISSUED is noop; different is already_reported
+    expect(checkPolicyReportStatus('ISSUED', incoming, incoming)).toEqual({ kind: 'noop' });
+    expect(
+      checkPolicyReportStatus('ISSUED', incoming, { ...incoming, policyNumber: 'POL-2026/002' }),
+    ).toEqual({ kind: 'already_reported' });
+
+    // ISSUED is final for the status endpoint
+    expect(checkStatusTransition('ISSUED', 'APPROVED', { allowFromPending: true }).kind).toBe(
+      'invalid',
+    );
+    expect(checkStatusTransition('ISSUED', 'DECLINED', { allowFromPending: true }).kind).toBe(
+      'invalid',
+    );
+    expect(checkStatusTransition('ISSUED', 'EXPIRED', { allowFromPending: true }).kind).toBe(
+      'invalid',
+    );
+
+    // Policy number format: 1..60 letters/digits/hyphens/slashes, normalized uppercase
+    expect(normalizePolicyNumber('  pol-2026/001 ')).toBe('POL-2026/001');
+    expect(normalizePolicyNumber('')).toBeNull();
+    expect(normalizePolicyNumber('   ')).toBeNull();
+    expect(normalizePolicyNumber('A'.repeat(61))).toBeNull();
+    expect(normalizePolicyNumber('POL 2026')).toBeNull();
+
+    // Cover dates: end > start, at most 2 years (731 days)
+    expect(isValidCoverRange('2026-12-10', '2027-12-09')).toBe(true);
+    expect(isValidCoverRange('2026-12-10', '2028-12-10')).toBe(true);
+    expect(isValidCoverRange('2026-12-10', '2026-12-10')).toBe(false);
+    expect(isValidCoverRange('2026-12-10', '2026-12-09')).toBe(false);
+    expect(isValidCoverRange('2026-12-10', '2028-12-12')).toBe(false);
+
+    // Commission calculation on premium
+    expect(computeCommission(120_000n, 1500, null)).toEqual({
+      amount: 18_000n,
+      source: 'REVENUE_SHARE',
+    });
+    expect(computeCommission(120_000n, 1500, 0n)).toEqual({
+      amount: 0n,
+      source: 'REPORTED',
+    });
+    expect(computeCommission(120_000n, 1500, 120_000n)).toEqual({
+      amount: 120_000n,
+      source: 'REPORTED',
+    });
+  });
+
+  it('review: a policy whose cover has ended is EXPIRED, and a repeat report with another premium is refused', () => {
+    expect(policyStatusOf({ coverEnd: '2027-01-09', cancelledOn: null }, '2027-01-10')).toBe(
+      'EXPIRED',
+    );
+    expect(policyStatusOf({ coverEnd: '2027-01-10', cancelledOn: null }, '2027-01-10')).toBe(
+      'ACTIVE',
+    );
+    expect(
+      policyStatusOf({ coverEnd: '2027-01-09', cancelledOn: '2026-06-01' }, '2027-01-10'),
+    ).toBe('CANCELLED');
+
+    const issued = {
+      policyNumber: 'POL-1',
+      coverStart: '2027-01-01',
+      coverEnd: '2027-12-31',
+      premiumMinor: 120_000n,
+      sumInsuredMinor: null,
+    };
+    expect(checkPolicyReportStatus('ISSUED', issued, { ...issued }).kind).toBe('noop');
+    expect(
+      checkPolicyReportStatus('ISSUED', issued, { ...issued, premiumMinor: 130_000n }).kind,
+    ).toBe('already_reported');
   });
 });

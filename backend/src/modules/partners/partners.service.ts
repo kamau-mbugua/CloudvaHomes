@@ -21,12 +21,14 @@ import { orgContext, requireStepUp } from '../auth/decorators.js';
 import { todayInNairobi } from '../billing/billing-math.js';
 import { formatKesMinor, NotificationsService } from '../notifications/notifications.service.js';
 import type {
+  CancelReferralPolicyDto,
   CommissionReportQueryDto,
   CreatePartnerDto,
   ListReferralsQueryDto,
   PutOrgFinancialProductDto,
   RecordReferralOutcomeDto,
   ReportReferralPaymentDto,
+  ReportReferralPolicyDto,
   UpdatePartnerDto,
 } from './partners.dto.js';
 import {
@@ -34,14 +36,20 @@ import {
   NOT_RECEIVED_THRESHOLD_DAYS,
   checkPartnerEnableRequirements,
   checkPaymentReportStatus,
+  checkPolicyReportStatus,
   checkStatusTransition,
   computeCommission,
   countMonthsInclusive,
   generatePartnerInboundKey,
   generatePartnerSigningSecret,
+  isInsuranceProduct,
   isPaymentLinkable,
+  isValidCoverRange,
   isValidHttpsUrl,
   normalizePaymentReference,
+  normalizePolicyNumber,
+  policyStatusOf,
+  type InsurancePolicyStatus,
   type ReferralPayloadData,
 } from './partners.rules.js';
 
@@ -77,6 +85,26 @@ export interface ReferralPaymentReportView {
     source: CommissionSource;
   };
   received: boolean;
+  statusAt: string;
+}
+
+export interface ReferralPolicyReportView {
+  id: string;
+  status: ReferralStatus;
+  policy: {
+    policyNumber: string;
+    coverStart: string;
+    coverEnd: string;
+    premium: number;
+    sumInsured: number | null;
+    cancelledOn: string | null;
+    status: InsurancePolicyStatus;
+    reportedAt: string;
+  };
+  commission: {
+    amount: number;
+    source: CommissionSource;
+  };
   statusAt: string;
 }
 
@@ -461,10 +489,13 @@ export class PartnersService {
               reversedBy: { select: { id: true } },
             },
           },
+          insurancePolicy: true,
         },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         take: 100,
       });
+
+      const todayStr = todayInNairobi(now);
 
       // Tenant name and phone are deliberately hidden in the list (§2).
       return rows.map((r) => {
@@ -504,6 +535,25 @@ export class PartnersService {
           notReceivedDays,
           commissionAmount: r.commissionAmount !== null ? Number(r.commissionAmount) : null,
           commissionSource: r.commissionSource,
+          policy: r.insurancePolicy
+            ? {
+                policyNumber: r.insurancePolicy.policyNumber,
+                coverStart: formatDateOnly(r.insurancePolicy.coverStart),
+                coverEnd: formatDateOnly(r.insurancePolicy.coverEnd),
+                cancelledOn: r.insurancePolicy.cancelledOn
+                  ? formatDateOnly(r.insurancePolicy.cancelledOn)
+                  : null,
+                status: policyStatusOf(
+                  {
+                    coverEnd: formatDateOnly(r.insurancePolicy.coverEnd),
+                    cancelledOn: r.insurancePolicy.cancelledOn
+                      ? formatDateOnly(r.insurancePolicy.cancelledOn)
+                      : null,
+                  },
+                  todayStr,
+                ),
+              }
+            : null,
         };
       });
     });
@@ -616,6 +666,66 @@ export class PartnersService {
     });
   }
 
+  async recordManualPolicy(referralId: string, dto: ReportReferralPolicyDto) {
+    requireStepUp();
+    return withoutOrgScope(async () => {
+      const ref = await this.prisma.referral.findUnique({
+        where: { id: referralId },
+        include: { partner: true, insurancePolicy: true },
+      });
+      if (!ref) throw AppError.notFound('Referral');
+      if (ref.partner.connection !== 'MANUAL') {
+        throw AppError.fieldInvalid(
+          'referralId',
+          'Recording a policy is only available for manual partners.',
+        );
+      }
+
+      return this.applyPartnerPolicy(ref, dto, {
+        auditAction: 'platform.referral.policy',
+        now: new Date(),
+      });
+    });
+  }
+
+  async cancelManualPolicy(referralId: string, dto: CancelReferralPolicyDto) {
+    requireStepUp();
+    return withoutOrgScope(async () => {
+      const ref = await this.prisma.referral.findUnique({
+        where: { id: referralId },
+        include: { partner: true, insurancePolicy: true },
+      });
+      if (!ref) throw AppError.notFound('Referral');
+      if (ref.partner.connection !== 'MANUAL') {
+        throw AppError.fieldInvalid(
+          'referralId',
+          'Cancelling a policy is only available for manual partners.',
+        );
+      }
+
+      return this.applyPolicyCancel(ref, dto, {
+        auditAction: 'platform.referral.policy_cancel',
+        now: new Date(),
+      });
+    });
+  }
+
+  /** Used by the background job for SIMULATED insurance partners. */
+  async reportSimulatedPolicy(referralId: string, dto: ReportReferralPolicyDto, now: Date) {
+    return withoutOrgScope(async () => {
+      const ref = await this.prisma.referral.findUnique({
+        where: { id: referralId },
+        include: { partner: true, insurancePolicy: true },
+      });
+      if (!ref) return null;
+
+      return this.applyPartnerPolicy(ref, dto, {
+        auditAction: null,
+        now,
+      });
+    });
+  }
+
   // -------------------------------------------------------------------------
   // Partner API (/api/partners/v1)
   // -------------------------------------------------------------------------
@@ -624,8 +734,11 @@ export class PartnersService {
     return withoutOrgScope(async () => {
       const ref = await this.prisma.referral.findFirst({
         where: { id: referralId, partnerId: partner.id },
+        include: { insurancePolicy: true },
       });
       if (!ref) throw AppError.notFound('Referral');
+
+      const todayStr = todayInNairobi(new Date());
 
       // Never return tenant data, receipt number, or allocations (§7 of slice 1 + §4 of slice 2).
       return {
@@ -647,6 +760,30 @@ export class PartnersService {
                 reportedAt: ref.paymentReportedAt.toISOString(),
               }
             : null,
+        policy: ref.insurancePolicy
+          ? {
+              policyNumber: ref.insurancePolicy.policyNumber,
+              coverStart: formatDateOnly(ref.insurancePolicy.coverStart),
+              coverEnd: formatDateOnly(ref.insurancePolicy.coverEnd),
+              premium: Number(ref.insurancePolicy.premiumMinor),
+              sumInsured:
+                ref.insurancePolicy.sumInsuredMinor !== null
+                  ? Number(ref.insurancePolicy.sumInsuredMinor)
+                  : null,
+              cancelledOn: ref.insurancePolicy.cancelledOn
+                ? formatDateOnly(ref.insurancePolicy.cancelledOn)
+                : null,
+              status: policyStatusOf(
+                {
+                  coverEnd: formatDateOnly(ref.insurancePolicy.coverEnd),
+                  cancelledOn: ref.insurancePolicy.cancelledOn
+                    ? formatDateOnly(ref.insurancePolicy.cancelledOn)
+                    : null,
+                },
+                todayStr,
+              ),
+            }
+          : null,
         commission:
           ref.commissionAmount !== null && ref.commissionSource
             ? {
@@ -656,6 +793,44 @@ export class PartnersService {
             : null,
         received: ref.paymentId !== null,
       };
+    });
+  }
+
+  async reportPolicyFromPartner(
+    partner: FinancialPartner,
+    referralId: string,
+    dto: ReportReferralPolicyDto,
+  ) {
+    return withoutOrgScope(async () => {
+      const ref = await this.prisma.referral.findFirst({
+        where: { id: referralId, partnerId: partner.id },
+        include: { partner: true, insurancePolicy: true },
+      });
+      if (!ref) throw AppError.notFound('Referral');
+
+      return this.applyPartnerPolicy(ref, dto, {
+        auditAction: null,
+        now: new Date(),
+      });
+    });
+  }
+
+  async cancelPolicyFromPartner(
+    partner: FinancialPartner,
+    referralId: string,
+    dto: CancelReferralPolicyDto,
+  ) {
+    return withoutOrgScope(async () => {
+      const ref = await this.prisma.referral.findFirst({
+        where: { id: referralId, partnerId: partner.id },
+        include: { partner: true, insurancePolicy: true },
+      });
+      if (!ref) throw AppError.notFound('Referral');
+
+      return this.applyPolicyCancel(ref, dto, {
+        auditAction: null,
+        now: new Date(),
+      });
     });
   }
 
@@ -684,7 +859,8 @@ export class PartnersService {
       orgId: string;
       tenantId: string;
       partnerId: string;
-      invoiceId: string;
+      product: FinancialProduct;
+      invoiceId: string | null;
       status: ReferralStatus;
       payloadEnc: Uint8Array;
       paymentAmount: bigint | null;
@@ -701,6 +877,13 @@ export class PartnersService {
     dto: ReportReferralPaymentDto,
     opts: { auditAction: string | null; now: Date },
   ): Promise<ReferralPaymentReportView> {
+    if (isInsuranceProduct(ref.product)) {
+      throw AppError.conflict(
+        'Payment reporting does not apply to insurance referrals.',
+        'PAYMENT_NOT_APPLICABLE',
+      );
+    }
+
     const normalizedRef = normalizePaymentReference(dto.reference);
     if (!normalizedRef) {
       throw AppError.fieldInvalid(
@@ -738,6 +921,12 @@ export class PartnersService {
       referralPayloadContext(ref.orgId, ref.id),
     );
     const payload = JSON.parse(payloadJson) as ReferralPayloadData;
+    if (!('amountDueMinor' in payload)) {
+      throw AppError.conflict(
+        'Payment reporting does not apply to insurance referrals.',
+        'PAYMENT_NOT_APPLICABLE',
+      );
+    }
     const maxAmountDue = BigInt(payload.amountDueMinor);
     if (amountMinor > maxAmountDue) {
       throw AppError.fieldInvalid(
@@ -876,7 +1065,7 @@ export class PartnersService {
         kind: 'PARTNER_REFERRAL_PAYMENT',
         title: `${lender} paid KES ${formatKesMinor(amountMinor)} to ${orgName}`,
         body: `Reference ${normalizedRef}. Open your portal to view your receipt once matched.`,
-        actionUrl: `/tenant/invoices/${ref.invoiceId}`,
+        actionUrl: ref.invoiceId ? `/tenant/invoices/${ref.invoiceId}` : '/tenant',
       });
     }
 
@@ -895,6 +1084,411 @@ export class PartnersService {
       },
       received: linked,
       statusAt: updated.statusAt.toISOString(),
+    };
+  }
+
+  private async applyPartnerPolicy(
+    ref: {
+      id: string;
+      orgId: string;
+      tenantId: string;
+      tenancyId: string | null;
+      partnerId: string;
+      product: FinancialProduct;
+      status: ReferralStatus;
+      commissionAmount: bigint | null;
+      commissionSource: CommissionSource | null;
+      statusAt: Date;
+      partner: FinancialPartner;
+      insurancePolicy: {
+        id: string;
+        policyNumber: string;
+        coverStart: Date;
+        coverEnd: Date;
+        premiumMinor: bigint;
+        sumInsuredMinor: bigint | null;
+        cancelledOn: Date | null;
+        createdAt: Date;
+      } | null;
+    },
+    dto: ReportReferralPolicyDto,
+    opts: { auditAction: string | null; now: Date },
+  ): Promise<ReferralPolicyReportView> {
+    if (!isInsuranceProduct(ref.product)) {
+      throw AppError.conflict(
+        'Policy reporting only applies to insurance referrals.',
+        'POLICY_NOT_APPLICABLE',
+      );
+    }
+
+    const normalizedPolicyNumber = normalizePolicyNumber(dto.policyNumber);
+    if (!normalizedPolicyNumber) {
+      throw AppError.fieldInvalid(
+        'policyNumber',
+        'Policy number must be 1 to 60 characters using letters, digits, hyphens, or slashes.',
+      );
+    }
+
+    let coverStartDate: Date;
+    try {
+      coverStartDate = parseDateOnly(dto.coverStart);
+    } catch {
+      throw AppError.fieldInvalid('coverStart', 'coverStart must be a valid YYYY-MM-DD date.');
+    }
+    if (formatDateOnly(coverStartDate) !== dto.coverStart) {
+      throw AppError.fieldInvalid('coverStart', 'coverStart must be a valid YYYY-MM-DD date.');
+    }
+
+    let coverEndDate: Date;
+    try {
+      coverEndDate = parseDateOnly(dto.coverEnd);
+    } catch {
+      throw AppError.fieldInvalid('coverEnd', 'coverEnd must be a valid YYYY-MM-DD date.');
+    }
+    if (formatDateOnly(coverEndDate) !== dto.coverEnd) {
+      throw AppError.fieldInvalid('coverEnd', 'coverEnd must be a valid YYYY-MM-DD date.');
+    }
+
+    if (!isValidCoverRange(dto.coverStart, dto.coverEnd)) {
+      throw AppError.fieldInvalid(
+        'coverEnd',
+        'coverEnd must be after coverStart and at most 2 years later.',
+      );
+    }
+
+    const premiumMinor = BigInt(dto.premium);
+    if (premiumMinor <= 0n) {
+      throw AppError.fieldInvalid('premium', 'Premium must be greater than zero.');
+    }
+
+    let sumInsuredMinor: bigint | null = null;
+    if (dto.sumInsured !== undefined && dto.sumInsured !== null) {
+      sumInsuredMinor = BigInt(dto.sumInsured);
+      if (sumInsuredMinor <= 0n) {
+        throw AppError.fieldInvalid('sumInsured', 'Sum insured must be greater than zero.');
+      }
+    }
+
+    let reportedCommission: bigint | null = null;
+    if (dto.commission !== undefined) {
+      reportedCommission = BigInt(dto.commission);
+      if (reportedCommission < 0n || reportedCommission > premiumMinor) {
+        throw AppError.fieldInvalid(
+          'commission',
+          'Commission must be between 0 and the reported premium.',
+        );
+      }
+    }
+
+    const existing = ref.insurancePolicy;
+    const statusCheck = checkPolicyReportStatus(
+      ref.status,
+      existing
+        ? {
+            policyNumber: existing.policyNumber,
+            coverStart: formatDateOnly(existing.coverStart),
+            coverEnd: formatDateOnly(existing.coverEnd),
+            premiumMinor: existing.premiumMinor,
+            sumInsuredMinor: existing.sumInsuredMinor,
+          }
+        : null,
+      {
+        policyNumber: normalizedPolicyNumber,
+        coverStart: dto.coverStart,
+        coverEnd: dto.coverEnd,
+        premiumMinor,
+        sumInsuredMinor,
+      },
+    );
+
+    const todayStr = todayInNairobi(opts.now);
+
+    if (statusCheck.kind === 'noop' && existing) {
+      return {
+        id: ref.id,
+        status: ref.status,
+        policy: {
+          policyNumber: existing.policyNumber,
+          coverStart: formatDateOnly(existing.coverStart),
+          coverEnd: formatDateOnly(existing.coverEnd),
+          premium: Number(existing.premiumMinor),
+          sumInsured: existing.sumInsuredMinor !== null ? Number(existing.sumInsuredMinor) : null,
+          cancelledOn: existing.cancelledOn ? formatDateOnly(existing.cancelledOn) : null,
+          status: policyStatusOf(
+            {
+              coverEnd: formatDateOnly(existing.coverEnd),
+              cancelledOn: existing.cancelledOn ? formatDateOnly(existing.cancelledOn) : null,
+            },
+            todayStr,
+          ),
+          reportedAt: existing.createdAt.toISOString(),
+        },
+        commission: {
+          amount: Number(ref.commissionAmount ?? 0n),
+          source: ref.commissionSource ?? 'REVENUE_SHARE',
+        },
+        statusAt: ref.statusAt.toISOString(),
+      };
+    }
+
+    if (statusCheck.kind === 'already_reported') {
+      throw AppError.conflict(
+        'A policy has already been reported for this referral.',
+        'POLICY_ALREADY_REPORTED',
+      );
+    }
+
+    if (statusCheck.kind === 'not_approved') {
+      throw AppError.conflict(
+        'A policy can only be reported for an approved referral.',
+        'REFERRAL_NOT_APPROVED',
+      );
+    }
+
+    const commission = computeCommission(
+      premiumMinor,
+      ref.partner.revenueShareBps,
+      reportedCommission,
+    );
+    const insurerName = ref.partner.lenderName || ref.partner.name;
+
+    const updated = await this.db.$transaction(async (tx) => {
+      const changed = await tx.referral.updateMany({
+        where: { id: ref.id, status: 'APPROVED' },
+        data: {
+          status: 'ISSUED',
+          statusAt: opts.now,
+          commissionAmount: commission.amount,
+          commissionSource: commission.source,
+          lockedUntil: null,
+        },
+      });
+      if (changed.count === 0) return null;
+
+      const policy = await tx.insurancePolicy.create({
+        data: {
+          orgId: ref.orgId,
+          tenancyId: ref.tenancyId!,
+          tenantId: ref.tenantId,
+          partnerId: ref.partnerId,
+          referralId: ref.id,
+          insurerName,
+          policyNumber: normalizedPolicyNumber,
+          coverStart: coverStartDate,
+          coverEnd: coverEndDate,
+          premiumMinor,
+          sumInsuredMinor,
+        },
+      });
+      const next = await tx.referral.findUniqueOrThrow({ where: { id: ref.id } });
+
+      if (opts.auditAction) {
+        await this.audit.record(
+          {
+            action: opts.auditAction,
+            entity: 'referral',
+            entityId: ref.id,
+            before: { status: ref.status },
+            after: {
+              status: next.status,
+              policyNumber: policy.policyNumber,
+              coverStart: dto.coverStart,
+              coverEnd: dto.coverEnd,
+              premium: Number(premiumMinor),
+              sumInsured: sumInsuredMinor !== null ? Number(sumInsuredMinor) : null,
+              commissionAmount: Number(commission.amount),
+              commissionSource: commission.source,
+            },
+          },
+          tx,
+        );
+      }
+
+      return { next, policy };
+    });
+
+    if (!updated) {
+      const fresh = await this.prisma.referral.findUniqueOrThrow({
+        where: { id: ref.id },
+        include: { partner: true, insurancePolicy: true },
+      });
+      return this.applyPartnerPolicy(fresh, dto, opts);
+    }
+
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id: ref.tenantId },
+      select: { userId: true },
+    });
+    if (tenant?.userId) {
+      await this.notifications.notifyUser({
+        userId: tenant.userId,
+        orgId: ref.orgId,
+        tenantId: ref.tenantId,
+        kind: 'PARTNER_REFERRAL_POLICY',
+        title: `${insurerName} issued your contents insurance policy ${normalizedPolicyNumber}`,
+        body: `Cover runs ${dto.coverStart} to ${dto.coverEnd}. Open your portal to view your policy.`,
+        actionUrl: '/tenant',
+      });
+    }
+
+    return {
+      id: updated.next.id,
+      status: updated.next.status,
+      policy: {
+        policyNumber: updated.policy.policyNumber,
+        coverStart: dto.coverStart,
+        coverEnd: dto.coverEnd,
+        premium: Number(updated.policy.premiumMinor),
+        sumInsured:
+          updated.policy.sumInsuredMinor !== null ? Number(updated.policy.sumInsuredMinor) : null,
+        cancelledOn: null,
+        status: policyStatusOf({ coverEnd: dto.coverEnd, cancelledOn: null }, todayStr),
+        reportedAt: updated.policy.createdAt.toISOString(),
+      },
+      commission: {
+        amount: Number(commission.amount),
+        source: commission.source,
+      },
+      statusAt: updated.next.statusAt.toISOString(),
+    };
+  }
+
+  private async applyPolicyCancel(
+    ref: {
+      id: string;
+      product: FinancialProduct;
+      status: ReferralStatus;
+      commissionAmount: bigint | null;
+      commissionSource: CommissionSource | null;
+      statusAt: Date;
+      insurancePolicy: {
+        id: string;
+        policyNumber: string;
+        coverStart: Date;
+        coverEnd: Date;
+        premiumMinor: bigint;
+        sumInsuredMinor: bigint | null;
+        cancelledOn: Date | null;
+        createdAt: Date;
+      } | null;
+    },
+    dto: CancelReferralPolicyDto,
+    opts: { auditAction: string | null; now: Date },
+  ): Promise<ReferralPolicyReportView> {
+    if (!isInsuranceProduct(ref.product)) {
+      throw AppError.conflict(
+        'Policy cancellation only applies to insurance referrals.',
+        'POLICY_NOT_APPLICABLE',
+      );
+    }
+
+    const existing = ref.insurancePolicy;
+    if (!existing) {
+      throw AppError.conflict(
+        'No policy has been issued for this referral yet.',
+        'POLICY_NOT_ISSUED',
+      );
+    }
+
+    let cancelledOnDate: Date;
+    try {
+      cancelledOnDate = parseDateOnly(dto.cancelledOn);
+    } catch {
+      throw AppError.fieldInvalid('cancelledOn', 'cancelledOn must be a valid YYYY-MM-DD date.');
+    }
+    if (formatDateOnly(cancelledOnDate) !== dto.cancelledOn) {
+      throw AppError.fieldInvalid('cancelledOn', 'cancelledOn must be a valid YYYY-MM-DD date.');
+    }
+
+    const coverStartStr = formatDateOnly(existing.coverStart);
+    const coverEndStr = formatDateOnly(existing.coverEnd);
+    if (dto.cancelledOn < coverStartStr || dto.cancelledOn > coverEndStr) {
+      throw AppError.fieldInvalid(
+        'cancelledOn',
+        'Cancellation date must be within the policy cover dates.',
+      );
+    }
+
+    if (existing.cancelledOn !== null) {
+      const existingStr = formatDateOnly(existing.cancelledOn);
+      if (existingStr === dto.cancelledOn) {
+        return {
+          id: ref.id,
+          status: ref.status,
+          policy: {
+            policyNumber: existing.policyNumber,
+            coverStart: coverStartStr,
+            coverEnd: coverEndStr,
+            premium: Number(existing.premiumMinor),
+            sumInsured: existing.sumInsuredMinor !== null ? Number(existing.sumInsuredMinor) : null,
+            cancelledOn: existingStr,
+            status: 'CANCELLED',
+            reportedAt: existing.createdAt.toISOString(),
+          },
+          commission: {
+            amount: Number(ref.commissionAmount ?? 0n),
+            source: ref.commissionSource ?? 'REVENUE_SHARE',
+          },
+          statusAt: ref.statusAt.toISOString(),
+        };
+      }
+      throw AppError.conflict(
+        'This policy has already been cancelled on a different date.',
+        'POLICY_ALREADY_CANCELLED',
+      );
+    }
+
+    const updated = await this.db.$transaction(async (tx) => {
+      const changed = await tx.insurancePolicy.updateMany({
+        where: { id: existing.id, cancelledOn: null },
+        data: { cancelledOn: cancelledOnDate },
+      });
+      if (changed.count === 0) return null;
+
+      if (opts.auditAction) {
+        await this.audit.record(
+          {
+            action: opts.auditAction,
+            entity: 'referral',
+            entityId: ref.id,
+            before: { cancelledOn: null },
+            after: {
+              policyNumber: existing.policyNumber,
+              cancelledOn: dto.cancelledOn,
+            },
+          },
+          tx,
+        );
+      }
+      return true;
+    });
+
+    if (!updated) {
+      const fresh = await this.prisma.referral.findUniqueOrThrow({
+        where: { id: ref.id },
+        include: { insurancePolicy: true },
+      });
+      return this.applyPolicyCancel(fresh, dto, opts);
+    }
+
+    return {
+      id: ref.id,
+      status: ref.status,
+      policy: {
+        policyNumber: existing.policyNumber,
+        coverStart: coverStartStr,
+        coverEnd: coverEndStr,
+        premium: Number(existing.premiumMinor),
+        sumInsured: existing.sumInsuredMinor !== null ? Number(existing.sumInsuredMinor) : null,
+        cancelledOn: dto.cancelledOn,
+        status: 'CANCELLED',
+        reportedAt: existing.createdAt.toISOString(),
+      },
+      commission: {
+        amount: Number(ref.commissionAmount ?? 0n),
+        source: ref.commissionSource ?? 'REVENUE_SHARE',
+      },
+      statusAt: ref.statusAt.toISOString(),
     };
   }
 
@@ -1017,22 +1611,41 @@ export class PartnersService {
     const lastDay = new Date(Date.UTC(toY!, toM!, 0)).getUTCDate();
     const toDate = parseDateOnly(`${q.to}-${String(lastDay).padStart(2, '0')}`);
 
-    const referrals = await withoutOrgScope(() =>
-      this.prisma.referral.findMany({
-        where: {
-          status: 'PAID',
-          paymentPaidAt: { gte: fromDate, lte: toDate },
-        },
-        select: {
-          partnerId: true,
-          paymentPaidAt: true,
-          paymentAmount: true,
-          paymentId: true,
-          commissionAmount: true,
-          commissionSource: true,
-          partner: { select: { name: true } },
-        },
-      }),
+    const [paidReferrals, issuedReferrals] = await withoutOrgScope(() =>
+      Promise.all([
+        this.prisma.referral.findMany({
+          where: {
+            status: 'PAID',
+            paymentPaidAt: { gte: fromDate, lte: toDate },
+          },
+          select: {
+            partnerId: true,
+            paymentPaidAt: true,
+            paymentAmount: true,
+            paymentId: true,
+            commissionAmount: true,
+            commissionSource: true,
+            partner: { select: { name: true } },
+          },
+        }),
+        this.prisma.referral.findMany({
+          where: {
+            status: 'ISSUED',
+            insurancePolicy: {
+              is: {
+                coverStart: { gte: fromDate, lte: toDate },
+              },
+            },
+          },
+          select: {
+            partnerId: true,
+            commissionAmount: true,
+            commissionSource: true,
+            partner: { select: { name: true } },
+            insurancePolicy: { select: { coverStart: true } },
+          },
+        }),
+      ]),
     );
 
     const grouped = new Map<
@@ -1049,15 +1662,13 @@ export class PartnersService {
       }
     >();
 
-    for (const r of referrals) {
-      if (!r.paymentPaidAt) continue;
-      const month = formatDateOnly(r.paymentPaidAt).slice(0, 7);
-      const key = `${r.partnerId}:${month}`;
+    const getBucket = (partnerId: string, partnerName: string, month: string) => {
+      const key = `${partnerId}:${month}`;
       let bucket = grouped.get(key);
       if (!bucket) {
         bucket = {
-          partnerId: r.partnerId,
-          partnerName: r.partner.name,
+          partnerId,
+          partnerName,
           month,
           referralsPaid: 0,
           amountReported: 0n,
@@ -1067,11 +1678,28 @@ export class PartnersService {
         };
         grouped.set(key, bucket);
       }
+      return bucket;
+    };
+
+    for (const r of paidReferrals) {
+      if (!r.paymentPaidAt) continue;
+      const month = formatDateOnly(r.paymentPaidAt).slice(0, 7);
+      const bucket = getBucket(r.partnerId, r.partner.name, month);
       const amt = r.paymentAmount ?? 0n;
       const comm = r.commissionAmount ?? 0n;
       bucket.referralsPaid += 1;
       bucket.amountReported += amt;
       if (r.paymentId !== null) bucket.amountReceived += amt;
+      if (r.commissionSource === 'REPORTED') bucket.commissionReported += comm;
+      else bucket.commissionRevenueShare += comm;
+    }
+
+    for (const r of issuedReferrals) {
+      if (!r.insurancePolicy?.coverStart) continue;
+      const month = formatDateOnly(r.insurancePolicy.coverStart).slice(0, 7);
+      const bucket = getBucket(r.partnerId, r.partner.name, month);
+      const comm = r.commissionAmount ?? 0n;
+      bucket.referralsPaid += 1;
       if (r.commissionSource === 'REPORTED') bucket.commissionReported += comm;
       else bucket.commissionRevenueShare += comm;
     }
@@ -1117,7 +1745,7 @@ export class PartnersService {
       [
         'Month',
         'Partner',
-        'Referrals paid',
+        'Referrals paid or issued',
         'Amount reported (KES)',
         'Amount received (KES)',
         'Commission reported (KES)',
@@ -1163,7 +1791,7 @@ export class PartnersService {
       orgId: string;
       tenantId: string;
       partnerId: string;
-      invoiceId: string;
+      invoiceId: string | null;
       product: FinancialProduct;
       status: ReferralStatus;
       partnerReference: string | null;
@@ -1277,7 +1905,7 @@ export class PartnersService {
             : dto.status === 'DECLINED'
               ? `${lender} declined your rent-advance request.`
               : `Your rent-advance request with ${lender} has expired.`,
-        actionUrl: `/tenant/invoices/${ref.invoiceId}`,
+        actionUrl: ref.invoiceId ? `/tenant/invoices/${ref.invoiceId}` : '/tenant',
       });
     }
 

@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import { useDocumentTitle } from '../../lib/pageTitle';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api/client';
 import type { DataEnvelope, PageEnvelope } from '../../lib/api/types';
 import { useCan } from '../../lib/auth/useAuth';
-import { formatDateTime } from '../../lib/dates';
+import { formatDateTime, formatDay } from '../../lib/dates';
 import { useToast } from '../../lib/useToast';
 import { ConfirmDelete } from '../../components/ConfirmDelete';
 import { EmptyState } from '../../components/EmptyState';
@@ -24,6 +24,70 @@ import { TenantPortalPanel } from './TenantPortalPanel';
 import { TenantSheet } from './TenantSheet';
 import { tenantPrimaryAction } from './actionLayout';
 import { MoreMenu } from '../../components/MoreMenu';
+
+export interface TenancyContentsInsuranceView {
+  insurerName: string;
+  policyNumber: string;
+  coverStart: string;
+  coverEnd: string;
+  status: 'ACTIVE' | 'EXPIRED' | 'CANCELLED';
+}
+
+export function TenancyContentsInsuranceLine({
+  policy,
+  unitLabel,
+}: {
+  policy: TenancyContentsInsuranceView;
+  unitLabel?: string;
+}) {
+  const statusTag =
+    policy.status === 'EXPIRED' ? ' · Expired' : policy.status === 'CANCELLED' ? ' · Cancelled' : '';
+  return (
+    <p className="ad__sub" style={{ marginTop: '0.5rem' }}>
+      Contents insurance{unitLabel ? ` (${unitLabel})` : ''}: {policy.insurerName} · policy{' '}
+      {policy.policyNumber} · {formatDay(policy.coverStart)} to {formatDay(policy.coverEnd)}
+      {statusTag}
+    </p>
+  );
+}
+
+function TenancyContentsInsuranceLines({
+  tenancies,
+}: {
+  tenancies: { id: string; unitLabel: string }[];
+}) {
+  const queries = useQueries({
+    queries: tenancies.map((t) => ({
+      queryKey: ['tenancy', t.id, 'detail'],
+      queryFn: () =>
+        api
+          .get<DataEnvelope<Tenancy & { contentsInsurance?: TenancyContentsInsuranceView | null }>>(
+            `/tenancies/${encodeURIComponent(t.id)}`,
+          )
+          .then((r) => ({ unitLabel: t.unitLabel, policy: r.data.contentsInsurance ?? null })),
+    })),
+  });
+
+  const items = queries
+    .map((q) => q.data)
+    .filter(
+      (d): d is { unitLabel: string; policy: TenancyContentsInsuranceView } =>
+        Boolean(d && d.policy),
+    );
+  if (items.length === 0) return null;
+
+  return (
+    <div>
+      {items.map((item) => (
+        <TenancyContentsInsuranceLine
+          key={`${item.unitLabel}-${item.policy.policyNumber}`}
+          policy={item.policy}
+          unitLabel={tenancies.length > 1 ? item.unitLabel : undefined}
+        />
+      ))}
+    </div>
+  );
+}
 
 /**
  * One tenant: balance, credit and deposit tiles (with "Record payment" and "Apply
@@ -200,7 +264,14 @@ export function TenantDetailPage() {
               {tenancies.isError ? <p className="ad__error" role="alert">{portfolioErrorMessage(tenancies.error)}</p>
                 : tenancies.isPending ? <TableSkeleton rows={2} />
                   : rows.length === 0 ? <p className="ad__muted">No tenancies yet.{canMoveIn ? ' Use “Move in” to give them a unit.' : ''}</p>
-                    : <TenancyTable rows={rows} showTenant={false} />}
+                    : <>
+                        <TenancyTable rows={rows} showTenant={false} />
+                        <TenancyContentsInsuranceLines
+                          tenancies={rows
+                            .filter((r) => r.kind !== 'OWNERSHIP' && r.status !== 'ENDED')
+                            .map((r) => ({ id: r.id, unitLabel: `${r.unit.property.name} ${r.unit.number}` }))}
+                        />
+                      </>}
             </section>
           ) : null}
 

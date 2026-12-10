@@ -5,8 +5,11 @@ import {
   AdminCommissionTable,
   AdminReferralsTable,
   OneTimeSecretBanner,
+  PartnerEditorFields,
   PartnerProductSelect,
 } from './AdminPartnersPage';
+import { PartnerOffersSettingsView } from '../settings/PartnerOffersSection';
+import { TenancyContentsInsuranceLine } from '../tenants/TenantDetailPage';
 
 describe('Superadmin Partners page (test 15)', () => {
   it('shows secrets once with warning, renders Download only for MANUAL partners, and shows withdrawal date', () => {
@@ -254,5 +257,159 @@ describe('Superadmin Partners page (test 15)', () => {
       }),
     );
     expect(refHtml).toContain('Deposit financing');
+  });
+
+  it('slice 4 (test 14): org tenancy line, settings row, superadmin insurance labels without amount range, and Record policy only for manual insurance', () => {
+    // Organisation tenancy line
+    const activeLine = renderToStaticMarkup(
+      createElement(TenancyContentsInsuranceLine, {
+        policy: {
+          insurerName: 'BimaSure Kenya',
+          policyNumber: 'POL-2026/001',
+          coverStart: '2026-12-10',
+          coverEnd: '2027-12-09',
+          status: 'ACTIVE',
+        },
+      }),
+    );
+    expect(activeLine).toContain('Contents insurance: BimaSure Kenya · policy POL-2026/001');
+    expect(activeLine).not.toContain('Expired');
+    expect(activeLine).not.toContain('Cancelled');
+
+    const cancelledLine = renderToStaticMarkup(
+      createElement(TenancyContentsInsuranceLine, {
+        policy: {
+          insurerName: 'BimaSure Kenya',
+          policyNumber: 'POL-2026/001',
+          coverStart: '2026-12-10',
+          coverEnd: '2027-12-09',
+          status: 'CANCELLED',
+        },
+      }),
+    );
+    expect(cancelledLine).toContain('Cancelled');
+
+    // Settings row + toast wording
+    const settingsHtml = renderToStaticMarkup(
+      createElement(PartnerOffersSettingsView, {
+        products: [
+          {
+            product: 'CONTENTS_INSURANCE',
+            partnerName: 'BimaSure Kenya',
+            enabled: false,
+            enabledAt: null,
+          },
+        ],
+        isOwner: true,
+        busy: false,
+        onToggle: () => {},
+      }),
+    );
+    expect(settingsHtml).toContain('Contents insurance (BimaSure Kenya)');
+
+    // Superadmin insurance form labels with NO amount range
+    const noop = () => {};
+    const formHtml = renderToStaticMarkup(
+      createElement(PartnerEditorFields, {
+        product: 'CONTENTS_INSURANCE',
+        isNew: true,
+        name: 'BimaSure',
+        connection: 'MANUAL',
+        licenceAuthority: 'IRA',
+        licenceNumber: 'IRA/001',
+        lenderName: 'BimaSure Kenya',
+        privacyPolicyUrl: 'https://insurer.example/privacy',
+        minShillings: '0',
+        maxShillings: '0',
+        revenueShareBps: '1500',
+        endpointUrl: '',
+        costSummary: 'From KES 1,200/yr',
+        repaymentTerms: 'Fire and theft',
+        onName: noop,
+        onProduct: noop,
+        onConnection: noop,
+        onLicenceAuthority: noop,
+        onLicenceNumber: noop,
+        onLenderName: noop,
+        onPrivacyPolicyUrl: noop,
+        onMinShillings: noop,
+        onMaxShillings: noop,
+        onRevenueShareBps: noop,
+        onEndpointUrl: noop,
+        onCostSummary: noop,
+        onRepaymentTerms: noop,
+      }),
+    );
+    expect(formHtml).toContain('Insurer or agent');
+    expect(formHtml).toContain('Premium summary');
+    expect(formHtml).toContain('What&#x27;s covered');
+    expect(formHtml).not.toContain('Min amount (KES)');
+    expect(formHtml).not.toContain('Max amount (KES)');
+
+    // Record policy only for manual insurance partners (not API insurance, not manual loan)
+    const tableHtml = renderToStaticMarkup(
+      createElement(AdminReferralsTable, {
+        referrals: [
+          {
+            id: 'r-man-ins',
+            partnerId: 'p-ins',
+            partnerName: 'Manual Bima',
+            partnerConnection: 'MANUAL',
+            product: 'CONTENTS_INSURANCE',
+            status: 'APPROVED',
+            partnerReference: null,
+            partnerLink: null,
+            partnerMessage: null,
+            attempts: 1,
+            lastError: null,
+            sentAt: '2026-12-10T08:00:00Z',
+            statusAt: '2026-12-10T08:00:00Z',
+            createdAt: '2026-12-10T08:00:00Z',
+            consentWithdrawnAt: null,
+          },
+          {
+            id: 'r-api-ins',
+            partnerId: 'p-ins-api',
+            partnerName: 'API Bima',
+            partnerConnection: 'API',
+            product: 'CONTENTS_INSURANCE',
+            status: 'APPROVED',
+            partnerReference: null,
+            partnerLink: null,
+            partnerMessage: null,
+            attempts: 1,
+            lastError: null,
+            sentAt: '2026-12-10T08:00:00Z',
+            statusAt: '2026-12-10T08:00:00Z',
+            createdAt: '2026-12-10T08:00:00Z',
+            consentWithdrawnAt: null,
+          },
+          {
+            id: 'r-man-loan',
+            partnerId: 'p-loan',
+            partnerName: 'Manual Loan',
+            partnerConnection: 'MANUAL',
+            product: 'RENT_ADVANCE',
+            status: 'APPROVED',
+            partnerReference: null,
+            partnerLink: null,
+            partnerMessage: null,
+            attempts: 1,
+            lastError: null,
+            sentAt: '2026-12-10T08:00:00Z',
+            statusAt: '2026-12-10T08:00:00Z',
+            createdAt: '2026-12-10T08:00:00Z',
+            consentWithdrawnAt: null,
+          },
+        ],
+        busyId: null,
+        onDownload: noop,
+        onOpenOutcome: noop,
+        onOpenPayment: noop,
+        onOpenPolicy: noop,
+      }),
+    );
+    expect(tableHtml.match(/Record policy/g)?.length).toBe(1);
+    expect(tableHtml.match(/Record payment/g)?.length).toBe(1);
   });
 });

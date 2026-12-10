@@ -2,15 +2,17 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, api } from '../../lib/api/client';
 import type { DataEnvelope } from '../../lib/api/types';
 
-export type FinancialProduct = 'RENT_ADVANCE' | 'DEPOSIT_FINANCING';
+export type FinancialProduct = 'RENT_ADVANCE' | 'DEPOSIT_FINANCING' | 'CONTENTS_INSURANCE';
 export type PartnerConnectionKind = 'API' | 'MANUAL' | 'SIMULATED';
 export type PartnerLicenceAuthority = 'CBK' | 'IRA';
 export type CommissionSource = 'REPORTED' | 'REVENUE_SHARE';
+export type InsurancePolicyStatus = 'ACTIVE' | 'EXPIRED' | 'CANCELLED';
 export type ReferralStatus =
   | 'PENDING'
   | 'SENT'
   | 'APPROVED'
   | 'PAID'
+  | 'ISSUED'
   | 'DECLINED'
   | 'EXPIRED'
   | 'FAILED'
@@ -65,6 +67,13 @@ export interface AdminReferralRowView {
   notReceivedDays?: number | null;
   commissionAmount?: number | null;
   commissionSource?: CommissionSource | null;
+  policy?: {
+    policyNumber: string;
+    coverStart: string;
+    coverEnd: string;
+    cancelledOn: string | null;
+    status: InsurancePolicyStatus;
+  } | null;
 }
 
 export interface CommissionReportRowView {
@@ -259,6 +268,51 @@ export function useRecordManualPayment() {
           paidAt: params.paidAt,
           ...(params.commission !== undefined ? { commission: params.commission } : {}),
         },
+        { stepUp: true },
+      ),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: partnerKeys.all });
+    },
+  });
+}
+
+export function useRecordManualPolicy() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (params: {
+      id: string;
+      policyNumber: string;
+      coverStart: string;
+      coverEnd: string;
+      premium: number;
+      sumInsured?: number;
+      commission?: number;
+    }) =>
+      api.post<DataEnvelope<Record<string, unknown>>>(
+        `/platform/partners/referrals/${encodeURIComponent(params.id)}/policy`,
+        {
+          policyNumber: params.policyNumber,
+          coverStart: params.coverStart,
+          coverEnd: params.coverEnd,
+          premium: params.premium,
+          ...(params.sumInsured !== undefined ? { sumInsured: params.sumInsured } : {}),
+          ...(params.commission !== undefined ? { commission: params.commission } : {}),
+        },
+        { stepUp: true },
+      ),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: partnerKeys.all });
+    },
+  });
+}
+
+export function useCancelManualPolicy() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (params: { id: string; cancelledOn: string }) =>
+      api.post<DataEnvelope<Record<string, unknown>>>(
+        `/platform/partners/referrals/${encodeURIComponent(params.id)}/policy/cancel`,
+        { cancelledOn: params.cancelledOn },
         { stepUp: true },
       ),
     onSuccess: async () => {

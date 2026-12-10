@@ -18,7 +18,9 @@ import { certificateFigures } from '../tenant-portal/payment-certificate.js';
 import { lastMonths } from '../tenant-portal/tenant-insights.js';
 import type { CreateTenantReferralDto } from './partners.dto.js';
 import {
+  OPEN_INSURANCE_REFERRAL_STATUSES,
   OPEN_REFERRAL_STATUSES,
+  buildContentsInsuranceReferralData,
   buildDepositFinancingReferralData,
   buildPayTo,
   buildRentAdvanceReferralData,
@@ -26,8 +28,11 @@ import {
   consentTextHash,
   consentVersionForProduct,
   depositOwedMinor,
+  isContentsInsuranceEligible,
   isDepositFinancingEligible,
+  isInsuranceProduct,
   isRentAdvanceEligible,
+  policyStatusOf,
   type ReferralPayloadData,
 } from './partners.rules.js';
 import { referralPayloadContext } from './partners.service.js';
@@ -322,83 +327,305 @@ export class TenantPartnersService {
     };
   }
 
-  /** Lists eligible partner offers per product and all of the tenant's referrals (§5). */
+  private validateSubject(product: FinancialProduct, invoiceId?: string, tenancyId?: string): void {
+    if (isInsuranceProduct(product)) {
+      if (!tenancyId || invoiceId) {
+        throw AppError.fieldInvalid(
+          'tenancyId',
+          'Contents insurance requires tenancyId and must not include invoiceId.',
+        );
+      }
+    } else if (!invoiceId || tenancyId) {
+      throw AppError.fieldInvalid(
+        'invoiceId',
+        'Loan products require invoiceId and must not include tenancyId.',
+      );
+    }
+  }
+
+  private async buildInsuranceSnapshot(
+    tx: Db,
+    tenant: OwnedTenant,
+    tenancyId: string,
+    product: FinancialProduct,
+  ): Promise<{
+    eligible: boolean;
+    partner: {
+      id: string;
+      name: string;
+      lenderName: string;
+      licenceAuthority: string | null;
+      licenceNumber: string | null;
+      costSummary: string | null;
+      repaymentTerms: string | null;
+      privacyPolicyUrl: string | null;
+    } | null;
+    data: ReferralPayloadData | null;
+  }> {
+    const [partner, orgProduct, tenancy, openReferral, policies, org] = await Promise.all([
+      this.prisma.financialPartner.findFirst({
+        where: { product, enabled: true },
+      }),
+      tx.orgFinancialProduct.findUnique({
+        where: { orgId_product: { orgId: tenant.orgId, product } },
+      }),
+      tx.tenancy.findFirst({
+        where: { id: tenancyId, tenantId: tenant.id },
+        select: {
+          id: true,
+          status: true,
+          kind: true,
+          rentAmount: true,
+          startDate: true,
+          unit: {
+            select: {
+              number: true,
+              property: { select: { name: true, location: true, county: true } },
+            },
+          },
+        },
+      }),
+      tx.referral.findFirst({
+        where: {
+          tenantId: tenant.id,
+          tenancyId,
+          product,
+          status: { in: [...OPEN_INSURANCE_REFERRAL_STATUSES] },
+        },
+        select: { id: true },
+      }),
+      // Plan review change 2: count every non-cancelled policy, even if consent was withdrawn.
+      tx.insurancePolicy.findMany({
+        where: { tenancyId },
+        select: { coverEnd: true, cancelledOn: true },
+      }),
+      tx.organization.findUniqueOrThrow({
+        where: { id: tenant.orgId },
+        select: { name: true },
+      }),
+    ]);
+
+    if (!tenancy) {
+      throw AppError.notFound('Tenancy');
+    }
+
+    const today = todayInNairobi();
+    const eligible = Boolean(
+      partner &&
+      isContentsInsuranceEligible({
+        orgProductEnabled: Boolean(orgProduct),
+        partnerEnabled: partner.enabled,
+        tenancyStatus: tenancy.status,
+        tenancyKind: tenancy.kind,
+        hasOpenReferral: Boolean(openReferral),
+        policies: policies.map((p) => ({
+          coverEnd: formatDateOnly(p.coverEnd),
+          cancelledOn: p.cancelledOn ? formatDateOnly(p.cancelledOn) : null,
+        })),
+        today,
+      }),
+    );
+
+    if (!partner) {
+      return { eligible: false, partner: null, data: null };
+    }
+
+    const data = buildContentsInsuranceReferralData({
+      firstName: tenant.firstName,
+      lastName: tenant.lastName,
+      phone: tenant.phone,
+      email: tenant.email,
+      organizationName: org.name,
+      propertyName: tenancy.unit.property.name,
+      location: tenancy.unit.property.location ?? null,
+      county: tenancy.unit.property.county ?? null,
+      unitNumber: tenancy.unit.number,
+      monthlyRentMinor: tenancy.rentAmount,
+      tenancyStartDate: formatDateOnly(tenancy.startDate),
+    });
+
+    return {
+      eligible,
+      partner: {
+        id: partner.id,
+        name: partner.name,
+        lenderName: partner.lenderName || partner.name,
+        licenceAuthority: partner.licenceAuthority,
+        licenceNumber: partner.licenceNumber,
+        costSummary: partner.costSummary,
+        repaymentTerms: partner.repaymentTerms,
+        privacyPolicyUrl: partner.privacyPolicyUrl,
+      },
+      data,
+    };
+  }
+
+  /** Lists eligible partner offers per product, referrals, and issued policies (§7). */
   async listOffers(accountId: string) {
     return this.asTenant(accountId, async (tenant) => {
-      const [partners, orgProducts, org, invoices, openInOrder, referrals, channels] =
-        await Promise.all([
-          this.prisma.financialPartner.findMany({
-            where: { enabled: true },
-          }),
-          this.db.orgFinancialProduct.findMany({
-            select: { product: true },
-          }),
-          this.db.organization.findUniqueOrThrow({
-            where: { id: tenant.orgId },
-            select: { name: true },
-          }),
-          this.db.invoice.findMany({
-            where: {
-              tenantId: tenant.id,
-              status: { notIn: ['PAID', 'VOID'] },
+      const [
+        partners,
+        orgProducts,
+        org,
+        invoices,
+        tenancies,
+        openInOrder,
+        referrals,
+        policies,
+        channels,
+      ] = await Promise.all([
+        this.prisma.financialPartner.findMany({
+          where: { enabled: true },
+        }),
+        this.db.orgFinancialProduct.findMany({
+          select: { product: true },
+        }),
+        this.db.organization.findUniqueOrThrow({
+          where: { id: tenant.orgId },
+          select: { name: true },
+        }),
+        this.db.invoice.findMany({
+          where: {
+            tenantId: tenant.id,
+            status: { notIn: ['PAID', 'VOID'] },
+          },
+          select: {
+            id: true,
+            kind: true,
+            propertyId: true,
+            number: true,
+            period: true,
+            status: true,
+            total: true,
+            creditedAmount: true,
+            amountPaid: true,
+            dueDate: true,
+            lines: {
+              where: { refundable: true },
+              select: { amount: true },
             },
-            select: {
-              id: true,
-              kind: true,
-              propertyId: true,
-              number: true,
-              period: true,
-              status: true,
-              total: true,
-              creditedAmount: true,
-              amountPaid: true,
-              dueDate: true,
-              lines: {
-                where: { refundable: true },
-                select: { amount: true },
-              },
-              tenancy: { select: { status: true, startDate: true } },
-            },
-            orderBy: [{ dueDate: 'asc' }, { id: 'asc' }],
-          }),
-          this.ledger.openInvoices(this.db, tenant.id),
-          this.db.referral.findMany({
-            where: { tenantId: tenant.id },
-            include: {
-              partner: { select: { id: true, name: true, lenderName: true } },
-              payment: { select: { number: true } },
-            },
-            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-          }),
-          this.db.paymentChannel.findMany({
-            where: {
-              status: 'ACTIVE',
-              kind: { in: ['MPESA_PAYBILL', 'BANK_ACCOUNT'] },
-            },
-            select: {
-              kind: true,
-              name: true,
-              shortcode: true,
-              bankName: true,
-              accountNumber: true,
-              accountName: true,
-              propertyIds: true,
-              status: true,
-            },
-            orderBy: { createdAt: 'asc' },
-          }),
-        ]);
+            tenancy: { select: { status: true, startDate: true } },
+          },
+          orderBy: [{ dueDate: 'asc' }, { id: 'asc' }],
+        }),
+        this.db.tenancy.findMany({
+          where: { tenantId: tenant.id, status: 'ACTIVE', kind: 'OCCUPANCY' },
+          select: {
+            id: true,
+            status: true,
+            kind: true,
+            startDate: true,
+            unit: { select: { number: true, property: { select: { name: true } } } },
+          },
+          orderBy: [{ startDate: 'desc' }, { id: 'asc' }],
+        }),
+        this.ledger.openInvoices(this.db, tenant.id),
+        this.db.referral.findMany({
+          where: { tenantId: tenant.id },
+          include: {
+            partner: { select: { id: true, name: true, lenderName: true } },
+            payment: { select: { number: true } },
+          },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        }),
+        this.db.insurancePolicy.findMany({
+          where: { tenantId: tenant.id },
+          include: {
+            referral: { select: { consent: { select: { withdrawnAt: true } } } },
+          },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        }),
+        this.db.paymentChannel.findMany({
+          where: {
+            status: 'ACTIVE',
+            kind: { in: ['MPESA_PAYBILL', 'BANK_ACCOUNT'] },
+          },
+          select: {
+            kind: true,
+            name: true,
+            shortcode: true,
+            bankName: true,
+            accountNumber: true,
+            accountName: true,
+            propertyIds: true,
+            status: true,
+          },
+          orderBy: { createdAt: 'asc' },
+        }),
+      ]);
 
       const enabledByOrg = new Set(orgProducts.map((p) => p.product));
       const openInvoiceIds = new Set(
-        referrals.filter((r) => OPEN_REFERRAL_STATUSES.includes(r.status)).map((r) => r.invoiceId),
+        referrals
+          .filter((r) => r.invoiceId !== null && OPEN_REFERRAL_STATUSES.includes(r.status))
+          .map((r) => r.invoiceId!),
       );
+      const openInsuranceTenancyKeys = new Set(
+        referrals
+          .filter(
+            (r) => r.tenancyId !== null && OPEN_INSURANCE_REFERRAL_STATUSES.includes(r.status),
+          )
+          .map((r) => `${r.product}:${r.tenancyId}`),
+      );
+      const policiesByTenancy = new Map<
+        string,
+        { coverEnd: string; cancelledOn: string | null }[]
+      >();
+      for (const p of policies) {
+        const list = policiesByTenancy.get(p.tenancyId) ?? [];
+        list.push({
+          coverEnd: formatDateOnly(p.coverEnd),
+          cancelledOn: p.cancelledOn ? formatDateOnly(p.cancelledOn) : null,
+        });
+        policiesByTenancy.set(p.tenancyId, list);
+      }
+
       const firstOpenInvoiceId = openInOrder[0]?.id ?? null;
       const today = todayInNairobi();
 
       const offers = partners
         .filter((p) => enabledByOrg.has(p.product))
         .map((partner) => {
+          if (isInsuranceProduct(partner.product)) {
+            const eligibleTenancies: {
+              tenancyId: string;
+              unitLabel: string;
+              startDate: string;
+            }[] = [];
+
+            for (const ten of tenancies) {
+              if (
+                isContentsInsuranceEligible({
+                  orgProductEnabled: true,
+                  partnerEnabled: true,
+                  tenancyStatus: ten.status,
+                  tenancyKind: ten.kind,
+                  hasOpenReferral: openInsuranceTenancyKeys.has(`${partner.product}:${ten.id}`),
+                  policies: policiesByTenancy.get(ten.id) ?? [],
+                  today,
+                })
+              ) {
+                eligibleTenancies.push({
+                  tenancyId: ten.id,
+                  unitLabel: `${ten.unit.property.name} ${ten.unit.number}`,
+                  startDate: formatDateOnly(ten.startDate),
+                });
+              }
+            }
+
+            return {
+              product: partner.product,
+              organizationName: org.name,
+              lenderName: partner.lenderName || partner.name,
+              licenceAuthority: partner.licenceAuthority,
+              licenceNumber: partner.licenceNumber,
+              costSummary: partner.costSummary,
+              repaymentTerms: partner.repaymentTerms,
+              privacyPolicyUrl: partner.privacyPolicyUrl,
+              eligibleTenancies,
+            };
+          }
+
           const eligibleInvoices: {
             invoiceId: string;
             invoiceNumber: string;
@@ -484,6 +711,7 @@ export class TenantPartnersService {
         referrals: referrals.map((r) => ({
           id: r.id,
           invoiceId: r.invoiceId,
+          tenancyId: r.tenancyId,
           product: r.product,
           lenderName: r.partner.lenderName || r.partner.name,
           status: r.status,
@@ -497,14 +725,71 @@ export class TenantPartnersService {
           statusAt: r.statusAt.toISOString(),
           createdAt: r.createdAt.toISOString(),
         })),
+        policies: policies.map((p) => {
+          const coverStart = formatDateOnly(p.coverStart);
+          const coverEnd = formatDateOnly(p.coverEnd);
+          const cancelledOn = p.cancelledOn ? formatDateOnly(p.cancelledOn) : null;
+          return {
+            id: p.id,
+            tenancyId: p.tenancyId,
+            organizationName: org.name,
+            insurerName: p.insurerName,
+            policyNumber: p.policyNumber,
+            coverStart,
+            coverEnd,
+            premiumMinor: Number(p.premiumMinor),
+            sumInsuredMinor: p.sumInsuredMinor !== null ? Number(p.sumInsuredMinor) : null,
+            cancelledOn,
+            status: policyStatusOf({ coverEnd, cancelledOn }, today),
+            sharedWithOrganization: p.referral.consent.withdrawnAt === null,
+          };
+        }),
       };
     });
   }
 
-  /** Returns partner terms, consent text/version, and actual tenant values to be sent (§5). */
-  async previewOffer(accountId: string, invoiceId: string, product: FinancialProduct) {
+  /** Returns partner terms, consent text/version, and actual tenant values to be sent (§7). */
+  async previewOffer(
+    accountId: string,
+    product: FinancialProduct,
+    subject: { invoiceId?: string; tenancyId?: string },
+  ) {
+    this.validateSubject(product, subject.invoiceId, subject.tenancyId);
     return this.asTenant(accountId, async (tenant) => {
-      const snap = await this.buildProductSnapshot(this.db, tenant, invoiceId, product);
+      if (isInsuranceProduct(product)) {
+        const snap = await this.buildInsuranceSnapshot(
+          this.db,
+          tenant,
+          subject.tenancyId!,
+          product,
+        );
+        if (!snap.eligible || !snap.partner || !snap.data) {
+          throw AppError.conflict(
+            'This partner offer is no longer available for this tenancy.',
+            'OFFER_NO_LONGER_AVAILABLE',
+          );
+        }
+        const consentText = consentTextForProduct(product, snap.partner.lenderName);
+        return {
+          tenancyId: subject.tenancyId!,
+          product,
+          partner: {
+            lenderName: snap.partner.lenderName,
+            licenceAuthority: snap.partner.licenceAuthority,
+            licenceNumber: snap.partner.licenceNumber,
+            costSummary: snap.partner.costSummary,
+            repaymentTerms: snap.partner.repaymentTerms,
+            privacyPolicyUrl: snap.partner.privacyPolicyUrl,
+          },
+          consent: {
+            version: consentVersionForProduct(product),
+            text: consentText,
+          },
+          data: snap.data,
+        };
+      }
+
+      const snap = await this.buildProductSnapshot(this.db, tenant, subject.invoiceId!, product);
       if (!snap.eligible || !snap.partner || !snap.data) {
         throw AppError.conflict(
           'This partner offer is no longer available for this invoice.',
@@ -514,7 +799,7 @@ export class TenantPartnersService {
 
       const consentText = consentTextForProduct(product, snap.partner.lenderName);
       return {
-        invoiceId,
+        invoiceId: subject.invoiceId!,
         product,
         partner: {
           lenderName: snap.partner.lenderName,
@@ -534,54 +819,78 @@ export class TenantPartnersService {
   }
 
   /**
-   * Records consent and creates a PENDING referral in one transaction (§5 + Plan review changes).
-   * Rebuilds the snapshot inside the transaction; if no longer eligible or amountDue changed -> 409 OFFER_NO_LONGER_AVAILABLE.
+   * Records consent and creates a PENDING referral in one transaction (§7).
    */
   async createReferral(
     accountId: string,
     dto: CreateTenantReferralDto,
     meta: { ip: string | null; userAgent: string | null },
   ) {
+    this.validateSubject(dto.product, dto.invoiceId, dto.tenancyId);
     return this.asTenant(accountId, async (tenant) => {
       const ctx = sessionContext();
 
       try {
         const created = await this.db.$transaction(async (tx) => {
-          // Lock the invoice row to prevent concurrent payment / duplicate referral races.
-          await tx.$executeRaw`
-            SELECT id FROM "invoices" WHERE id = ${dto.invoiceId}::uuid AND "orgId" = ${tenant.orgId}::uuid FOR UPDATE
-          `;
+          let partner: { id: string; lenderName: string };
+          let data: ReferralPayloadData;
 
-          const snap = await this.buildProductSnapshot(
-            tx as unknown as Db,
-            tenant,
-            dto.invoiceId,
-            dto.product,
-          );
-          if (!snap.eligible || !snap.partner || !snap.data) {
-            throw AppError.conflict(
-              'This partner offer is no longer available for this invoice.',
-              'OFFER_NO_LONGER_AVAILABLE',
+          if (isInsuranceProduct(dto.product)) {
+            // Lock the tenancy row to prevent concurrent duplicate insurance referrals.
+            await tx.$executeRaw`
+              SELECT id FROM "tenancies" WHERE id = ${dto.tenancyId!}::uuid AND "orgId" = ${tenant.orgId}::uuid FOR UPDATE
+            `;
+            const snap = await this.buildInsuranceSnapshot(
+              tx as unknown as Db,
+              tenant,
+              dto.tenancyId!,
+              dto.product,
             );
+            if (!snap.eligible || !snap.partner || !snap.data) {
+              throw AppError.conflict(
+                'This partner offer is no longer available for this tenancy.',
+                'OFFER_NO_LONGER_AVAILABLE',
+              );
+            }
+            partner = snap.partner;
+            data = snap.data;
+          } else {
+            // Lock the invoice row to prevent concurrent payment / duplicate referral races.
+            await tx.$executeRaw`
+              SELECT id FROM "invoices" WHERE id = ${dto.invoiceId!}::uuid AND "orgId" = ${tenant.orgId}::uuid FOR UPDATE
+            `;
+            const snap = await this.buildProductSnapshot(
+              tx as unknown as Db,
+              tenant,
+              dto.invoiceId!,
+              dto.product,
+            );
+            if (!snap.eligible || !snap.partner || !snap.data) {
+              throw AppError.conflict(
+                'This partner offer is no longer available for this invoice.',
+                'OFFER_NO_LONGER_AVAILABLE',
+              );
+            }
+            if (
+              dto.expectedAmountDueMinor !== undefined &&
+              BigInt(dto.expectedAmountDueMinor) !== snap.amountDueMinor
+            ) {
+              throw AppError.conflict(
+                'The amount due on this invoice has changed. Review the updated details and try again.',
+                'OFFER_NO_LONGER_AVAILABLE',
+              );
+            }
+            partner = snap.partner;
+            data = snap.data;
           }
 
-          if (
-            dto.expectedAmountDueMinor !== undefined &&
-            BigInt(dto.expectedAmountDueMinor) !== snap.amountDueMinor
-          ) {
-            throw AppError.conflict(
-              'The amount due on this invoice has changed. Review the updated details and try again.',
-              'OFFER_NO_LONGER_AVAILABLE',
-            );
-          }
-
-          const consentText = consentTextForProduct(dto.product, snap.partner.lenderName);
+          const consentText = consentTextForProduct(dto.product, partner.lenderName);
           const consent = await tx.partnerConsent.create({
             data: {
               orgId: tenant.orgId,
               userId: ctx.userId,
               tenantId: tenant.id,
-              partnerId: snap.partner.id,
+              partnerId: partner.id,
               product: dto.product,
               textVersion: consentVersionForProduct(dto.product),
               textHash: consentTextHash(consentText),
@@ -591,15 +900,15 @@ export class TenantPartnersService {
           });
 
           const now = new Date();
-          // Create referral with placeholder bytes then encrypt with its generated UUID context.
           const ref = await tx.referral.create({
             data: {
               orgId: tenant.orgId,
               tenantId: tenant.id,
-              partnerId: snap.partner.id,
+              partnerId: partner.id,
               product: dto.product,
               consentId: consent.id,
-              invoiceId: dto.invoiceId,
+              invoiceId: isInsuranceProduct(dto.product) ? null : dto.invoiceId!,
+              tenancyId: isInsuranceProduct(dto.product) ? dto.tenancyId! : null,
               status: 'PENDING',
               payloadEnc: Uint8Array.from(Buffer.alloc(0)),
               nextAttemptAt: now,
@@ -608,10 +917,7 @@ export class TenantPartnersService {
           });
 
           const payloadEnc = Uint8Array.from(
-            this.cipher.encrypt(
-              JSON.stringify(snap.data),
-              referralPayloadContext(tenant.orgId, ref.id),
-            ),
+            this.cipher.encrypt(JSON.stringify(data), referralPayloadContext(tenant.orgId, ref.id)),
           );
 
           const saved = await tx.referral.update({
@@ -621,7 +927,7 @@ export class TenantPartnersService {
 
           return {
             referral: saved,
-            lenderName: snap.partner.lenderName,
+            lenderName: partner.lenderName,
             consentId: consent.id,
           };
         });
@@ -630,6 +936,7 @@ export class TenantPartnersService {
           id: created.referral.id,
           consentId: created.consentId,
           invoiceId: created.referral.invoiceId,
+          tenancyId: created.referral.tenancyId,
           product: created.referral.product,
           lenderName: created.lenderName,
           status: created.referral.status,
@@ -639,10 +946,11 @@ export class TenantPartnersService {
       } catch (err) {
         if (
           violatesUnique(err, 'referrals_tenant_invoice_open_uidx') ||
+          violatesUnique(err, 'referrals_tenant_tenancy_open_uidx') ||
           violatesUnique(err, 'invoiceId')
         ) {
           throw AppError.conflict(
-            'You already have an active request for this invoice.',
+            'You already have an active request for this item.',
             'OFFER_NO_LONGER_AVAILABLE',
           );
         }

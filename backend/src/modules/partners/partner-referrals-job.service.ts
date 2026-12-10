@@ -12,7 +12,13 @@ import { todayInNairobi } from '../billing/billing-math.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { computeNextAttemptAt } from '../webhooks/webhooks.rules.js';
 import { signWebhookPayload } from '../webhooks/webhooks.signing.js';
-import { simulatedPaymentReference, type ReferralPayloadData } from './partners.rules.js';
+import {
+  isInsuranceProduct,
+  simulatedPaymentReference,
+  simulatedPolicyCoverEnd,
+  simulatedPolicyNumber,
+  type ReferralPayloadData,
+} from './partners.rules.js';
 import {
   PartnersService,
   partnerSigningContext,
@@ -102,7 +108,7 @@ export class PartnerReferralsJobService {
         try {
           const ref = await this.prisma.referral.findUnique({
             where: { id },
-            select: { id: true, orgId: true, status: true, payloadEnc: true },
+            select: { id: true, orgId: true, product: true, status: true, payloadEnc: true },
           });
           if (!ref || ref.status !== 'APPROVED') {
             await this.prisma.referral.updateMany({
@@ -111,12 +117,30 @@ export class PartnerReferralsJobService {
             });
             return;
           }
+
+          if (isInsuranceProduct(ref.product)) {
+            const res = await this.partners.reportSimulatedPolicy(
+              ref.id,
+              {
+                policyNumber: simulatedPolicyNumber(ref.id),
+                coverStart: paidAt,
+                coverEnd: simulatedPolicyCoverEnd(paidAt),
+                premium: 120_000, // KES 1,200 (§5)
+                commission: 0,
+              },
+              now,
+            );
+            if (res?.status === 'ISSUED') paid += 1;
+            return;
+          }
+
           const payload = JSON.parse(
             this.cipher.decrypt(
               Buffer.from(ref.payloadEnc),
               referralPayloadContext(ref.orgId, ref.id),
             ),
           ) as ReferralPayloadData;
+          if (!('amountDueMinor' in payload)) return;
 
           const res = await this.partners.reportSimulatedPayment(
             ref.id,
@@ -248,7 +272,7 @@ export class PartnerReferralsJobService {
               kind: 'PARTNER_REFERRAL_DECISION',
               title: `${lender} answered your request`,
               body: `${lender} approved your rent-advance request. Open your portal to continue.`,
-              actionUrl: `/tenant/invoices/${ref.invoiceId}`,
+              actionUrl: ref.invoiceId ? `/tenant/invoices/${ref.invoiceId}` : '/tenant',
             });
           }
         } else {

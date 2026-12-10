@@ -17,6 +17,7 @@ import { formatKesMinor, NotificationsService } from '../../notifications/notifi
 import { readOrgDocumentInstructions } from '../../../common/pdf/pdf.js';
 // Pure date helpers only — no billing module dependency.
 import { addDays, noticeTerms, todayInNairobi } from '../../billing/billing-math.js';
+import { policyStatusOf } from '../../partners/partners.rules.js';
 import { normalizePhone } from '../../auth/identifiers.js';
 import { tenancyScope } from '../property-scope.js';
 import { mapTenantConflict, TenantsService } from '../tenants/tenants.service.js';
@@ -339,7 +340,37 @@ export class TenanciesService {
   }
 
   async get(id: string) {
-    return toTenancy(await this.find(id));
+    const row = await this.find(id);
+    // Phase 23, slice 4 (§7): show latest contents insurance policy whose consent stands.
+    // Never select or return premium, sum insured, commission, partnerId, or referral.
+    const policy = await this.db.insurancePolicy.findFirst({
+      where: { tenancyId: id, referral: { consent: { withdrawnAt: null } } },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: {
+        insurerName: true,
+        policyNumber: true,
+        coverStart: true,
+        coverEnd: true,
+        cancelledOn: true,
+      },
+    });
+    const today = todayInNairobi();
+    const contentsInsurance = policy
+      ? {
+          insurerName: policy.insurerName,
+          policyNumber: policy.policyNumber,
+          coverStart: formatDateOnly(policy.coverStart),
+          coverEnd: formatDateOnly(policy.coverEnd),
+          status: policyStatusOf(
+            {
+              coverEnd: formatDateOnly(policy.coverEnd),
+              cancelledOn: policy.cancelledOn ? formatDateOnly(policy.cancelledOn) : null,
+            },
+            today,
+          ),
+        }
+      : null;
+    return { ...toTenancy(row), contentsInsurance };
   }
 
   async moveIn(
@@ -1012,6 +1043,18 @@ export class TenanciesService {
         throw AppError.conflict(
           'This tenancy has invoices. Void them first, or record a move-out instead.',
           'TENANCY_INVOICED',
+        );
+      }
+      // Plan review change 1 (Phase 23 slice 4): refuse deleting a tenancy with partner referrals
+      // or policies without naming a partner, insurance or referral.
+      const [refCount, polCount] = await Promise.all([
+        tx.referral.count({ where: { tenancyId: id } }),
+        tx.insurancePolicy.count({ where: { tenancyId: id } }),
+      ]);
+      if (refCount > 0 || polCount > 0) {
+        throw AppError.conflict(
+          "This tenancy has records that can't be deleted. Record a move-out instead.",
+          'TENANCY_HAS_RECORDS',
         );
       }
       await tx.tenancy.delete({ where: { id } });

@@ -11,8 +11,11 @@ import type { CertFigures } from '../tenant-portal/payment-certificate.js';
 
 export const RENT_ADVANCE_CONSENT_VERSION = 'RENT_ADVANCE_CONSENT_V2';
 export const DEPOSIT_FINANCING_CONSENT_VERSION = 'DEPOSIT_FINANCING_CONSENT_V1';
+export const CONTENTS_INSURANCE_CONSENT_VERSION = 'CONTENTS_INSURANCE_CONSENT_V1';
 export const DEPOSIT_FINANCING_WINDOW_DAYS = 30;
+export const CONTENTS_INSURANCE_RENEWAL_DAYS = 30;
 export const LOAN_PRODUCTS: readonly FinancialProduct[] = ['RENT_ADVANCE', 'DEPOSIT_FINANCING'];
+export const INSURANCE_PRODUCTS: readonly FinancialProduct[] = ['CONTENTS_INSURANCE'];
 export const PARTNER_KEY_PREFIX = 'kpp_';
 export const MAX_PARTNER_LINK_LENGTH = 2048;
 export const MAX_PARTNER_MESSAGE_LENGTH = 280;
@@ -22,6 +25,19 @@ export const OPEN_REFERRAL_STATUSES: readonly ReferralStatus[] = [
   'APPROVED',
   'PAID',
 ];
+export const OPEN_INSURANCE_REFERRAL_STATUSES: readonly ReferralStatus[] = [
+  'PENDING',
+  'SENT',
+  'APPROVED',
+];
+
+export function isLoanProduct(product: FinancialProduct): boolean {
+  return LOAN_PRODUCTS.includes(product);
+}
+
+export function isInsuranceProduct(product: FinancialProduct): boolean {
+  return INSURANCE_PRODUCTS.includes(product);
+}
 export const NOT_RECEIVED_THRESHOLD_DAYS = 3;
 export const MAX_COMMISSION_REPORT_MONTHS = 24;
 
@@ -81,7 +97,23 @@ export interface DepositFinancingReferralData {
   payTo: PayToOption[];
 }
 
-export type ReferralPayloadData = RentAdvanceReferralData | DepositFinancingReferralData;
+export interface ContentsInsuranceReferralData {
+  fullName: string;
+  phone: string;
+  email: string | null;
+  organizationName: string;
+  propertyName: string;
+  location: string | null;
+  county: string | null;
+  unitNumber: string;
+  monthlyRentMinor: number;
+  tenancyStartDate: string; // YYYY-MM-DD
+}
+
+export type ReferralPayloadData =
+  RentAdvanceReferralData | DepositFinancingReferralData | ContentsInsuranceReferralData;
+
+export type InsurancePolicyStatus = 'ACTIVE' | 'EXPIRED' | 'CANCELLED';
 
 export function sha256Hex(raw: string): string {
   return createHash('sha256').update(raw, 'utf8').digest('hex');
@@ -109,16 +141,27 @@ export function consentTextForDepositFinancing(lenderName: string): string {
   );
 }
 
+export function consentTextForContentsInsurance(insurerName: string): string {
+  return (
+    `I agree that KodiHQ may share my name, phone number, email address, landlord or agency name, ` +
+    `my home's property name, location, county and unit number, my monthly rent and my tenancy start date ` +
+    `with ${insurerName} so they can offer me contents insurance. If ${insurerName} issues me a policy, ` +
+    `KodiHQ will show my landlord or agency the insurer, the policy number and the cover dates. ` +
+    `KodiHQ doesn't sell insurance. ${insurerName} decides and sets the terms, and handles my details ` +
+    `under its own privacy policy from then on.`
+  );
+}
+
 export function consentVersionForProduct(product: FinancialProduct): string {
-  return product === 'DEPOSIT_FINANCING'
-    ? DEPOSIT_FINANCING_CONSENT_VERSION
-    : RENT_ADVANCE_CONSENT_VERSION;
+  if (product === 'DEPOSIT_FINANCING') return DEPOSIT_FINANCING_CONSENT_VERSION;
+  if (product === 'CONTENTS_INSURANCE') return CONTENTS_INSURANCE_CONSENT_VERSION;
+  return RENT_ADVANCE_CONSENT_VERSION;
 }
 
 export function consentTextForProduct(product: FinancialProduct, lenderName: string): string {
-  return product === 'DEPOSIT_FINANCING'
-    ? consentTextForDepositFinancing(lenderName)
-    : consentTextForRentAdvance(lenderName);
+  if (product === 'DEPOSIT_FINANCING') return consentTextForDepositFinancing(lenderName);
+  if (product === 'CONTENTS_INSURANCE') return consentTextForContentsInsurance(lenderName);
+  return consentTextForRentAdvance(lenderName);
 }
 
 /**
@@ -217,6 +260,79 @@ export function isRentAdvanceEligible(params: {
   if (params.tenancyStatus !== 'ACTIVE') return false;
   if (params.hasOpenReferral) return false;
   if (!params.hasPayTo) return false;
+  return true;
+}
+
+/**
+ * Single builder for contents-insurance preview and encrypted referral payload (§4).
+ * Deliberately includes ONLY the §4 fields — never ID numbers or payment history.
+ */
+export function buildContentsInsuranceReferralData(input: {
+  firstName: string;
+  lastName: string;
+  phone: string;
+  email: string | null;
+  organizationName: string;
+  propertyName: string;
+  location: string | null;
+  county: string | null;
+  unitNumber: string;
+  monthlyRentMinor: bigint;
+  tenancyStartDate: string;
+}): ContentsInsuranceReferralData {
+  return {
+    fullName: `${input.firstName} ${input.lastName}`.trim(),
+    phone: input.phone,
+    email: input.email ?? null,
+    organizationName: input.organizationName,
+    propertyName: input.propertyName,
+    location: input.location ?? null,
+    county: input.county ?? null,
+    unitNumber: input.unitNumber,
+    monthlyRentMinor: Number(input.monthlyRentMinor),
+    tenancyStartDate: input.tenancyStartDate,
+  };
+}
+
+export function policyStatusOf(
+  policy: { coverEnd: string; cancelledOn: string | null },
+  today: string,
+): InsurancePolicyStatus {
+  if (policy.cancelledOn !== null) return 'CANCELLED';
+  if (policy.coverEnd < today) return 'EXPIRED';
+  return 'ACTIVE';
+}
+
+/**
+ * True if any non-cancelled policy covers today + 30 days (regardless of consent withdrawal,
+ * Plan review change 2).
+ */
+export function hasCoveringPolicy(
+  policies: readonly { coverEnd: string; cancelledOn: string | null }[],
+  today: string,
+): boolean {
+  const renewalCutoff = addDaysDateOnly(today, CONTENTS_INSURANCE_RENEWAL_DAYS);
+  return policies.some((p) => p.cancelledOn === null && p.coverEnd >= renewalCutoff);
+}
+
+/**
+ * Eligibility check for contents insurance on an occupancy tenancy (§3 + Plan review change 2).
+ */
+export function isContentsInsuranceEligible(params: {
+  orgProductEnabled: boolean;
+  partnerEnabled: boolean;
+  tenancyStatus: string;
+  tenancyKind: string;
+  hasOpenReferral: boolean;
+  policies: readonly { coverEnd: string; cancelledOn: string | null }[];
+  today: string; // YYYY-MM-DD (Nairobi)
+}): boolean {
+  if (!params.orgProductEnabled) return false;
+  if (!params.partnerEnabled) return false;
+  if (params.tenancyStatus !== 'ACTIVE') return false;
+  if (params.tenancyKind !== 'OCCUPANCY') return false;
+  if (params.hasOpenReferral) return false;
+  if (hasCoveringPolicy(params.policies, params.today)) return false;
   return true;
 }
 
@@ -385,6 +501,12 @@ export function checkPartnerEnableRequirements(partner: {
       message: 'Loan products require a CBK digital credit provider licence',
     });
   }
+  if (INSURANCE_PRODUCTS.includes(partner.product) && partner.licenceAuthority !== 'IRA') {
+    issues.push({
+      field: 'licenceAuthority',
+      message: 'Insurance products require an IRA licence',
+    });
+  }
   if (!partner.lenderName?.trim()) {
     issues.push({ field: 'lenderName', message: 'Lender name is required before enabling' });
   }
@@ -403,11 +525,13 @@ export function checkPartnerEnableRequirements(partner: {
       message: 'A valid HTTPS privacy policy URL is required before enabling',
     });
   }
-  if (partner.minAmount <= 0n || partner.maxAmount < partner.minAmount) {
-    issues.push({
-      field: 'minAmount',
-      message: 'Amount range must be positive with maxAmount >= minAmount',
-    });
+  if (LOAN_PRODUCTS.includes(partner.product)) {
+    if (partner.minAmount <= 0n || partner.maxAmount < partner.minAmount) {
+      issues.push({
+        field: 'minAmount',
+        message: 'Amount range must be positive with maxAmount >= minAmount',
+      });
+    }
   }
   if (partner.connection === 'API') {
     if (!partner.endpointUrl?.trim()) {
@@ -543,4 +667,75 @@ export function countMonthsInclusive(fromYm: string, toYm: string): number {
   const [fy, fm] = fromYm.split('-').map(Number);
   const [ty, tm] = toYm.split('-').map(Number);
   return (ty! - fy!) * 12 + (tm! - fm!) + 1;
+}
+
+const POLICY_NUM_RE = /^[A-Z0-9/-]{1,60}$/;
+
+/** Normalises a reported policy number (1–60 chars letters, digits, `-`, `/`, upper-cased). */
+export function normalizePolicyNumber(raw: string): string | null {
+  const normalized = raw.trim().toUpperCase();
+  return POLICY_NUM_RE.test(normalized) ? normalized : null;
+}
+
+function addYearsDateOnly(isoDate: string, years: number): string {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y! + years, m! - 1, d!));
+  return dt.toISOString().slice(0, 10);
+}
+
+/** Validates coverEnd > coverStart and coverEnd <= coverStart + 2 years (§5). */
+export function isValidCoverRange(coverStart: string, coverEnd: string): boolean {
+  if (coverEnd <= coverStart) return false;
+  const maxEnd = addYearsDateOnly(coverStart, 2);
+  return coverEnd <= maxEnd;
+}
+
+export type PolicyReportCheck =
+  { kind: 'ok' } | { kind: 'noop' } | { kind: 'already_reported' } | { kind: 'not_approved' };
+
+/**
+ * Validates reporting an issued insurance policy against a referral's current state (§5).
+ */
+export function checkPolicyReportStatus(
+  current: ReferralStatus,
+  existing: {
+    policyNumber: string;
+    coverStart: string;
+    coverEnd: string;
+    premiumMinor: bigint;
+    sumInsuredMinor: bigint | null;
+  } | null,
+  incoming: {
+    policyNumber: string;
+    coverStart: string;
+    coverEnd: string;
+    premiumMinor: bigint;
+    sumInsuredMinor: bigint | null;
+  },
+): PolicyReportCheck {
+  if (current === 'APPROVED') return { kind: 'ok' };
+  if (current === 'ISSUED') {
+    if (
+      existing &&
+      existing.policyNumber === incoming.policyNumber &&
+      existing.coverStart === incoming.coverStart &&
+      existing.coverEnd === incoming.coverEnd &&
+      existing.premiumMinor === incoming.premiumMinor &&
+      existing.sumInsuredMinor === incoming.sumInsuredMinor
+    ) {
+      return { kind: 'noop' };
+    }
+    return { kind: 'already_reported' };
+  }
+  return { kind: 'not_approved' };
+}
+
+/** Deterministic simulated policy number: SIM- + last 8 hex chars of referral UUID (§5). */
+export function simulatedPolicyNumber(referralId: string): string {
+  return `SIM-${referralId.replace(/-/g, '').slice(-8).toUpperCase()}`;
+}
+
+/** Cover end for simulated policy: 1 year less a day from coverStart (§5). */
+export function simulatedPolicyCoverEnd(coverStart: string): string {
+  return addDaysDateOnly(addYearsDateOnly(coverStart, 1), -1);
 }

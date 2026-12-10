@@ -9,10 +9,12 @@ import {
   partnerErrorMessage,
   useAdminPartners,
   useAdminReferrals,
+  useCancelManualPolicy,
   useCreatePartner,
   useDownloadManualReferral,
   usePartnerCommission,
   useRecordManualPayment,
+  useRecordManualPolicy,
   useRecordReferralOutcome,
   useRotatePartnerInboundKey,
   useRotatePartnerSigningSecret,
@@ -27,6 +29,7 @@ import {
 } from './partnersApi';
 
 function adminProductLabel(product: FinancialProduct): string {
+  if (product === 'CONTENTS_INSURANCE') return 'Contents insurance';
   return product === 'DEPOSIT_FINANCING' ? 'Deposit financing' : 'Rent advance';
 }
 
@@ -63,6 +66,8 @@ export interface AdminReferralsTableProps {
   onDownload: (id: string) => void;
   onOpenOutcome: (row: AdminReferralRowView) => void;
   onOpenPayment?: (row: AdminReferralRowView) => void;
+  onOpenPolicy?: (row: AdminReferralRowView) => void;
+  onOpenCancelPolicy?: (row: AdminReferralRowView) => void;
 }
 
 export function AdminReferralsTable({
@@ -71,6 +76,8 @@ export function AdminReferralsTable({
   onDownload,
   onOpenOutcome,
   onOpenPayment,
+  onOpenPolicy,
+  onOpenCancelPolicy,
 }: AdminReferralsTableProps) {
   if (referrals.length === 0) {
     return <EmptyState title="No referrals yet" detail="Tenant referrals will appear here once submitted." />;
@@ -85,7 +92,7 @@ export function AdminReferralsTable({
           <th>Product</th>
           <th>Status</th>
           <th>Reference</th>
-          <th>Payment</th>
+          <th>Payment / Policy</th>
           <th>Commission</th>
           <th style={{ textAlign: 'right' }}>Actions</th>
         </tr>
@@ -110,7 +117,19 @@ export function AdminReferralsTable({
             </td>
             <td>{r.partnerReference ?? '—'}</td>
             <td>
-              {r.paymentAmount !== undefined && r.paymentAmount !== null ? (
+              {r.policy ? (
+                <div>
+                  <div className="num">{r.policy.policyNumber}</div>
+                  <div className="ad__sub">
+                    {formatDay(r.policy.coverStart)} to {formatDay(r.policy.coverEnd)} ·{' '}
+                    {r.policy.status === 'CANCELLED'
+                      ? 'Cancelled'
+                      : r.policy.status === 'EXPIRED'
+                        ? 'Expired'
+                        : 'Active'}
+                  </div>
+                </div>
+              ) : r.paymentAmount !== undefined && r.paymentAmount !== null ? (
                 <div>
                   <div className="num">
                     {formatKES(r.paymentAmount)} · {r.paymentReference ?? '—'}
@@ -164,7 +183,10 @@ export function AdminReferralsTable({
                     Record outcome
                   </button>
                 ) : null}
-                {r.partnerConnection === 'MANUAL' && r.status === 'APPROVED' && onOpenPayment ? (
+                {r.partnerConnection === 'MANUAL' &&
+                r.product !== 'CONTENTS_INSURANCE' &&
+                r.status === 'APPROVED' &&
+                onOpenPayment ? (
                   <button
                     type="button"
                     className="btn btn--ghost btn--sm"
@@ -172,6 +194,34 @@ export function AdminReferralsTable({
                     onClick={() => onOpenPayment(r)}
                   >
                     Record payment
+                  </button>
+                ) : null}
+                {r.partnerConnection === 'MANUAL' &&
+                r.product === 'CONTENTS_INSURANCE' &&
+                r.status === 'APPROVED' &&
+                onOpenPolicy ? (
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--sm"
+                    disabled={busyId === r.id}
+                    onClick={() => onOpenPolicy(r)}
+                  >
+                    Record policy
+                  </button>
+                ) : null}
+                {r.partnerConnection === 'MANUAL' &&
+                r.product === 'CONTENTS_INSURANCE' &&
+                r.status === 'ISSUED' &&
+                r.policy &&
+                !r.policy.cancelledOn &&
+                onOpenCancelPolicy ? (
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--sm"
+                    disabled={busyId === r.id}
+                    onClick={() => onOpenCancelPolicy(r)}
+                  >
+                    Cancel policy
                   </button>
                 ) : null}
               </div>
@@ -199,7 +249,7 @@ export function AdminCommissionTable({ report }: { report: CommissionReportView 
         <tr>
           <th>Month</th>
           <th>Partner</th>
-          <th style={{ textAlign: 'right' }}>Referrals paid</th>
+          <th style={{ textAlign: 'right' }}>Referrals paid or issued</th>
           <th style={{ textAlign: 'right' }}>Amount reported</th>
           <th style={{ textAlign: 'right' }}>Amount received</th>
           <th style={{ textAlign: 'right' }}>Commission (reported)</th>
@@ -245,6 +295,8 @@ export function AdminPartnersPage() {
   const [filterStatus, setFilterStatus] = useState('');
   const [outcomeTarget, setOutcomeTarget] = useState<AdminReferralRowView | null>(null);
   const [paymentTarget, setPaymentTarget] = useState<AdminReferralRowView | null>(null);
+  const [policyTarget, setPolicyTarget] = useState<AdminReferralRowView | null>(null);
+  const [cancelPolicyTarget, setCancelPolicyTarget] = useState<AdminReferralRowView | null>(null);
   const [commFrom, setCommFrom] = useState(initialRange.from);
   const [commTo, setCommTo] = useState(initialRange.to);
 
@@ -483,6 +535,7 @@ export function AdminPartnersPage() {
               <option value="">All products</option>
               <option value="RENT_ADVANCE">Rent advance</option>
               <option value="DEPOSIT_FINANCING">Deposit financing</option>
+              <option value="CONTENTS_INSURANCE">Contents insurance</option>
             </select>
             <select
               className="inp"
@@ -496,6 +549,7 @@ export function AdminPartnersPage() {
                 'SENT',
                 'APPROVED',
                 'PAID',
+                'ISSUED',
                 'DECLINED',
                 'EXPIRED',
                 'FAILED',
@@ -517,6 +571,8 @@ export function AdminPartnersPage() {
               onDownload={onDownloadReferral}
               onOpenOutcome={setOutcomeTarget}
               onOpenPayment={setPaymentTarget}
+              onOpenPolicy={setPolicyTarget}
+              onOpenCancelPolicy={setCancelPolicyTarget}
             />
           )}
         </div>
@@ -573,7 +629,183 @@ export function AdminPartnersPage() {
       {paymentTarget ? (
         <RecordManualPaymentCard referral={paymentTarget} onClose={() => setPaymentTarget(null)} />
       ) : null}
+      {policyTarget ? (
+        <RecordManualPolicyCard referral={policyTarget} onClose={() => setPolicyTarget(null)} />
+      ) : null}
+      {cancelPolicyTarget ? (
+        <CancelManualPolicyCard
+          referral={cancelPolicyTarget}
+          onClose={() => setCancelPolicyTarget(null)}
+        />
+      ) : null}
     </div>
+  );
+}
+
+function RecordManualPolicyCard({
+  referral,
+  onClose,
+}: {
+  referral: AdminReferralRowView;
+  onClose: () => void;
+}) {
+  const toast = useToast();
+  const mut = useRecordManualPolicy();
+  const [policyNumber, setPolicyNumber] = useState('');
+  const [coverStart, setCoverStart] = useState(() => new Date().toISOString().slice(0, 10));
+  const [coverEnd, setCoverEnd] = useState('');
+  const [premiumKes, setPremiumKes] = useState('');
+  const [sumInsuredKes, setSumInsuredKes] = useState('');
+  const [commissionKes, setCommissionKes] = useState('');
+
+  async function onSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      const premium = Math.round(Number(premiumKes) * 100);
+      const sumInsured =
+        sumInsuredKes.trim() !== '' ? Math.round(Number(sumInsuredKes) * 100) : undefined;
+      const commission =
+        commissionKes.trim() !== '' ? Math.round(Number(commissionKes) * 100) : undefined;
+      await mut.mutateAsync({
+        id: referral.id,
+        policyNumber: policyNumber.trim(),
+        coverStart,
+        coverEnd,
+        premium,
+        sumInsured,
+        commission,
+      });
+      toast.saved('Insurance policy recorded.');
+      onClose();
+    } catch (err) {
+      toast.failed(partnerErrorMessage(err));
+    }
+  }
+
+  return (
+    <form className="ag__card" onSubmit={onSubmit} style={{ display: 'grid', gap: '0.75rem', padding: '1rem' }}>
+      <h3>Record policy — {referral.partnerName}</h3>
+      <div className="fm__grid">
+        <label className="fld">
+          <span>Policy number</span>
+          <input
+            className="inp"
+            required
+            value={policyNumber}
+            onChange={(e) => setPolicyNumber(e.target.value)}
+          />
+        </label>
+        <label className="fld">
+          <span>Cover start</span>
+          <input
+            type="date"
+            className="inp"
+            required
+            value={coverStart}
+            onChange={(e) => setCoverStart(e.target.value)}
+          />
+        </label>
+        <label className="fld">
+          <span>Cover end</span>
+          <input
+            type="date"
+            className="inp"
+            required
+            value={coverEnd}
+            onChange={(e) => setCoverEnd(e.target.value)}
+          />
+        </label>
+        <label className="fld">
+          <span>Premium (KES)</span>
+          <input
+            type="number"
+            min="1"
+            step="0.01"
+            className="inp"
+            required
+            value={premiumKes}
+            onChange={(e) => setPremiumKes(e.target.value)}
+          />
+        </label>
+        <label className="fld">
+          <span>Sum insured (KES, optional)</span>
+          <input
+            type="number"
+            min="1"
+            step="0.01"
+            className="inp"
+            value={sumInsuredKes}
+            onChange={(e) => setSumInsuredKes(e.target.value)}
+          />
+        </label>
+        <label className="fld">
+          <span>Commission (KES, optional)</span>
+          <input
+            type="number"
+            min="0"
+            step="0.01"
+            className="inp"
+            value={commissionKes}
+            onChange={(e) => setCommissionKes(e.target.value)}
+          />
+        </label>
+      </div>
+      <div style={{ display: 'flex', gap: '0.5rem' }}>
+        <button type="submit" className="btn btn--pri" disabled={mut.isPending}>
+          {mut.isPending ? 'Recording…' : 'Record policy'}
+        </button>
+        <button type="button" className="btn btn--ghost" onClick={onClose}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function CancelManualPolicyCard({
+  referral,
+  onClose,
+}: {
+  referral: AdminReferralRowView;
+  onClose: () => void;
+}) {
+  const toast = useToast();
+  const mut = useCancelManualPolicy();
+  const [cancelledOn, setCancelledOn] = useState(() => new Date().toISOString().slice(0, 10));
+
+  async function onSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      await mut.mutateAsync({ id: referral.id, cancelledOn });
+      toast.saved('Insurance policy cancelled.');
+      onClose();
+    } catch (err) {
+      toast.failed(partnerErrorMessage(err));
+    }
+  }
+
+  return (
+    <form className="ag__card" onSubmit={onSubmit} style={{ display: 'grid', gap: '0.75rem', padding: '1rem' }}>
+      <h3>Cancel policy — {referral.policy?.policyNumber ?? referral.partnerName}</h3>
+      <label className="fld">
+        <span>Cancellation date</span>
+        <input
+          type="date"
+          className="inp"
+          required
+          value={cancelledOn}
+          onChange={(e) => setCancelledOn(e.target.value)}
+        />
+      </label>
+      <div style={{ display: 'flex', gap: '0.5rem' }}>
+        <button type="submit" className="btn btn--pri" disabled={mut.isPending}>
+          {mut.isPending ? 'Cancelling…' : 'Cancel policy'}
+        </button>
+        <button type="button" className="btn btn--ghost" onClick={onClose}>
+          Cancel
+        </button>
+      </div>
+    </form>
   );
 }
 
@@ -692,8 +924,188 @@ export function PartnerProductSelect({
       >
         <option value="RENT_ADVANCE">Rent advance</option>
         <option value="DEPOSIT_FINANCING">Deposit financing</option>
+        <option value="CONTENTS_INSURANCE">Contents insurance</option>
       </select>
     </label>
+  );
+}
+
+export function PartnerEditorFields({
+  product,
+  isNew,
+  name,
+  connection,
+  licenceAuthority,
+  licenceNumber,
+  lenderName,
+  privacyPolicyUrl,
+  minShillings,
+  maxShillings,
+  revenueShareBps,
+  endpointUrl,
+  costSummary,
+  repaymentTerms,
+  onName,
+  onProduct,
+  onConnection,
+  onLicenceAuthority,
+  onLicenceNumber,
+  onLenderName,
+  onPrivacyPolicyUrl,
+  onMinShillings,
+  onMaxShillings,
+  onRevenueShareBps,
+  onEndpointUrl,
+  onCostSummary,
+  onRepaymentTerms,
+}: {
+  product: FinancialProduct;
+  isNew: boolean;
+  name: string;
+  connection: PartnerConnectionKind;
+  licenceAuthority: PartnerLicenceAuthority;
+  licenceNumber: string;
+  lenderName: string;
+  privacyPolicyUrl: string;
+  minShillings: string;
+  maxShillings: string;
+  revenueShareBps: string;
+  endpointUrl: string;
+  costSummary: string;
+  repaymentTerms: string;
+  onName: (v: string) => void;
+  onProduct: (v: FinancialProduct) => void;
+  onConnection: (v: PartnerConnectionKind) => void;
+  onLicenceAuthority: (v: PartnerLicenceAuthority) => void;
+  onLicenceNumber: (v: string) => void;
+  onLenderName: (v: string) => void;
+  onPrivacyPolicyUrl: (v: string) => void;
+  onMinShillings: (v: string) => void;
+  onMaxShillings: (v: string) => void;
+  onRevenueShareBps: (v: string) => void;
+  onEndpointUrl: (v: string) => void;
+  onCostSummary: (v: string) => void;
+  onRepaymentTerms: (v: string) => void;
+}) {
+  const isInsurance = product === 'CONTENTS_INSURANCE';
+  return (
+    <>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem' }}>
+        <label className="ad__field">
+          <span>Partner name</span>
+          <input className="inp" required value={name} onChange={(e) => onName(e.target.value)} />
+        </label>
+        <PartnerProductSelect value={product} disabled={!isNew} onChange={onProduct} />
+        <label className="ad__field">
+          <span>Connection</span>
+          <select
+            className="inp"
+            value={connection}
+            onChange={(e) => onConnection(e.target.value as PartnerConnectionKind)}
+          >
+            <option value="API">API</option>
+            <option value="MANUAL">Manual</option>
+            <option value="SIMULATED">Simulated</option>
+          </select>
+        </label>
+        <label className="ad__field">
+          <span>Licence authority</span>
+          <select
+            className="inp"
+            value={licenceAuthority}
+            onChange={(e) => onLicenceAuthority(e.target.value as PartnerLicenceAuthority)}
+          >
+            <option value="CBK">CBK</option>
+            <option value="IRA">IRA</option>
+          </select>
+        </label>
+        <label className="ad__field">
+          <span>Licence number</span>
+          <input
+            className="inp"
+            value={licenceNumber}
+            onChange={(e) => onLicenceNumber(e.target.value)}
+          />
+        </label>
+        <label className="ad__field">
+          <span>{isInsurance ? 'Insurer or agent' : 'Lender name (shown to tenants)'}</span>
+          <input
+            className="inp"
+            value={lenderName}
+            onChange={(e) => onLenderName(e.target.value)}
+          />
+        </label>
+        <label className="ad__field">
+          <span>Privacy policy URL (HTTPS)</span>
+          <input
+            className="inp"
+            value={privacyPolicyUrl}
+            onChange={(e) => onPrivacyPolicyUrl(e.target.value)}
+          />
+        </label>
+        {!isInsurance ? (
+          <>
+            <label className="ad__field">
+              <span>Min amount (KES)</span>
+              <input
+                className="inp"
+                type="number"
+                min={0}
+                value={minShillings}
+                onChange={(e) => onMinShillings(e.target.value)}
+              />
+            </label>
+            <label className="ad__field">
+              <span>Max amount (KES)</span>
+              <input
+                className="inp"
+                type="number"
+                min={0}
+                value={maxShillings}
+                onChange={(e) => onMaxShillings(e.target.value)}
+              />
+            </label>
+          </>
+        ) : null}
+        <label className="ad__field">
+          <span>Revenue share (bps)</span>
+          <input
+            className="inp"
+            type="number"
+            min={0}
+            max={10000}
+            value={revenueShareBps}
+            onChange={(e) => onRevenueShareBps(e.target.value)}
+          />
+        </label>
+        {connection === 'API' ? (
+          <label className="ad__field">
+            <span>Webhook endpoint URL (HTTPS)</span>
+            <input
+              className="inp"
+              value={endpointUrl}
+              onChange={(e) => onEndpointUrl(e.target.value)}
+            />
+          </label>
+        ) : null}
+      </div>
+      <label className="ad__field">
+        <span>{isInsurance ? 'Premium summary' : 'Cost summary'}</span>
+        <input
+          className="inp"
+          value={costSummary}
+          onChange={(e) => onCostSummary(e.target.value)}
+        />
+      </label>
+      <label className="ad__field">
+        <span>{isInsurance ? "What's covered" : 'Repayment terms'}</span>
+        <input
+          className="inp"
+          value={repaymentTerms}
+          onChange={(e) => onRepaymentTerms(e.target.value)}
+        />
+      </label>
+    </>
   );
 }
 
@@ -730,6 +1142,7 @@ function PartnerEditorCard({
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
+    const isInsurance = product === 'CONTENTS_INSURANCE';
     const body = {
       name,
       ...(partner ? {} : { product }),
@@ -741,8 +1154,8 @@ function PartnerEditorCard({
       repaymentTerms: repaymentTerms || null,
       privacyPolicyUrl: privacyPolicyUrl || null,
       endpointUrl: connection === 'API' ? endpointUrl || null : null,
-      minAmount: Math.max(0, Math.round(Number(minShillings) * 100)),
-      maxAmount: Math.max(0, Math.round(Number(maxShillings) * 100)),
+      minAmount: isInsurance ? 0 : Math.max(0, Math.round(Number(minShillings) * 100)),
+      maxAmount: isInsurance ? 0 : Math.max(0, Math.round(Number(maxShillings) * 100)),
       revenueShareBps: Math.max(0, Math.round(Number(revenueShareBps))),
     };
     try {
@@ -768,117 +1181,40 @@ function PartnerEditorCard({
       style={{ padding: '1.25rem', display: 'grid', gap: '0.75rem' }}
     >
       <h3 style={{ margin: 0 }}>{partner ? `Edit ${partner.name}` : 'New financial partner'}</h3>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem' }}>
-        <label className="ad__field">
-          <span>Partner name</span>
-          <input className="inp" required value={name} onChange={(e) => setName(e.target.value)} />
-        </label>
-        <PartnerProductSelect value={product} disabled={Boolean(partner)} onChange={setProduct} />
-        <label className="ad__field">
-          <span>Connection</span>
-          <select
-            className="inp"
-            value={connection}
-            onChange={(e) => setConnection(e.target.value as PartnerConnectionKind)}
-          >
-            <option value="API">API</option>
-            <option value="MANUAL">Manual</option>
-            <option value="SIMULATED">Simulated</option>
-          </select>
-        </label>
-        <label className="ad__field">
-          <span>Licence authority</span>
-          <select
-            className="inp"
-            value={licenceAuthority}
-            onChange={(e) => setLicenceAuthority(e.target.value as PartnerLicenceAuthority)}
-          >
-            <option value="CBK">CBK</option>
-            <option value="IRA">IRA</option>
-          </select>
-        </label>
-        <label className="ad__field">
-          <span>Licence number</span>
-          <input
-            className="inp"
-            value={licenceNumber}
-            onChange={(e) => setLicenceNumber(e.target.value)}
-          />
-        </label>
-        <label className="ad__field">
-          <span>Lender name (shown to tenants)</span>
-          <input
-            className="inp"
-            value={lenderName}
-            onChange={(e) => setLenderName(e.target.value)}
-          />
-        </label>
-        <label className="ad__field">
-          <span>Privacy policy URL (HTTPS)</span>
-          <input
-            className="inp"
-            value={privacyPolicyUrl}
-            onChange={(e) => setPrivacyPolicyUrl(e.target.value)}
-          />
-        </label>
-        <label className="ad__field">
-          <span>Min amount (KES)</span>
-          <input
-            className="inp"
-            type="number"
-            min={0}
-            value={minShillings}
-            onChange={(e) => setMinShillings(e.target.value)}
-          />
-        </label>
-        <label className="ad__field">
-          <span>Max amount (KES)</span>
-          <input
-            className="inp"
-            type="number"
-            min={0}
-            value={maxShillings}
-            onChange={(e) => setMaxShillings(e.target.value)}
-          />
-        </label>
-        <label className="ad__field">
-          <span>Revenue share (bps)</span>
-          <input
-            className="inp"
-            type="number"
-            min={0}
-            max={10000}
-            value={revenueShareBps}
-            onChange={(e) => setRevenueShareBps(e.target.value)}
-          />
-        </label>
-        {connection === 'API' ? (
-          <label className="ad__field">
-            <span>Webhook endpoint URL (HTTPS)</span>
-            <input
-              className="inp"
-              value={endpointUrl}
-              onChange={(e) => setEndpointUrl(e.target.value)}
-            />
-          </label>
-        ) : null}
-      </div>
-      <label className="ad__field">
-        <span>Cost summary</span>
-        <input
-          className="inp"
-          value={costSummary}
-          onChange={(e) => setCostSummary(e.target.value)}
-        />
-      </label>
-      <label className="ad__field">
-        <span>Repayment terms</span>
-        <input
-          className="inp"
-          value={repaymentTerms}
-          onChange={(e) => setRepaymentTerms(e.target.value)}
-        />
-      </label>
+      <PartnerEditorFields
+        product={product}
+        isNew={!partner}
+        name={name}
+        connection={connection}
+        licenceAuthority={licenceAuthority}
+        licenceNumber={licenceNumber}
+        lenderName={lenderName}
+        privacyPolicyUrl={privacyPolicyUrl}
+        minShillings={minShillings}
+        maxShillings={maxShillings}
+        revenueShareBps={revenueShareBps}
+        endpointUrl={endpointUrl}
+        costSummary={costSummary}
+        repaymentTerms={repaymentTerms}
+        onName={setName}
+        onProduct={(next) => {
+          setProduct(next);
+          if (!partner) {
+            setLicenceAuthority(next === 'CONTENTS_INSURANCE' ? 'IRA' : 'CBK');
+          }
+        }}
+        onConnection={setConnection}
+        onLicenceAuthority={setLicenceAuthority}
+        onLicenceNumber={setLicenceNumber}
+        onLenderName={setLenderName}
+        onPrivacyPolicyUrl={setPrivacyPolicyUrl}
+        onMinShillings={setMinShillings}
+        onMaxShillings={setMaxShillings}
+        onRevenueShareBps={setRevenueShareBps}
+        onEndpointUrl={setEndpointUrl}
+        onCostSummary={setCostSummary}
+        onRepaymentTerms={setRepaymentTerms}
+      />
       <div style={{ display: 'flex', gap: '0.5rem' }}>
         <button type="submit" className="btn btn--pri" disabled={busy}>
           {busy ? 'Saving…' : 'Save partner'}

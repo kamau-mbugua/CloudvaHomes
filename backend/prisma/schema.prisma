@@ -657,6 +657,8 @@ model Tenancy {
   addenda           LeaseAddendum[]
   depositSettlement DepositSettlement?
   applicant         Applicant?
+  partnerReferrals  Referral[]
+  insurancePolicies InsurancePolicy[]
 
   @@index([orgId, status])
   @@index([unitId])
@@ -4154,6 +4156,7 @@ model AccountingConnectAttempt {
 enum FinancialProduct {
   RENT_ADVANCE
   DEPOSIT_FINANCING
+  CONTENTS_INSURANCE
 }
 
 enum PartnerConnectionKind {
@@ -4172,6 +4175,7 @@ enum ReferralStatus {
   SENT
   APPROVED
   PAID
+  ISSUED
   DECLINED
   EXPIRED
   FAILED
@@ -4207,8 +4211,9 @@ model FinancialPartner {
   createdAt        DateTime                 @default(now())
   updatedAt        DateTime                 @updatedAt
 
-  consents  PartnerConsent[]
-  referrals Referral[]
+  consents          PartnerConsent[]
+  referrals         Referral[]
+  insurancePolicies InsurancePolicy[]
 
   // + partial unique (raw migration): at most one enabled partner per product
   @@index([product, enabled])
@@ -4259,7 +4264,8 @@ model Referral {
   partnerId                     String           @db.Uuid
   product                       FinancialProduct
   consentId                     String           @db.Uuid
-  invoiceId                     String           @db.Uuid
+  invoiceId                     String?          @db.Uuid
+  tenancyId                     String?          @db.Uuid
   status                        ReferralStatus   @default(PENDING)
   payloadEnc                    Bytes // FieldCipher JSON, context: ${orgId}:referral:${id}
   partnerReference              String?
@@ -4289,16 +4295,48 @@ model Referral {
   createdAt                     DateTime          @default(now())
   updatedAt                     DateTime          @updatedAt
 
-  partner FinancialPartner @relation(fields: [partnerId], references: [id], onDelete: Restrict)
-  consent PartnerConsent   @relation(fields: [consentId], references: [id], onDelete: Restrict)
-  payment Payment?         @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  partner         FinancialPartner @relation(fields: [partnerId], references: [id], onDelete: Restrict)
+  consent         PartnerConsent   @relation(fields: [consentId], references: [id], onDelete: Restrict)
+  payment         Payment?         @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  tenancy         Tenancy?         @relation(fields: [tenancyId], references: [id], onDelete: Restrict)
+  insurancePolicy InsurancePolicy?
 
+  // + check constraint (raw migration): exactly one of invoiceId or tenancyId is set
   // + partial unique (raw migration): at most one open referral (PENDING, SENT, APPROVED, PAID) per tenant+invoice
+  // + partial unique (raw migration): at most one open insurance referral (PENDING, SENT, APPROVED) per tenant+tenancy+product
   @@index([orgId, tenantId, createdAt])
+  @@index([orgId, tenancyId])
   @@index([partnerId, status, createdAt])
   @@index([status, nextAttemptAt, lockedUntil])
   @@index([withdrawalNoticeStatus, withdrawalNoticeNextAttemptAt, withdrawalNoticeLockedUntil])
   @@index([status, paymentId, paymentLinkLockedUntil])
   @@index([status, paymentPaidAt, partnerId])
   @@map("referrals")
+}
+
+/// Issued tenant contents insurance policy (org-scoped; visible on tenancy detail while consent stands).
+model InsurancePolicy {
+  id              String    @id @default(uuid(7)) @db.Uuid
+  orgId           String    @db.Uuid
+  tenantId        String    @db.Uuid
+  tenancyId       String    @db.Uuid
+  referralId      String    @unique @db.Uuid
+  partnerId       String    @db.Uuid
+  insurerName     String
+  policyNumber    String
+  coverStart      DateTime  @db.Date
+  coverEnd        DateTime  @db.Date
+  premiumMinor    BigInt
+  sumInsuredMinor BigInt?
+  cancelledOn     DateTime? @db.Date
+  createdAt       DateTime  @default(now())
+
+  tenancy  Tenancy          @relation(fields: [tenancyId], references: [id], onDelete: Restrict)
+  referral Referral         @relation(fields: [referralId], references: [id], onDelete: Restrict)
+  partner  FinancialPartner @relation(fields: [partnerId], references: [id], onDelete: Restrict)
+
+  @@index([orgId, tenancyId, createdAt])
+  @@index([orgId, tenantId, createdAt])
+  @@index([coverStart, partnerId])
+  @@map("insurance_policies")
 }

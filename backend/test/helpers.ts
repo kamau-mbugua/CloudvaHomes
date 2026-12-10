@@ -222,14 +222,16 @@ export async function stepUp(t: TestApp, s: Session, sendTo: string): Promise<st
 }
 
 /**
- * Holds the referral's row lock, starts `request`, waits until it blocks on that lock, then
- * applies `change` (another writer) and commits, so `request` resumes on a row it read stale.
+ * Holds a row's lock (a referral by default), starts `request`, waits until it blocks on that
+ * lock, then applies `change` (another writer) and commits, so `request` resumes on a row it
+ * read stale.
  */
 export async function raceAgainstRowLock<T>(
   t: TestApp,
-  referralId: string,
+  rowId: string,
   request: () => Promise<T>,
   change: string,
+  table: 'referrals' | 'insurance_policies' = 'referrals',
 ): Promise<T> {
   let locked!: () => void;
   const isLocked = new Promise<void>((r) => (locked = r));
@@ -237,10 +239,10 @@ export async function raceAgainstRowLock<T>(
   const released = new Promise<void>((r) => (release = r));
   const holder = t.prisma.$transaction(
     async (tx) => {
-      await tx.$queryRaw`SELECT id FROM "referrals" WHERE id = ${referralId}::uuid FOR UPDATE`;
+      await tx.$queryRawUnsafe(`SELECT id FROM "${table}" WHERE id = $1::uuid FOR UPDATE`, rowId);
       locked();
       await released;
-      await tx.$executeRawUnsafe(change, referralId);
+      await tx.$executeRawUnsafe(change, rowId);
     },
     { timeout: 20_000 },
   );

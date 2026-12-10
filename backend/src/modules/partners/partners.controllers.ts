@@ -28,6 +28,7 @@ import { JobsGuard } from '../jobs/job-auth.js';
 import { PartnerApiGuard, type PartnerRequest } from './partner-api.guard.js';
 import { PartnerReferralsJobService } from './partner-referrals-job.service.js';
 import {
+  CancelReferralPolicyDto,
   CommissionReportQueryDto,
   CreatePartnerDto,
   CreateTenantReferralDto,
@@ -36,6 +37,7 @@ import {
   PutOrgFinancialProductDto,
   RecordReferralOutcomeDto,
   ReportReferralPaymentDto,
+  ReportReferralPolicyDto,
   UpdatePartnerDto,
 } from './partners.dto.js';
 import { PartnersService } from './partners.service.js';
@@ -101,6 +103,24 @@ export class PlatformPartnersController {
     @Body() dto: ReportReferralPaymentDto,
   ) {
     return ok(await this.partners.recordManualPayment(id, dto));
+  }
+
+  @Post('referrals/:id/policy')
+  @HttpCode(200)
+  async recordPolicy(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: ReportReferralPolicyDto,
+  ) {
+    return ok(await this.partners.recordManualPolicy(id, dto));
+  }
+
+  @Post('referrals/:id/policy/cancel')
+  @HttpCode(200)
+  async cancelPolicy(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: CancelReferralPolicyDto,
+  ) {
+    return ok(await this.partners.cancelManualPolicy(id, dto));
   }
 
   @Patch(':id')
@@ -169,7 +189,12 @@ export class TenantPartnerOffersController {
     @Param('id', new ParseUUIDPipe()) id: string,
     @Query() q: PreviewPartnerOfferQueryDto,
   ) {
-    return ok(await this.tenantPartners.previewOffer(id, q.invoiceId, q.product));
+    return ok(
+      await this.tenantPartners.previewOffer(id, q.product, {
+        invoiceId: q.invoiceId,
+        tenancyId: q.tenancyId,
+      }),
+    );
   }
 
   @Post(':id/partner-offers/referrals')
@@ -235,6 +260,26 @@ export class PartnerApiController {
     @Body() dto: ReportReferralPaymentDto,
   ) {
     return ok(await this.partners.reportPaymentFromPartner(req.financialPartner!, id, dto));
+  }
+
+  @Post('referrals/:id/policy')
+  @HttpCode(200)
+  async reportPolicy(
+    @Req() req: PartnerRequest,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: ReportReferralPolicyDto,
+  ) {
+    return ok(await this.partners.reportPolicyFromPartner(req.financialPartner!, id, dto));
+  }
+
+  @Post('referrals/:id/policy/cancel')
+  @HttpCode(200)
+  async cancelPolicy(
+    @Req() req: PartnerRequest,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: CancelReferralPolicyDto,
+  ) {
+    return ok(await this.partners.cancelPolicyFromPartner(req.financialPartner!, id, dto));
   }
 }
 

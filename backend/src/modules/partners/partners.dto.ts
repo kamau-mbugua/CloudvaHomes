@@ -195,8 +195,13 @@ export class PutOrgFinancialProductDto {
 }
 
 export class CreateTenantReferralDto {
+  @IsOptional()
   @IsUUID()
-  invoiceId!: string;
+  invoiceId?: string;
+
+  @IsOptional()
+  @IsUUID()
+  tenancyId?: string;
 
   @IsEnum(FinancialProduct)
   product!: FinancialProduct;
@@ -210,8 +215,13 @@ export class CreateTenantReferralDto {
 }
 
 export class PreviewPartnerOfferQueryDto {
+  @IsOptional()
   @IsUUID()
-  invoiceId!: string;
+  invoiceId?: string;
+
+  @IsOptional()
+  @IsUUID()
+  tenancyId?: string;
 
   @IsEnum(FinancialProduct)
   product!: FinancialProduct;
@@ -251,4 +261,42 @@ export class CommissionReportQueryDto {
   @IsOptional()
   @IsIn(['json', 'csv'])
   format?: 'json' | 'csv';
+}
+
+export class ReportReferralPolicyDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(60)
+  policyNumber!: string;
+
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'coverStart must be a YYYY-MM-DD date' })
+  coverStart!: string;
+
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'coverEnd must be a YYYY-MM-DD date' })
+  coverEnd!: string;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  premium!: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  sumInsured?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  commission?: number;
+}
+
+export class CancelReferralPolicyDto {
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'cancelledOn must be a YYYY-MM-DD date' })
+  cancelledOn!: string;
 }

@@ -4,7 +4,7 @@ import type { DataEnvelope } from '../../lib/api/types';
 import { useToast } from '../../lib/useToast';
 import { settingsErrorMessage } from './api';
 
-export type FinancialProduct = 'RENT_ADVANCE' | 'DEPOSIT_FINANCING';
+export type FinancialProduct = 'RENT_ADVANCE' | 'DEPOSIT_FINANCING' | 'CONTENTS_INSURANCE';
 
 export interface OrgFinancialProductRow {
   product: FinancialProduct;
@@ -16,10 +16,16 @@ export interface OrgFinancialProductRow {
 const ORG_FINANCIAL_PRODUCTS_KEY = ['organization', 'financial-products'] as const;
 
 function productTitle(product: FinancialProduct): string {
+  if (product === 'CONTENTS_INSURANCE') return 'Contents insurance';
   return product === 'DEPOSIT_FINANCING' ? 'Deposit financing' : 'Rent advance';
 }
 
 function productSavedMessage(product: FinancialProduct, enabled: boolean): string {
+  if (product === 'CONTENTS_INSURANCE') {
+    return enabled
+      ? 'Contents insurance offers turned on for your tenants.'
+      : 'Contents insurance offers turned off.';
+  }
   if (product === 'DEPOSIT_FINANCING') {
     return enabled
       ? 'Deposit financing offers turned on for your tenants.'

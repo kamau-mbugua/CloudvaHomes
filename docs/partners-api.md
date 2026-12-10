@@ -84,6 +84,32 @@ For `product: "DEPOSIT_FINANCING"` (move-in security deposit financing), `data` 
 
 Disbursement, status updates, and payment reporting (`POST /api/partners/v1/referrals/:id/payment`) work identically to `RENT_ADVANCE`: pay into the paybill or bank account in `payTo` with the tenant's account number, then report the M-Pesa code or bank reference. `amountDueMinor` is the deposit still owed and caps the reportable payment amount.
 
+#### `CONTENTS_INSURANCE`
+
+For `product: "CONTENTS_INSURANCE"` (tenant home contents insurance), referrals are tied to an active tenancy rather than an invoice. `data` carries the tenant's contact details and home details (never an ID number or payment history):
+
+```json
+{
+  "type": "referral.created",
+  "id": "019...",
+  "product": "CONTENTS_INSURANCE",
+  "data": {
+    "fullName": "Amina Ochieng",
+    "phone": "+254712000001",
+    "email": "amina@example.com",
+    "organizationName": "Kilimani Estates",
+    "propertyName": "Kilimani Heights",
+    "location": "Argwings Kodhek Rd",
+    "county": "Nairobi",
+    "unitNumber": "A1",
+    "monthlyRentMinor": 2500000,
+    "tenancyStartDate": "2027-01-01"
+  }
+}
+```
+
+After approving the referral via `POST /api/partners/v1/referrals/:id/status`, report the issued policy using `POST /api/partners/v1/referrals/:id/policy`. Payment reporting (`/payment`) does not apply to insurance referrals and returns `409 PAYMENT_NOT_APPLICABLE`.
+
 ### `referral.consent_withdrawn`
 
 Sent whenever a tenant withdraws consent for a referral that was already delivered to you:
@@ -99,7 +125,7 @@ Sent whenever a tenant withdraws consent for a referral that was already deliver
 
 ### `GET /api/partners/v1/referrals/:id`
 
-Returns the referral's current status, reference, link, message, timestamps, reported `payment` (`amount`, `reference`, `paidAt`, `reportedAt`), `commission` (`amount`, `source`), and `received` (`true` once KodiHQ links the incoming tenant payment, `false` otherwise). Tenant personal data, receipt numbers, and invoice allocations are never returned.
+Returns the referral's current status, reference, link, message, timestamps, reported `payment` (`amount`, `reference`, `paidAt`, `reportedAt`), `policy` (`policyNumber`, `coverStart`, `coverEnd`, `premium`, `sumInsured`, `cancelledOn`, `status`), `commission` (`amount`, `source`), and `received` (`true` once KodiHQ links the incoming tenant payment, `false` otherwise). Tenant personal data, receipt numbers, and invoice allocations are never returned.
 
 ### `POST /api/partners/v1/referrals/:id/status`
 
@@ -117,7 +143,7 @@ Report your decision on a referral.
 - `status`: `"APPROVED" | "DECLINED" | "EXPIRED"`.
 - `link`: optional, must be an `https://` URL (max 2,048 characters).
 - `message`: optional plain text shown to the tenant (max 280 characters).
-- Allowed transitions: `PENDING` or `SENT` → `APPROVED` | `DECLINED` | `EXPIRED`; `APPROVED` → `EXPIRED`. Once `PAID`, the status cannot be changed.
+- Allowed transitions: `PENDING` or `SENT` → `APPROVED` | `DECLINED` | `EXPIRED`; `APPROVED` → `EXPIRED`. Once `PAID` or `ISSUED`, the status cannot be changed.
 - Repeating the current status returns `200` with no change.
 - If the tenant withdrew consent before a decision, returns `409 REFERRAL_WITHDRAWN`.
 
@@ -140,3 +166,43 @@ Report a disbursement after paying into the paybill or bank account in `payTo` w
 - `commission`: optional minor units (`0` to `amount`). When omitted, computed from the configured revenue share (`amount * revenueShareBps / 10000`, rounded half up).
 - Allowed only from `APPROVED` (any other status returns `409 REFERRAL_NOT_APPROVED`).
 - Repeating the exact same `amount` and `reference` returns `200` with no change; a different `amount` or `reference` returns `409 PAYMENT_ALREADY_REPORTED`.
+- Not applicable to insurance referrals (`409 PAYMENT_NOT_APPLICABLE`).
+
+### `POST /api/partners/v1/referrals/:id/policy`
+
+Report an issued insurance policy for an approved `CONTENTS_INSURANCE` referral. Moves the referral to `ISSUED` (final).
+
+```json
+{
+  "policyNumber": "POL-2026/001",
+  "coverStart": "2026-12-10",
+  "coverEnd": "2027-12-09",
+  "premium": 120000,
+  "sumInsured": 50000000,
+  "commission": 18000
+}
+```
+
+- `policyNumber`: 1 to 60 characters (`A-Z`, `0-9`, `-`, `/`), stored upper-cased.
+- `coverStart`, `coverEnd`: `YYYY-MM-DD`; `coverEnd` must be after `coverStart` and at most 2 years later.
+- `premium`: minor units (cents), `> 0`.
+- `sumInsured`: optional minor units, `> 0`.
+- `commission`: optional minor units (`0` to `premium`). When omitted, computed from the configured revenue share (`premium * revenueShareBps / 10000`, rounded half up).
+- Only applicable to insurance referrals; calling on a loan referral returns `409 POLICY_NOT_APPLICABLE`.
+- Allowed only from `APPROVED` (any other status returns `409 REFERRAL_NOT_APPROVED`).
+- Repeating the exact same policy report returns `200` with no change; a different report returns `409 POLICY_ALREADY_REPORTED`.
+
+### `POST /api/partners/v1/referrals/:id/policy/cancel`
+
+Record cancellation of an issued insurance policy.
+
+```json
+{
+  "cancelledOn": "2027-03-15"
+}
+```
+
+- `cancelledOn`: `YYYY-MM-DD`, must fall within `[coverStart, coverEnd]` (otherwise `422`).
+- Only applicable to insurance referrals with an issued policy (`409 POLICY_NOT_APPLICABLE` / `409 POLICY_NOT_ISSUED`).
+- Repeating the exact same `cancelledOn` returns `200` with no change; a second cancellation with a different date returns `409 POLICY_ALREADY_CANCELLED`.
+- Commission recorded on issue is not modified on cancellation.

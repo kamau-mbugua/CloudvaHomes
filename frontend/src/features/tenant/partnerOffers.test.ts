@@ -3,10 +3,13 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import {
   ConsentsListCard,
+  ContentsInsuranceOfferCard,
   DepositFinancingOfferCard,
+  InsurancePolicyCard,
   ReferralStatusCard,
   RentAdvanceConsentContent,
   RentAdvanceOfferCard,
+  type TenantInsurancePolicy,
   type TenantOfferPreview,
   type TenantReferral,
 } from './PartnerOffers';
@@ -372,5 +375,110 @@ describe('Tenant partner offers UI (Test 14)', () => {
     );
     expect(settingsHtml).toContain('Rent advance (M-Rent Credit)');
     expect(settingsHtml).toContain('Deposit financing (DepositLend)');
+  });
+
+  it('slice 4 (Test 13): renders contents insurance offer card, consent §4 fields & landlord sentence, and policy card states', () => {
+    const offerHtml = renderToStaticMarkup(
+      createElement(ContentsInsuranceOfferCard, {
+        insurerName: 'BimaSure Kenya',
+        unitLabel: 'Acacia Heights B2',
+        licenceAuthority: 'IRA',
+        licenceNumber: 'IRA/001/2026',
+        costSummary: 'From KES 1,200/year',
+        repaymentTerms: 'Fire, theft, water damage',
+        onOpen: noop,
+      }),
+    );
+    expect(offerHtml).toContain('Insure your belongings');
+    expect(offerHtml).toContain(
+      'BimaSure Kenya offers contents insurance for your home at Acacia Heights B2.',
+    );
+    expect(offerHtml).toContain('From KES 1,200/year');
+    expect(offerHtml).toContain('Fire, theft, water damage');
+    expect(offerHtml).toContain('IRA · IRA/001/2026');
+
+    const preview: TenantOfferPreview = {
+      tenancyId: 'ten-1',
+      product: 'CONTENTS_INSURANCE',
+      partner: {
+        lenderName: 'BimaSure Kenya',
+        licenceAuthority: 'IRA',
+        licenceNumber: 'IRA/001/2026',
+        costSummary: 'From KES 1,200/year',
+        repaymentTerms: 'Fire, theft, water damage',
+        privacyPolicyUrl: 'https://insurer.example/privacy',
+      },
+      consent: {
+        version: 'CONTENTS_INSURANCE_CONSENT_V1',
+        text: 'If BimaSure Kenya issues me a policy, KodiHQ will show my landlord or agency the insurer, the policy number and the cover dates.',
+      },
+      data: {
+        fullName: 'Amina Ochieng',
+        phone: '+254712400001',
+        email: 'amina@example.com',
+        organizationName: 'Kilimani Estates',
+        propertyName: 'Acacia Heights',
+        location: 'Argwings Kodhek Rd',
+        county: 'Nairobi',
+        unitNumber: 'B2',
+        monthlyRentMinor: 3000000,
+        tenancyStartDate: '2026-12-10',
+      },
+    };
+    const consentHtml = renderToStaticMarkup(
+      createElement(RentAdvanceConsentContent, {
+        preview,
+        submitting: false,
+        onAgree: noop,
+        onCancel: noop,
+      }),
+    );
+    expect(consentHtml).toContain('Premium summary:');
+    expect(consentHtml).toContain('What&#x27;s covered:');
+    expect(consentHtml).toContain('Amina Ochieng');
+    expect(consentHtml).toContain('Acacia Heights');
+    expect(consentHtml).toContain('Argwings Kodhek Rd');
+    expect(consentHtml).toContain('B2');
+    expect(consentHtml).toContain('30,000.00');
+    expect(consentHtml).toContain('KodiHQ will show my landlord or agency the insurer');
+    expect(consentHtml).not.toContain('Last 12 months');
+
+    const basePolicy: TenantInsurancePolicy = {
+      id: 'pol-1',
+      tenancyId: 'ten-1',
+      organizationName: 'Kilimani Estates',
+      insurerName: 'BimaSure Kenya',
+      policyNumber: 'POL-2026/001',
+      coverStart: '2026-12-10',
+      coverEnd: '2027-12-09',
+      premiumMinor: 120000,
+      sumInsuredMinor: 50000000,
+      cancelledOn: null,
+      status: 'ACTIVE',
+      sharedWithOrganization: true,
+    };
+
+    const activeShared = renderToStaticMarkup(
+      createElement(InsurancePolicyCard, { policy: basePolicy }),
+    );
+    expect(activeShared).toContain('BimaSure Kenya · policy POL-2026/001 · cover');
+    expect(activeShared).toContain('Shared with Kilimani Estates');
+    expect(activeShared).not.toContain('Expired');
+    expect(activeShared).not.toContain('Cancelled');
+
+    const expiredUnshared = renderToStaticMarkup(
+      createElement(InsurancePolicyCard, {
+        policy: { ...basePolicy, status: 'EXPIRED', sharedWithOrganization: false },
+      }),
+    );
+    expect(expiredUnshared).toContain('Expired');
+    expect(expiredUnshared).not.toContain('Shared with Kilimani Estates');
+
+    const cancelled = renderToStaticMarkup(
+      createElement(InsurancePolicyCard, {
+        policy: { ...basePolicy, status: 'CANCELLED', cancelledOn: '2026-12-15' },
+      }),
+    );
+    expect(cancelled).toContain('Cancelled');
   });
 });
