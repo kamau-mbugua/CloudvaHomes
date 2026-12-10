@@ -817,7 +817,11 @@ wording.
     the insurer gets the tenant's details, 12-month payment summary and the organisation's
     business contact. The organisation sees its request, the insurer's decision and link, and
     the policy, but never the data sent or the commission.
-- [ ] Landlord financing.
+- [ ] Landlord financing. *Slice 6 (2026-12-10):* an agency's landlord asks a licensed lender
+  (CBK licence) for an advance against their future rent from the owner portal, or answers a
+  request the agency sends. The lender gets the landlord's details, the amount asked for, their
+  portfolio counts and 12 months of remittances, then pays and collects directly. The agency
+  sees only its own requests and the landlord's answer. Repayment from remittances is slice 7.
 - [ ] Google Play declarations, before any loan feature reaches the app.
 
 ---
