@@ -7,6 +7,7 @@ export const APPROVAL_RULE_KINDS: readonly ApprovalRuleKind[] = [
   'REMITTANCE',
   'DEPOSIT_REFUND',
   'WORK_ORDER',
+  'BOOKS_UNLOCK',
 ];
 
 /**
@@ -37,7 +38,8 @@ export type PendingApprovalKind =
   | 'REMITTANCE_RELEASE'
   | 'DEPOSIT_APPROVE'
   | 'DEPOSIT_RELEASE'
-  | 'WORK_ORDER_APPROVE';
+  | 'WORK_ORDER_APPROVE'
+  | 'BOOKS_UNLOCK_APPROVE';
 
 export interface PendingApprovalItem {
   kind: PendingApprovalKind;

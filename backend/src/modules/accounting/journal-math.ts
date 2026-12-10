@@ -19,6 +19,7 @@ import {
   moneyOutKeyForVendorBillMethod,
   type EffectiveChart,
 } from './chart.js';
+import { formatLateMemo } from './period-lock.js';
 
 export type JournalSourceKind =
   | 'INVOICE'
@@ -69,6 +70,7 @@ export interface JournalInvoiceRecord {
   id: string;
   number: string;
   issueDate: string;
+  lateFrom?: string | null;
   voidedDate?: string | null;
   propertyId: string;
   isLandlordProperty: boolean;
@@ -93,6 +95,9 @@ export interface JournalLandlordEntryRecord {
   kind: LedgerKind;
   occurredAt: string;
   invoiceIssueDate: string | null;
+  /** Pre-resolved posting date (when set, overrides occurredAt/invoiceIssueDate). */
+  postingDate?: string;
+  lateFrom?: string | null;
   amount: bigint;
   propertyId: string | null;
   landlordName: string;
@@ -110,6 +115,7 @@ export interface JournalStayPaymentRecord {
   number: string;
   kind: StayPaymentKind;
   date: string;
+  lateFrom?: string | null;
   method: PaymentMethod;
   channelId: string | null;
   amount: bigint;
@@ -121,6 +127,7 @@ export interface JournalStayPaymentRecord {
 export interface JournalFundAdjustmentRecord {
   id: string;
   date: string;
+  lateFrom?: string | null;
   fundId: string;
   fundName: string;
   fundKind: FundKind;
@@ -146,6 +153,7 @@ export interface JournalRecords {
     id: string;
     number: string;
     date: string;
+    lateFrom?: string | null;
     method: PaymentMethod;
     channelId: string | null;
     amount: bigint;
@@ -157,6 +165,9 @@ export interface JournalRecords {
     paymentDate: string;
     invoiceNumber: string;
     invoiceIssueDate: string;
+    /** Pre-resolved posting date (when set, overrides max(paymentDate, invoiceIssueDate)). */
+    postingDate?: string;
+    lateFrom?: string | null;
     propertyId: string;
     tenantName: string;
     amount: bigint;
@@ -174,6 +185,7 @@ export interface JournalRecords {
   expenses: {
     id: string;
     date: string;
+    lateFrom?: string | null;
     category: ExpenseCategory;
     name: string;
     payee: string | null;
@@ -201,6 +213,7 @@ export interface JournalRecords {
     id: string;
     number: string;
     date: string;
+    lateFrom?: string | null;
     amount: bigint;
     withholdingAmount: bigint;
     paidMethod: VendorBillPaidMethod;
@@ -230,6 +243,7 @@ export interface JournalEntry {
     number: string;
   };
   memo: string;
+  lateFrom?: string;
   lines: JournalLine[];
 }
 
@@ -319,6 +333,7 @@ function finalizeEntry(
   memo: string,
   postings: RawPosting[],
   chart: EffectiveChart,
+  lateFrom?: string | null,
 ): JournalEntry | null {
   const buckets = new Map<
     string,
@@ -354,7 +369,10 @@ function finalizeEntry(
   }
   if (lines.length === 0) return null;
 
-  return { date, source, memo, lines };
+  const finalMemo = formatLateMemo(memo, lateFrom);
+  return lateFrom
+    ? { date, source, memo: finalMemo, lateFrom, lines }
+    : { date, source, memo: finalMemo, lines };
 }
 
 function expenseMemo(name: string, payee: string | null): string {
@@ -383,6 +401,7 @@ export function buildJournal(records: JournalRecords, chart: EffectiveChart): Jo
         `${inv.number} · ${inv.tenantName}`,
         postings,
         chart,
+        inv.lateFrom,
       ),
     );
   }
@@ -445,13 +464,15 @@ export function buildJournal(records: JournalRecords, chart: EffectiveChart): Jo
           { key: 'TENANT_CREDIT', signed: -pay.amount, propertyId: null },
         ],
         chart,
+        pay.lateFrom,
       ),
     );
   }
 
   for (const alloc of records.allocations) {
     const date =
-      alloc.paymentDate >= alloc.invoiceIssueDate ? alloc.paymentDate : alloc.invoiceIssueDate;
+      alloc.postingDate ??
+      (alloc.paymentDate >= alloc.invoiceIssueDate ? alloc.paymentDate : alloc.invoiceIssueDate);
     push(
       finalizeEntry(
         date,
@@ -462,6 +483,7 @@ export function buildJournal(records: JournalRecords, chart: EffectiveChart): Jo
           { key: 'RECEIVABLES', signed: -alloc.amount, propertyId: alloc.propertyId },
         ],
         chart,
+        alloc.lateFrom,
       ),
     );
   }
@@ -511,6 +533,7 @@ export function buildJournal(records: JournalRecords, chart: EffectiveChart): Jo
           { key: creditKey, signed: -exp.amount, propertyId: exp.propertyId },
         ],
         chart,
+        exp.lateFrom,
       ),
     );
   }
@@ -557,6 +580,7 @@ export function buildJournal(records: JournalRecords, chart: EffectiveChart): Jo
         `${vb.number} · ${vb.expenseName} · ${vb.vendorName}`,
         postings,
         chart,
+        vb.lateFrom,
       ),
     );
   }
@@ -569,9 +593,10 @@ export function buildJournal(records: JournalRecords, chart: EffectiveChart): Jo
     switch (le.kind) {
       case 'COLLECTION': {
         const date =
-          le.invoiceIssueDate && le.invoiceIssueDate > le.occurredAt
+          le.postingDate ??
+          (le.invoiceIssueDate && le.invoiceIssueDate > le.occurredAt
             ? le.invoiceIssueDate
-            : le.occurredAt;
+            : le.occurredAt);
         const otherKey =
           le.paidDirectlyToLandlord && le.paymentMethod
             ? resolveCashInKey(le.paymentMethod, le.paymentChannelId, chart)
@@ -586,6 +611,7 @@ export function buildJournal(records: JournalRecords, chart: EffectiveChart): Jo
               { key: 'LANDLORD_PAYABLE', signed: -le.amount, propertyId: le.propertyId },
             ],
             chart,
+            le.lateFrom,
           ),
         );
         break;
@@ -593,7 +619,7 @@ export function buildJournal(records: JournalRecords, chart: EffectiveChart): Jo
       case 'COMMISSION': {
         push(
           finalizeEntry(
-            le.occurredAt,
+            le.postingDate ?? le.occurredAt,
             { kind: 'LANDLORD_COMMISSION', id: le.id, number },
             memo,
             [
@@ -601,6 +627,7 @@ export function buildJournal(records: JournalRecords, chart: EffectiveChart): Jo
               { key: 'INCOME_COMMISSION', signed: le.amount, propertyId: le.propertyId },
             ],
             chart,
+            le.lateFrom,
           ),
         );
         break;
@@ -609,7 +636,7 @@ export function buildJournal(records: JournalRecords, chart: EffectiveChart): Jo
         const expKey = `EXPENSE:${le.expenseCategory ?? 'OTHER'}`;
         push(
           finalizeEntry(
-            le.occurredAt,
+            le.postingDate ?? le.occurredAt,
             { kind: 'LANDLORD_EXPENSE', id: le.id, number },
             memo,
             [
@@ -617,6 +644,7 @@ export function buildJournal(records: JournalRecords, chart: EffectiveChart): Jo
               { key: expKey, signed: le.amount, propertyId: le.propertyId },
             ],
             chart,
+            le.lateFrom,
           ),
         );
         break;
@@ -624,7 +652,7 @@ export function buildJournal(records: JournalRecords, chart: EffectiveChart): Jo
       case 'DEPOSIT': {
         push(
           finalizeEntry(
-            le.occurredAt,
+            le.postingDate ?? le.occurredAt,
             { kind: 'LANDLORD_DEPOSIT', id: le.id, number },
             memo,
             [
@@ -632,6 +660,7 @@ export function buildJournal(records: JournalRecords, chart: EffectiveChart): Jo
               { key: 'LANDLORD_PAYABLE', signed: -le.amount, propertyId: le.propertyId },
             ],
             chart,
+            le.lateFrom,
           ),
         );
         break;
@@ -639,7 +668,7 @@ export function buildJournal(records: JournalRecords, chart: EffectiveChart): Jo
       case 'ADJUSTMENT': {
         push(
           finalizeEntry(
-            le.occurredAt,
+            le.postingDate ?? le.occurredAt,
             { kind: 'LANDLORD_ADJUSTMENT', id: le.id, number },
             memo,
             [
@@ -647,6 +676,7 @@ export function buildJournal(records: JournalRecords, chart: EffectiveChart): Jo
               { key: 'LANDLORD_ADJUSTMENTS', signed: le.amount, propertyId: le.propertyId },
             ],
             chart,
+            le.lateFrom,
           ),
         );
         break;
@@ -654,7 +684,7 @@ export function buildJournal(records: JournalRecords, chart: EffectiveChart): Jo
       case 'REMITTANCE': {
         push(
           finalizeEntry(
-            le.occurredAt,
+            le.postingDate ?? le.occurredAt,
             { kind: 'REMITTANCE', id: le.id, number },
             memo,
             [
@@ -666,6 +696,7 @@ export function buildJournal(records: JournalRecords, chart: EffectiveChart): Jo
               },
             ],
             chart,
+            le.lateFrom,
           ),
         );
         break;
@@ -687,6 +718,7 @@ export function buildJournal(records: JournalRecords, chart: EffectiveChart): Jo
             { key: 'STAY_INCOME', signed: -sp.amount, propertyId: sp.propertyId },
           ],
           chart,
+          sp.lateFrom,
         ),
       );
     } else {
@@ -703,6 +735,7 @@ export function buildJournal(records: JournalRecords, chart: EffectiveChart): Jo
             { key: creditKey, signed: -sp.amount, propertyId: sp.propertyId },
           ],
           chart,
+          sp.lateFrom,
         ),
       );
     }
@@ -758,6 +791,7 @@ export function buildJournal(records: JournalRecords, chart: EffectiveChart): Jo
           { key: `FUND:${adj.fundId}`, signed: -adj.amount, propertyId: adj.propertyId },
         ],
         chart,
+        adj.lateFrom,
       ),
     );
   }

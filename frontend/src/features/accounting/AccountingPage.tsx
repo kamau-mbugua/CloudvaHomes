@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { EmptyState } from '../../components/EmptyState';
 import { TableSkeleton } from '../../components/Loading';
-import { useCan } from '../../lib/auth/useAuth';
-import { formatDateTime } from '../../lib/dates';
+import { useCan, useSession } from '../../lib/auth/useAuth';
+import { formatDateTime, formatDay } from '../../lib/dates';
 import { formatKES } from '../../lib/money';
 import { formatPeriod, isPeriod } from '../../lib/periods';
 import { useToast } from '../../lib/useToast';
@@ -13,9 +13,15 @@ import {
   useAccountingChart,
   useAccountingExports,
   useAccountingJournal,
+  useAccountingLocks,
   useAccountingTrialBalance,
+  useApproveUnlock,
+  useBooksUnlockRule,
   useDownloadJournalExport,
+  useLockBooks,
+  useRejectUnlock,
   useSaveAccountingChart,
+  useUnlockBooks,
 } from './api';
 import {
   ACCOUNT_TYPE_LABELS,
@@ -26,7 +32,11 @@ import {
   defaultPastelPeriod,
   isPropertyScopeError,
   isValidPastelPeriod,
+  isValidUnlockReason,
+  lockStatusSentence,
+  lockableMonths,
   readAccountingTab,
+  unlockTargets,
   validateChartDraft,
 } from './rules';
 import type { AccountingTab } from './rules';
@@ -34,16 +44,20 @@ import type {
   AccountMappingView,
   AccountType,
   AccountingChartResponse,
+  AccountingLocksResponse,
   ChartAccountView,
   ExportFormatOption,
   IifDateOrder,
   JournalExportRowView,
+  JournalLockStatus,
+  PeriodLockEventView,
 } from './types';
 
 const TABS: { id: AccountingTab; label: string }[] = [
   { id: 'trial-balance', label: 'Trial balance' },
   { id: 'journal', label: 'Journal' },
   { id: 'chart', label: 'Chart of accounts' },
+  { id: 'locks', label: 'Locks' },
 ];
 
 const ACCOUNT_TYPES: AccountType[] = ['ASSET', 'LIABILITY', 'EQUITY', 'INCOME', 'EXPENSE'];
@@ -75,7 +89,7 @@ export function AccountingPage() {
           ))}
         </div>
 
-        {tab !== 'chart' ? (
+        {tab !== 'chart' && tab !== 'locks' ? (
           <div className="ad__filters" style={{ margin: 0 }}>
             <MonthPicker
               value={period}
@@ -89,6 +103,25 @@ export function AccountingPage() {
       {tab === 'trial-balance' ? <TrialBalanceTab period={period} /> : null}
       {tab === 'journal' ? <JournalTab period={period} /> : null}
       {tab === 'chart' ? <ChartTab /> : null}
+      {tab === 'locks' ? <LocksTab /> : null}
+    </div>
+  );
+}
+
+function LockStatusBanner({ lock }: { lock: JournalLockStatus | null }) {
+  if (!lock) return null;
+  return (
+    <div style={{ display: 'grid', gap: '0.5rem' }}>
+      <p className="ad__sub" style={{ margin: 0 }}>
+        Locked on {formatDay(lock.lockedAt.slice(0, 10))} by {lock.lockedBy.name || 'staff'}.
+      </p>
+      {lock.changedSinceLocked ? (
+        <p className="ad__warn" role="status" style={{ margin: 0 }}>
+          This month&apos;s journal has changed since it was locked: the chart, a charge, an
+          agreement or a channel was edited. Export it again if your accounting system needs to
+          match.
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -120,46 +153,52 @@ function TrialBalanceTab({ period }: { period: string }) {
   const data = q.data.data;
   if (data.rows.length === 0) {
     return (
-      <div className="ad__tablewrap">
-        <EmptyState
-          title={`No entries in ${formatPeriod(period)}`}
-          detail="Invoices, payments, expenses and deposits dated in this month will appear here."
-        />
+      <div style={{ display: 'grid', gap: '0.75rem' }}>
+        <LockStatusBanner lock={data.lock} />
+        <div className="ad__tablewrap">
+          <EmptyState
+            title={`No entries in ${formatPeriod(period)}`}
+            detail="Invoices, payments, expenses and deposits dated in this month will appear here."
+          />
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="ad__tablewrap">
-      <table className="ad__table">
-        <thead>
-          <tr>
-            <th>Code</th>
-            <th>Account</th>
-            <th>Type</th>
-            <th className="num">Debit</th>
-            <th className="num">Credit</th>
-          </tr>
-        </thead>
-        <tbody>
-          {data.rows.map((r) => (
-            <tr key={r.code}>
-              <td><code>{r.code}</code></td>
-              <td>{r.name}</td>
-              <td>{ACCOUNT_TYPE_LABELS[r.type]}</td>
-              <td className="num">{r.debit > 0 ? formatKES(r.debit) : '—'}</td>
-              <td className="num">{r.credit > 0 ? formatKES(r.credit) : '—'}</td>
+    <div style={{ display: 'grid', gap: '0.75rem' }}>
+      <LockStatusBanner lock={data.lock} />
+      <div className="ad__tablewrap">
+        <table className="ad__table">
+          <thead>
+            <tr>
+              <th>Code</th>
+              <th>Account</th>
+              <th>Type</th>
+              <th className="num">Debit</th>
+              <th className="num">Credit</th>
             </tr>
-          ))}
-        </tbody>
-        <tfoot>
-          <tr>
-            <th colSpan={3}>Total</th>
-            <th className="num">{formatKES(data.totals.debit)}</th>
-            <th className="num">{formatKES(data.totals.credit)}</th>
-          </tr>
-        </tfoot>
-      </table>
+          </thead>
+          <tbody>
+            {data.rows.map((r) => (
+              <tr key={r.code}>
+                <td><code>{r.code}</code></td>
+                <td>{r.name}</td>
+                <td>{ACCOUNT_TYPE_LABELS[r.type]}</td>
+                <td className="num">{r.debit > 0 ? formatKES(r.debit) : '—'}</td>
+                <td className="num">{r.credit > 0 ? formatKES(r.credit) : '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr>
+              <th colSpan={3}>Total</th>
+              <th className="num">{formatKES(data.totals.debit)}</th>
+              <th className="num">{formatKES(data.totals.credit)}</th>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
     </div>
   );
 }
@@ -384,6 +423,8 @@ function JournalTab({ period }: { period: string }) {
         onDownload={handleDownload}
       />
 
+      {q.data?.data.lock ? <LockStatusBanner lock={q.data.data.lock} /> : null}
+
       {q.isPending ? (
         <TableSkeleton />
       ) : q.isError ? (
@@ -438,14 +479,29 @@ function JournalTab({ period }: { period: string }) {
   );
 }
 
-function JournalEntryRows({ entry }: { entry: { date: string; source: { kind: string; id: string; number: string }; memo: string; lines: { code: string; name: string; debit: number; credit: number }[] } }) {
+export function JournalEntryRows({
+  entry,
+}: {
+  entry: {
+    date: string;
+    source: { kind: string; id: string; number: string };
+    memo: string;
+    lateFrom?: string;
+    lines: { code: string; name: string; debit: number; credit: number }[];
+  };
+}) {
   return (
     <>
       <tr style={{ background: 'var(--secondary)' }}>
         <td><strong>{entry.date}</strong></td>
         <td colSpan={3}>
-          <strong>{entry.memo}</strong>{' '}
-          <span className="ad__sub">({entry.source.kind.replace(/_/g, ' ').toLowerCase()})</span>
+          <div>
+            <strong>{entry.memo}</strong>{' '}
+            <span className="ad__sub">({entry.source.kind.replace(/_/g, ' ').toLowerCase()})</span>
+          </div>
+          {entry.lateFrom ? (
+            <div className="ad__sub">dated {formatDay(entry.lateFrom)}, booked late</div>
+          ) : null}
         </td>
       </tr>
       {entry.lines.map((line, i) => (
@@ -465,11 +521,24 @@ function JournalEntryRows({ entry }: { entry: { date: string; source: { kind: st
 function ChartTab() {
   const canManage = useCan('accounting:manage');
   const q = useAccountingChart();
+  const locksQ = useAccountingLocks(!q.isError || !isPropertyScopeError(q.error));
 
   if (q.isPending) return <TableSkeleton />;
   if (q.isError) return <AccountingQueryError error={q.error} />;
 
-  return <ChartEditor key={JSON.stringify(q.data.data)} initial={q.data.data} canManage={canManage} />;
+  const hasLocks = Boolean(locksQ.data?.data.throughPeriod);
+
+  return (
+    <div style={{ display: 'grid', gap: '1rem' }}>
+      {hasLocks ? (
+        <p className="ad__warn" role="status" style={{ margin: 0 }}>
+          Locked months are rebuilt with the current chart. Changing a code or a mapping changes
+          their journals, and they will show as changed since locked.
+        </p>
+      ) : null}
+      <ChartEditor key={JSON.stringify(q.data.data)} initial={q.data.data} canManage={canManage} />
+    </div>
+  );
 }
 
 function ChartEditor({
@@ -786,5 +855,346 @@ function ChartEditor({
         ))}
       </section>
     </div>
+  );
+}
+
+function lockEventSummary(ev: Pick<PeriodLockEventView, 'kind' | 'throughPeriod'>): string {
+  if (ev.kind === 'LOCK') {
+    return ev.throughPeriod ? `Locked through ${formatPeriod(ev.throughPeriod)}` : 'Locked';
+  }
+  return ev.throughPeriod ? `Unlocked to ${formatPeriod(ev.throughPeriod)}` : 'Unlocked everything';
+}
+
+export interface LocksPanelProps {
+  data: AccountingLocksResponse;
+  canManage: boolean;
+  currentUserId: string | null;
+  unlockRuleOn: boolean;
+  lockOptions: readonly string[];
+  unlockOptions: readonly (string | null)[];
+  selectedLockMonth: string;
+  selectedUnlockTarget: string;
+  unlockReason: string;
+  busy: boolean;
+  errorMessage: string | null;
+  onSelectLockMonth: (next: string) => void;
+  onSelectUnlockTarget: (next: string) => void;
+  onUnlockReasonChange: (next: string) => void;
+  onLock: () => void;
+  onUnlock: () => void;
+  onApprove: (id: string) => void;
+  onReject: (id: string) => void;
+}
+
+export function LocksPanel({
+  data,
+  canManage,
+  currentUserId,
+  unlockRuleOn,
+  lockOptions,
+  unlockOptions,
+  selectedLockMonth,
+  selectedUnlockTarget,
+  unlockReason,
+  busy,
+  errorMessage,
+  onSelectLockMonth,
+  onSelectUnlockTarget,
+  onUnlockReasonChange,
+  onLock,
+  onUnlock,
+  onApprove,
+  onReject,
+}: LocksPanelProps) {
+  const pending = data.pending;
+  const isRequester = Boolean(pending && currentUserId && pending.requestedBy.id === currentUserId);
+
+  return (
+    <div style={{ display: 'grid', gap: '1.25rem' }}>
+      <section className="ad__tablewrap" style={{ padding: '1rem', display: 'grid', gap: '0.5rem' }}>
+        <h2 style={{ margin: 0, fontSize: '1.05rem' }}>{lockStatusSentence(data.throughPeriod)}</h2>
+        <p className="ad__sub" style={{ margin: 0 }}>
+          Locked months keep their journal entries fixed. Backdated records added later are booked
+          on the first day of the first open month.
+        </p>
+      </section>
+
+      {errorMessage ? (
+        <p className="ad__error" role="alert" style={{ margin: 0 }}>
+          {errorMessage}
+        </p>
+      ) : null}
+
+      {pending ? (
+        <section
+          className="ad__tablewrap"
+          style={{ padding: '1rem', display: 'grid', gap: '0.65rem' }}
+          aria-label="Pending unlock request"
+        >
+          <h3 style={{ margin: 0, fontSize: '0.98rem' }}>
+            Pending unlock: {lockEventSummary(pending)}
+          </h3>
+          <p className="ad__sub" style={{ margin: 0 }}>
+            Asked by <strong>{pending.requestedBy.name || 'staff'}</strong> on{' '}
+            {formatDateTime(pending.createdAt)}
+          </p>
+          {pending.reason ? <p style={{ margin: 0 }}>{pending.reason}</p> : null}
+          {canManage ? (
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              {isRequester ? (
+                <button
+                  type="button"
+                  className="nx-btn"
+                  disabled={busy}
+                  onClick={() => onReject(pending.id)}
+                >
+                  Withdraw
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="nx-btn nx-btn--primary"
+                    disabled={busy}
+                    onClick={() => onApprove(pending.id)}
+                  >
+                    Approve
+                  </button>
+                  <button
+                    type="button"
+                    className="nx-btn"
+                    disabled={busy}
+                    onClick={() => onReject(pending.id)}
+                  >
+                    Reject
+                  </button>
+                </>
+              )}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
+      {canManage ? (
+        <div style={{ display: 'grid', gap: '1rem', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))' }}>
+          {lockOptions.length > 0 ? (
+            <section className="ad__tablewrap" style={{ padding: '1rem', display: 'grid', gap: '0.75rem' }}>
+              <h3 style={{ margin: 0, fontSize: '0.98rem' }}>Lock books</h3>
+              <label style={{ display: 'grid', gap: '0.25rem' }}>
+                <span className="ad__sub">Lock through month</span>
+                <select
+                  className="nx-input"
+                  aria-label="Lock through month"
+                  value={selectedLockMonth}
+                  onChange={(e) => onSelectLockMonth(e.target.value)}
+                >
+                  {lockOptions.map((m) => (
+                    <option key={m} value={m}>
+                      {formatPeriod(m)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div>
+                <button
+                  type="button"
+                  className="nx-btn nx-btn--primary"
+                  disabled={busy || !selectedLockMonth}
+                  onClick={onLock}
+                >
+                  Lock
+                </button>
+              </div>
+            </section>
+          ) : null}
+
+          {data.throughPeriod !== null && !pending ? (
+            <section className="ad__tablewrap" style={{ padding: '1rem', display: 'grid', gap: '0.75rem' }}>
+              <h3 style={{ margin: 0, fontSize: '0.98rem' }}>Unlock books</h3>
+              <label style={{ display: 'grid', gap: '0.25rem' }}>
+                <span className="ad__sub">Unlock to</span>
+                <select
+                  className="nx-input"
+                  aria-label="Unlock to"
+                  value={selectedUnlockTarget}
+                  onChange={(e) => onSelectUnlockTarget(e.target.value)}
+                >
+                  {unlockOptions.map((opt) => (
+                    <option key={opt ?? '__all__'} value={opt ?? ''}>
+                      {opt ? formatPeriod(opt) : 'Unlock everything'}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label style={{ display: 'grid', gap: '0.25rem' }}>
+                <span className="ad__sub">Reason (required)</span>
+                <input
+                  type="text"
+                  className="nx-input"
+                  aria-label="Unlock reason"
+                  placeholder="Why are these months being unlocked?"
+                  value={unlockReason}
+                  onChange={(e) => onUnlockReasonChange(e.target.value)}
+                />
+              </label>
+              <div>
+                <button
+                  type="button"
+                  className="nx-btn"
+                  disabled={busy || !isValidUnlockReason(unlockReason)}
+                  onClick={onUnlock}
+                >
+                  {unlockRuleOn ? 'Ask to unlock' : 'Unlock'}
+                </button>
+              </div>
+            </section>
+          ) : null}
+        </div>
+      ) : null}
+
+      <section style={{ display: 'grid', gap: '0.5rem' }}>
+        <h3 style={{ margin: 0, fontSize: '0.98rem' }}>History</h3>
+        {data.events.length === 0 ? (
+          <div className="ad__tablewrap">
+            <EmptyState title="No lock history yet" detail="Lock and unlock events will appear here." />
+          </div>
+        ) : (
+          <div className="ad__tablewrap">
+            <table className="ad__table">
+              <thead>
+                <tr>
+                  <th>When</th>
+                  <th>Who</th>
+                  <th>What</th>
+                  <th>Reason</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.events.map((ev) => (
+                  <tr key={ev.id}>
+                    <td>{formatDateTime(ev.appliedAt ?? ev.createdAt)}</td>
+                    <td>{ev.requestedBy.name || '—'}</td>
+                    <td>{lockEventSummary(ev)}</td>
+                    <td>{ev.reason ?? '—'}</td>
+                    <td>{ev.status === 'APPLIED' ? 'Applied' : ev.status === 'PENDING' ? 'Pending' : 'Rejected'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function LocksTab() {
+  const { user } = useSession();
+  const canManage = useCan('accounting:manage');
+  const canViewSettings = useCan('settings:view');
+  const toast = useToast();
+
+  const q = useAccountingLocks();
+  const ruleQ = useBooksUnlockRule(canManage && canViewSettings);
+  const lockMut = useLockBooks();
+  const unlockMut = useUnlockBooks();
+  const approveMut = useApproveUnlock();
+  const rejectMut = useRejectUnlock();
+
+  const [lockChoice, setLockChoice] = useState<string>('');
+  const [unlockChoice, setUnlockChoice] = useState<string>('');
+  const [unlockReason, setUnlockReason] = useState('');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  if (q.isPending) return <TableSkeleton />;
+  if (q.isError) return <AccountingQueryError error={q.error} />;
+
+  const data = q.data.data;
+  const lockOpts = lockableMonths(data.throughPeriod);
+  const unlockOpts = unlockTargets(data.throughPeriod);
+  const selectedLock = lockChoice && lockOpts.includes(lockChoice) ? lockChoice : (lockOpts[0] ?? '');
+  const selectedUnlock = unlockChoice;
+  const unlockRuleOn = Boolean(ruleQ.data);
+  const busy = lockMut.isPending || unlockMut.isPending || approveMut.isPending || rejectMut.isPending;
+
+  const handleLock = () => {
+    if (!selectedLock) return;
+    if (
+      !window.confirm(
+        'Records added later for these months will be booked in the first open month. Edits to them will be refused.',
+      )
+    ) {
+      return;
+    }
+    setErrorMsg(null);
+    lockMut.mutate(
+      { throughPeriod: selectedLock },
+      {
+        onSuccess: () => {
+          toast.saved(`Books locked through ${formatPeriod(selectedLock)}.`);
+          setLockChoice('');
+        },
+        onError: (err) => setErrorMsg(accountingErrorMessage(err)),
+      },
+    );
+  };
+
+  const handleUnlock = () => {
+    setErrorMsg(null);
+    unlockMut.mutate(
+      {
+        throughPeriod: selectedUnlock === '' ? null : selectedUnlock,
+        reason: unlockReason.trim(),
+        needsApproval: unlockRuleOn,
+      },
+      {
+        onSuccess: () => {
+          toast.saved(unlockRuleOn ? 'Unlock request sent for approval.' : 'Books unlocked.');
+          setUnlockReason('');
+          setUnlockChoice('');
+        },
+        onError: (err) => setErrorMsg(accountingErrorMessage(err)),
+      },
+    );
+  };
+
+  const handleApprove = (id: string) => {
+    setErrorMsg(null);
+    approveMut.mutate(id, {
+      onSuccess: () => toast.saved('Unlock approved.'),
+      onError: (err) => setErrorMsg(accountingErrorMessage(err)),
+    });
+  };
+
+  const handleReject = (id: string) => {
+    setErrorMsg(null);
+    rejectMut.mutate(id, {
+      onSuccess: () => toast.saved('Unlock request closed.'),
+      onError: (err) => setErrorMsg(accountingErrorMessage(err)),
+    });
+  };
+
+  return (
+    <LocksPanel
+      data={data}
+      canManage={canManage}
+      currentUserId={user?.id ?? null}
+      unlockRuleOn={unlockRuleOn}
+      lockOptions={lockOpts}
+      unlockOptions={unlockOpts}
+      selectedLockMonth={selectedLock}
+      selectedUnlockTarget={selectedUnlock}
+      unlockReason={unlockReason}
+      busy={busy}
+      errorMessage={errorMsg}
+      onSelectLockMonth={setLockChoice}
+      onSelectUnlockTarget={setUnlockChoice}
+      onUnlockReasonChange={setUnlockReason}
+      onLock={handleLock}
+      onUnlock={handleUnlock}
+      onApprove={handleApprove}
+      onReject={handleReject}
+    />
   );
 }

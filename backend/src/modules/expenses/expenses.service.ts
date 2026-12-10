@@ -20,6 +20,7 @@ import { orgContext } from '../auth/decorators.js';
 import { todayInNairobi } from '../billing/billing-math.js';
 import { optionalText } from '../portfolio/fields.js';
 import { PropertiesService } from '../portfolio/properties/properties.service.js';
+import { boundaryAt, formatMonthFull, postingDate } from '../accounting/period-lock.js';
 import { propertyScope } from '../portfolio/property-scope.js';
 import type {
   CreateExpenseDto,
@@ -397,6 +398,45 @@ export class ExpensesService {
       await this.checkUnitProperty(before.propertyId, dto.unitId);
     }
     const fundId = await this.checkFundProperty(before.propertyId, dto.fundId, before.fundId);
+
+    // Phase 24, slice 4: refuse edits that change any field the journal reads when either the
+    // expense's current posting date or its new posting date falls in a currently locked month.
+    const beforeIncurredOn = formatDateOnly(before.incurredOn);
+    const journalFieldChanged =
+      (dto.amount !== undefined && BigInt(dto.amount) !== before.amount) ||
+      (dto.incurredOn !== undefined && dto.incurredOn !== beforeIncurredOn) ||
+      (dto.category !== undefined && dto.category !== before.category) ||
+      (fundId !== undefined && fundId !== before.fundId) ||
+      (dto.name !== undefined && dto.name.trim() !== before.name) ||
+      (dto.payee !== undefined && (optionalText(dto.payee) ?? null) !== (before.payee ?? null));
+
+    if (journalFieldChanged) {
+      const lockEvents = await this.db.periodLockEvent.findMany({
+        where: { status: 'APPLIED' },
+        select: { id: true, status: true, throughPeriod: true, appliedAt: true },
+        orderBy: [{ appliedAt: 'asc' }, { id: 'asc' }],
+      });
+      const currentBoundary = boundaryAt(lockEvents, new Date());
+      if (currentBoundary !== null) {
+        const currentPosting = postingDate(beforeIncurredOn, before.createdAt, lockEvents);
+        const currentPostingPeriod = currentPosting.slice(0, 7);
+        if (currentPostingPeriod <= currentBoundary) {
+          throw AppError.fieldInvalid(
+            'incurredOn',
+            `${formatMonthFull(currentPostingPeriod)} is locked. Void this expense and record it again.`,
+          );
+        }
+        const nextNatural = dto.incurredOn ?? beforeIncurredOn;
+        const nextPosting = postingDate(nextNatural, before.createdAt, lockEvents);
+        const nextPostingPeriod = nextPosting.slice(0, 7);
+        if (nextPostingPeriod <= currentBoundary) {
+          throw AppError.fieldInvalid(
+            'incurredOn',
+            `${formatMonthFull(nextPostingPeriod)} is locked. Void this expense and record it again.`,
+          );
+        }
+      }
+    }
     const row = await this.db.$transaction(async (tx) => {
       const replacing =
         dto.receiptUploadId !== undefined && dto.receiptUploadId !== before.receiptUploadId;

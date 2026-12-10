@@ -31,6 +31,16 @@ export interface JournalLineView {
   propertyId: string | null;
 }
 
+export interface JournalLockStatus {
+  locked: true;
+  lockedAt: string;
+  lockedBy: {
+    id: string;
+    name: string;
+  };
+  changedSinceLocked: boolean | null;
+}
+
 export interface JournalEntryView {
   date: string;
   source: {
@@ -39,6 +49,7 @@ export interface JournalEntryView {
     number: string;
   };
   memo: string;
+  lateFrom?: string;
   lines: JournalLineView[];
 }
 
@@ -49,6 +60,7 @@ export interface JournalResponse {
     debit: number;
     credit: number;
   };
+  lock: JournalLockStatus | null;
 }
 
 export interface TrialBalanceRowView {
@@ -66,6 +78,7 @@ export interface TrialBalanceResponse {
     debit: number;
     credit: number;
   };
+  lock: JournalLockStatus | null;
 }
 
 export type JournalExportFormat = 'CSV' | 'XLSX' | 'PASTEL' | 'IIF';
@@ -91,4 +104,26 @@ export interface JournalExportsResponse {
   period: string;
   currentHash: string;
   exports: JournalExportRowView[];
+}
+
+export type PeriodLockEventKind = 'LOCK' | 'UNLOCK';
+export type PeriodLockEventStatus = 'APPLIED' | 'PENDING' | 'REJECTED';
+
+export interface PeriodLockEventView {
+  id: string;
+  kind: PeriodLockEventKind;
+  throughPeriod: string | null;
+  status: PeriodLockEventStatus;
+  reason: string | null;
+  requestedBy: { id: string; name: string };
+  decidedBy: { id: string; name: string } | null;
+  decidedAt: string | null;
+  appliedAt: string | null;
+  createdAt: string;
+}
+
+export interface AccountingLocksResponse {
+  throughPeriod: string | null;
+  pending: PeriodLockEventView | null;
+  events: PeriodLockEventView[];
 }

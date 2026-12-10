@@ -10,6 +10,7 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 import type { AccountType } from '../../generated/prisma/client.js';
@@ -105,4 +106,24 @@ export class PutChartDto {
   @ValidateNested({ each: true })
   @Type(() => AccountMappingInputDto)
   mappings!: AccountMappingInputDto[];
+}
+
+export class LockPeriodDto {
+  @ApiProperty({ example: '2026-10' })
+  @IsString()
+  @MaxLength(20)
+  throughPeriod!: string;
+}
+
+export class UnlockPeriodDto {
+  @ApiPropertyOptional({ nullable: true, example: '2026-09' })
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  @MaxLength(20)
+  throughPeriod!: string | null;
+
+  @ApiProperty({ example: 'Correcting misclassified repairs expense' })
+  @IsString()
+  @MaxLength(600)
+  reason!: string;
 }

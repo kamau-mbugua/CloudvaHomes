@@ -2,7 +2,13 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../../lib/api/client';
-import { JournalExportPanel, type JournalExportPanelProps } from './AccountingPage';
+import {
+  JournalEntryRows,
+  JournalExportPanel,
+  LocksPanel,
+  type JournalExportPanelProps,
+  type LocksPanelProps,
+} from './AccountingPage';
 import {
   PROPERTY_SCOPE_ACCOUNTING_MESSAGE,
   canRemoveAccount,
@@ -11,7 +17,11 @@ import {
   exportFileName,
   isPropertyScopeError,
   isValidPastelPeriod,
+  isValidUnlockReason,
+  lockStatusSentence,
+  lockableMonths,
   readAccountingTab,
+  unlockTargets,
   validateChartDraft,
   type ChartDraftAccount,
   type ChartDraftMapping,
@@ -208,5 +218,116 @@ describe('accounting rules', () => {
 
     const loadingHtml = renderPanel({ entryCount: 2, isJournalLoading: true });
     expect(loadingHtml).toMatch(/<button[^>]*disabled=""[^>]*>Download<\/button>/);
+  });
+
+  it('computes lockableMonths, unlockTargets, reason check, and lockStatusSentence (test 13)', () => {
+    const now = new Date('2025-05-10T09:00:00+03:00');
+    expect(lockableMonths(null, now, 3)).toEqual(['2025-04', '2025-03', '2025-02']);
+    expect(lockableMonths('2025-02', now, 12)).toEqual(['2025-04', '2025-03']);
+    expect(lockableMonths('2025-04', now, 12)).toEqual([]);
+
+    expect(unlockTargets(null)).toEqual([]);
+    expect(unlockTargets('2025-03', 2)).toEqual(['2025-02', '2025-01', null]);
+
+    expect(isValidUnlockReason('ab')).toBe(false);
+    expect(isValidUnlockReason('   ')).toBe(false);
+    expect(isValidUnlockReason('Fix expense')).toBe(true);
+    expect(isValidUnlockReason('a'.repeat(501))).toBe(false);
+
+    expect(lockStatusSentence(null)).toBe('No months are locked');
+    expect(lockStatusSentence('2025-03')).toBe('Books are locked through March 2025');
+  });
+
+  it('renders Ask to unlock when rule is on, hides Approve from requester, and shows late marker on entry (test 14)', () => {
+    const baseLockProps: LocksPanelProps = {
+      data: {
+        throughPeriod: '2025-03',
+        pending: null,
+        events: [],
+      },
+      canManage: true,
+      currentUserId: 'user-a',
+      unlockRuleOn: true,
+      lockOptions: ['2025-04'],
+      unlockOptions: ['2025-02', null],
+      selectedLockMonth: '2025-04',
+      selectedUnlockTarget: '2025-02',
+      unlockReason: 'Correcting March repairs',
+      busy: false,
+      errorMessage: null,
+      onSelectLockMonth: () => {},
+      onSelectUnlockTarget: () => {},
+      onUnlockReasonChange: () => {},
+      onLock: () => {},
+      onUnlock: () => {},
+      onApprove: () => {},
+      onReject: () => {},
+    };
+
+    const withRuleHtml = renderToStaticMarkup(createElement(LocksPanel, baseLockProps));
+    expect(withRuleHtml).toContain('Ask to unlock');
+
+    const withoutRuleHtml = renderToStaticMarkup(
+      createElement(LocksPanel, { ...baseLockProps, unlockRuleOn: false }),
+    );
+    expect(withoutRuleHtml).not.toContain('Ask to unlock');
+    expect(withoutRuleHtml).toContain('>Unlock<');
+
+    const pendingEvent = {
+      id: 'ev-1',
+      kind: 'UNLOCK' as const,
+      throughPeriod: '2025-02',
+      status: 'PENDING' as const,
+      reason: 'Fix March',
+      requestedBy: { id: 'user-a', name: 'Alice' },
+      decidedBy: null,
+      decidedAt: null,
+      appliedAt: null,
+      createdAt: '2025-04-05T09:00:00.000Z',
+    };
+
+    // Requester sees Withdraw, NOT Approve
+    const requesterHtml = renderToStaticMarkup(
+      createElement(LocksPanel, {
+        ...baseLockProps,
+        data: { throughPeriod: '2025-03', pending: pendingEvent, events: [pendingEvent] },
+        currentUserId: 'user-a',
+      }),
+    );
+    expect(requesterHtml).toContain('Withdraw');
+    expect(requesterHtml).not.toContain('>Approve<');
+
+    // Second approver sees Approve & Reject
+    const approverHtml = renderToStaticMarkup(
+      createElement(LocksPanel, {
+        ...baseLockProps,
+        data: { throughPeriod: '2025-03', pending: pendingEvent, events: [pendingEvent] },
+        currentUserId: 'user-b',
+      }),
+    );
+    expect(approverHtml).toContain('>Approve<');
+    expect(approverHtml).toContain('>Reject<');
+
+    // Late marker on JournalEntryRows
+    const lateEntryHtml = renderToStaticMarkup(
+      createElement(
+        'table',
+        null,
+        createElement(
+          'tbody',
+          null,
+          createElement(JournalEntryRows, {
+            entry: {
+              date: '2025-04-01',
+              source: { kind: 'EXPENSE', id: 'e1', number: 'e1' },
+              memo: 'Pipe fix (dated 14/03/2025, booked late)',
+              lateFrom: '2025-03-14',
+              lines: [{ code: '5000', name: 'Repairs', debit: 10000, credit: 0 }],
+            },
+          }),
+        ),
+      ),
+    );
+    expect(lateEntryHtml).toContain('dated 14 Mar 2025, booked late');
   });
 });

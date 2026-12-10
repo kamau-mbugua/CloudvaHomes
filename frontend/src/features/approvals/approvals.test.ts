@@ -4,20 +4,47 @@ import { actionLink } from '../reports/rules';
 import {
   APPROVALS_NAV_PERMISSIONS,
   MAX_APPROVAL_MIN_AMOUNT,
+  PENDING_APPROVAL_STEP,
   approvalStaffWarning,
   approvalsPendingLabel,
   describeApprovalRule,
+  formatPendingApprovalAmount,
   minAmountToInput,
   parseApprovalMinInput,
   visibleApprovalRuleKinds,
 } from './approvalRules';
 
 describe('visibleApprovalRuleKinds', () => {
-  it('shows remittances, deposit refunds and work orders to agencies, deposit refunds and work orders to landlords, and none to hosts', () => {
-    expect(visibleApprovalRuleKinds('AGENCY')).toEqual(['REMITTANCE', 'DEPOSIT_REFUND', 'WORK_ORDER']);
-    expect(visibleApprovalRuleKinds('LANDLORD')).toEqual(['DEPOSIT_REFUND', 'WORK_ORDER']);
-    expect(visibleApprovalRuleKinds('HOST')).toEqual([]);
+  it('shows remittances to agencies, rent rules to landlords, and books unlock to every org kind', () => {
+    expect(visibleApprovalRuleKinds('AGENCY')).toEqual([
+      'REMITTANCE',
+      'DEPOSIT_REFUND',
+      'WORK_ORDER',
+      'BOOKS_UNLOCK',
+    ]);
+    expect(visibleApprovalRuleKinds('LANDLORD')).toEqual([
+      'DEPOSIT_REFUND',
+      'WORK_ORDER',
+      'BOOKS_UNLOCK',
+    ]);
+    expect(visibleApprovalRuleKinds('HOST')).toEqual(['BOOKS_UNLOCK']);
     expect(visibleApprovalRuleKinds(null)).toEqual([]);
+  });
+});
+
+describe('BOOKS_UNLOCK_APPROVE display on ApprovalsPage', () => {
+  it('has step metadata with Asked by prefix and formats Amount as em-dash', () => {
+    expect(PENDING_APPROVAL_STEP.BOOKS_UNLOCK_APPROVE).toEqual({
+      label: 'Unlock books · Approve',
+      actionLabel: 'Review & approve',
+      byPrefix: 'Asked by',
+    });
+    expect(
+      formatPendingApprovalAmount({ kind: 'BOOKS_UNLOCK_APPROVE', amount: 0 }),
+    ).toBe('—');
+    expect(
+      formatPendingApprovalAmount({ kind: 'REMITTANCE_APPROVE', amount: 500_000 }),
+    ).toContain('5,000');
   });
 });
 
@@ -95,7 +122,7 @@ describe('menu visibility for Approvals', () => {
     for (const perm of APPROVALS_NAV_PERMISSIONS) {
       expect(hasApprovals([perm], 'AGENCY')).toBe(true);
       expect(hasApprovals([perm], 'LANDLORD')).toBe(true);
-      expect(hasApprovals([perm], 'HOST')).toBe(false);
+      expect(hasApprovals([perm], 'HOST')).toBe(true);
     }
 
     expect(hasApprovals([], 'AGENCY')).toBe(false);

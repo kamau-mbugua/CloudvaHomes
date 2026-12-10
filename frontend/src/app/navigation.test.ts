@@ -163,6 +163,7 @@ describe('filterNav', () => {
           'remittances:pay',
           'payments:refund',
           'work-orders:approve',
+          'accounting:manage',
         ]);
       } else expect(d.permission).toMatch(/^[a-z-]+:view$/);
     }

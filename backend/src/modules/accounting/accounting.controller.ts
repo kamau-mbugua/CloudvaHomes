@@ -1,9 +1,26 @@
-import { Body, Controller, Get, Put, Query, Res } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Put,
+  Query,
+  Res,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { ok } from '../../common/http/response.js';
 import { RequireOrg, RequirePermission } from '../auth/decorators.js';
-import { ExportJournalQueryDto, PeriodQueryDto, PutChartDto } from './accounting.dto.js';
+import {
+  ExportJournalQueryDto,
+  LockPeriodDto,
+  PeriodQueryDto,
+  PutChartDto,
+  UnlockPeriodDto,
+} from './accounting.dto.js';
 import { AccountingService } from './accounting.service.js';
 
 @ApiTags('Accounting')
@@ -51,5 +68,37 @@ export class AccountingController {
   @RequirePermission('accounting:view')
   async listExports(@Query() q: PeriodQueryDto) {
     return ok(await this.accounting.listExports(q.period));
+  }
+
+  @Get('locks')
+  @RequirePermission('accounting:view')
+  async listLocks() {
+    return ok(await this.accounting.listLocks());
+  }
+
+  @Post('locks')
+  @RequirePermission('accounting:manage')
+  async lock(@Body() dto: LockPeriodDto) {
+    return ok(await this.accounting.lock(dto));
+  }
+
+  @Post('unlock')
+  @RequirePermission('accounting:manage')
+  async unlock(@Body() dto: UnlockPeriodDto) {
+    return ok(await this.accounting.unlock(dto));
+  }
+
+  @Post('unlock/:id/approve')
+  @HttpCode(200)
+  @RequirePermission('accounting:manage')
+  async approveUnlock(@Param('id', ParseUUIDPipe) id: string) {
+    return ok(await this.accounting.approveUnlock(id));
+  }
+
+  @Post('unlock/:id/reject')
+  @HttpCode(200)
+  @RequirePermission('accounting:manage')
+  async rejectUnlock(@Param('id', ParseUUIDPipe) id: string) {
+    return ok(await this.accounting.rejectUnlock(id));
   }
 }

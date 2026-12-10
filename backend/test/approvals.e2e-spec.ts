@@ -373,6 +373,12 @@ describe('Phase 26 slice 3 — approval rules for money going out (e2e)', () => 
         peopleWhoCanApprove: 1,
         peopleWhoCanRelease: 1,
       },
+      {
+        kind: 'BOOKS_UNLOCK',
+        rule: null,
+        peopleWhoCanApprove: 1,
+        peopleWhoCanRelease: 1,
+      },
     ]);
 
     // Invite an accountant (has payments:refund and remittances:pay by default, or custom role) to verify people counts update.
@@ -385,6 +391,7 @@ describe('Phase 26 slice 3 — approval rules for money going out (e2e)', () => 
       { kind: 'REMITTANCE', rule: null, peopleWhoCanApprove: 2, peopleWhoCanRelease: 1 },
       { kind: 'DEPOSIT_REFUND', rule: null, peopleWhoCanApprove: 2, peopleWhoCanRelease: 2 },
       { kind: 'WORK_ORDER', rule: null, peopleWhoCanApprove: 1, peopleWhoCanRelease: 1 },
+      { kind: 'BOOKS_UNLOCK', rule: null, peopleWhoCanApprove: 1, peopleWhoCanRelease: 1 },
     ]);
 
     // PUT without step-up -> 403 STEP_UP_REQUIRED.

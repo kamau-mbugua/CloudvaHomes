@@ -115,7 +115,13 @@ describe('actionLink', () => {
     expect(actionLink('NOTICE_ENDING')).toMatchObject({ to: '/app/tenancies?status=NOTICE', permission: 'tenancies:view' });
     expect(actionLink('APPROVALS_PENDING', { amount: 250_000 })).toMatchObject({
       to: '/app/approvals',
-      anyPermission: ['remittances:approve', 'remittances:pay', 'payments:refund', 'work-orders:approve'],
+      anyPermission: [
+        'remittances:approve',
+        'remittances:pay',
+        'payments:refund',
+        'work-orders:approve',
+        'accounting:manage',
+      ],
     });
     expect(actionLink('LEASES_EXPIRING')).toMatchObject({ to: '/app/tenancies?expiring=60', permission: 'tenancies:view' });
     expect(actionLink('MOVE_OUTS_THIS_WEEK')).toMatchObject({ to: '/app/tenancies?leaving=7', permission: 'tenancies:view' });

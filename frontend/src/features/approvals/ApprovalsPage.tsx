@@ -6,11 +6,14 @@ import { Pager } from '../../components/Pager';
 import { api } from '../../lib/api/client';
 import type { PageEnvelope } from '../../lib/api/types';
 import { formatDateTime } from '../../lib/dates';
-import { formatKES } from '../../lib/money';
 import { useDocumentTitle } from '../../lib/pageTitle';
 import { useListFilters } from '../portfolio/hooks';
 import { portfolioErrorMessage } from '../portfolio/api';
-import { PENDING_APPROVAL_STEP, type PendingApprovalItem } from './approvalRules';
+import {
+  PENDING_APPROVAL_STEP,
+  formatPendingApprovalAmount,
+  type PendingApprovalItem,
+} from './approvalRules';
 
 const PAGE_SIZE = 25;
 
@@ -74,7 +77,7 @@ export function ApprovalsPage() {
                       {meta.byPrefix} {who}
                       <span className="ad__sub">{formatDateTime(item.requestedAt)}</span>
                     </td>
-                    <td className="num">{formatKES(item.amount)}</td>
+                    <td className="num">{formatPendingApprovalAmount(item)}</td>
                     <td className="num">
                       <Link className="nx-btn nx-btn--sm" to={item.link}>
                         {meta.actionLabel}

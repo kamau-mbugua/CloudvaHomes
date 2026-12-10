@@ -8,6 +8,27 @@ import type {
   JournalExportFormat,
 } from './types';
 
+const FULL_MONTH_NAMES = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+] as const;
+
+function formatMonthFull(period: string): string {
+  const year = period.slice(0, 4);
+  const idx = Number(period.slice(5, 7)) - 1;
+  return `${FULL_MONTH_NAMES[idx] ?? period.slice(5, 7)} ${year}`;
+}
+
 export const PROPERTY_SCOPE_ACCOUNTING_MESSAGE =
   "The accounting pages cover the whole organisation, so they're open only to staff who can see every property.";
 
@@ -26,10 +47,10 @@ export const ACCOUNT_TYPE_LABELS: Record<AccountType, string> = {
   EXPENSE: 'Expense',
 };
 
-export type AccountingTab = 'trial-balance' | 'journal' | 'chart';
+export type AccountingTab = 'trial-balance' | 'journal' | 'chart' | 'locks';
 
 export function readAccountingTab(raw: string): AccountingTab {
-  if (raw === 'journal' || raw === 'chart') return raw;
+  if (raw === 'journal' || raw === 'chart' || raw === 'locks') return raw;
   return 'trial-balance';
 }
 
@@ -189,4 +210,60 @@ export function exportFileName(period: string, format: ExportFormatOption): stri
     case 'iif':
       return `journal-${period}.iif`;
   }
+}
+
+function prevMonth(period: string): string {
+  const y = Number(period.slice(0, 4));
+  const m = Number(period.slice(5, 7));
+  if (m === 1) return `${String(y - 1).padStart(4, '0')}-12`;
+  return `${String(y).padStart(4, '0')}-${String(m - 1).padStart(2, '0')}`;
+}
+
+/**
+ * Ended months after `currentBoundary`, newest first (up to `limit` months, default 24).
+ */
+export function lockableMonths(
+  currentBoundary: string | null,
+  now = new Date(),
+  limit = 24,
+): string[] {
+  const lastEnded = defaultAccountingPeriod(now);
+  const out: string[] = [];
+  let cur = lastEnded;
+  while (out.length < limit && (currentBoundary === null || cur > currentBoundary)) {
+    out.push(cur);
+    cur = prevMonth(cur);
+  }
+  return out;
+}
+
+/**
+ * Earlier months that `currentBoundary` can be unlocked to, newest first (up to `limit` months),
+ * followed by `null` ("Unlock everything"). Empty when nothing is locked.
+ */
+export function unlockTargets(
+  currentBoundary: string | null,
+  limit = 24,
+): (string | null)[] {
+  if (currentBoundary === null) return [];
+  const out: (string | null)[] = [];
+  let cur = prevMonth(currentBoundary);
+  for (let i = 0; i < limit; i++) {
+    out.push(cur);
+    cur = prevMonth(cur);
+  }
+  out.push(null);
+  return out;
+}
+
+/** Unlock reason must be 3–500 characters after trimming. */
+export function isValidUnlockReason(raw: string): boolean {
+  const len = raw.trim().length;
+  return len >= 3 && len <= 500;
+}
+
+/** Status sentence for the Locks tab. */
+export function lockStatusSentence(throughPeriod: string | null): string {
+  if (!throughPeriod) return 'No months are locked';
+  return `Books are locked through ${formatMonthFull(throughPeriod)}`;
 }

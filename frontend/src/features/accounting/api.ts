@@ -6,12 +6,14 @@ import { exportFileName } from './rules';
 import type {
   AccountType,
   AccountingChartResponse,
+  AccountingLocksResponse,
   ExportFormatOption,
   IifDateOrder,
   JournalExportsResponse,
   JournalResponse,
   TrialBalanceResponse,
 } from './types';
+import type { ApprovalRuleSummary } from '../approvals/approvalRules';
 
 export const accountingKeys = {
   all: ['accounting'] as const,
@@ -19,6 +21,7 @@ export const accountingKeys = {
   journal: (period: string) => ['accounting', 'journal', period] as const,
   trialBalance: (period: string) => ['accounting', 'trial-balance', period] as const,
   exports: (period: string) => ['accounting', 'exports', period] as const,
+  locks: ['accounting', 'locks'] as const,
 };
 
 export function accountingErrorMessage(error: unknown): string {
@@ -98,6 +101,92 @@ export function useSaveAccountingChart() {
     }) => api.put<DataEnvelope<AccountingChartResponse>>('/accounting/chart', body),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: accountingKeys.all });
+    },
+  });
+}
+
+export function useAccountingLocks(enabled = true) {
+  return useQuery({
+    queryKey: accountingKeys.locks,
+    queryFn: () => api.get<DataEnvelope<AccountingLocksResponse>>('/accounting/locks'),
+    enabled,
+  });
+}
+
+export function useBooksUnlockRule(enabled = true) {
+  return useQuery({
+    queryKey: ['approval-rules'] as const,
+    queryFn: () => api.get<DataEnvelope<ApprovalRuleSummary[]>>('/approval-rules'),
+    select: (res) => res.data.some((r) => r.kind === 'BOOKS_UNLOCK' && r.rule !== null),
+    enabled,
+    retry: false,
+  });
+}
+
+export function useLockBooks() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { throughPeriod: string }) =>
+      api.post<DataEnvelope<AccountingLocksResponse>>('/accounting/locks', body),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: accountingKeys.all });
+    },
+  });
+}
+
+export function useUnlockBooks() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (params: {
+      throughPeriod: string | null;
+      reason: string;
+      needsApproval: boolean;
+    }) =>
+      api.post<DataEnvelope<AccountingLocksResponse>>(
+        '/accounting/unlock',
+        { throughPeriod: params.throughPeriod, reason: params.reason },
+        params.needsApproval ? undefined : { stepUp: true },
+      ),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: accountingKeys.all }),
+        queryClient.invalidateQueries({ queryKey: ['approvals'] }),
+      ]);
+    },
+  });
+}
+
+export function useApproveUnlock() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      api.post<DataEnvelope<AccountingLocksResponse>>(
+        `/accounting/unlock/${encodeURIComponent(id)}/approve`,
+        {},
+        { stepUp: true },
+      ),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: accountingKeys.all }),
+        queryClient.invalidateQueries({ queryKey: ['approvals'] }),
+      ]);
+    },
+  });
+}
+
+export function useRejectUnlock() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      api.post<DataEnvelope<AccountingLocksResponse>>(
+        `/accounting/unlock/${encodeURIComponent(id)}/reject`,
+        {},
+      ),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: accountingKeys.all }),
+        queryClient.invalidateQueries({ queryKey: ['approvals'] }),
+      ]);
     },
   });
 }

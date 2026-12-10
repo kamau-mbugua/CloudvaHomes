@@ -13,7 +13,10 @@ function parseRuleKind(raw: string): ApprovalRuleKind {
   if ((APPROVAL_RULE_KINDS as readonly string[]).includes(raw)) {
     return raw as ApprovalRuleKind;
   }
-  throw AppError.fieldInvalid('kind', 'Choose REMITTANCE, DEPOSIT_REFUND or WORK_ORDER');
+  throw AppError.fieldInvalid(
+    'kind',
+    'Choose REMITTANCE, DEPOSIT_REFUND, WORK_ORDER or BOOKS_UNLOCK',
+  );
 }
 
 @ApiTags('Approvals')

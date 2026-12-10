@@ -1,7 +1,7 @@
 import type { OrgKind } from '../../lib/auth/types';
 import { formatKES, minorToInput, parseAmount } from '../../lib/money';
 
-export type ApprovalRuleKind = 'REMITTANCE' | 'DEPOSIT_REFUND' | 'WORK_ORDER';
+export type ApprovalRuleKind = 'REMITTANCE' | 'DEPOSIT_REFUND' | 'WORK_ORDER' | 'BOOKS_UNLOCK';
 
 export interface ApprovalRuleSummary {
   kind: ApprovalRuleKind;
@@ -15,7 +15,8 @@ export type PendingApprovalKind =
   | 'REMITTANCE_RELEASE'
   | 'DEPOSIT_APPROVE'
   | 'DEPOSIT_RELEASE'
-  | 'WORK_ORDER_APPROVE';
+  | 'WORK_ORDER_APPROVE'
+  | 'BOOKS_UNLOCK_APPROVE';
 
 export interface PendingApprovalItem {
   kind: PendingApprovalKind;
@@ -35,6 +36,7 @@ export const APPROVALS_NAV_PERMISSIONS = [
   'remittances:pay',
   'payments:refund',
   'work-orders:approve',
+  'accounting:manage',
 ] as const;
 
 export const APPROVAL_RULE_META: Record<
@@ -55,6 +57,11 @@ export const APPROVAL_RULE_META: Record<
     title: 'Work orders: quotes and agreed amounts from (KES)',
     description:
       'When on, quotes and agreed amounts at or above this amount need a manager or owner to approve.',
+  },
+  BOOKS_UNLOCK: {
+    title: 'Unlocking the books (any)',
+    description:
+      'When on, unlocking locked accounting months requires a second person with accounting manage permission to approve.',
   },
 };
 
@@ -87,12 +94,26 @@ export const PENDING_APPROVAL_STEP: Record<
     actionLabel: 'Review & approve',
     byPrefix: 'Quoted by',
   },
+  BOOKS_UNLOCK_APPROVE: {
+    label: 'Unlock books · Approve',
+    actionLabel: 'Review & approve',
+    byPrefix: 'Asked by',
+  },
 };
+
+/** Formats the Amount cell on the Approvals page: "—" for items with no amount (e.g. books unlock). */
+export function formatPendingApprovalAmount(
+  item: Pick<PendingApprovalItem, 'kind' | 'amount'>,
+): string {
+  if (item.kind === 'BOOKS_UNLOCK_APPROVE') return '—';
+  return formatKES(item.amount);
+}
 
 /** Which approval rule rows appear in Settings → Organisation: remittances show only for agencies. */
 export function visibleApprovalRuleKinds(orgKind: OrgKind | null | undefined): ApprovalRuleKind[] {
-  if (orgKind === 'AGENCY') return ['REMITTANCE', 'DEPOSIT_REFUND', 'WORK_ORDER'];
-  if (orgKind === 'LANDLORD') return ['DEPOSIT_REFUND', 'WORK_ORDER'];
+  if (orgKind === 'AGENCY') return ['REMITTANCE', 'DEPOSIT_REFUND', 'WORK_ORDER', 'BOOKS_UNLOCK'];
+  if (orgKind === 'LANDLORD') return ['DEPOSIT_REFUND', 'WORK_ORDER', 'BOOKS_UNLOCK'];
+  if (orgKind === 'HOST') return ['BOOKS_UNLOCK'];
   return [];
 }
 

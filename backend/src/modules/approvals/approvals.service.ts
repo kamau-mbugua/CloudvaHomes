@@ -11,6 +11,7 @@ import { settlementAmounts } from '../payments/deposit-settlement/settlement-mat
 import { allowedPropertyIds, propertyScope, tenancyScope } from '../portfolio/property-scope.js';
 import { maintenancePlace } from '../maintenance/place.js';
 import { workOrderLimits } from '../maintenance/work-order-limits.js';
+import { formatMonthFull } from '../accounting/period-lock.js';
 import {
   APPROVAL_RULE_KINDS,
   approvalRuleApplies,
@@ -42,23 +43,28 @@ export class ApprovalsService {
 
   async listRules(): Promise<ApprovalRuleSummary[]> {
     const { orgId } = orgContext();
-    const [rows, remApprovers, remReleasers, depHandlers, woApprovers] = await Promise.all([
-      this.db.approvalRule.findMany(),
-      this.notifications.findStaffWithPermission(orgId, {
-        permission: 'remittances:approve',
-        requireAllProperties: true,
-      }),
-      this.notifications.findStaffWithPermission(orgId, {
-        permission: 'remittances:pay',
-        requireAllProperties: true,
-      }),
-      this.notifications.findStaffWithPermission(orgId, {
-        permission: 'payments:refund',
-      }),
-      this.notifications.findStaffWithPermission(orgId, {
-        permission: 'work-orders:approve',
-      }),
-    ]);
+    const [rows, remApprovers, remReleasers, depHandlers, woApprovers, bookManagers] =
+      await Promise.all([
+        this.db.approvalRule.findMany(),
+        this.notifications.findStaffWithPermission(orgId, {
+          permission: 'remittances:approve',
+          requireAllProperties: true,
+        }),
+        this.notifications.findStaffWithPermission(orgId, {
+          permission: 'remittances:pay',
+          requireAllProperties: true,
+        }),
+        this.notifications.findStaffWithPermission(orgId, {
+          permission: 'payments:refund',
+        }),
+        this.notifications.findStaffWithPermission(orgId, {
+          permission: 'work-orders:approve',
+        }),
+        this.notifications.findStaffWithPermission(orgId, {
+          permission: 'accounting:manage',
+          requireAllProperties: true,
+        }),
+      ]);
     const byKind = new Map(rows.map((r) => [r.kind, r]));
     return APPROVAL_RULE_KINDS.map((kind) => {
       const row = byKind.get(kind) ?? null;
@@ -70,19 +76,29 @@ export class ApprovalsService {
             ? remApprovers.length
             : kind === 'WORK_ORDER'
               ? woApprovers.length
-              : depHandlers.length,
+              : kind === 'BOOKS_UNLOCK'
+                ? bookManagers.length
+                : depHandlers.length,
         peopleWhoCanRelease:
           kind === 'REMITTANCE'
             ? remReleasers.length
             : kind === 'WORK_ORDER'
               ? woApprovers.length
-              : depHandlers.length,
+              : kind === 'BOOKS_UNLOCK'
+                ? bookManagers.length
+                : depHandlers.length,
       };
     });
   }
 
   async setRule(kind: ApprovalRuleKind, dto: SetApprovalRuleDto): Promise<ApprovalRuleSummary> {
     const ctx = orgContext();
+    if (kind === 'BOOKS_UNLOCK' && dto.minAmount !== 0) {
+      throw AppError.fieldInvalid(
+        'minAmount',
+        'Unlocking the books applies to every unlock (minAmount must be 0).',
+      );
+    }
     if (kind === 'REMITTANCE' || kind === 'WORK_ORDER') {
       const org = await this.db.organization.findUniqueOrThrow({
         where: { id: ctx.orgId },
@@ -168,7 +184,16 @@ export class ApprovalsService {
     const canPayRem = perms.has('remittances:pay');
     const canRefundDeposit = perms.has('payments:refund');
     const canApproveWorkOrders = perms.has('work-orders:approve');
-    if (!canApproveRem && !canPayRem && !canRefundDeposit && !canApproveWorkOrders) return [];
+    const canManageBooks = perms.has('accounting:manage');
+    if (
+      !canApproveRem &&
+      !canPayRem &&
+      !canRefundDeposit &&
+      !canApproveWorkOrders &&
+      !canManageBooks
+    ) {
+      return [];
+    }
 
     const seesAllProperties = !allowedPropertyIds() && !opts.propertyId;
     const rules = await this.db.approvalRule.findMany();
@@ -184,6 +209,7 @@ export class ApprovalsService {
       agreedSettlements,
       approvedSettlements,
       quotedWorkOrders,
+      pendingUnlocks,
     ] = await Promise.all([
       canApproveRem && seesAllProperties
         ? this.db.remittance.findMany({
@@ -272,6 +298,15 @@ export class ApprovalsService {
             },
           })
         : Promise.resolve([]),
+      canManageBooks && seesAllProperties
+        ? this.db.periodLockEvent.findMany({
+            where: {
+              kind: 'UNLOCK',
+              status: 'PENDING',
+              requestedById: { not: ctx.userId },
+            },
+          })
+        : Promise.resolve([]),
     ]);
 
     const openPayoutSettlementIds =
@@ -314,6 +349,7 @@ export class ApprovalsService {
           ...approvedRemittances.map((r) => r.approvedById),
           ...filteredAgreed.map((x) => x.row.sentById),
           ...filteredApproved.map((s) => s.approvedById),
+          ...pendingUnlocks.map((u) => u.requestedById),
         ].filter((id): id is string => !!id),
       ),
     ];
@@ -391,6 +427,17 @@ export class ApprovalsService {
           requestedAt: w.quotedAt ?? w.updatedAt,
           link: `/app/maintenance?q=${encodeURIComponent(w.maintenanceRequest.number)}`,
         })),
+      ...pendingUnlocks.map((u) => ({
+        kind: 'BOOKS_UNLOCK_APPROVE' as const,
+        id: u.id,
+        title: u.throughPeriod
+          ? `Unlock books to ${formatMonthFull(u.throughPeriod)}`
+          : 'Unlock all months',
+        amount: 0n,
+        requestedBy: who(u.requestedById),
+        requestedAt: u.createdAt,
+        link: '/app/accounting?tab=locks',
+      })),
     ];
 
     return sortPendingApprovals(raw);

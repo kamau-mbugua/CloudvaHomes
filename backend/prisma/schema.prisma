@@ -3620,6 +3620,7 @@ enum ApprovalRuleKind {
   REMITTANCE
   DEPOSIT_REFUND
   WORK_ORDER
+  BOOKS_UNLOCK
 }
 
 /// Maker-checker rule per organisation for outgoing money (remittances and deposit refunds).
@@ -3930,4 +3931,58 @@ model JournalExport {
 
   @@index([orgId, period, createdAt])
   @@map("journal_exports")
+}
+
+// ---------------------------------------------------------------------------
+// Phase 24, slice 4: period locking
+// ---------------------------------------------------------------------------
+
+enum PeriodLockEventKind {
+  LOCK
+  UNLOCK
+}
+
+enum PeriodLockEventStatus {
+  APPLIED
+  PENDING // an unlock waiting for a second person
+  REJECTED
+}
+
+/// Phase 24, slice 4: each change to "books locked through". Never edited, apart from a
+/// pending unlock being decided.
+model PeriodLockEvent {
+  id            String                @id @default(uuid(7)) @db.Uuid
+  orgId         String                @db.Uuid
+  kind          PeriodLockEventKind
+  throughPeriod String? // YYYY-MM after the event; null = nothing locked
+  status        PeriodLockEventStatus
+  reason        String? // required on an unlock
+  requestedById String                @db.Uuid
+  decidedById   String?               @db.Uuid // the second person on an approved or rejected unlock
+  decidedAt     DateTime?
+  appliedAt     DateTime? // set when status becomes APPLIED; the boundary history uses it
+  createdAt     DateTime              @default(now())
+
+  months PeriodLockMonth[]
+
+  @@index([orgId, appliedAt])
+  @@index([orgId, status])
+  @@map("period_lock_events")
+}
+
+/// The journal of a month as it was when a LOCK event locked it.
+model PeriodLockMonth {
+  id          String          @id @default(uuid(7)) @db.Uuid
+  orgId       String          @db.Uuid
+  eventId     String          @db.Uuid
+  period      String
+  journalHash String
+  entryCount  Int
+  totalDebit  BigInt
+
+  event PeriodLockEvent @relation(fields: [eventId], references: [id], onDelete: Restrict)
+
+  @@unique([eventId, period])
+  @@index([orgId, period])
+  @@map("period_lock_months")
 }

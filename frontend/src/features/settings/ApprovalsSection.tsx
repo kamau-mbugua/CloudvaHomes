@@ -88,11 +88,12 @@ function ApprovalRuleRow({
   const [amountInput, setAmountInput] = useState(savedInput);
   const [error, setError] = useState<string | null>(null);
 
+  const isAmountless = summary.kind === 'BOOKS_UNLOCK';
   const parsed = parseApprovalMinInput(amountInput);
   const dirty =
     enabled !== savedOn ||
-    (enabled && parsed.ok && parsed.minAmount !== (summary.rule?.minAmount ?? 0)) ||
-    (enabled && !parsed.ok && amountInput !== savedInput);
+    (!isAmountless && enabled && parsed.ok && parsed.minAmount !== (summary.rule?.minAmount ?? 0)) ||
+    (!isAmountless && enabled && !parsed.ok && amountInput !== savedInput);
 
   const save = useMutation({
     mutationFn: async (next: { kind: ApprovalRuleKind; enabled: boolean; minAmount: number }) => {
@@ -122,6 +123,11 @@ function ApprovalRuleRow({
     if (!enabled) {
       setError(null);
       save.mutate({ kind: summary.kind, enabled: false, minAmount: 0 });
+      return;
+    }
+    if (isAmountless) {
+      setError(null);
+      save.mutate({ kind: summary.kind, enabled: true, minAmount: 0 });
       return;
     }
     const check = parseApprovalMinInput(amountInput);
@@ -157,7 +163,7 @@ function ApprovalRuleRow({
         </span>
       </label>
 
-      {enabled ? (
+      {enabled && !isAmountless ? (
         <div className="fm__grid" style={{ marginTop: '0.75rem' }}>
           <div className={`fld ${error ? 'is-bad' : ''}`}>
             <label htmlFor={`approval-min-${summary.kind}`}>
