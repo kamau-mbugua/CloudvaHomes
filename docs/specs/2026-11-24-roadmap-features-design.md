@@ -806,11 +806,17 @@ wording.
   oldest unpaid invoice and until 30 days after move-in. Consent, the referral, the partner's
   payment report and its link to the tenant's payment work as for rent advance. Organisations
   turn it on separately, and the partner never gets the ID number.
-- [ ] Insurance. *Slice 4 (2026-12-10):* tenant contents insurance on the web portal. A
-  tenant with an active tenancy asks a licensed insurer (IRA licence), and the insurer reports
-  the policy it issued, and any cancellation. The organisation sees the insurer, the policy
-  number and the cover dates on the tenancy (owner's choice), and nothing else. The offer comes
-  back 30 days before cover ends. Landlord rent-guarantee insurance is slice 5.
+- [x] Insurance. *Done 2026-12-10 (slices 4 and 5):*
+  - **Tenant contents insurance on the web portal.** A tenant with an active tenancy asks a
+    licensed insurer (IRA licence). The insurer reports the policy it issued, and any
+    cancellation. The organisation sees the insurer, the policy number and the cover dates on
+    the tenancy (owner's choice), and nothing else. The offer comes back 30 days before cover
+    ends.
+  - **Landlord rent-guarantee insurance.** Staff request cover on a tenancy (step-up code,
+    audited), and the tenant agrees or declines in their portal within 14 days. On agreement,
+    the insurer gets the tenant's details, 12-month payment summary and the organisation's
+    business contact. The organisation sees its request, the insurer's decision and link, and
+    the policy, but never the data sent or the commission.
 - [ ] Landlord financing.
 - [ ] Google Play declarations, before any loan feature reaches the app.
 
