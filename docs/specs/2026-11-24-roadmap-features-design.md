@@ -845,7 +845,14 @@ Excel.
   adding another, and an emptied day is deleted. Accounts are matched by number or name, mapped
   by hand, or created in QuickBooks. A sync log shows each run's changes and errors. Live use
   needs Intuit's production keys. Records one by one is a later slice (see the Phase 24 plan).
-- [ ] Xero sync.
+- [x] Xero sync. *Done 2026-12-10 (slice 6):* an organisation connects its Xero organisation
+  instead of QuickBooks (one at a time, KES only), and KodiHQ sends one posted manual journal
+  per day every night, with no tax added and the same account totals as QuickBooks. Xero
+  journals can't post to bank accounts, so KodiHQ's cash, M-Pesa and bank accounts go to
+  clearing accounts. A changed day updates its journal, or voids it and posts a new one when
+  Xero refuses the change; an emptied day is voided. Repeated sends never make a duplicate
+  entry in QuickBooks or Xero, and KodiHQ waits when either says to. Live use needs a Xero app
+  and plan.
 - [x] Period locking. *Done 2026-12-10 (slice 4):* the Locks tab locks the books through an
   ended month. Records added later for a locked month keep their own dates but are booked on
   the 1st of the first open month, marked as booked late, so a locked month's journal never
