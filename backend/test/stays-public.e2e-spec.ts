@@ -266,8 +266,8 @@ describe('Stays — Public booking site API (e2e)', () => {
     const bookRes = check(
       await t.http().post('/api/v1/public/sites/cozy-homes/bookings').send({
         listingId: listing.id,
-        checkIn: '2026-12-10',
-        checkOut: '2026-12-12',
+        checkIn: '2099-12-10',
+        checkOut: '2099-12-12',
         guests: 2,
         name: 'Wanjiku Guest',
         phone: guestPhone,
@@ -307,12 +307,12 @@ describe('Stays — Public booking site API (e2e)', () => {
       await t
         .http()
         .get(
-          `/api/v1/public/sites/cozy-homes/listings/${listing.id}/availability?from=2026-12-01&to=2026-12-31`,
+          `/api/v1/public/sites/cozy-homes/listings/${listing.id}/availability?from=2099-12-01&to=2099-12-31`,
         ),
       200,
     ).data;
     expect(availRes).toEqual({
-      unavailable: ['2026-12-10', '2026-12-11'],
+      unavailable: ['2099-12-10', '2099-12-11'],
       noCheckIn: [],
       minNights: {},
       fillGapNights: false,
@@ -349,8 +349,8 @@ describe('Stays — Public booking site API (e2e)', () => {
     const [r1, r2] = await Promise.all([
       t.http().post('/api/v1/public/sites/cozy-homes/bookings').send({
         listingId: listing.id,
-        checkIn: '2026-12-15',
-        checkOut: '2026-12-17',
+        checkIn: '2099-12-15',
+        checkOut: '2099-12-17',
         guests: 1,
         name: 'Guest One',
         phone: p1,
@@ -358,8 +358,8 @@ describe('Stays — Public booking site API (e2e)', () => {
       }),
       t.http().post('/api/v1/public/sites/cozy-homes/bookings').send({
         listingId: listing.id,
-        checkIn: '2026-12-15',
-        checkOut: '2026-12-17',
+        checkIn: '2099-12-15',
+        checkOut: '2099-12-17',
         guests: 1,
         name: 'Guest Two',
         phone: p2,
@@ -424,8 +424,8 @@ describe('Stays — Public booking site API (e2e)', () => {
     const blockedBook = check(
       await t.http().post('/api/v1/public/sites/cozy-homes/bookings').send({
         listingId: listing.id,
-        checkIn: '2026-12-20',
-        checkOut: '2026-12-22',
+        checkIn: '2099-12-20',
+        checkOut: '2099-12-22',
         guests: 1,
         name: 'Troublesome Guest',
         phone: blockedPhone,
@@ -453,8 +453,8 @@ describe('Stays — Public booking site API (e2e)', () => {
     const reqBook = check(
       await t.http().post('/api/v1/public/sites/cozy-homes/bookings').send({
         listingId: listing.id,
-        checkIn: '2026-12-23',
-        checkOut: '2026-12-25',
+        checkIn: '2099-12-23',
+        checkOut: '2099-12-25',
         guests: 1,
         name: 'Polite Guest',
         phone: reqPhone,
