@@ -1,5 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type {
+  ChannelKind,
+  CommissionSource,
   FinancialProduct,
   PartnerConnectionKind,
   PartnerLicenceAuthority,
@@ -7,13 +9,41 @@ import type {
 } from '../../generated/prisma/client.js';
 import type { CertFigures } from '../tenant-portal/payment-certificate.js';
 
-export const RENT_ADVANCE_CONSENT_VERSION = 'RENT_ADVANCE_CONSENT_V1';
+export const RENT_ADVANCE_CONSENT_VERSION = 'RENT_ADVANCE_CONSENT_V2';
 export const PARTNER_KEY_PREFIX = 'kpp_';
 export const MAX_PARTNER_LINK_LENGTH = 2048;
 export const MAX_PARTNER_MESSAGE_LENGTH = 280;
-export const OPEN_REFERRAL_STATUSES: readonly ReferralStatus[] = ['PENDING', 'SENT', 'APPROVED'];
+export const OPEN_REFERRAL_STATUSES: readonly ReferralStatus[] = [
+  'PENDING',
+  'SENT',
+  'APPROVED',
+  'PAID',
+];
+export const NOT_RECEIVED_THRESHOLD_DAYS = 3;
+export const MAX_COMMISSION_REPORT_MONTHS = 24;
 
 export type PartnerDecisionStatus = 'APPROVED' | 'DECLINED' | 'EXPIRED';
+
+export type PayToOption =
+  | { kind: 'MPESA_PAYBILL'; paybill: string; account: string }
+  | {
+      kind: 'BANK_ACCOUNT';
+      bankName: string;
+      accountNumber: string;
+      accountName: string | null;
+      reference: string;
+    };
+
+export interface PayToChannelInput {
+  kind: ChannelKind;
+  name: string;
+  shortcode: string | null;
+  bankName: string | null;
+  accountNumber: string | null;
+  accountName: string | null;
+  propertyIds: string[];
+  status?: string;
+}
 
 export interface RentAdvanceReferralData {
   fullName: string;
@@ -30,6 +60,7 @@ export interface RentAdvanceReferralData {
     paidLate: number;
     unpaid: number;
   };
+  payTo: PayToOption[];
 }
 
 export function sha256Hex(raw: string): string {
@@ -39,11 +70,45 @@ export function sha256Hex(raw: string): string {
 export function consentTextForRentAdvance(lenderName: string): string {
   return (
     `I agree that KodiHQ may share my name, phone number, email address, landlord or agency name, ` +
-    `property county, rent amount due and due date, monthly rent, and 12-month payment history summary ` +
+    `property county, rent amount due and due date, monthly rent, 12-month payment history summary, ` +
+    `and where ${lenderName} pays your rent (your landlord's paybill or bank account and your account number) ` +
     `with ${lenderName} so they can consider my rent-advance request. ` +
     `KodiHQ doesn't lend money. ${lenderName} decides and sets the terms, and handles your details ` +
     `under its own privacy policy from then on.`
   );
+}
+
+/**
+ * Builds the `payTo` list from active channels serving `propertyId` (§1).
+ * Only MPESA_PAYBILL (with shortcode) and BANK_ACCOUNT (with accountNumber) are included.
+ * Never MPESA_TILL, CASH or CHEQUE.
+ */
+export function buildPayTo(
+  channels: readonly PayToChannelInput[],
+  propertyId: string,
+  tenantCode: string,
+): PayToOption[] {
+  const out: PayToOption[] = [];
+  for (const c of channels) {
+    if (c.status !== undefined && c.status !== 'ACTIVE') continue;
+    if (c.propertyIds.length > 0 && !c.propertyIds.includes(propertyId)) continue;
+    if (c.kind === 'MPESA_PAYBILL' && c.shortcode?.trim()) {
+      out.push({
+        kind: 'MPESA_PAYBILL',
+        paybill: c.shortcode.trim(),
+        account: tenantCode,
+      });
+    } else if (c.kind === 'BANK_ACCOUNT' && c.accountNumber?.trim()) {
+      out.push({
+        kind: 'BANK_ACCOUNT',
+        bankName: c.bankName?.trim() || c.name.trim(),
+        accountNumber: c.accountNumber.trim(),
+        accountName: c.accountName?.trim() || null,
+        reference: tenantCode,
+      });
+    }
+  }
+  return out;
 }
 
 export function consentTextHash(text: string): string {
@@ -65,6 +130,7 @@ export function buildRentAdvanceReferralData(input: {
   dueDate: string;
   monthlyRentMinor: bigint;
   figures: CertFigures;
+  payTo: PayToOption[];
 }): RentAdvanceReferralData {
   return {
     fullName: `${input.firstName} ${input.lastName}`.trim(),
@@ -81,11 +147,12 @@ export function buildRentAdvanceReferralData(input: {
       paidLate: input.figures.late,
       unpaid: input.figures.unpaid,
     },
+    payTo: input.payTo,
   };
 }
 
 /**
- * Eligibility check for showing "Need more time?" on an invoice (§5).
+ * Eligibility check for showing "Need more time?" on an invoice (§5 of slice 1 + §1 of slice 2).
  */
 export function isRentAdvanceEligible(params: {
   orgProductEnabled: boolean;
@@ -96,6 +163,7 @@ export function isRentAdvanceEligible(params: {
   maxAmount: bigint;
   tenancyStatus: string;
   hasOpenReferral: boolean;
+  hasPayTo: boolean;
 }): boolean {
   if (!params.orgProductEnabled) return false;
   if (!params.partnerEnabled) return false;
@@ -105,6 +173,7 @@ export function isRentAdvanceEligible(params: {
     return false;
   if (params.tenancyStatus !== 'ACTIVE') return false;
   if (params.hasOpenReferral) return false;
+  if (!params.hasPayTo) return false;
   return true;
 }
 
@@ -242,4 +311,98 @@ export function generatePartnerInboundKey(): { raw: string; hash: string; prefix
 
 export function generatePartnerSigningSecret(): string {
   return `kps_${randomBytes(32).toString('hex')}`;
+}
+
+const PAYMENT_REF_RE = /^[A-Z0-9-]{6,40}$/;
+
+/** Normalises a reported payment reference (upper-case, 6–40 chars letters/digits/`-`). */
+export function normalizePaymentReference(raw: string): string | null {
+  const normalized = raw.trim().toUpperCase();
+  return PAYMENT_REF_RE.test(normalized) ? normalized : null;
+}
+
+export type PaymentReportCheck =
+  { kind: 'ok' } | { kind: 'noop' } | { kind: 'already_reported' } | { kind: 'not_approved' };
+
+/**
+ * Validates reporting a payment against a referral's current state (§2).
+ * - APPROVED -> ok
+ * - PAID with identical amount and normalized reference -> noop (200)
+ * - PAID with different amount or reference -> already_reported (409 PAYMENT_ALREADY_REPORTED)
+ * - Any other status -> not_approved (409 REFERRAL_NOT_APPROVED)
+ */
+export function checkPaymentReportStatus(
+  current: ReferralStatus,
+  existing: { amount: bigint | null; reference: string | null },
+  incoming: { amount: bigint; reference: string },
+): PaymentReportCheck {
+  if (current === 'APPROVED') return { kind: 'ok' };
+  if (current === 'PAID') {
+    if (existing.amount === incoming.amount && existing.reference === incoming.reference) {
+      return { kind: 'noop' };
+    }
+    return { kind: 'already_reported' };
+  }
+  return { kind: 'not_approved' };
+}
+
+/**
+ * Computes commission in minor units (§2):
+ * - Reported commission if provided;
+ * - Else amount * revenueShareBps / 10_000 rounded half up.
+ */
+export function computeCommission(
+  amountMinor: bigint,
+  revenueShareBps: number,
+  reportedMinor?: bigint | null,
+): { amount: bigint; source: CommissionSource } {
+  if (reportedMinor !== undefined && reportedMinor !== null) {
+    return { amount: reportedMinor, source: 'REPORTED' };
+  }
+  const amount = (amountMinor * BigInt(revenueShareBps) + 5_000n) / 10_000n;
+  return { amount, source: 'REVENUE_SHARE' };
+}
+
+/**
+ * Pure matching rule for linking a tenant Payment to a PAID referral (§3).
+ */
+export function isPaymentLinkable(
+  referral: {
+    orgId: string;
+    tenantId: string;
+    paymentReference: string | null;
+    paymentAmount: bigint | null;
+  },
+  payment: {
+    orgId: string;
+    tenantId: string;
+    reference: string | null;
+    amount: bigint;
+    reversesId: string | null;
+    isReversed: boolean;
+    linkedReferralId: string | null;
+  },
+): boolean {
+  if (payment.orgId !== referral.orgId) return false;
+  if (payment.tenantId !== referral.tenantId) return false;
+  if (!referral.paymentReference || !payment.reference) return false;
+  if (payment.reference.trim().toUpperCase() !== referral.paymentReference) return false;
+  if (referral.paymentAmount === null || referral.paymentAmount <= 0n) return false;
+  if (payment.amount !== referral.paymentAmount) return false;
+  if (payment.reversesId !== null) return false;
+  if (payment.isReversed) return false;
+  if (payment.linkedReferralId !== null) return false;
+  return true;
+}
+
+/** Deterministic simulated payment reference: SIM- + last 8 hex chars of referral UUID (Plan review change 5). */
+export function simulatedPaymentReference(referralId: string): string {
+  return `SIM-${referralId.replace(/-/g, '').slice(-8).toUpperCase()}`;
+}
+
+/** Inclusive count of YYYY-MM months between `from` and `to` (negative if `to < from`). */
+export function countMonthsInclusive(fromYm: string, toYm: string): number {
+  const [fy, fm] = fromYm.split('-').map(Number);
+  const [ty, tm] = toYm.split('-').map(Number);
+  return (ty! - fy!) * 12 + (tm! - fm!) + 1;
 }

@@ -18,6 +18,7 @@ import {
   lastCode,
   login,
   onboardOrg,
+  raceAgainstRowLock,
   resetDb,
   stepUp,
   type Session,
@@ -149,6 +150,20 @@ describe('Phase 23, slice 1 — Partners, opt-in, consent and rent-advance refer
         201,
       )
     ).data;
+    // Slice 2: rent-advance offers require at least one paybill or bank channel serving the home.
+    const propRow = await t.prisma.property.findUniqueOrThrow({
+      where: { id: prop.id },
+      select: { orgId: true },
+    });
+    await t.prisma.paymentChannel.create({
+      data: {
+        orgId: propRow.orgId,
+        kind: 'MPESA_PAYBILL',
+        name: `Paybill ${code}`,
+        shortcode: '522522',
+        propertyIds: [prop.id],
+      },
+    });
     const unit = (
       await post(s, '/units', { propertyId: prop.id, number: 'A1', rentAmount: rent }, 201)
     ).data;
@@ -492,7 +507,7 @@ describe('Phase 23, slice 1 — Partners, opt-in, consent and rent-advance refer
     const consent = await t.prisma.partnerConsent.findFirstOrThrow({
       where: { tenantId },
     });
-    expect(consent.textVersion).toBe('RENT_ADVANCE_CONSENT_V1');
+    expect(consent.textVersion).toBe('RENT_ADVANCE_CONSENT_V2');
     expect(consent.textHash).toMatch(/^[a-f0-9]{64}$/);
     expect(consent.userAgent).toBe('KodiHQ-Test-Browser/1.0');
 
@@ -970,42 +985,6 @@ describe('Phase 23, slice 1 — Partners, opt-in, consent and rent-advance refer
   // Added at review (Claude)
   // -------------------------------------------------------------------------
 
-  /**
-   * Holds the referral's row lock, starts `request`, waits until it blocks on that lock, then
-   * applies `change` (another writer) and commits, so `request` resumes on a row it read stale.
-   */
-  async function raceAgainstRowLock<T>(
-    referralId: string,
-    request: () => Promise<T>,
-    change: string,
-  ): Promise<T> {
-    let locked!: () => void;
-    const isLocked = new Promise<void>((r) => (locked = r));
-    let release!: () => void;
-    const released = new Promise<void>((r) => (release = r));
-    const holder = t.prisma.$transaction(
-      async (tx) => {
-        await tx.$queryRaw`SELECT id FROM "referrals" WHERE id = ${referralId}::uuid FOR UPDATE`;
-        locked();
-        await released;
-        await tx.$executeRawUnsafe(change, referralId);
-      },
-      { timeout: 20_000 },
-    );
-    await isLocked;
-    const pending = request();
-    for (let i = 0; i < 200; i++) {
-      const [{ n }] = await t.prisma.$queryRaw<{ n: number }[]>`
-        SELECT count(*)::int AS n FROM pg_stat_activity
-        WHERE datname = current_database() AND wait_event_type = 'Lock'`;
-      if (n > 0) break;
-      await new Promise((r) => setTimeout(r, 25));
-    }
-    release();
-    await holder;
-    return pending;
-  }
-
   const createReferral = async (s: {
     tenantId: string;
     invoiceId: string;
@@ -1040,6 +1019,7 @@ describe('Phase 23, slice 1 — Partners, opt-in, consent and rent-advance refer
     const a = await seedTenantWithUnpaidInvoice(owner, { phone: '0711223316' });
     const refA = await createReferral(a);
     await raceAgainstRowLock(
+      t,
       refA.id,
       () => withdraw(a, refA.consentId),
       `UPDATE "referrals" SET status = 'SENT', "sentAt" = now(), "statusAt" = now()
@@ -1055,6 +1035,7 @@ describe('Phase 23, slice 1 — Partners, opt-in, consent and rent-advance refer
     const refB = await createReferral(b);
     await jobService.runDue();
     const res = await raceAgainstRowLock(
+      t,
       refB.id,
       async () =>
         t

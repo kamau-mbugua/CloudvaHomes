@@ -12,10 +12,21 @@ export type ReferralStatus =
   | 'PENDING'
   | 'SENT'
   | 'APPROVED'
+  | 'PAID'
   | 'DECLINED'
   | 'EXPIRED'
   | 'FAILED'
   | 'WITHDRAWN';
+
+export type PayToOption =
+  | { kind: 'MPESA_PAYBILL'; paybill: string; account: string }
+  | {
+      kind: 'BANK_ACCOUNT';
+      bankName: string;
+      accountNumber: string;
+      accountName: string | null;
+      reference: string;
+    };
 
 export interface EligibleOfferInvoice {
   invoiceId: string;
@@ -47,6 +58,10 @@ export interface TenantReferral {
   partnerReference: string | null;
   partnerLink: string | null;
   partnerMessage: string | null;
+  paymentAmount?: number | null;
+  paymentPaidAt?: string | null;
+  paymentLinkedAt?: string | null;
+  receiptNumber?: string | null;
   statusAt: string;
   createdAt: string;
 }
@@ -71,6 +86,7 @@ export interface RentAdvanceReferralData {
     paidLate: number;
     unpaid: number;
   };
+  payTo?: PayToOption[];
 }
 
 export interface TenantOfferPreview {
@@ -100,13 +116,23 @@ export interface TenantConsentRow {
   withdrawnAt: string | null;
 }
 
-function referralStatusSentence(referral: Pick<TenantReferral, 'status' | 'lenderName'>): string {
+function referralStatusSentence(
+  referral: Pick<
+    TenantReferral,
+    'status' | 'lenderName' | 'paymentAmount' | 'paymentPaidAt' | 'receiptNumber'
+  >,
+): string {
   switch (referral.status) {
     case 'PENDING':
     case 'SENT':
       return `Sent to ${referral.lenderName}`;
     case 'APPROVED':
       return `${referral.lenderName} approved: continue on their site`;
+    case 'PAID':
+      if (referral.receiptNumber) {
+        return `Paid by ${referral.lenderName}: receipt ${referral.receiptNumber}`;
+      }
+      return `${referral.lenderName} paid ${formatKES(referral.paymentAmount ?? 0)}${referral.paymentPaidAt ? ` on ${formatDay(referral.paymentPaidAt)}` : ''}`;
     case 'DECLINED':
       return `${referral.lenderName} declined`;
     case 'EXPIRED':
@@ -210,6 +236,20 @@ export function RentAdvanceConsentContent({
               {data.paymentHistory12m.paidLate} paid late · {data.paymentHistory12m.unpaid} unpaid
             </dd>
           </div>
+          {data.payTo && data.payTo.length > 0 ? (
+            <div>
+              <dt>Where {partner.lenderName} pays</dt>
+              <dd>
+                {data.payTo.map((p, idx) => (
+                  <div key={idx}>
+                    {p.kind === 'MPESA_PAYBILL'
+                      ? `M-Pesa Paybill ${p.paybill} · Account ${p.account}`
+                      : `${p.bankName} · Acc ${p.accountNumber}${p.accountName ? ` (${p.accountName})` : ''} · Ref ${p.reference}`}
+                  </div>
+                ))}
+              </dd>
+            </div>
+          ) : null}
         </dl>
       </section>
 

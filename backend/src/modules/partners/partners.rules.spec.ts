@@ -1,7 +1,11 @@
 import {
+  buildPayTo,
   buildRentAdvanceReferralData,
   checkPartnerEnableRequirements,
+  checkPaymentReportStatus,
   checkStatusTransition,
+  computeCommission,
+  isPaymentLinkable,
   isRentAdvanceEligible,
 } from './partners.rules.js';
 
@@ -17,6 +21,7 @@ describe('partners.rules', () => {
       maxAmount: 100_000_00n,
       tenancyStatus: 'ACTIVE',
       hasOpenReferral: false,
+      hasPayTo: true,
     };
 
     expect(isRentAdvanceEligible(base)).toBe(true);
@@ -29,10 +34,12 @@ describe('partners.rules', () => {
     expect(isRentAdvanceEligible({ ...base, balanceMinor: 100_000_01n })).toBe(false);
     expect(isRentAdvanceEligible({ ...base, tenancyStatus: 'ENDED' })).toBe(false);
     expect(isRentAdvanceEligible({ ...base, hasOpenReferral: true })).toBe(false);
+    expect(isRentAdvanceEligible({ ...base, hasPayTo: false })).toBe(false);
   });
 
-  // 2. Referral payload has only §5 fields and never an ID number
-  it('2. referral payload has exactly the §5 fields and never an ID number', () => {
+  // 2. Referral payload has only §5 fields (+ payTo) and never an ID number
+  it('2. referral payload has exactly the §5 fields (+ payTo) and never an ID number', () => {
+    const payTo = [{ kind: 'MPESA_PAYBILL' as const, paybill: '522522', account: 'T00001' }];
     const data = buildRentAdvanceReferralData({
       firstName: 'Amina',
       lastName: 'Ochieng',
@@ -51,6 +58,7 @@ describe('partners.rules', () => {
         late: 1,
         unpaid: 1,
       },
+      payTo,
     });
 
     expect(Object.keys(data).sort()).toEqual([
@@ -61,6 +69,7 @@ describe('partners.rules', () => {
       'fullName',
       'monthlyRentMinor',
       'organizationName',
+      'payTo',
       'paymentHistory12m',
       'phone',
     ]);
@@ -79,6 +88,7 @@ describe('partners.rules', () => {
         paidLate: 1,
         unpaid: 1,
       },
+      payTo,
     });
     expect(JSON.stringify(data)).not.toContain('idNumber');
   });
@@ -196,5 +206,183 @@ describe('partners.rules', () => {
         hasSigningSecret: false,
       }),
     ).toEqual([]);
+  });
+
+  // -------------------------------------------------------------------------
+  // Slice 2 unit tests (1–5)
+  // -------------------------------------------------------------------------
+
+  // Slice 2, test 1: payTo builder
+  it('slice 2 (1). payTo includes paybill and bank account for the home, never till/cash/cheque or other properties', () => {
+    const channels = [
+      {
+        kind: 'MPESA_PAYBILL' as const,
+        name: 'Main Paybill',
+        shortcode: '522522',
+        bankName: null,
+        accountNumber: null,
+        accountName: null,
+        propertyIds: [],
+        status: 'ACTIVE',
+      },
+      {
+        kind: 'BANK_ACCOUNT' as const,
+        name: 'KCB Rent',
+        shortcode: null,
+        bankName: 'KCB',
+        accountNumber: '1234567890',
+        accountName: 'Kilimani Homes Ltd',
+        propertyIds: ['prop-1'],
+        status: 'ACTIVE',
+      },
+      {
+        kind: 'MPESA_TILL' as const,
+        name: 'Shop Till',
+        shortcode: '998877',
+        bankName: null,
+        accountNumber: null,
+        accountName: null,
+        propertyIds: [],
+        status: 'ACTIVE',
+      },
+      {
+        kind: 'CASH' as const,
+        name: 'Office Cash',
+        shortcode: null,
+        bankName: null,
+        accountNumber: null,
+        accountName: null,
+        propertyIds: [],
+        status: 'ACTIVE',
+      },
+      {
+        kind: 'CHEQUE' as const,
+        name: 'Cheques',
+        shortcode: null,
+        bankName: null,
+        accountNumber: null,
+        accountName: null,
+        propertyIds: [],
+        status: 'ACTIVE',
+      },
+      {
+        kind: 'MPESA_PAYBILL' as const,
+        name: 'Other Property Paybill',
+        shortcode: '400200',
+        bankName: null,
+        accountNumber: null,
+        accountName: null,
+        propertyIds: ['prop-other'],
+        status: 'ACTIVE',
+      },
+      {
+        kind: 'MPESA_PAYBILL' as const,
+        name: 'Inactive Paybill',
+        shortcode: '111222',
+        bankName: null,
+        accountNumber: null,
+        accountName: null,
+        propertyIds: [],
+        status: 'INACTIVE',
+      },
+    ];
+
+    expect(buildPayTo(channels, 'prop-1', 'T00042')).toEqual([
+      { kind: 'MPESA_PAYBILL', paybill: '522522', account: 'T00042' },
+      {
+        kind: 'BANK_ACCOUNT',
+        bankName: 'KCB',
+        accountNumber: '1234567890',
+        accountName: 'Kilimani Homes Ltd',
+        reference: 'T00042',
+      },
+    ]);
+  });
+
+  // Slice 2, test 3: status changes for PAID and payment reports
+  it('slice 2 (3). status changes: APPROVED -> PAID allowed; PAID is final; report refused from other statuses', () => {
+    const incoming = { amount: 25_000_00n, reference: 'SJR4XK2L9P' };
+    const empty = { amount: null, reference: null };
+
+    // APPROVED -> PAID allowed
+    expect(checkPaymentReportStatus('APPROVED', empty, incoming)).toEqual({ kind: 'ok' });
+
+    // Idempotent repeat on PAID -> noop; different amount or ref -> already_reported
+    expect(
+      checkPaymentReportStatus('PAID', { amount: 25_000_00n, reference: 'SJR4XK2L9P' }, incoming),
+    ).toEqual({ kind: 'noop' });
+    expect(
+      checkPaymentReportStatus('PAID', { amount: 25_000_00n, reference: 'OTHERREF1' }, incoming),
+    ).toEqual({ kind: 'already_reported' });
+    expect(
+      checkPaymentReportStatus('PAID', { amount: 20_000_00n, reference: 'SJR4XK2L9P' }, incoming),
+    ).toEqual({ kind: 'already_reported' });
+
+    // Refused from any status other than APPROVED
+    for (const st of ['PENDING', 'SENT', 'DECLINED', 'EXPIRED', 'FAILED', 'WITHDRAWN'] as const) {
+      expect(checkPaymentReportStatus(st, empty, incoming)).toEqual({ kind: 'not_approved' });
+    }
+
+    // PAID cannot be moved by any decision
+    for (const target of ['APPROVED', 'DECLINED', 'EXPIRED'] as const) {
+      expect(checkStatusTransition('PAID', target, { allowFromPending: true }).kind).toBe(
+        'invalid',
+      );
+    }
+  });
+
+  // Slice 2, test 4: commission calculation
+  it('slice 2 (4). commission: reported value used, revenue share rounds half up, 0 bps gives 0', () => {
+    expect(computeCommission(25_000_00n, 150, 40_000n)).toEqual({
+      amount: 40_000n,
+      source: 'REPORTED',
+    });
+    expect(computeCommission(25_000_00n, 150, 0n)).toEqual({
+      amount: 0n,
+      source: 'REPORTED',
+    });
+    // 10_001 * 5000 / 10_000 = 5000.5 -> rounds half up to 5001
+    expect(computeCommission(10_001n, 5_000)).toEqual({
+      amount: 5_001n,
+      source: 'REVENUE_SHARE',
+    });
+    // 10_001 * 4999 / 10_000 = 4999.4999 -> rounds down to 4999
+    expect(computeCommission(10_001n, 4_999)).toEqual({
+      amount: 4_999n,
+      source: 'REVENUE_SHARE',
+    });
+    expect(computeCommission(25_000_00n, 0)).toEqual({
+      amount: 0n,
+      source: 'REVENUE_SHARE',
+    });
+  });
+
+  // Slice 2, test 5: payment link rule
+  it('slice 2 (5). link rule: each condition in §3 alone stops a payment linking', () => {
+    const ref = {
+      orgId: 'org-1',
+      tenantId: 'ten-1',
+      paymentReference: 'SJR4XK2L9P',
+      paymentAmount: 25_000_00n,
+    };
+    const basePayment = {
+      orgId: 'org-1',
+      tenantId: 'ten-1',
+      reference: 'sjr4xk2l9p',
+      amount: 25_000_00n,
+      reversesId: null,
+      isReversed: false,
+      linkedReferralId: null,
+    };
+
+    expect(isPaymentLinkable(ref, basePayment)).toBe(true);
+    expect(isPaymentLinkable(ref, { ...basePayment, orgId: 'org-2' })).toBe(false);
+    expect(isPaymentLinkable(ref, { ...basePayment, tenantId: 'ten-2' })).toBe(false);
+    expect(isPaymentLinkable(ref, { ...basePayment, reference: 'OTHERREF99' })).toBe(false);
+    expect(isPaymentLinkable(ref, { ...basePayment, reference: null })).toBe(false);
+    expect(isPaymentLinkable(ref, { ...basePayment, amount: 24_999_00n })).toBe(false);
+    expect(isPaymentLinkable(ref, { ...basePayment, reversesId: 'pay-orig' })).toBe(false);
+    expect(isPaymentLinkable(ref, { ...basePayment, isReversed: true })).toBe(false);
+    expect(isPaymentLinkable(ref, { ...basePayment, linkedReferralId: 'ref-other' })).toBe(false);
   });
 });

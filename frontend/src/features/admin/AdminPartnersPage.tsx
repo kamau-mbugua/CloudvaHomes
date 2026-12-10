@@ -5,17 +5,21 @@ import { formatDateTime, formatDay } from '../../lib/dates';
 import { formatKES } from '../../lib/money';
 import { useToast } from '../../lib/useToast';
 import {
+  downloadPartnerCommissionCsv,
   partnerErrorMessage,
   useAdminPartners,
   useAdminReferrals,
   useCreatePartner,
   useDownloadManualReferral,
+  usePartnerCommission,
+  useRecordManualPayment,
   useRecordReferralOutcome,
   useRotatePartnerInboundKey,
   useRotatePartnerSigningSecret,
   useTogglePartner,
   useUpdatePartner,
   type AdminReferralRowView,
+  type CommissionReportView,
   type FinancialPartnerView,
   type PartnerConnectionKind,
   type PartnerLicenceAuthority,
@@ -53,6 +57,7 @@ export interface AdminReferralsTableProps {
   busyId: string | null;
   onDownload: (id: string) => void;
   onOpenOutcome: (row: AdminReferralRowView) => void;
+  onOpenPayment?: (row: AdminReferralRowView) => void;
 }
 
 export function AdminReferralsTable({
@@ -60,6 +65,7 @@ export function AdminReferralsTable({
   busyId,
   onDownload,
   onOpenOutcome,
+  onOpenPayment,
 }: AdminReferralsTableProps) {
   if (referrals.length === 0) {
     return <EmptyState title="No referrals yet" detail="Tenant referrals will appear here once submitted." />;
@@ -73,6 +79,8 @@ export function AdminReferralsTable({
           <th>Partner</th>
           <th>Status</th>
           <th>Reference</th>
+          <th>Payment</th>
+          <th>Commission</th>
           <th style={{ textAlign: 'right' }}>Actions</th>
         </tr>
       </thead>
@@ -94,6 +102,39 @@ export function AdminReferralsTable({
               {r.lastError ? <div className="ad__sub">{r.lastError}</div> : null}
             </td>
             <td>{r.partnerReference ?? '—'}</td>
+            <td>
+              {r.paymentAmount !== undefined && r.paymentAmount !== null ? (
+                <div>
+                  <div className="num">
+                    {formatKES(r.paymentAmount)} · {r.paymentReference ?? '—'}
+                  </div>
+                  <div className="ad__sub">
+                    {r.paymentPaidAt ? formatDay(r.paymentPaidAt) : ''}
+                    {r.paymentReversed
+                      ? ' · Payment reversed'
+                      : r.paymentReceived
+                        ? ' · Received'
+                        : r.notReceivedDays !== undefined && r.notReceivedDays !== null
+                          ? ` · Not received (${r.notReceivedDays} days)`
+                          : ' · Waiting'}
+                  </div>
+                </div>
+              ) : (
+                '—'
+              )}
+            </td>
+            <td>
+              {r.commissionAmount !== undefined && r.commissionAmount !== null ? (
+                <div>
+                  <div className="num">{formatKES(r.commissionAmount)}</div>
+                  <div className="ad__sub">
+                    {r.commissionSource === 'REPORTED' ? 'Reported' : 'Revenue share'}
+                  </div>
+                </div>
+              ) : (
+                '—'
+              )}
+            </td>
             <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
               <div style={{ display: 'inline-flex', gap: '0.4rem' }}>
                 {r.partnerConnection === 'MANUAL' ? (
@@ -116,6 +157,16 @@ export function AdminReferralsTable({
                     Record outcome
                   </button>
                 ) : null}
+                {r.partnerConnection === 'MANUAL' && r.status === 'APPROVED' && onOpenPayment ? (
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--sm"
+                    disabled={busyId === r.id}
+                    onClick={() => onOpenPayment(r)}
+                  >
+                    Record payment
+                  </button>
+                ) : null}
               </div>
             </td>
           </tr>
@@ -125,17 +176,74 @@ export function AdminReferralsTable({
   );
 }
 
+export function AdminCommissionTable({ report }: { report: CommissionReportView }) {
+  if (report.rows.length === 0) {
+    return (
+      <EmptyState
+        title="No paid referrals in this period"
+        detail="Commission rows appear once partners report payments."
+      />
+    );
+  }
+
+  return (
+    <table className="tbl">
+      <thead>
+        <tr>
+          <th>Month</th>
+          <th>Partner</th>
+          <th style={{ textAlign: 'right' }}>Referrals paid</th>
+          <th style={{ textAlign: 'right' }}>Amount reported</th>
+          <th style={{ textAlign: 'right' }}>Amount received</th>
+          <th style={{ textAlign: 'right' }}>Commission (reported)</th>
+          <th style={{ textAlign: 'right' }}>Commission (rev. share)</th>
+          <th style={{ textAlign: 'right' }}>Total commission</th>
+        </tr>
+      </thead>
+      <tbody>
+        {report.rows.map((r) => (
+          <tr key={`${r.partnerId}-${r.month}`}>
+            <td>{r.month}</td>
+            <td>{r.partnerName}</td>
+            <td className="num" style={{ textAlign: 'right' }}>{r.referralsPaid}</td>
+            <td className="num" style={{ textAlign: 'right' }}>{formatKES(r.amountReported)}</td>
+            <td className="num" style={{ textAlign: 'right' }}>{formatKES(r.amountReceived)}</td>
+            <td className="num" style={{ textAlign: 'right' }}>{formatKES(r.commissionReported)}</td>
+            <td className="num" style={{ textAlign: 'right' }}>{formatKES(r.commissionRevenueShare)}</td>
+            <td className="num" style={{ textAlign: 'right' }}>
+              <strong>{formatKES(r.commissionTotal)}</strong>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function defaultMonthRange(): { from: string; to: string } {
+  const now = new Date();
+  const to = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const start = new Date(now.getFullYear(), now.getMonth() - 5, 1);
+  const from = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}`;
+  return { from, to };
+}
+
 export function AdminPartnersPage() {
-  const [tab, setTab] = useState<'partners' | 'referrals'>('partners');
+  const initialRange = defaultMonthRange();
+  const [tab, setTab] = useState<'partners' | 'referrals' | 'commission'>('partners');
   const [oneTimeSecret, setOneTimeSecret] = useState<{ label: string; value: string } | null>(null);
   const [editing, setEditing] = useState<FinancialPartnerView | 'new' | null>(null);
   const [filterPartnerId, setFilterPartnerId] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
   const [outcomeTarget, setOutcomeTarget] = useState<AdminReferralRowView | null>(null);
+  const [paymentTarget, setPaymentTarget] = useState<AdminReferralRowView | null>(null);
+  const [commFrom, setCommFrom] = useState(initialRange.from);
+  const [commTo, setCommTo] = useState(initialRange.to);
 
   const toast = useToast();
   const partnersQ = useAdminPartners();
   const referralsQ = useAdminReferrals(filterPartnerId || undefined, filterStatus || undefined);
+  const commissionQ = usePartnerCommission(commFrom, commTo, tab === 'commission');
   const toggleMut = useTogglePartner();
   const secretMut = useRotatePartnerSigningSecret();
   const keyMut = useRotatePartnerInboundKey();
@@ -213,6 +321,15 @@ export function AdminPartnersPage() {
             onClick={() => setTab('referrals')}
           >
             Referrals
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'commission'}
+            className="pf__tab"
+            onClick={() => setTab('commission')}
+          >
+            Commission
           </button>
         </div>
         {tab === 'partners' ? (
@@ -329,7 +446,7 @@ export function AdminPartnersPage() {
             </table>
           )}
         </div>
-      ) : (
+      ) : tab === 'referrals' ? (
         <div className="ad__tablewrap" style={{ display: 'grid', gap: '0.75rem', padding: '1rem' }}>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
             <select
@@ -352,13 +469,20 @@ export function AdminPartnersPage() {
               onChange={(e) => setFilterStatus(e.target.value)}
             >
               <option value="">All statuses</option>
-              {['PENDING', 'SENT', 'APPROVED', 'DECLINED', 'EXPIRED', 'FAILED', 'WITHDRAWN'].map(
-                (st) => (
-                  <option key={st} value={st}>
-                    {st}
-                  </option>
-                ),
-              )}
+              {[
+                'PENDING',
+                'SENT',
+                'APPROVED',
+                'PAID',
+                'DECLINED',
+                'EXPIRED',
+                'FAILED',
+                'WITHDRAWN',
+              ].map((st) => (
+                <option key={st} value={st}>
+                  {st}
+                </option>
+              ))}
             </select>
           </div>
 
@@ -370,15 +494,159 @@ export function AdminPartnersPage() {
               busyId={downloadMut.isPending ? 'busy' : null}
               onDownload={onDownloadReferral}
               onOpenOutcome={setOutcomeTarget}
+              onOpenPayment={setPaymentTarget}
             />
           )}
+        </div>
+      ) : (
+        <div className="ad__tablewrap" style={{ display: 'grid', gap: '0.75rem', padding: '1rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'center' }}>
+            <label className="fld" style={{ margin: 0 }}>
+              <span>From</span>
+              <input
+                type="month"
+                className="inp"
+                value={commFrom}
+                onChange={(e) => setCommFrom(e.target.value)}
+              />
+            </label>
+            <label className="fld" style={{ margin: 0 }}>
+              <span>To</span>
+              <input
+                type="month"
+                className="inp"
+                value={commTo}
+                onChange={(e) => setCommTo(e.target.value)}
+              />
+            </label>
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm"
+              onClick={async () => {
+                try {
+                  await downloadPartnerCommissionCsv(commFrom, commTo);
+                } catch (err) {
+                  toast.failed(partnerErrorMessage(err));
+                }
+              }}
+            >
+              Download CSV
+            </button>
+          </div>
+          {commissionQ.isLoading ? (
+            <TableSkeleton rows={4} label="Loading commission report" />
+          ) : commissionQ.isError ? (
+            <p className="ad__error" role="alert">
+              {partnerErrorMessage(commissionQ.error)}
+            </p>
+          ) : commissionQ.data?.data ? (
+            <AdminCommissionTable report={commissionQ.data.data} />
+          ) : null}
         </div>
       )}
 
       {outcomeTarget ? (
         <RecordOutcomeCard referral={outcomeTarget} onClose={() => setOutcomeTarget(null)} />
       ) : null}
+      {paymentTarget ? (
+        <RecordManualPaymentCard referral={paymentTarget} onClose={() => setPaymentTarget(null)} />
+      ) : null}
     </div>
+  );
+}
+
+function RecordManualPaymentCard({
+  referral,
+  onClose,
+}: {
+  referral: AdminReferralRowView;
+  onClose: () => void;
+}) {
+  const toast = useToast();
+  const mut = useRecordManualPayment();
+  const [amountKes, setAmountKes] = useState('');
+  const [reference, setReference] = useState('');
+  const [paidAt, setPaidAt] = useState(() => new Date().toISOString().slice(0, 10));
+  const [commissionKes, setCommissionKes] = useState('');
+
+  async function onSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      const amount = Math.round(Number(amountKes) * 100);
+      const commission =
+        commissionKes.trim() !== '' ? Math.round(Number(commissionKes) * 100) : undefined;
+      await mut.mutateAsync({
+        id: referral.id,
+        amount,
+        reference: reference.trim(),
+        paidAt,
+        commission,
+      });
+      toast.saved('Partner payment recorded.');
+      onClose();
+    } catch (err) {
+      toast.failed(partnerErrorMessage(err));
+    }
+  }
+
+  return (
+    <form className="ag__card" onSubmit={onSubmit} style={{ display: 'grid', gap: '0.75rem', padding: '1rem' }}>
+      <h3>Record payment — {referral.partnerName}</h3>
+      <div className="fm__grid">
+        <label className="fld">
+          <span>Amount paid (KES)</span>
+          <input
+            className="inp"
+            type="number"
+            min="1"
+            step="0.01"
+            required
+            value={amountKes}
+            onChange={(e) => setAmountKes(e.target.value)}
+          />
+        </label>
+        <label className="fld">
+          <span>Payment reference (M-Pesa / bank code)</span>
+          <input
+            className="inp"
+            required
+            minLength={6}
+            maxLength={40}
+            value={reference}
+            onChange={(e) => setReference(e.target.value)}
+          />
+        </label>
+        <label className="fld">
+          <span>Date paid</span>
+          <input
+            className="inp"
+            type="date"
+            required
+            value={paidAt}
+            onChange={(e) => setPaidAt(e.target.value)}
+          />
+        </label>
+        <label className="fld">
+          <span>Commission (KES, optional — defaults to revenue share)</span>
+          <input
+            className="inp"
+            type="number"
+            min="0"
+            step="0.01"
+            value={commissionKes}
+            onChange={(e) => setCommissionKes(e.target.value)}
+          />
+        </label>
+      </div>
+      <div style={{ display: 'flex', gap: '0.5rem' }}>
+        <button type="submit" className="btn btn--pri" disabled={mut.isPending}>
+          {mut.isPending ? 'Recording…' : 'Record payment'}
+        </button>
+        <button type="button" className="btn btn--ghost" onClick={onClose}>
+          Cancel
+        </button>
+      </div>
+    </form>
   );
 }
 

@@ -8,10 +8,16 @@ import {
 import { ENV } from '../../config/config.module.js';
 import type { Env } from '../../config/env.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
+import { todayInNairobi } from '../billing/billing-math.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { computeNextAttemptAt } from '../webhooks/webhooks.rules.js';
 import { signWebhookPayload } from '../webhooks/webhooks.signing.js';
-import { partnerSigningContext, referralPayloadContext } from './partners.service.js';
+import { simulatedPaymentReference, type RentAdvanceReferralData } from './partners.rules.js';
+import {
+  PartnersService,
+  partnerSigningContext,
+  referralPayloadContext,
+} from './partners.service.js';
 
 const CLAIM_LEASE_MS = 5 * 60 * 1000;
 const BATCH_LIMIT = 50;
@@ -30,6 +36,7 @@ export class PartnerReferralsJobService {
     private readonly prisma: PrismaService,
     private readonly cipher: FieldCipher,
     private readonly notifications: NotificationsService,
+    private readonly partners: PartnersService,
     @Inject(WEBHOOK_TRANSPORT) private readonly transport: WebhookTransport,
     @Inject(ENV) private readonly env: Env,
   ) {}
@@ -38,7 +45,10 @@ export class PartnerReferralsJobService {
     const now = opts?.now ?? new Date();
     const leaseUntil = new Date(now.getTime() + CLAIM_LEASE_MS);
 
-    // Pass 2 FIRST: approve SIMULATED referrals that were already SENT in a previous run.
+    // Plan review change 5: simulated payment runs BEFORE approval, so payment happens on the run after approval.
+    const simPaid = await this.reportApprovedSimulated(now, leaseUntil);
+
+    // Pass 2: approve SIMULATED referrals that were already SENT in a previous run.
     const simApproved = await this.approveSentSimulated(now, leaseUntil);
 
     // Pass 1: deliver due PENDING referrals (API + SIMULATED).
@@ -47,12 +57,134 @@ export class PartnerReferralsJobService {
     // Pass 3: deliver due withdrawal notices (API).
     const withdrawals = await this.deliverWithdrawalNotices(now, leaseUntil);
 
+    // Pass 4: link unlinked PAID referrals to matching tenant payments (§3).
+    const linked = await this.linkPaidReferrals(now, leaseUntil);
+
     return {
+      simulatedPaid: simPaid,
       simulatedApproved: simApproved,
       ...delivered,
       withdrawalsSent: withdrawals.sent,
       withdrawalsFailed: withdrawals.failed,
+      paymentsLinked: linked,
     };
+  }
+
+  private async reportApprovedSimulated(now: Date, leaseUntil: Date): Promise<number> {
+    if (this.env.NODE_ENV === 'production') return 0;
+
+    const claimed = await withoutOrgScope(
+      () =>
+        this.prisma.$queryRaw<{ id: string }[]>`
+        WITH due AS (
+          SELECT r.id
+          FROM "referrals" r
+          JOIN "financial_partners" p ON p.id = r."partnerId"
+          WHERE r.status = 'APPROVED'
+            AND p.connection = 'SIMULATED'
+            AND (r."lockedUntil" IS NULL OR r."lockedUntil" <= ${now})
+          ORDER BY r."statusAt" ASC
+          LIMIT ${BATCH_LIMIT}
+          FOR UPDATE OF r SKIP LOCKED
+        )
+        UPDATE "referrals" r
+        SET "lockedUntil" = ${leaseUntil}
+        FROM due
+        WHERE r.id = due.id
+        RETURNING r.id
+      `,
+    );
+
+    let paid = 0;
+    const paidAt = todayInNairobi(now);
+    for (const { id } of claimed) {
+      await withoutOrgScope(async () => {
+        try {
+          const ref = await this.prisma.referral.findUnique({
+            where: { id },
+            select: { id: true, orgId: true, status: true, payloadEnc: true },
+          });
+          if (!ref || ref.status !== 'APPROVED') {
+            await this.prisma.referral.updateMany({
+              where: { id },
+              data: { lockedUntil: null },
+            });
+            return;
+          }
+          const payload = JSON.parse(
+            this.cipher.decrypt(
+              Buffer.from(ref.payloadEnc),
+              referralPayloadContext(ref.orgId, ref.id),
+            ),
+          ) as RentAdvanceReferralData;
+
+          const res = await this.partners.reportSimulatedPayment(
+            ref.id,
+            {
+              amount: payload.amountDueMinor,
+              reference: simulatedPaymentReference(ref.id),
+              paidAt,
+              commission: 0,
+            },
+            now,
+          );
+          if (res?.status === 'PAID') paid += 1;
+        } catch (err) {
+          this.log.warn({ err, referralId: id }, 'Simulated payment report failed');
+          await this.prisma.referral.updateMany({
+            where: { id },
+            data: { lockedUntil: null },
+          });
+        }
+      });
+    }
+
+    return paid;
+  }
+
+  private async linkPaidReferrals(now: Date, leaseUntil: Date): Promise<number> {
+    const claimed = await withoutOrgScope(
+      () =>
+        this.prisma.$queryRaw<{ id: string }[]>`
+        WITH due AS (
+          SELECT r.id
+          FROM "referrals" r
+          WHERE r.status = 'PAID'
+            AND r."paymentId" IS NULL
+            AND (r."paymentLinkLockedUntil" IS NULL OR r."paymentLinkLockedUntil" <= ${now})
+          ORDER BY r."paymentLinkLockedUntil" ASC NULLS FIRST, r."paymentReportedAt" ASC NULLS LAST, r.id ASC
+          LIMIT ${BATCH_LIMIT}
+          FOR UPDATE OF r SKIP LOCKED
+        )
+        UPDATE "referrals" r
+        SET "paymentLinkLockedUntil" = ${leaseUntil}
+        FROM due
+        WHERE r.id = due.id
+        RETURNING r.id
+      `,
+    );
+
+    // A referral that doesn't link is stamped with this run's time: it stays claimable, but the
+    // least recently tried go first, so referrals that never match can't starve newer ones.
+    let linked = 0;
+    for (const { id } of claimed) {
+      try {
+        if (await this.partners.tryLinkReferralPayment(id, now)) {
+          linked += 1;
+          continue;
+        }
+      } catch (err) {
+        this.log.warn({ err, referralId: id }, 'Payment linking failed for referral');
+      }
+      await withoutOrgScope(() =>
+        this.prisma.referral.updateMany({
+          where: { id, paymentId: null },
+          data: { paymentLinkLockedUntil: now },
+        }),
+      );
+    }
+
+    return linked;
   }
 
   private async approveSentSimulated(now: Date, leaseUntil: Date): Promise<number> {
@@ -94,7 +226,7 @@ export class PartnerReferralsJobService {
           where: { id: ref.id, status: 'SENT' },
           data: {
             status: 'APPROVED',
-            partnerReference: `SIM-${ref.id.slice(0, 8).toUpperCase()}`,
+            partnerReference: simulatedPaymentReference(ref.id),
             partnerLink: link,
             partnerMessage: 'Approved by simulated partner.',
             statusAt: now,

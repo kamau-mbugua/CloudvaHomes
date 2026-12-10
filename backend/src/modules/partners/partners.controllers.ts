@@ -10,10 +10,12 @@ import {
   Put,
   Query,
   Req,
+  Res,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiExcludeController, ApiTags } from '@nestjs/swagger';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
+import { sendCsv } from '../../common/http/csv.js';
 import { ok } from '../../common/http/response.js';
 import {
   OwnerOnly,
@@ -26,12 +28,14 @@ import { JobsGuard } from '../jobs/job-auth.js';
 import { PartnerApiGuard, type PartnerRequest } from './partner-api.guard.js';
 import { PartnerReferralsJobService } from './partner-referrals-job.service.js';
 import {
+  CommissionReportQueryDto,
   CreatePartnerDto,
   CreateTenantReferralDto,
   ListReferralsQueryDto,
   PreviewPartnerOfferQueryDto,
   PutOrgFinancialProductDto,
   RecordReferralOutcomeDto,
+  ReportReferralPaymentDto,
   UpdatePartnerDto,
 } from './partners.dto.js';
 import { PartnersService } from './partners.service.js';
@@ -54,6 +58,22 @@ export class PlatformPartnersController {
     return ok(await this.partners.createPartner(dto));
   }
 
+  @Get('commission')
+  async commission(
+    @Query() q: CommissionReportQueryDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const report = await this.partners.commissionReport(q);
+    if (q.format === 'csv') {
+      return sendCsv(
+        res,
+        `partner-commission-${report.from}-to-${report.to}.csv`,
+        this.partners.commissionReportCsv(report),
+      );
+    }
+    return ok(report);
+  }
+
   @Get('referrals')
   async listReferrals(@Query() q: ListReferralsQueryDto) {
     return ok(await this.partners.listReferralsForAdmin(q));
@@ -72,6 +92,15 @@ export class PlatformPartnersController {
     @Body() dto: RecordReferralOutcomeDto,
   ) {
     return ok(await this.partners.recordManualOutcome(id, dto));
+  }
+
+  @Post('referrals/:id/payment')
+  @HttpCode(200)
+  async recordPayment(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: ReportReferralPaymentDto,
+  ) {
+    return ok(await this.partners.recordManualPayment(id, dto));
   }
 
   @Patch(':id')
@@ -196,6 +225,16 @@ export class PartnerApiController {
     @Body() dto: RecordReferralOutcomeDto,
   ) {
     return ok(await this.partners.updateReferralStatusFromPartner(req.financialPartner!, id, dto));
+  }
+
+  @Post('referrals/:id/payment')
+  @HttpCode(200)
+  async reportPayment(
+    @Req() req: PartnerRequest,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: ReportReferralPaymentDto,
+  ) {
+    return ok(await this.partners.reportPaymentFromPartner(req.financialPartner!, id, dto));
   }
 }
 

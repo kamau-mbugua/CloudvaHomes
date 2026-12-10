@@ -39,10 +39,22 @@ KodiHQ posts JSON over HTTPS to your configured endpoint with:
       "paidOnTime": 10,
       "paidLate": 1,
       "unpaid": 1
-    }
+    },
+    "payTo": [
+      { "kind": "MPESA_PAYBILL", "paybill": "522522", "account": "T00001" },
+      {
+        "kind": "BANK_ACCOUNT",
+        "bankName": "KCB",
+        "accountNumber": "1234567890",
+        "accountName": "Kilimani Homes Ltd",
+        "reference": "T00001"
+      }
+    ]
   }
 }
 ```
+
+To disburse an approved rent advance, pay into the paybill or bank account in `payTo`, with the account number given, then report the M-Pesa code or bank reference using `POST /api/partners/v1/referrals/:id/payment`.
 
 ### `referral.consent_withdrawn`
 
@@ -59,7 +71,7 @@ Sent whenever a tenant withdraws consent for a referral that was already deliver
 
 ### `GET /api/partners/v1/referrals/:id`
 
-Returns the referral's current status, reference, link, message, and timestamps. Tenant personal data is not returned again.
+Returns the referral's current status, reference, link, message, timestamps, reported `payment` (`amount`, `reference`, `paidAt`, `reportedAt`), `commission` (`amount`, `source`), and `received` (`true` once KodiHQ links the incoming tenant payment, `false` otherwise). Tenant personal data, receipt numbers, and invoice allocations are never returned.
 
 ### `POST /api/partners/v1/referrals/:id/status`
 
@@ -77,6 +89,26 @@ Report your decision on a referral.
 - `status`: `"APPROVED" | "DECLINED" | "EXPIRED"`.
 - `link`: optional, must be an `https://` URL (max 2,048 characters).
 - `message`: optional plain text shown to the tenant (max 280 characters).
-- Allowed transitions: `PENDING` or `SENT` → `APPROVED` | `DECLINED` | `EXPIRED`; `APPROVED` → `EXPIRED`.
+- Allowed transitions: `PENDING` or `SENT` → `APPROVED` | `DECLINED` | `EXPIRED`; `APPROVED` → `EXPIRED`. Once `PAID`, the status cannot be changed.
 - Repeating the current status returns `200` with no change.
 - If the tenant withdrew consent before a decision, returns `409 REFERRAL_WITHDRAWN`.
+
+### `POST /api/partners/v1/referrals/:id/payment`
+
+Report a disbursement after paying into the paybill or bank account in `payTo` with the tenant's account number given.
+
+```json
+{
+  "amount": 2500000,
+  "reference": "SJR4XK2L9P",
+  "paidAt": "2026-12-10",
+  "commission": 37500
+}
+```
+
+- `amount`: minor units (cents), `> 0` and `<= amountDueMinor` from the referral.
+- `reference`: 6 to 40 characters (`A-Z`, `0-9`, `-`), stored upper-cased.
+- `paidAt`: `YYYY-MM-DD` (Africa/Nairobi), not in the future and not before the referral's creation date.
+- `commission`: optional minor units (`0` to `amount`). When omitted, computed from the configured revenue share (`amount * revenueShareBps / 10000`, rounded half up).
+- Allowed only from `APPROVED` (any other status returns `409 REFERRAL_NOT_APPROVED`).
+- Repeating the exact same `amount` and `reference` returns `200` with no change; a different `amount` or `reference` returns `409 PAYMENT_ALREADY_REPORTED`.

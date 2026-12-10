@@ -1287,6 +1287,7 @@ model Payment {
   reversedBy        Payment?            @relation("Reversal")
   allocations       PaymentAllocation[]
   fundLedgerEntries FundLedgerEntry[]
+  referral          Referral?
 
   // + partial unique index (raw migration): one positive payment per channel + reference
   @@unique([orgId, number])
@@ -4169,10 +4170,16 @@ enum ReferralStatus {
   PENDING
   SENT
   APPROVED
+  PAID
   DECLINED
   EXPIRED
   FAILED
   WITHDRAWN
+}
+
+enum CommissionSource {
+  REPORTED
+  REVENUE_SHARE
 }
 
 /// Platform-level financial partner (not org-scoped). At most one enabled per product.
@@ -4268,17 +4275,29 @@ model Referral {
   withdrawalNoticeLockedUntil   DateTime?
   withdrawalNoticeSentAt        DateTime?
   withdrawalNoticeLastError     String?
-  statusAt                      DateTime         @default(now())
-  createdAt                     DateTime         @default(now())
-  updatedAt                     DateTime         @updatedAt
+  paymentAmount                 BigInt?
+  paymentReference              String?
+  paymentPaidAt                 DateTime?         @db.Date
+  paymentReportedAt             DateTime?
+  commissionAmount              BigInt?
+  commissionSource              CommissionSource?
+  paymentId                     String?           @unique @db.Uuid
+  paymentLinkedAt               DateTime?
+  paymentLinkLockedUntil        DateTime?
+  statusAt                      DateTime          @default(now())
+  createdAt                     DateTime          @default(now())
+  updatedAt                     DateTime          @updatedAt
 
   partner FinancialPartner @relation(fields: [partnerId], references: [id], onDelete: Restrict)
   consent PartnerConsent   @relation(fields: [consentId], references: [id], onDelete: Restrict)
+  payment Payment?         @relation(fields: [paymentId], references: [id], onDelete: Restrict)
 
-  // + partial unique (raw migration): at most one open referral (PENDING, SENT, APPROVED) per tenant+invoice
+  // + partial unique (raw migration): at most one open referral (PENDING, SENT, APPROVED, PAID) per tenant+invoice
   @@index([orgId, tenantId, createdAt])
   @@index([partnerId, status, createdAt])
   @@index([status, nextAttemptAt, lockedUntil])
   @@index([withdrawalNoticeStatus, withdrawalNoticeNextAttemptAt, withdrawalNoticeLockedUntil])
+  @@index([status, paymentId, paymentLinkLockedUntil])
+  @@index([status, paymentPaidAt, partnerId])
   @@map("referrals")
 }

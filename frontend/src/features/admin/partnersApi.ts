@@ -5,10 +5,12 @@ import type { DataEnvelope } from '../../lib/api/types';
 export type FinancialProduct = 'RENT_ADVANCE';
 export type PartnerConnectionKind = 'API' | 'MANUAL' | 'SIMULATED';
 export type PartnerLicenceAuthority = 'CBK' | 'IRA';
+export type CommissionSource = 'REPORTED' | 'REVENUE_SHARE';
 export type ReferralStatus =
   | 'PENDING'
   | 'SENT'
   | 'APPROVED'
+  | 'PAID'
   | 'DECLINED'
   | 'EXPIRED'
   | 'FAILED'
@@ -53,6 +55,42 @@ export interface AdminReferralRowView {
   statusAt: string;
   createdAt: string;
   consentWithdrawnAt: string | null;
+  paymentAmount?: number | null;
+  paymentReference?: string | null;
+  paymentPaidAt?: string | null;
+  paymentReportedAt?: string | null;
+  paymentLinkedAt?: string | null;
+  paymentReceived?: boolean;
+  paymentReversed?: boolean;
+  notReceivedDays?: number | null;
+  commissionAmount?: number | null;
+  commissionSource?: CommissionSource | null;
+}
+
+export interface CommissionReportRowView {
+  partnerId: string;
+  partnerName: string;
+  month: string;
+  referralsPaid: number;
+  amountReported: number;
+  amountReceived: number;
+  commissionReported: number;
+  commissionRevenueShare: number;
+  commissionTotal: number;
+}
+
+export interface CommissionReportView {
+  from: string;
+  to: string;
+  rows: CommissionReportRowView[];
+  totals: {
+    referralsPaid: number;
+    amountReported: number;
+    amountReceived: number;
+    commissionReported: number;
+    commissionRevenueShare: number;
+    commissionTotal: number;
+  };
 }
 
 export const partnerKeys = {
@@ -60,6 +98,8 @@ export const partnerKeys = {
   list: ['admin', 'partners', 'list'] as const,
   referrals: (partnerId?: string, status?: string) =>
     ['admin', 'partners', 'referrals', partnerId ?? '', status ?? ''] as const,
+  commission: (from: string, to: string) =>
+    ['admin', 'partners', 'commission', from, to] as const,
 };
 
 export function partnerErrorMessage(err: unknown): string {
@@ -198,4 +238,53 @@ export function useRecordReferralOutcome() {
       await qc.invalidateQueries({ queryKey: partnerKeys.all });
     },
   });
+}
+
+export function useRecordManualPayment() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (params: {
+      id: string;
+      amount: number;
+      reference: string;
+      paidAt: string;
+      commission?: number;
+    }) =>
+      api.post<DataEnvelope<Record<string, unknown>>>(
+        `/platform/partners/referrals/${encodeURIComponent(params.id)}/payment`,
+        {
+          amount: params.amount,
+          reference: params.reference,
+          paidAt: params.paidAt,
+          ...(params.commission !== undefined ? { commission: params.commission } : {}),
+        },
+        { stepUp: true },
+      ),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: partnerKeys.all });
+    },
+  });
+}
+
+export function usePartnerCommission(from: string, to: string, enabled = true) {
+  return useQuery({
+    queryKey: partnerKeys.commission(from, to),
+    enabled,
+    queryFn: () =>
+      api.get<DataEnvelope<CommissionReportView>>('/platform/partners/commission', { from, to }),
+  });
+}
+
+export async function downloadPartnerCommissionCsv(from: string, to: string) {
+  const file = await api.download('/platform/partners/commission', {
+    from,
+    to,
+    format: 'csv',
+  });
+  const url = URL.createObjectURL(file.blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = file.filename ?? `partner-commission-${from}-to-${to}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
 }

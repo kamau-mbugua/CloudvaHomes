@@ -2,10 +2,12 @@ import { Type } from 'class-transformer';
 import {
   IsBoolean,
   IsEnum,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   Max,
   MaxLength,
   Min,
@@ -203,4 +205,40 @@ export class CreateTenantReferralDto {
 export class PreviewPartnerOfferQueryDto {
   @IsUUID()
   invoiceId!: string;
+}
+
+export class ReportReferralPaymentDto {
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  amount!: number;
+
+  @IsString()
+  @MinLength(6)
+  @MaxLength(40)
+  reference!: string;
+
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'paidAt must be a YYYY-MM-DD date' })
+  paidAt!: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  commission?: number;
+}
+
+export class CommissionReportQueryDto {
+  @IsString()
+  @Matches(/^\d{4}-\d{2}$/, { message: 'from must be YYYY-MM' })
+  from!: string;
+
+  @IsString()
+  @Matches(/^\d{4}-\d{2}$/, { message: 'to must be YYYY-MM' })
+  to!: string;
+
+  @IsOptional()
+  @IsIn(['json', 'csv'])
+  format?: 'json' | 'csv';
 }

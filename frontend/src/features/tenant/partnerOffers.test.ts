@@ -175,4 +175,91 @@ describe('Tenant partner offers UI (Test 14)', () => {
     const withdrawButtons = html.match(/>Withdraw<\/button>/g) ?? [];
     expect(withdrawButtons).toHaveLength(1);
   });
+
+  it('slice 2 (Test 16): consent screen lists "Where <lender> pays" and card shows both paid states', () => {
+    const preview: TenantOfferPreview = {
+      invoiceId: 'inv-2',
+      product: 'RENT_ADVANCE',
+      partner: {
+        lenderName: 'KodiLend',
+        licenceAuthority: 'CBK',
+        licenceNumber: 'CBK/DCP/2026/002',
+        costSummary: '5% fee',
+        repaymentTerms: '30 days',
+        privacyPolicyUrl: 'https://kodilend.example/privacy',
+      },
+      consent: {
+        version: 'RENT_ADVANCE_CONSENT_V2',
+        text: 'Consent V2 text',
+      },
+      data: {
+        fullName: 'Amina Ochieng',
+        phone: '+254712345678',
+        email: 'amina@example.com',
+        organizationName: 'Savannah Estates',
+        county: 'Nairobi',
+        amountDueMinor: 2500000,
+        dueDate: '2026-12-05',
+        monthlyRentMinor: 2500000,
+        paymentHistory12m: { invoices: 6, paidOnTime: 6, paidLate: 0, unpaid: 0 },
+        payTo: [
+          { kind: 'MPESA_PAYBILL', paybill: '522522', account: 'T00001' },
+          {
+            kind: 'BANK_ACCOUNT',
+            bankName: 'KCB',
+            accountNumber: '1234567890',
+            accountName: 'Savannah Estates Ltd',
+            reference: 'T00001',
+          },
+        ],
+      },
+    };
+
+    const consentHtml = renderToStaticMarkup(
+      createElement(RentAdvanceConsentContent, {
+        preview,
+        submitting: false,
+        onAgree: noop,
+        onCancel: noop,
+      }),
+    );
+    expect(consentHtml).toContain('Where KodiLend pays');
+    expect(consentHtml).toContain('M-Pesa Paybill 522522 · Account T00001');
+    expect(consentHtml).toContain('KCB · Acc 1234567890 (Savannah Estates Ltd) · Ref T00001');
+
+    const basePaid: TenantReferral = {
+      id: 'ref-paid',
+      invoiceId: 'inv-2',
+      product: 'RENT_ADVANCE',
+      lenderName: 'KodiLend',
+      status: 'PAID',
+      partnerReference: 'KL-1',
+      partnerLink: null,
+      partnerMessage: null,
+      paymentAmount: 2500000,
+      paymentPaidAt: '2026-12-10',
+      paymentLinkedAt: null,
+      receiptNumber: null,
+      statusAt: '2026-12-10T10:00:00.000Z',
+      createdAt: '2026-12-10T09:00:00.000Z',
+    };
+
+    // Unlinked paid state
+    const unlinkedHtml = renderToStaticMarkup(
+      createElement(ReferralStatusCard, { referral: basePaid }),
+    );
+    expect(unlinkedHtml).toContain('KodiLend paid KES 25,000.00 on 10 Dec 2026');
+
+    // Linked paid state with receipt number
+    const linkedHtml = renderToStaticMarkup(
+      createElement(ReferralStatusCard, {
+        referral: {
+          ...basePaid,
+          paymentLinkedAt: '2026-12-10T10:05:00.000Z',
+          receiptNumber: 'RCT-2026-000042',
+        },
+      }),
+    );
+    expect(linkedHtml).toContain('Paid by KodiLend: receipt RCT-2026-000042');
+  });
 });

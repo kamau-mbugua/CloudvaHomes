@@ -18,6 +18,7 @@ import type { CreateTenantReferralDto } from './partners.dto.js';
 import {
   OPEN_REFERRAL_STATUSES,
   RENT_ADVANCE_CONSENT_VERSION,
+  buildPayTo,
   buildRentAdvanceReferralData,
   consentTextForRentAdvance,
   consentTextHash,
@@ -29,6 +30,7 @@ import { referralPayloadContext } from './partners.service.js';
 interface OwnedTenant {
   id: string;
   orgId: string;
+  code: string;
   firstName: string;
   lastName: string;
   phone: string;
@@ -55,6 +57,7 @@ export class TenantPartnersService {
         select: {
           id: true,
           orgId: true,
+          code: true,
           firstName: true,
           lastName: true,
           phone: true,
@@ -103,6 +106,7 @@ export class TenantPartnersService {
         where: { id: invoiceId, tenantId: tenant.id },
         select: {
           id: true,
+          propertyId: true,
           status: true,
           total: true,
           creditedAmount: true,
@@ -135,6 +139,26 @@ export class TenantPartnersService {
       throw AppError.notFound('Invoice');
     }
 
+    const channels = await tx.paymentChannel.findMany({
+      where: {
+        status: 'ACTIVE',
+        kind: { in: ['MPESA_PAYBILL', 'BANK_ACCOUNT'] },
+        OR: [{ propertyIds: { isEmpty: true } }, { propertyIds: { has: invoice.propertyId } }],
+      },
+      select: {
+        kind: true,
+        name: true,
+        shortcode: true,
+        bankName: true,
+        accountNumber: true,
+        accountName: true,
+        propertyIds: true,
+        status: true,
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+    const payTo = buildPayTo(channels, invoice.propertyId, tenant.code);
+
     const balanceMinor = invoice.total - invoice.creditedAmount - invoice.amountPaid;
     const eligible = Boolean(
       partner &&
@@ -147,6 +171,7 @@ export class TenantPartnersService {
         maxAmount: partner.maxAmount,
         tenancyStatus: invoice.tenancy.status,
         hasOpenReferral: Boolean(openReferral),
+        hasPayTo: payTo.length > 0,
       }),
     );
 
@@ -195,6 +220,7 @@ export class TenantPartnersService {
       dueDate: formatDateOnly(invoice.dueDate),
       monthlyRentMinor: invoice.tenancy.rentAmount,
       figures,
+      payTo,
     });
 
     return {
@@ -219,7 +245,7 @@ export class TenantPartnersService {
   /** Lists eligible rent-advance offers (by invoiceId) and all of the tenant's referrals. */
   async listOffers(accountId: string) {
     return this.asTenant(accountId, async (tenant) => {
-      const [partner, orgProduct, invoices, referrals] = await Promise.all([
+      const [partner, orgProduct, invoices, referrals, channels] = await Promise.all([
         this.prisma.financialPartner.findFirst({
           where: { product: 'RENT_ADVANCE', enabled: true },
         }),
@@ -233,6 +259,7 @@ export class TenantPartnersService {
           },
           select: {
             id: true,
+            propertyId: true,
             number: true,
             period: true,
             status: true,
@@ -248,8 +275,26 @@ export class TenantPartnersService {
           where: { tenantId: tenant.id },
           include: {
             partner: { select: { id: true, name: true, lenderName: true } },
+            payment: { select: { number: true } },
           },
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        }),
+        this.db.paymentChannel.findMany({
+          where: {
+            status: 'ACTIVE',
+            kind: { in: ['MPESA_PAYBILL', 'BANK_ACCOUNT'] },
+          },
+          select: {
+            kind: true,
+            name: true,
+            shortcode: true,
+            bankName: true,
+            accountNumber: true,
+            accountName: true,
+            propertyIds: true,
+            status: true,
+          },
+          orderBy: { createdAt: 'asc' },
         }),
       ]);
 
@@ -268,6 +313,7 @@ export class TenantPartnersService {
       if (partner && orgProduct) {
         for (const inv of invoices) {
           const balance = inv.total - inv.creditedAmount - inv.amountPaid;
+          const payTo = buildPayTo(channels, inv.propertyId, tenant.code);
           if (
             isRentAdvanceEligible({
               orgProductEnabled: true,
@@ -278,6 +324,7 @@ export class TenantPartnersService {
               maxAmount: partner.maxAmount,
               tenancyStatus: inv.tenancy.status,
               hasOpenReferral: openInvoiceIds.has(inv.id),
+              hasPayTo: payTo.length > 0,
             })
           ) {
             eligibleInvoices.push({
@@ -316,6 +363,10 @@ export class TenantPartnersService {
           partnerReference: r.partnerReference,
           partnerLink: r.partnerLink,
           partnerMessage: r.partnerMessage,
+          paymentAmount: r.paymentAmount !== null ? Number(r.paymentAmount) : null,
+          paymentPaidAt: r.paymentPaidAt ? formatDateOnly(r.paymentPaidAt) : null,
+          paymentLinkedAt: r.paymentLinkedAt ? r.paymentLinkedAt.toISOString() : null,
+          receiptNumber: r.payment?.number ?? null,
           statusAt: r.statusAt.toISOString(),
           createdAt: r.createdAt.toISOString(),
         })),

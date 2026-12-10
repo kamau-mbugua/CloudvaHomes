@@ -1,33 +1,47 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { withoutOrgScope } from '../../common/context/request-context.js';
 import { FieldCipher } from '../../common/crypto/field-cipher.js';
+import { formatDateOnly, parseDateOnly } from '../../common/dates/date-only.js';
 import { AppError } from '../../common/errors/app-error.js';
+import { toCsv } from '../../common/http/csv.js';
 import { assertWebhookUrl } from '../../common/http/safe-webhook-request.js';
 import { ENV } from '../../config/config.module.js';
 import type { Env } from '../../config/env.js';
 import type {
+  CommissionSource,
   FinancialPartner,
   FinancialProduct,
   ReferralStatus,
 } from '../../generated/prisma/client.js';
+import { violatesUnique } from '../../prisma/errors.js';
 import { DB, type Db } from '../../prisma/prisma.module.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { orgContext, requireStepUp } from '../auth/decorators.js';
-import { NotificationsService } from '../notifications/notifications.service.js';
+import { todayInNairobi } from '../billing/billing-math.js';
+import { formatKesMinor, NotificationsService } from '../notifications/notifications.service.js';
 import type {
+  CommissionReportQueryDto,
   CreatePartnerDto,
   ListReferralsQueryDto,
   PutOrgFinancialProductDto,
   RecordReferralOutcomeDto,
+  ReportReferralPaymentDto,
   UpdatePartnerDto,
 } from './partners.dto.js';
 import {
+  MAX_COMMISSION_REPORT_MONTHS,
+  NOT_RECEIVED_THRESHOLD_DAYS,
   checkPartnerEnableRequirements,
+  checkPaymentReportStatus,
   checkStatusTransition,
+  computeCommission,
+  countMonthsInclusive,
   generatePartnerInboundKey,
   generatePartnerSigningSecret,
+  isPaymentLinkable,
   isValidHttpsUrl,
+  normalizePaymentReference,
   type RentAdvanceReferralData,
 } from './partners.rules.js';
 
@@ -47,6 +61,49 @@ export interface ReferralDecisionView {
   message: string | null;
   sentAt: string | null;
   statusAt: string;
+}
+
+export interface ReferralPaymentReportView {
+  id: string;
+  status: ReferralStatus;
+  payment: {
+    amount: number;
+    reference: string;
+    paidAt: string;
+    reportedAt: string;
+  };
+  commission: {
+    amount: number;
+    source: CommissionSource;
+  };
+  received: boolean;
+  statusAt: string;
+}
+
+export interface CommissionReportRow {
+  partnerId: string;
+  partnerName: string;
+  month: string;
+  referralsPaid: number;
+  amountReported: number;
+  amountReceived: number;
+  commissionReported: number;
+  commissionRevenueShare: number;
+  commissionTotal: number;
+}
+
+export interface CommissionReport {
+  from: string;
+  to: string;
+  rows: CommissionReportRow[];
+  totals: {
+    referralsPaid: number;
+    amountReported: number;
+    amountReceived: number;
+    commissionReported: number;
+    commissionRevenueShare: number;
+    commissionTotal: number;
+  };
 }
 
 @Injectable()
@@ -388,6 +445,7 @@ export class PartnersService {
 
   async listReferralsForAdmin(q: ListReferralsQueryDto) {
     return withoutOrgScope(async () => {
+      const now = new Date();
       const rows = await this.prisma.referral.findMany({
         where: {
           ...(q.partnerId ? { partnerId: q.partnerId } : {}),
@@ -396,30 +454,57 @@ export class PartnersService {
         include: {
           partner: { select: { id: true, name: true, connection: true } },
           consent: { select: { withdrawnAt: true } },
+          payment: {
+            select: {
+              id: true,
+              reversedBy: { select: { id: true } },
+            },
+          },
         },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         take: 100,
       });
 
       // Tenant name and phone are deliberately hidden in the list (§2).
-      return rows.map((r) => ({
-        id: r.id,
-        partnerId: r.partnerId,
-        partnerName: r.partner.name,
-        partnerConnection: r.partner.connection,
-        product: r.product,
-        status: r.status,
-        partnerReference: r.partnerReference,
-        partnerLink: r.partnerLink,
-        partnerMessage: r.partnerMessage,
-        attempts: r.attempts,
-        lastError: r.lastError,
-        sentAt: r.sentAt ? r.sentAt.toISOString() : null,
-        statusAt: r.statusAt.toISOString(),
-        createdAt: r.createdAt.toISOString(),
-        // Plan review change 2: surface consent withdrawal date so superadmin can tell MANUAL partners.
-        consentWithdrawnAt: r.consent.withdrawnAt ? r.consent.withdrawnAt.toISOString() : null,
-      }));
+      return rows.map((r) => {
+        const paymentReceived = r.paymentId !== null;
+        const paymentReversed = Boolean(r.payment?.reversedBy);
+        let notReceivedDays: number | null = null;
+        if (r.status === 'PAID' && !paymentReceived && r.paymentReportedAt) {
+          const ageDays = Math.floor((now.getTime() - r.paymentReportedAt.getTime()) / 86_400_000);
+          if (ageDays >= NOT_RECEIVED_THRESHOLD_DAYS) {
+            notReceivedDays = ageDays;
+          }
+        }
+        return {
+          id: r.id,
+          partnerId: r.partnerId,
+          partnerName: r.partner.name,
+          partnerConnection: r.partner.connection,
+          product: r.product,
+          status: r.status,
+          partnerReference: r.partnerReference,
+          partnerLink: r.partnerLink,
+          partnerMessage: r.partnerMessage,
+          attempts: r.attempts,
+          lastError: r.lastError,
+          sentAt: r.sentAt ? r.sentAt.toISOString() : null,
+          statusAt: r.statusAt.toISOString(),
+          createdAt: r.createdAt.toISOString(),
+          // Plan review change 2 (slice 1): surface consent withdrawal date so superadmin can tell MANUAL partners.
+          consentWithdrawnAt: r.consent.withdrawnAt ? r.consent.withdrawnAt.toISOString() : null,
+          paymentAmount: r.paymentAmount !== null ? Number(r.paymentAmount) : null,
+          paymentReference: r.paymentReference,
+          paymentPaidAt: r.paymentPaidAt ? formatDateOnly(r.paymentPaidAt) : null,
+          paymentReportedAt: r.paymentReportedAt ? r.paymentReportedAt.toISOString() : null,
+          paymentLinkedAt: r.paymentLinkedAt ? r.paymentLinkedAt.toISOString() : null,
+          paymentReceived,
+          paymentReversed,
+          notReceivedDays,
+          commissionAmount: r.commissionAmount !== null ? Number(r.commissionAmount) : null,
+          commissionSource: r.commissionSource,
+        };
+      });
     });
   }
 
@@ -492,6 +577,44 @@ export class PartnersService {
     });
   }
 
+  async recordManualPayment(referralId: string, dto: ReportReferralPaymentDto) {
+    requireStepUp();
+    return withoutOrgScope(async () => {
+      const ref = await this.prisma.referral.findUnique({
+        where: { id: referralId },
+        include: { partner: true },
+      });
+      if (!ref) throw AppError.notFound('Referral');
+      if (ref.partner.connection !== 'MANUAL') {
+        throw AppError.fieldInvalid(
+          'referralId',
+          'Recording payment is only available for manual partners.',
+        );
+      }
+
+      return this.applyPartnerPayment(ref, dto, {
+        auditAction: 'platform.referral.payment',
+        now: new Date(),
+      });
+    });
+  }
+
+  /** Used by the background job for SIMULATED partners (Plan review change 5). */
+  async reportSimulatedPayment(referralId: string, dto: ReportReferralPaymentDto, now: Date) {
+    return withoutOrgScope(async () => {
+      const ref = await this.prisma.referral.findUnique({
+        where: { id: referralId },
+        include: { partner: true },
+      });
+      if (!ref) return null;
+
+      return this.applyPartnerPayment(ref, dto, {
+        auditAction: null,
+        now,
+      });
+    });
+  }
+
   // -------------------------------------------------------------------------
   // Partner API (/api/partners/v1)
   // -------------------------------------------------------------------------
@@ -503,7 +626,7 @@ export class PartnersService {
       });
       if (!ref) throw AppError.notFound('Referral');
 
-      // Never return tenant data again: the partner already received it (§7).
+      // Never return tenant data, receipt number, or allocations (§7 of slice 1 + §4 of slice 2).
       return {
         id: ref.id,
         product: ref.product,
@@ -514,8 +637,503 @@ export class PartnersService {
         sentAt: ref.sentAt ? ref.sentAt.toISOString() : null,
         statusAt: ref.statusAt.toISOString(),
         createdAt: ref.createdAt.toISOString(),
+        payment:
+          ref.paymentReportedAt && ref.paymentAmount !== null && ref.paymentReference
+            ? {
+                amount: Number(ref.paymentAmount),
+                reference: ref.paymentReference,
+                paidAt: ref.paymentPaidAt ? formatDateOnly(ref.paymentPaidAt) : null,
+                reportedAt: ref.paymentReportedAt.toISOString(),
+              }
+            : null,
+        commission:
+          ref.commissionAmount !== null && ref.commissionSource
+            ? {
+                amount: Number(ref.commissionAmount),
+                source: ref.commissionSource,
+              }
+            : null,
+        received: ref.paymentId !== null,
       };
     });
+  }
+
+  async reportPaymentFromPartner(
+    partner: FinancialPartner,
+    referralId: string,
+    dto: ReportReferralPaymentDto,
+  ) {
+    return withoutOrgScope(async () => {
+      const ref = await this.prisma.referral.findFirst({
+        where: { id: referralId, partnerId: partner.id },
+        include: { partner: true },
+      });
+      if (!ref) throw AppError.notFound('Referral');
+
+      return this.applyPartnerPayment(ref, dto, {
+        auditAction: null,
+        now: new Date(),
+      });
+    });
+  }
+
+  private async applyPartnerPayment(
+    ref: {
+      id: string;
+      orgId: string;
+      tenantId: string;
+      partnerId: string;
+      invoiceId: string;
+      status: ReferralStatus;
+      payloadEnc: Uint8Array;
+      paymentAmount: bigint | null;
+      paymentReference: string | null;
+      paymentPaidAt: Date | null;
+      paymentReportedAt: Date | null;
+      commissionAmount: bigint | null;
+      commissionSource: CommissionSource | null;
+      paymentId: string | null;
+      statusAt: Date;
+      createdAt: Date;
+      partner: FinancialPartner;
+    },
+    dto: ReportReferralPaymentDto,
+    opts: { auditAction: string | null; now: Date },
+  ): Promise<ReferralPaymentReportView> {
+    const normalizedRef = normalizePaymentReference(dto.reference);
+    if (!normalizedRef) {
+      throw AppError.fieldInvalid(
+        'reference',
+        'Reference must be 6 to 40 characters using letters, digits, and hyphens.',
+      );
+    }
+
+    let paidAtDate: Date;
+    try {
+      paidAtDate = parseDateOnly(dto.paidAt);
+    } catch {
+      throw AppError.fieldInvalid('paidAt', 'paidAt must be a valid YYYY-MM-DD date.');
+    }
+    if (formatDateOnly(paidAtDate) !== dto.paidAt) {
+      throw AppError.fieldInvalid('paidAt', 'paidAt must be a valid YYYY-MM-DD date.');
+    }
+
+    const todayStr = todayInNairobi(opts.now);
+    if (dto.paidAt > todayStr) {
+      throw AppError.fieldInvalid('paidAt', 'paidAt cannot be in the future.');
+    }
+    const createdDayStr = todayInNairobi(ref.createdAt);
+    if (dto.paidAt < createdDayStr) {
+      throw AppError.fieldInvalid('paidAt', 'paidAt cannot be before the referral was created.');
+    }
+
+    const amountMinor = BigInt(dto.amount);
+    if (amountMinor <= 0n) {
+      throw AppError.fieldInvalid('amount', 'Amount must be greater than zero.');
+    }
+
+    const payloadJson = this.cipher.decrypt(
+      Buffer.from(ref.payloadEnc),
+      referralPayloadContext(ref.orgId, ref.id),
+    );
+    const payload = JSON.parse(payloadJson) as RentAdvanceReferralData;
+    const maxAmountDue = BigInt(payload.amountDueMinor);
+    if (amountMinor > maxAmountDue) {
+      throw AppError.fieldInvalid(
+        'amount',
+        'Reported amount cannot exceed the amount due on the referral.',
+      );
+    }
+
+    let reportedCommission: bigint | null = null;
+    if (dto.commission !== undefined) {
+      reportedCommission = BigInt(dto.commission);
+      if (reportedCommission < 0n || reportedCommission > amountMinor) {
+        throw AppError.fieldInvalid(
+          'commission',
+          'Commission must be between 0 and the reported amount.',
+        );
+      }
+    }
+
+    const statusCheck = checkPaymentReportStatus(
+      ref.status,
+      { amount: ref.paymentAmount, reference: ref.paymentReference },
+      { amount: amountMinor, reference: normalizedRef },
+    );
+
+    if (statusCheck.kind === 'noop') {
+      return {
+        id: ref.id,
+        status: ref.status,
+        payment: {
+          amount: Number(ref.paymentAmount!),
+          reference: ref.paymentReference!,
+          paidAt: formatDateOnly(ref.paymentPaidAt!),
+          reportedAt: ref.paymentReportedAt!.toISOString(),
+        },
+        commission: {
+          amount: Number(ref.commissionAmount ?? 0n),
+          source: ref.commissionSource ?? 'REVENUE_SHARE',
+        },
+        received: ref.paymentId !== null,
+        statusAt: ref.statusAt.toISOString(),
+      };
+    }
+
+    if (statusCheck.kind === 'already_reported') {
+      throw AppError.conflict(
+        'A payment has already been reported for this referral.',
+        'PAYMENT_ALREADY_REPORTED',
+      );
+    }
+
+    if (statusCheck.kind === 'not_approved') {
+      throw AppError.conflict(
+        'Payment can only be reported for an approved referral.',
+        'REFERRAL_NOT_APPROVED',
+      );
+    }
+
+    const commission = computeCommission(
+      amountMinor,
+      ref.partner.revenueShareBps,
+      reportedCommission,
+    );
+
+    // Plan review change 3: conditional update WHERE status = 'APPROVED'.
+    const updated = await this.db.$transaction(async (tx) => {
+      const changed = await tx.referral.updateMany({
+        where: { id: ref.id, status: 'APPROVED' },
+        data: {
+          status: 'PAID',
+          statusAt: opts.now,
+          paymentAmount: amountMinor,
+          paymentReference: normalizedRef,
+          paymentPaidAt: paidAtDate,
+          paymentReportedAt: opts.now,
+          commissionAmount: commission.amount,
+          commissionSource: commission.source,
+          lockedUntil: null,
+        },
+      });
+      if (changed.count === 0) return null;
+
+      const next = await tx.referral.findUniqueOrThrow({ where: { id: ref.id } });
+      if (opts.auditAction) {
+        await this.audit.record(
+          {
+            action: opts.auditAction,
+            entity: 'referral',
+            entityId: ref.id,
+            before: { status: ref.status },
+            after: {
+              status: next.status,
+              paymentAmount: Number(amountMinor),
+              paymentReference: normalizedRef,
+              paymentPaidAt: dto.paidAt,
+              commissionAmount: Number(commission.amount),
+              commissionSource: commission.source,
+            },
+          },
+          tx,
+        );
+      }
+      return next;
+    });
+
+    if (!updated) {
+      // Referral changed concurrently: re-read and decide on the fresh row.
+      const fresh = await this.prisma.referral.findUniqueOrThrow({
+        where: { id: ref.id },
+        include: { partner: true },
+      });
+      return this.applyPartnerPayment(fresh, dto, opts);
+    }
+
+    // Attempt immediate payment link (catches paymentId unique violation outside $transaction).
+    const linked = await this.tryLinkReferralPayment(ref.id, opts.now);
+
+    // Send in-app + push notice (not SMS): "<lender> paid KES X to <org>" (§2).
+    const [tenant, org] = await Promise.all([
+      this.prisma.tenant.findUnique({
+        where: { id: ref.tenantId },
+        select: { userId: true },
+      }),
+      this.prisma.organization.findUnique({
+        where: { id: ref.orgId },
+        select: { name: true },
+      }),
+    ]);
+    if (tenant?.userId) {
+      const lender = ref.partner.lenderName || ref.partner.name;
+      const orgName = org?.name ?? payload.organizationName;
+      await this.notifications.notifyUser({
+        userId: tenant.userId,
+        orgId: ref.orgId,
+        tenantId: ref.tenantId,
+        kind: 'PARTNER_REFERRAL_PAYMENT',
+        title: `${lender} paid KES ${formatKesMinor(amountMinor)} to ${orgName}`,
+        body: `Reference ${normalizedRef}. Open your portal to view your receipt once matched.`,
+        actionUrl: `/tenant/invoices/${ref.invoiceId}`,
+      });
+    }
+
+    return {
+      id: updated.id,
+      status: updated.status,
+      payment: {
+        amount: Number(amountMinor),
+        reference: normalizedRef,
+        paidAt: dto.paidAt,
+        reportedAt: opts.now.toISOString(),
+      },
+      commission: {
+        amount: Number(commission.amount),
+        source: commission.source,
+      },
+      received: linked,
+      statusAt: updated.statusAt.toISOString(),
+    };
+  }
+
+  /**
+   * Atomically links a PAID referral to its matching tenant Payment (§3).
+   * Plan review change 4: unique violation on paymentId is caught OUTSIDE $transaction
+   * so Postgres never aborts a surrounding transaction; returns false (unlinked).
+   */
+  async tryLinkReferralPayment(referralId: string, now = new Date()): Promise<boolean> {
+    try {
+      return await withoutOrgScope(() =>
+        this.prisma.$transaction(async (tx) => {
+          const lockedRows = await tx.$queryRaw<
+            {
+              id: string;
+              orgId: string;
+              tenantId: string;
+              status: string;
+              paymentId: string | null;
+              paymentReference: string | null;
+              paymentAmount: bigint | null;
+            }[]
+          >`
+            SELECT id, "orgId", "tenantId", status::text AS status, "paymentId", "paymentReference", "paymentAmount"
+            FROM "referrals"
+            WHERE id = ${referralId}::uuid
+            FOR UPDATE
+          `;
+          const ref = lockedRows[0];
+          if (!ref || ref.status !== 'PAID' || ref.paymentId !== null) {
+            return ref?.paymentId !== null && ref?.paymentId !== undefined;
+          }
+          if (!ref.paymentReference || ref.paymentAmount === null || ref.paymentAmount <= 0n) {
+            return false;
+          }
+
+          const candidates = await tx.$queryRaw<
+            {
+              id: string;
+              orgId: string;
+              tenantId: string;
+              reference: string | null;
+              amount: bigint;
+              reversesId: string | null;
+              isReversed: boolean;
+              linkedReferralId: string | null;
+            }[]
+          >`
+            SELECT
+              p.id,
+              p."orgId",
+              p."tenantId",
+              p.reference,
+              p.amount,
+              p."reversesId",
+              EXISTS (SELECT 1 FROM "payments" rev WHERE rev."reversesId" = p.id) AS "isReversed",
+              (SELECT r2.id FROM "referrals" r2 WHERE r2."paymentId" = p.id LIMIT 1) AS "linkedReferralId"
+            FROM "payments" p
+            WHERE p."orgId" = ${ref.orgId}::uuid
+              AND p."tenantId" = ${ref.tenantId}::uuid
+              AND UPPER(TRIM(p.reference)) = ${ref.paymentReference}
+              AND p.amount = ${ref.paymentAmount}
+              AND p."reversesId" IS NULL
+              AND NOT EXISTS (SELECT 1 FROM "payments" rev WHERE rev."reversesId" = p.id)
+              AND NOT EXISTS (SELECT 1 FROM "referrals" r2 WHERE r2."paymentId" = p.id)
+            ORDER BY p."createdAt" ASC, p.id ASC
+            LIMIT 1
+            FOR UPDATE OF p SKIP LOCKED
+          `;
+
+          const candidate = candidates[0];
+          if (!candidate || !isPaymentLinkable(ref, candidate)) {
+            return false;
+          }
+
+          const updated = await tx.referral.updateMany({
+            where: { id: ref.id, status: 'PAID', paymentId: null },
+            data: {
+              paymentId: candidate.id,
+              paymentLinkedAt: now,
+              paymentLinkLockedUntil: null,
+            },
+          });
+          return updated.count === 1;
+        }),
+      );
+    } catch (err) {
+      if (violatesUnique(err, 'paymentId') || violatesUnique(err, 'referrals_paymentId_key')) {
+        return false;
+      }
+      throw err;
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Superadmin commission report (GET /platform/partners/commission)
+  // -------------------------------------------------------------------------
+
+  async commissionReport(q: CommissionReportQueryDto): Promise<CommissionReport> {
+    const monthRe = /^\d{4}-(0[1-9]|1[0-2])$/;
+    if (!monthRe.test(q.from)) {
+      throw AppError.fieldInvalid('from', 'from must be a valid YYYY-MM month.');
+    }
+    if (!monthRe.test(q.to)) {
+      throw AppError.fieldInvalid('to', 'to must be a valid YYYY-MM month.');
+    }
+    const months = countMonthsInclusive(q.from, q.to);
+    if (months < 1) {
+      throw AppError.fieldInvalid('to', 'to must be on or after from.');
+    }
+    if (months > MAX_COMMISSION_REPORT_MONTHS) {
+      throw AppError.fieldInvalid(
+        'to',
+        `Range cannot exceed ${MAX_COMMISSION_REPORT_MONTHS} months.`,
+      );
+    }
+
+    const fromDate = parseDateOnly(`${q.from}-01`);
+    const [toY, toM] = q.to.split('-').map(Number);
+    const lastDay = new Date(Date.UTC(toY!, toM!, 0)).getUTCDate();
+    const toDate = parseDateOnly(`${q.to}-${String(lastDay).padStart(2, '0')}`);
+
+    const referrals = await withoutOrgScope(() =>
+      this.prisma.referral.findMany({
+        where: {
+          status: 'PAID',
+          paymentPaidAt: { gte: fromDate, lte: toDate },
+        },
+        select: {
+          partnerId: true,
+          paymentPaidAt: true,
+          paymentAmount: true,
+          paymentId: true,
+          commissionAmount: true,
+          commissionSource: true,
+          partner: { select: { name: true } },
+        },
+      }),
+    );
+
+    const grouped = new Map<
+      string,
+      {
+        partnerId: string;
+        partnerName: string;
+        month: string;
+        referralsPaid: number;
+        amountReported: bigint;
+        amountReceived: bigint;
+        commissionReported: bigint;
+        commissionRevenueShare: bigint;
+      }
+    >();
+
+    for (const r of referrals) {
+      if (!r.paymentPaidAt) continue;
+      const month = formatDateOnly(r.paymentPaidAt).slice(0, 7);
+      const key = `${r.partnerId}:${month}`;
+      let bucket = grouped.get(key);
+      if (!bucket) {
+        bucket = {
+          partnerId: r.partnerId,
+          partnerName: r.partner.name,
+          month,
+          referralsPaid: 0,
+          amountReported: 0n,
+          amountReceived: 0n,
+          commissionReported: 0n,
+          commissionRevenueShare: 0n,
+        };
+        grouped.set(key, bucket);
+      }
+      const amt = r.paymentAmount ?? 0n;
+      const comm = r.commissionAmount ?? 0n;
+      bucket.referralsPaid += 1;
+      bucket.amountReported += amt;
+      if (r.paymentId !== null) bucket.amountReceived += amt;
+      if (r.commissionSource === 'REPORTED') bucket.commissionReported += comm;
+      else bucket.commissionRevenueShare += comm;
+    }
+
+    const rows: CommissionReportRow[] = [...grouped.values()]
+      .sort((a, b) => b.month.localeCompare(a.month) || a.partnerName.localeCompare(b.partnerName))
+      .map((b) => ({
+        partnerId: b.partnerId,
+        partnerName: b.partnerName,
+        month: b.month,
+        referralsPaid: b.referralsPaid,
+        amountReported: Number(b.amountReported),
+        amountReceived: Number(b.amountReceived),
+        commissionReported: Number(b.commissionReported),
+        commissionRevenueShare: Number(b.commissionRevenueShare),
+        commissionTotal: Number(b.commissionReported + b.commissionRevenueShare),
+      }));
+
+    const totals = rows.reduce(
+      (acc, r) => ({
+        referralsPaid: acc.referralsPaid + r.referralsPaid,
+        amountReported: acc.amountReported + r.amountReported,
+        amountReceived: acc.amountReceived + r.amountReceived,
+        commissionReported: acc.commissionReported + r.commissionReported,
+        commissionRevenueShare: acc.commissionRevenueShare + r.commissionRevenueShare,
+        commissionTotal: acc.commissionTotal + r.commissionTotal,
+      }),
+      {
+        referralsPaid: 0,
+        amountReported: 0,
+        amountReceived: 0,
+        commissionReported: 0,
+        commissionRevenueShare: 0,
+        commissionTotal: 0,
+      },
+    );
+
+    return { from: q.from, to: q.to, rows, totals };
+  }
+
+  commissionReportCsv(report: CommissionReport): string {
+    return toCsv(
+      [
+        'Month',
+        'Partner',
+        'Referrals paid',
+        'Amount reported (KES)',
+        'Amount received (KES)',
+        'Commission reported (KES)',
+        'Commission revenue share (KES)',
+        'Commission total (KES)',
+      ],
+      report.rows.map((r) => [
+        r.month,
+        r.partnerName,
+        r.referralsPaid,
+        BigInt(r.amountReported),
+        BigInt(r.amountReceived),
+        BigInt(r.commissionReported),
+        BigInt(r.commissionRevenueShare),
+        BigInt(r.commissionTotal),
+      ]),
+    );
   }
 
   async updateReferralStatusFromPartner(
@@ -546,7 +1164,7 @@ export class PartnersService {
       partnerId: string;
       invoiceId: string;
       product: FinancialProduct;
-      status: 'PENDING' | 'SENT' | 'APPROVED' | 'DECLINED' | 'EXPIRED' | 'FAILED' | 'WITHDRAWN';
+      status: ReferralStatus;
       partnerReference: string | null;
       partnerLink: string | null;
       partnerMessage: string | null;
