@@ -1,0 +1,656 @@
+import { useState } from 'react';
+import { EmptyState } from '../../components/EmptyState';
+import { TableSkeleton } from '../../components/Loading';
+import { formatDateTime, formatDay } from '../../lib/dates';
+import { formatKES } from '../../lib/money';
+import { useToast } from '../../lib/useToast';
+import {
+  partnerErrorMessage,
+  useAdminPartners,
+  useAdminReferrals,
+  useCreatePartner,
+  useDownloadManualReferral,
+  useRecordReferralOutcome,
+  useRotatePartnerInboundKey,
+  useRotatePartnerSigningSecret,
+  useTogglePartner,
+  useUpdatePartner,
+  type AdminReferralRowView,
+  type FinancialPartnerView,
+  type PartnerConnectionKind,
+  type PartnerLicenceAuthority,
+} from './partnersApi';
+
+export interface OneTimeSecretBannerProps {
+  label: string;
+  value: string;
+  onDismiss: () => void;
+}
+
+export function OneTimeSecretBanner({ label, value, onDismiss }: OneTimeSecretBannerProps) {
+  return (
+    <div
+      className="ad__warn"
+      role="status"
+      style={{ display: 'grid', gap: '0.5rem', padding: '1rem' }}
+    >
+      <strong>{label} — shown once</strong>
+      <p style={{ margin: 0 }}>
+        Copy this value now and share it securely with the partner. KodiHQ cannot show it again.
+      </p>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+        <code style={{ userSelect: 'all', wordBreak: 'break-all' }}>{value}</code>
+        <button type="button" className="btn btn--ghost btn--sm" onClick={onDismiss}>
+          Dismiss
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export interface AdminReferralsTableProps {
+  referrals: AdminReferralRowView[];
+  busyId: string | null;
+  onDownload: (id: string) => void;
+  onOpenOutcome: (row: AdminReferralRowView) => void;
+}
+
+export function AdminReferralsTable({
+  referrals,
+  busyId,
+  onDownload,
+  onOpenOutcome,
+}: AdminReferralsTableProps) {
+  if (referrals.length === 0) {
+    return <EmptyState title="No referrals yet" detail="Tenant referrals will appear here once submitted." />;
+  }
+
+  return (
+    <table className="tbl">
+      <thead>
+        <tr>
+          <th>Created</th>
+          <th>Partner</th>
+          <th>Status</th>
+          <th>Reference</th>
+          <th style={{ textAlign: 'right' }}>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {referrals.map((r) => (
+          <tr key={r.id}>
+            <td>{formatDateTime(r.createdAt)}</td>
+            <td>
+              {r.partnerName}{' '}
+              <span className="ad__sub">({r.partnerConnection})</span>
+            </td>
+            <td>
+              <span className="pill">{r.status}</span>
+              {r.partnerConnection === 'MANUAL' && r.consentWithdrawnAt ? (
+                <div className="ad__sub">
+                  Consent withdrawn {formatDay(r.consentWithdrawnAt.slice(0, 10))}
+                </div>
+              ) : null}
+              {r.lastError ? <div className="ad__sub">{r.lastError}</div> : null}
+            </td>
+            <td>{r.partnerReference ?? '—'}</td>
+            <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+              <div style={{ display: 'inline-flex', gap: '0.4rem' }}>
+                {r.partnerConnection === 'MANUAL' ? (
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--sm"
+                    disabled={busyId === r.id}
+                    onClick={() => onDownload(r.id)}
+                  >
+                    Download
+                  </button>
+                ) : null}
+                {r.status === 'SENT' || r.status === 'APPROVED' ? (
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--sm"
+                    disabled={busyId === r.id}
+                    onClick={() => onOpenOutcome(r)}
+                  >
+                    Record outcome
+                  </button>
+                ) : null}
+              </div>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+export function AdminPartnersPage() {
+  const [tab, setTab] = useState<'partners' | 'referrals'>('partners');
+  const [oneTimeSecret, setOneTimeSecret] = useState<{ label: string; value: string } | null>(null);
+  const [editing, setEditing] = useState<FinancialPartnerView | 'new' | null>(null);
+  const [filterPartnerId, setFilterPartnerId] = useState('');
+  const [filterStatus, setFilterStatus] = useState('');
+  const [outcomeTarget, setOutcomeTarget] = useState<AdminReferralRowView | null>(null);
+
+  const toast = useToast();
+  const partnersQ = useAdminPartners();
+  const referralsQ = useAdminReferrals(filterPartnerId || undefined, filterStatus || undefined);
+  const toggleMut = useTogglePartner();
+  const secretMut = useRotatePartnerSigningSecret();
+  const keyMut = useRotatePartnerInboundKey();
+  const downloadMut = useDownloadManualReferral();
+
+  async function onToggle(p: FinancialPartnerView) {
+    try {
+      await toggleMut.mutateAsync({ id: p.id, enable: !p.enabled });
+      toast.saved(p.enabled ? `Disabled ${p.name}.` : `Enabled ${p.name}.`);
+    } catch (err) {
+      toast.failed(partnerErrorMessage(err));
+    }
+  }
+
+  async function onRotateSecret(p: FinancialPartnerView) {
+    try {
+      const res = await secretMut.mutateAsync(p.id);
+      setOneTimeSecret({
+        label: `New signing secret for ${p.name}`,
+        value: res.data.signingSecret,
+      });
+    } catch (err) {
+      toast.failed(partnerErrorMessage(err));
+    }
+  }
+
+  async function onRotateKey(p: FinancialPartnerView) {
+    try {
+      const res = await keyMut.mutateAsync(p.id);
+      setOneTimeSecret({
+        label: `New partner API key for ${p.name}`,
+        value: res.data.apiKey,
+      });
+    } catch (err) {
+      toast.failed(partnerErrorMessage(err));
+    }
+  }
+
+  async function onDownloadReferral(id: string) {
+    try {
+      const res = await downloadMut.mutateAsync(id);
+      const blob = new Blob([JSON.stringify(res.data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `referral-${id}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.saved('Referral downloaded and marked as sent.');
+    } catch (err) {
+      toast.failed(partnerErrorMessage(err));
+    }
+  }
+
+  const partners = partnersQ.data?.data ?? [];
+
+  return (
+    <div className="pg" style={{ display: 'grid', gap: '1rem' }}>
+      <div className="pf__tabsrow">
+        <div className="pf__tabs" role="tablist" aria-label="Financial partners">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'partners'}
+            className="pf__tab"
+            onClick={() => setTab('partners')}
+          >
+            Partners
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'referrals'}
+            className="pf__tab"
+            onClick={() => setTab('referrals')}
+          >
+            Referrals
+          </button>
+        </div>
+        {tab === 'partners' ? (
+          <button type="button" className="btn btn--pri" onClick={() => setEditing('new')}>
+            Add partner
+          </button>
+        ) : null}
+      </div>
+
+      {oneTimeSecret ? (
+        <OneTimeSecretBanner
+          label={oneTimeSecret.label}
+          value={oneTimeSecret.value}
+          onDismiss={() => setOneTimeSecret(null)}
+        />
+      ) : null}
+
+      {editing ? (
+        <PartnerEditorCard
+          partner={editing === 'new' ? null : editing}
+          onClose={() => setEditing(null)}
+        />
+      ) : null}
+
+      {tab === 'partners' ? (
+        <div className="ad__tablewrap">
+          {partnersQ.isLoading ? (
+            <TableSkeleton rows={4} label="Loading partners" />
+          ) : partners.length === 0 ? (
+            <EmptyState
+              title="No financial partners yet"
+              detail="Add a licensed partner for Rent Advance to begin configuring offers."
+            />
+          ) : (
+            <table className="tbl">
+              <thead>
+                <tr>
+                  <th>Partner</th>
+                  <th>Connection</th>
+                  <th>Licence</th>
+                  <th>Range</th>
+                  <th>Status</th>
+                  <th style={{ textAlign: 'right' }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {partners.map((p) => (
+                  <tr key={p.id}>
+                    <td>
+                      <strong>{p.name}</strong>
+                      <div className="ad__sub">{p.product}</div>
+                    </td>
+                    <td>
+                      {p.connection}
+                      {p.inboundKeyPrefix ? (
+                        <div className="ad__sub">Key: {p.inboundKeyPrefix}…</div>
+                      ) : null}
+                    </td>
+                    <td>
+                      {p.licenceAuthority && p.licenceNumber
+                        ? `${p.licenceAuthority} · ${p.licenceNumber}`
+                        : 'Missing'}
+                    </td>
+                    <td className="num">
+                      {formatKES(p.minAmount)} – {formatKES(p.maxAmount)}
+                    </td>
+                    <td>
+                      <span className={`pill ${p.enabled ? 'pill--ok' : ''}`}>
+                        {p.enabled ? 'Enabled' : 'Disabled'}
+                      </span>
+                    </td>
+                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                      <div style={{ display: 'inline-flex', flexWrap: 'wrap', gap: '0.35rem' }}>
+                        <button
+                          type="button"
+                          className="btn btn--ghost btn--sm"
+                          onClick={() => setEditing(p)}
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn--ghost btn--sm"
+                          disabled={toggleMut.isPending}
+                          onClick={() => onToggle(p)}
+                        >
+                          {p.enabled ? 'Disable' : 'Enable'}
+                        </button>
+                        {p.connection === 'API' ? (
+                          <>
+                            <button
+                              type="button"
+                              className="btn btn--ghost btn--sm"
+                              disabled={secretMut.isPending}
+                              onClick={() => onRotateSecret(p)}
+                            >
+                              New signing secret
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn--ghost btn--sm"
+                              disabled={keyMut.isPending}
+                              onClick={() => onRotateKey(p)}
+                            >
+                              New partner key
+                            </button>
+                          </>
+                        ) : null}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      ) : (
+        <div className="ad__tablewrap" style={{ display: 'grid', gap: '0.75rem', padding: '1rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
+            <select
+              className="inp"
+              aria-label="Filter by partner"
+              value={filterPartnerId}
+              onChange={(e) => setFilterPartnerId(e.target.value)}
+            >
+              <option value="">All partners</option>
+              {partners.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+            <select
+              className="inp"
+              aria-label="Filter by status"
+              value={filterStatus}
+              onChange={(e) => setFilterStatus(e.target.value)}
+            >
+              <option value="">All statuses</option>
+              {['PENDING', 'SENT', 'APPROVED', 'DECLINED', 'EXPIRED', 'FAILED', 'WITHDRAWN'].map(
+                (st) => (
+                  <option key={st} value={st}>
+                    {st}
+                  </option>
+                ),
+              )}
+            </select>
+          </div>
+
+          {referralsQ.isLoading ? (
+            <TableSkeleton rows={4} label="Loading referrals" />
+          ) : (
+            <AdminReferralsTable
+              referrals={referralsQ.data?.data ?? []}
+              busyId={downloadMut.isPending ? 'busy' : null}
+              onDownload={onDownloadReferral}
+              onOpenOutcome={setOutcomeTarget}
+            />
+          )}
+        </div>
+      )}
+
+      {outcomeTarget ? (
+        <RecordOutcomeCard referral={outcomeTarget} onClose={() => setOutcomeTarget(null)} />
+      ) : null}
+    </div>
+  );
+}
+
+function PartnerEditorCard({
+  partner,
+  onClose,
+}: {
+  partner: FinancialPartnerView | null;
+  onClose: () => void;
+}) {
+  const toast = useToast();
+  const createMut = useCreatePartner();
+  const updateMut = useUpdatePartner();
+
+  const [name, setName] = useState(partner?.name ?? '');
+  const [connection, setConnection] = useState<PartnerConnectionKind>(partner?.connection ?? 'API');
+  const [licenceAuthority, setLicenceAuthority] = useState<PartnerLicenceAuthority>(
+    partner?.licenceAuthority ?? 'CBK',
+  );
+  const [licenceNumber, setLicenceNumber] = useState(partner?.licenceNumber ?? '');
+  const [lenderName, setLenderName] = useState(partner?.lenderName ?? '');
+  const [costSummary, setCostSummary] = useState(partner?.costSummary ?? '');
+  const [repaymentTerms, setRepaymentTerms] = useState(partner?.repaymentTerms ?? '');
+  const [privacyPolicyUrl, setPrivacyPolicyUrl] = useState(partner?.privacyPolicyUrl ?? '');
+  const [endpointUrl, setEndpointUrl] = useState(partner?.endpointUrl ?? '');
+  const [minShillings, setMinShillings] = useState(
+    partner ? String(Math.round(partner.minAmount / 100)) : '5000',
+  );
+  const [maxShillings, setMaxShillings] = useState(
+    partner ? String(Math.round(partner.maxAmount / 100)) : '100000',
+  );
+  const [revenueShareBps, setRevenueShareBps] = useState(String(partner?.revenueShareBps ?? 0));
+
+  async function onSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const body = {
+      name,
+      ...(partner ? {} : { product: 'RENT_ADVANCE' }),
+      connection,
+      licenceAuthority,
+      licenceNumber: licenceNumber || null,
+      lenderName: lenderName || null,
+      costSummary: costSummary || null,
+      repaymentTerms: repaymentTerms || null,
+      privacyPolicyUrl: privacyPolicyUrl || null,
+      endpointUrl: connection === 'API' ? endpointUrl || null : null,
+      minAmount: Math.max(0, Math.round(Number(minShillings) * 100)),
+      maxAmount: Math.max(0, Math.round(Number(maxShillings) * 100)),
+      revenueShareBps: Math.max(0, Math.round(Number(revenueShareBps))),
+    };
+    try {
+      if (partner) {
+        await updateMut.mutateAsync({ id: partner.id, body });
+        toast.saved('Partner updated.');
+      } else {
+        await createMut.mutateAsync(body);
+        toast.saved('Partner created.');
+      }
+      onClose();
+    } catch (err) {
+      toast.failed(partnerErrorMessage(err));
+    }
+  }
+
+  const busy = createMut.isPending || updateMut.isPending;
+
+  return (
+    <form
+      onSubmit={onSubmit}
+      className="ad__tablewrap"
+      style={{ padding: '1.25rem', display: 'grid', gap: '0.75rem' }}
+    >
+      <h3 style={{ margin: 0 }}>{partner ? `Edit ${partner.name}` : 'New financial partner'}</h3>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem' }}>
+        <label className="ad__field">
+          <span>Partner name</span>
+          <input className="inp" required value={name} onChange={(e) => setName(e.target.value)} />
+        </label>
+        <label className="ad__field">
+          <span>Connection</span>
+          <select
+            className="inp"
+            value={connection}
+            onChange={(e) => setConnection(e.target.value as PartnerConnectionKind)}
+          >
+            <option value="API">API</option>
+            <option value="MANUAL">Manual</option>
+            <option value="SIMULATED">Simulated</option>
+          </select>
+        </label>
+        <label className="ad__field">
+          <span>Licence authority</span>
+          <select
+            className="inp"
+            value={licenceAuthority}
+            onChange={(e) => setLicenceAuthority(e.target.value as PartnerLicenceAuthority)}
+          >
+            <option value="CBK">CBK</option>
+            <option value="IRA">IRA</option>
+          </select>
+        </label>
+        <label className="ad__field">
+          <span>Licence number</span>
+          <input
+            className="inp"
+            value={licenceNumber}
+            onChange={(e) => setLicenceNumber(e.target.value)}
+          />
+        </label>
+        <label className="ad__field">
+          <span>Lender name (shown to tenants)</span>
+          <input
+            className="inp"
+            value={lenderName}
+            onChange={(e) => setLenderName(e.target.value)}
+          />
+        </label>
+        <label className="ad__field">
+          <span>Privacy policy URL (HTTPS)</span>
+          <input
+            className="inp"
+            value={privacyPolicyUrl}
+            onChange={(e) => setPrivacyPolicyUrl(e.target.value)}
+          />
+        </label>
+        <label className="ad__field">
+          <span>Min amount (KES)</span>
+          <input
+            className="inp"
+            type="number"
+            min={0}
+            value={minShillings}
+            onChange={(e) => setMinShillings(e.target.value)}
+          />
+        </label>
+        <label className="ad__field">
+          <span>Max amount (KES)</span>
+          <input
+            className="inp"
+            type="number"
+            min={0}
+            value={maxShillings}
+            onChange={(e) => setMaxShillings(e.target.value)}
+          />
+        </label>
+        <label className="ad__field">
+          <span>Revenue share (bps)</span>
+          <input
+            className="inp"
+            type="number"
+            min={0}
+            max={10000}
+            value={revenueShareBps}
+            onChange={(e) => setRevenueShareBps(e.target.value)}
+          />
+        </label>
+        {connection === 'API' ? (
+          <label className="ad__field">
+            <span>Webhook endpoint URL (HTTPS)</span>
+            <input
+              className="inp"
+              value={endpointUrl}
+              onChange={(e) => setEndpointUrl(e.target.value)}
+            />
+          </label>
+        ) : null}
+      </div>
+      <label className="ad__field">
+        <span>Cost summary</span>
+        <input
+          className="inp"
+          value={costSummary}
+          onChange={(e) => setCostSummary(e.target.value)}
+        />
+      </label>
+      <label className="ad__field">
+        <span>Repayment terms</span>
+        <input
+          className="inp"
+          value={repaymentTerms}
+          onChange={(e) => setRepaymentTerms(e.target.value)}
+        />
+      </label>
+      <div style={{ display: 'flex', gap: '0.5rem' }}>
+        <button type="submit" className="btn btn--pri" disabled={busy}>
+          {busy ? 'Saving…' : 'Save partner'}
+        </button>
+        <button type="button" className="btn btn--ghost" onClick={onClose} disabled={busy}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function RecordOutcomeCard({
+  referral,
+  onClose,
+}: {
+  referral: AdminReferralRowView;
+  onClose: () => void;
+}) {
+  const toast = useToast();
+  const mut = useRecordReferralOutcome();
+  const [status, setStatus] = useState<'APPROVED' | 'DECLINED' | 'EXPIRED'>('APPROVED');
+  const [reference, setReference] = useState(referral.partnerReference ?? '');
+  const [link, setLink] = useState(referral.partnerLink ?? '');
+  const [message, setMessage] = useState(referral.partnerMessage ?? '');
+
+  async function onSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      await mut.mutateAsync({
+        id: referral.id,
+        status,
+        reference: reference || undefined,
+        link: link || undefined,
+        message: message || undefined,
+      });
+      toast.saved('Referral outcome recorded.');
+      onClose();
+    } catch (err) {
+      toast.failed(partnerErrorMessage(err));
+    }
+  }
+
+  return (
+    <form
+      onSubmit={onSubmit}
+      className="ad__tablewrap"
+      style={{ padding: '1.25rem', display: 'grid', gap: '0.75rem' }}
+    >
+      <h4 style={{ margin: 0 }}>Record outcome for referral</h4>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem' }}>
+        <label className="ad__field">
+          <span>Outcome</span>
+          <select
+            className="inp"
+            value={status}
+            onChange={(e) => setStatus(e.target.value as 'APPROVED' | 'DECLINED' | 'EXPIRED')}
+          >
+            <option value="APPROVED">Approved</option>
+            <option value="DECLINED">Declined</option>
+            <option value="EXPIRED">Expired</option>
+          </select>
+        </label>
+        <label className="ad__field">
+          <span>Partner reference</span>
+          <input className="inp" value={reference} onChange={(e) => setReference(e.target.value)} />
+        </label>
+        <label className="ad__field">
+          <span>Partner acceptance link (HTTPS)</span>
+          <input className="inp" value={link} onChange={(e) => setLink(e.target.value)} />
+        </label>
+      </div>
+      <label className="ad__field">
+        <span>Message to tenant (optional, max 280 chars)</span>
+        <input
+          className="inp"
+          maxLength={280}
+          value={message}
+          onChange={(e) => setMessage(e.target.value)}
+        />
+      </label>
+      <div style={{ display: 'flex', gap: '0.5rem' }}>
+        <button type="submit" className="btn btn--pri" disabled={mut.isPending}>
+          {mut.isPending ? 'Saving…' : 'Save outcome'}
+        </button>
+        <button type="button" className="btn btn--ghost" onClick={onClose} disabled={mut.isPending}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}

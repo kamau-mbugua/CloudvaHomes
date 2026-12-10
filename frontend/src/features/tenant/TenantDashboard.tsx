@@ -10,6 +10,7 @@ import { unwrap, unwrapList } from '../payments/rules';
 import type { MaintenanceRequestItem } from '../maintenance/types';
 import { MAINTENANCE_STATUSES } from '../maintenance/types';
 import { TrendChart } from '../reports/TrendChart';
+import { TenantDashboardPartnerOffers } from './PartnerOffers';
 import { formatQuotaShare, isOwnershipTenancy } from '../portfolio/estate';
 import { pendingChangeText } from '../tenants/leaseTerms';
 import { inspectionTodoKey, keys, useTenantActivity, useTenantMonthly } from './api';
@@ -228,6 +229,8 @@ export function TenantDashboard() {
           </button>
         ) : null}
       </section>
+
+      <TenantDashboardPartnerOffers accountIds={ids} />
 
       {scope.kind === 'all' && homes.length > 0 ? (
         <section aria-label="My homes">

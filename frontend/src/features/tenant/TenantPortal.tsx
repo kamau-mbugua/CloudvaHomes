@@ -34,6 +34,7 @@ import {
 } from './api';
 import { tenantRatingDisplay, tenantStageDisplay } from './requestProgress';
 import { PaySheet } from './PaySheet';
+import { TenantInvoicePartnerOffer } from './PartnerOffers';
 import { currentTenancies, homeText } from './rules';
 import type { ConsolidatedTenancy, PortalTenancy } from './types';
 import { useScopedAccounts, useTenantContext } from './tenantContext';
@@ -184,6 +185,10 @@ export function TenantInvoicePage() {
         </span>
         {canPay ? <button type="button" className="nx-btn nx-btn--lg nx-btn--money tp__paybtn" onClick={() => setPaying(true)}>Pay now</button> : null}
       </section>
+
+      {inv.status !== 'VOID' ? (
+        <TenantInvoicePartnerOffer accountId={account.tenantId} invoiceId={inv.id} />
+      ) : null}
 
       <section className="ag__card">
         <div className="tp__cardhead">

@@ -7,6 +7,7 @@ import { CardSkeleton } from '../../components/Loading';
 import { Pager } from '../../components/Pager';
 import { PasswordSection, ProfileSection } from '../account/AccountPage';
 import { DeleteAccountSection } from '../account/DeleteAccount';
+import { TenantProfileConsents } from './PartnerOffers';
 import { DevicesSection } from '../account/Devices';
 import {
   downloadPaymentCertificate,
@@ -260,6 +261,7 @@ export function TenantProfilePage() {
           })}
         </ul>
       </section>
+      <TenantProfileConsents accountIds={accounts.map((a) => a.tenantId)} />
       <section className="ag__card"><DevicesSection /></section>
       <section className="ag__card"><DeleteAccountSection /></section>
     </div>

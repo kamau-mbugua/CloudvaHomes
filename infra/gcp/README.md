@@ -373,6 +373,22 @@ gcloud scheduler jobs create http hodi-accounting-sync --location "$REGION" \
   --attempt-deadline 5m
 ```
 
+## 14c-3. Partner referrals (phase 23, slice 1)
+
+Every minute (`* * * * * /usr/local/bin/job.sh partner-referrals` on the VM), claims due financial
+partner referrals and consent-withdrawal notices (`FOR UPDATE SKIP LOCKED`), posts signed HTTPS
+webhooks to API partners with exponential retry up to 24 hours, and advances simulated referrals in
+non-production environments:
+
+```bash
+gcloud scheduler jobs create http hodi-partner-referrals --location "$REGION" \
+  --schedule "* * * * *" --time-zone "Africa/Nairobi" \
+  --uri "$API_URL/api/v1/internal/jobs/partner-referrals" --http-method POST \
+  --headers "Content-Type=application/json" --message-body '{}' \
+  --oidc-service-account-email "$SCHED_SA" --oidc-token-audience "$API_URL" \
+  --attempt-deadline 2m
+```
+
 ## 14d. Planned maintenance (phase 18, slice 6)
 
 Daily at 01:30 Nairobi (`30 1 * * * /usr/local/bin/job.sh planned-maintenance` on the VM), creates

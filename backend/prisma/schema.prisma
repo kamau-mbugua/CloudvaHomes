@@ -4145,3 +4145,140 @@ model AccountingConnectAttempt {
   @@index([orgId])
   @@map("accounting_connect_attempts")
 }
+
+// ---------------------------------------------------------------------------
+// Phase 23, slice 1: financial partners, opt-in, consent & rent-advance referrals
+// ---------------------------------------------------------------------------
+
+enum FinancialProduct {
+  RENT_ADVANCE
+}
+
+enum PartnerConnectionKind {
+  API
+  MANUAL
+  SIMULATED
+}
+
+enum PartnerLicenceAuthority {
+  CBK
+  IRA
+}
+
+enum ReferralStatus {
+  PENDING
+  SENT
+  APPROVED
+  DECLINED
+  EXPIRED
+  FAILED
+  WITHDRAWN
+}
+
+/// Platform-level financial partner (not org-scoped). At most one enabled per product.
+model FinancialPartner {
+  id               String                   @id @default(uuid(7)) @db.Uuid
+  name             String
+  product          FinancialProduct
+  connection       PartnerConnectionKind
+  revenueShareBps  Int                      @default(0)
+  licenceAuthority PartnerLicenceAuthority?
+  licenceNumber    String?
+  privacyPolicyUrl String?
+  lenderName       String?
+  costSummary      String?
+  repaymentTerms   String?
+  minAmount        BigInt                   @default(0)
+  maxAmount        BigInt                   @default(0)
+  endpointUrl      String?
+  signingSecretEnc Bytes? // FieldCipher context: platform:partner:<id>:signing
+  inboundKeyHash   String?                  @unique // sha256 hex of kpp_...
+  inboundKeyPrefix String?
+  enabled          Boolean                  @default(false)
+  enabledAt        DateTime?
+  createdAt        DateTime                 @default(now())
+  updatedAt        DateTime                 @updatedAt
+
+  consents  PartnerConsent[]
+  referrals Referral[]
+
+  // + partial unique (raw migration): at most one enabled partner per product
+  @@index([product, enabled])
+  @@map("financial_partners")
+}
+
+/// Org opt-in per financial product. Off by default; a row means on.
+model OrgFinancialProduct {
+  id          String           @id @default(uuid(7)) @db.Uuid
+  orgId       String           @db.Uuid
+  product     FinancialProduct
+  enabledAt   DateTime         @default(now())
+  enabledById String           @db.Uuid
+
+  @@unique([orgId, product])
+  @@index([orgId])
+  @@map("org_financial_products")
+}
+
+/// Per-person, per-partner and product consent record (org-scoped; never exposed to org staff).
+model PartnerConsent {
+  id          String           @id @default(uuid(7)) @db.Uuid
+  orgId       String           @db.Uuid
+  userId      String           @db.Uuid
+  tenantId    String           @db.Uuid
+  partnerId   String           @db.Uuid
+  product     FinancialProduct
+  textVersion String
+  textHash    String
+  givenAt     DateTime         @default(now())
+  ip          String?
+  userAgent   String?
+  withdrawnAt DateTime?
+
+  partner   FinancialPartner @relation(fields: [partnerId], references: [id], onDelete: Restrict)
+  referrals Referral[]
+
+  @@index([orgId, tenantId, givenAt])
+  @@index([userId, tenantId])
+  @@map("partner_consents")
+}
+
+/// Rent-advance (and future product) referral (org-scoped; never exposed to org staff).
+model Referral {
+  id                            String           @id @default(uuid(7)) @db.Uuid
+  orgId                         String           @db.Uuid
+  tenantId                      String           @db.Uuid
+  partnerId                     String           @db.Uuid
+  product                       FinancialProduct
+  consentId                     String           @db.Uuid
+  invoiceId                     String           @db.Uuid
+  status                        ReferralStatus   @default(PENDING)
+  payloadEnc                    Bytes // FieldCipher JSON, context: ${orgId}:referral:${id}
+  partnerReference              String?
+  partnerLink                   String?
+  partnerMessage                String?
+  attempts                      Int              @default(0)
+  nextAttemptAt                 DateTime?
+  lockedUntil                   DateTime?
+  lastError                     String?
+  sentAt                        DateTime?
+  withdrawalNoticeStatus        String? // PENDING | SENT | FAILED
+  withdrawalNoticeAttempts      Int              @default(0)
+  withdrawalNoticeNextAttemptAt DateTime?
+  withdrawalNoticeLockedUntil   DateTime?
+  withdrawalNoticeSentAt        DateTime?
+  withdrawalNoticeLastError     String?
+  statusAt                      DateTime         @default(now())
+  createdAt                     DateTime         @default(now())
+  updatedAt                     DateTime         @updatedAt
+
+  partner FinancialPartner @relation(fields: [partnerId], references: [id], onDelete: Restrict)
+  consent PartnerConsent   @relation(fields: [consentId], references: [id], onDelete: Restrict)
+
+  // + partial unique (raw migration): at most one open referral (PENDING, SENT, APPROVED) per tenant+invoice
+  @@index([orgId, tenantId, createdAt])
+  @@index([partnerId, status, createdAt])
+  @@index([status, nextAttemptAt, lockedUntil])
+  @@index([withdrawalNoticeStatus, withdrawalNoticeNextAttemptAt, withdrawalNoticeLockedUntil])
+  @@map("referrals")
+}

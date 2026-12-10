@@ -103,6 +103,7 @@ const AdminPlansPage = lazy(() => import('./features/admin/PlansPage').then((m) 
 const AdminInvoicesPage = lazy(() => import('./features/admin/AdminInvoicesPage').then((m) => ({ default: m.AdminInvoicesPage })));
 const AdminPaymentsPage = lazy(() => import('./features/admin/AdminPaymentsPage').then((m) => ({ default: m.AdminPaymentsPage })));
 const AdminOperatorsPage = lazy(() => import('./features/admin/AdminOperatorsPage').then((m) => ({ default: m.AdminOperatorsPage })));
+const AdminPartnersPage = lazy(() => import('./features/admin/AdminPartnersPage').then((m) => ({ default: m.AdminPartnersPage })));
 const AdminEmailPage = lazy(() => import('./features/admin/AdminEmailPage').then((m) => ({ default: m.AdminEmailPage })));
 const AdminReportsPage = lazy(() => import('./features/admin/AdminReportsPage').then((m) => ({ default: m.AdminReportsPage })));
 const AdminSettingsPage = lazy(() => import('./features/admin/AdminSettingsPage').then((m) => ({ default: m.AdminSettingsPage })));
@@ -123,6 +124,7 @@ const TenantStatementPage = lazy(() => import('./features/tenant/TenantPortal').
 const TenantFundStatementsPage = lazy(() => import('./features/tenant/TenantFundStatementsPage').then((m) => ({ default: m.TenantFundStatementsPage })));
 const TenantPaymentsPage = lazy(() => import('./features/tenant/TenantPortal').then((m) => ({ default: m.TenantPaymentsPage })));
 const TenantRequestsPage = lazy(() => import('./features/tenant/TenantPortal').then((m) => ({ default: m.TenantRequestsPage })));
+const SimulatedPartnerPage = lazy(() => import('./features/tenant/SimulatedPartnerPage').then((m) => ({ default: m.SimulatedPartnerPage })));
 
 /**
  * Routes come from the navigation model, so a menu entry and its page cannot drift apart:
@@ -260,6 +262,7 @@ export default function App() {
               <Route path="/a/:token" element={<WalkInAnswerPage />} />
               <Route path="/l/:token" element={<LeaseSigningPage />} />
               <Route path="/o/:token" element={<RenewalOfferPage />} />
+              <Route path="/simulated-partner/:referralId" element={<SimulatedPartnerPage />} />
               <Route
                 path="/gate"
                 element={(
@@ -346,6 +349,7 @@ export default function App() {
                 <Route path="reports" element={<Navigate to="/admin/reports/collections" replace />} />
                 <Route path="reports/:report" element={<RequireSuperAdmin><AdminReportsPage /></RequireSuperAdmin>} />
                 <Route path="admins" element={<RequireSuperAdmin><AdminOperatorsPage /></RequireSuperAdmin>} />
+                <Route path="partners" element={<RequireSuperAdmin><AdminPartnersPage /></RequireSuperAdmin>} />
                 <Route path="email" element={<RequireSuperAdmin><AdminEmailPage /></RequireSuperAdmin>} />
                 <Route path="settings" element={<RequireSuperAdmin><AdminSettingsPage /></RequireSuperAdmin>} />
                 <Route path="account" element={<AccountPage />} />

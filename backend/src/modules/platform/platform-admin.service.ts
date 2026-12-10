@@ -200,7 +200,7 @@ export class PlatformAdminService {
   private async toOrg(o: Organization, plans: Map<string, Plan>) {
     const plan = o.planId ? (plans.get(o.planId) ?? null) : null;
     const today = parseDateOnly(todayInNairobi());
-    const [owner, onboardedBy, balance, occupiedUnits] = await Promise.all([
+    const [owner, onboardedBy, balance, occupiedUnits, financialProducts] = await Promise.all([
       this.db.membership.findFirst({
         where: { orgId: o.id, role: { systemKey: 'OWNER' } },
         orderBy: { createdAt: 'asc' },
@@ -216,6 +216,11 @@ export class PlatformAdminService {
         : Promise.resolve(null),
       this.billing.balance(o.id),
       this.billing.billableUnits(this.db, o.id, today),
+      this.db.orgFinancialProduct.findMany({
+        where: { orgId: o.id },
+        select: { product: true, enabledAt: true },
+        orderBy: { enabledAt: 'asc' },
+      }),
     ]);
     return {
       id: o.id,
@@ -239,6 +244,10 @@ export class PlatformAdminService {
       owner: owner?.user ?? null,
       onboardedById: o.onboardedById,
       onboardedBy,
+      financialProducts: financialProducts.map((fp) => ({
+        product: fp.product,
+        enabledAt: fp.enabledAt.toISOString(),
+      })),
       createdAt: o.createdAt,
     };
   }

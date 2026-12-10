@@ -176,6 +176,7 @@ export interface PlatformOrganization {
     lastName: string;
     email: string;
   } | null;
+  financialProducts?: string[];
   createdAt?: string;
 }
 

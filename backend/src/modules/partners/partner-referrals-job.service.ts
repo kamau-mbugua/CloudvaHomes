@@ -1,0 +1,479 @@
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { withoutOrgScope } from '../../common/context/request-context.js';
+import { FieldCipher } from '../../common/crypto/field-cipher.js';
+import {
+  WEBHOOK_TRANSPORT,
+  type WebhookTransport,
+} from '../../common/http/safe-webhook-request.js';
+import { ENV } from '../../config/config.module.js';
+import type { Env } from '../../config/env.js';
+import { PrismaService } from '../../prisma/prisma.service.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
+import { computeNextAttemptAt } from '../webhooks/webhooks.rules.js';
+import { signWebhookPayload } from '../webhooks/webhooks.signing.js';
+import { partnerSigningContext, referralPayloadContext } from './partners.service.js';
+
+const CLAIM_LEASE_MS = 5 * 60 * 1000;
+const BATCH_LIMIT = 50;
+
+/**
+ * Background job (`POST /internal/jobs/partner-referrals`, every minute):
+ * 1. Auto-approves SIMULATED referrals that were already SENT before this tick;
+ * 2. Sends due PENDING referrals (API via signed webhook, SIMULATED -> SENT);
+ * 3. Sends due `referral.consent_withdrawn` notices to API partners.
+ */
+@Injectable()
+export class PartnerReferralsJobService {
+  private readonly log = new Logger(PartnerReferralsJobService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly cipher: FieldCipher,
+    private readonly notifications: NotificationsService,
+    @Inject(WEBHOOK_TRANSPORT) private readonly transport: WebhookTransport,
+    @Inject(ENV) private readonly env: Env,
+  ) {}
+
+  async runDue(opts?: { now?: Date }) {
+    const now = opts?.now ?? new Date();
+    const leaseUntil = new Date(now.getTime() + CLAIM_LEASE_MS);
+
+    // Pass 2 FIRST: approve SIMULATED referrals that were already SENT in a previous run.
+    const simApproved = await this.approveSentSimulated(now, leaseUntil);
+
+    // Pass 1: deliver due PENDING referrals (API + SIMULATED).
+    const delivered = await this.deliverPendingReferrals(now, leaseUntil);
+
+    // Pass 3: deliver due withdrawal notices (API).
+    const withdrawals = await this.deliverWithdrawalNotices(now, leaseUntil);
+
+    return {
+      simulatedApproved: simApproved,
+      ...delivered,
+      withdrawalsSent: withdrawals.sent,
+      withdrawalsFailed: withdrawals.failed,
+    };
+  }
+
+  private async approveSentSimulated(now: Date, leaseUntil: Date): Promise<number> {
+    if (this.env.NODE_ENV === 'production') return 0;
+
+    const claimed = await withoutOrgScope(
+      () =>
+        this.prisma.$queryRaw<{ id: string }[]>`
+        WITH due AS (
+          SELECT r.id
+          FROM "referrals" r
+          JOIN "financial_partners" p ON p.id = r."partnerId"
+          WHERE r.status = 'SENT'
+            AND p.connection = 'SIMULATED'
+            AND (r."lockedUntil" IS NULL OR r."lockedUntil" <= ${now})
+          ORDER BY r."sentAt" ASC NULLS FIRST
+          LIMIT ${BATCH_LIMIT}
+          FOR UPDATE OF r SKIP LOCKED
+        )
+        UPDATE "referrals" r
+        SET "lockedUntil" = ${leaseUntil}
+        FROM due
+        WHERE r.id = due.id
+        RETURNING r.id
+      `,
+    );
+
+    let approved = 0;
+    for (const { id } of claimed) {
+      await withoutOrgScope(async () => {
+        const ref = await this.prisma.referral.findUnique({
+          where: { id },
+          include: { partner: true },
+        });
+        if (!ref) return;
+
+        const link = `${this.env.APP_URL.replace(/\/$/, '')}/simulated-partner/${ref.id}`;
+        const updated = await this.prisma.referral.updateMany({
+          where: { id: ref.id, status: 'SENT' },
+          data: {
+            status: 'APPROVED',
+            partnerReference: `SIM-${ref.id.slice(0, 8).toUpperCase()}`,
+            partnerLink: link,
+            partnerMessage: 'Approved by simulated partner.',
+            statusAt: now,
+            lockedUntil: null,
+          },
+        });
+        if (updated.count === 1) {
+          approved += 1;
+          const tenant = await this.prisma.tenant.findUnique({
+            where: { id: ref.tenantId },
+            select: { userId: true },
+          });
+          if (tenant?.userId) {
+            const lender = ref.partner.lenderName || ref.partner.name;
+            await this.notifications.notifyUser({
+              userId: tenant.userId,
+              orgId: ref.orgId,
+              tenantId: ref.tenantId,
+              kind: 'PARTNER_REFERRAL_DECISION',
+              title: `${lender} answered your request`,
+              body: `${lender} approved your rent-advance request. Open your portal to continue.`,
+              actionUrl: `/tenant/invoices/${ref.invoiceId}`,
+            });
+          }
+        } else {
+          await this.prisma.referral.updateMany({
+            where: { id: ref.id },
+            data: { lockedUntil: null },
+          });
+        }
+      });
+    }
+
+    return approved;
+  }
+
+  private async deliverPendingReferrals(
+    now: Date,
+    leaseUntil: Date,
+  ): Promise<{ claimed: number; sent: number; retried: number; failed: number }> {
+    const claimed = await withoutOrgScope(
+      () =>
+        this.prisma.$queryRaw<{ id: string }[]>`
+        WITH due AS (
+          SELECT r.id
+          FROM "referrals" r
+          JOIN "financial_partners" p ON p.id = r."partnerId"
+          WHERE r.status = 'PENDING'
+            AND p.connection IN ('API', 'SIMULATED')
+            AND (r."nextAttemptAt" IS NULL OR r."nextAttemptAt" <= ${now})
+            AND (r."lockedUntil" IS NULL OR r."lockedUntil" <= ${now})
+          ORDER BY r."createdAt" ASC
+          LIMIT ${BATCH_LIMIT}
+          FOR UPDATE OF r SKIP LOCKED
+        )
+        UPDATE "referrals" r
+        SET "lockedUntil" = ${leaseUntil}
+        FROM due
+        WHERE r.id = due.id
+        RETURNING r.id
+      `,
+    );
+
+    let sent = 0;
+    let retried = 0;
+    let failed = 0;
+
+    for (const { id } of claimed) {
+      await withoutOrgScope(async () => {
+        const ref = await this.prisma.referral.findUnique({
+          where: { id },
+          include: { partner: true },
+        });
+        if (!ref) return;
+
+        if (ref.status !== 'PENDING') {
+          await this.prisma.referral.update({
+            where: { id: ref.id },
+            data: { lockedUntil: null },
+          });
+          return;
+        }
+
+        if (ref.partner.connection === 'SIMULATED') {
+          if (this.env.NODE_ENV === 'production') {
+            await this.prisma.referral.update({
+              where: { id: ref.id },
+              data: {
+                status: 'FAILED',
+                lastError: 'Simulated partner disabled in production',
+                lockedUntil: null,
+              },
+            });
+            failed += 1;
+            return;
+          }
+          const res = await this.prisma.referral.updateMany({
+            where: { id: ref.id, status: 'PENDING' },
+            data: {
+              status: 'SENT',
+              sentAt: now,
+              statusAt: now,
+              nextAttemptAt: null,
+              lockedUntil: null,
+            },
+          });
+          if (res.count === 1) sent += 1;
+          else {
+            await this.prisma.referral.update({
+              where: { id: ref.id },
+              data: { lockedUntil: null },
+            });
+          }
+          return;
+        }
+
+        // API partner delivery
+        if (!ref.partner.endpointUrl || !ref.partner.signingSecretEnc) {
+          await this.prisma.referral.updateMany({
+            where: { id: ref.id, status: 'PENDING' },
+            data: {
+              status: 'FAILED',
+              lastError: 'Partner endpoint or signing secret is not configured',
+              statusAt: now,
+              nextAttemptAt: null,
+              lockedUntil: null,
+            },
+          });
+          failed += 1;
+          return;
+        }
+
+        const payloadJson = this.cipher.decrypt(
+          Buffer.from(ref.payloadEnc),
+          referralPayloadContext(ref.orgId, ref.id),
+        );
+        const secret = this.cipher.decrypt(
+          Buffer.from(ref.partner.signingSecretEnc),
+          partnerSigningContext(ref.partner.id),
+        );
+
+        const body = Buffer.from(
+          JSON.stringify({
+            type: 'referral.created',
+            id: ref.id,
+            product: ref.product,
+            data: JSON.parse(payloadJson),
+          }),
+          'utf8',
+        );
+        const tsSec = Math.floor(now.getTime() / 1000);
+        const signature = signWebhookPayload(secret, tsSec, body);
+
+        const result = await this.transport.send({
+          url: ref.partner.endpointUrl,
+          event: 'referral.created',
+          deliveryId: ref.id,
+          signature,
+          body,
+        });
+
+        const nextAttempts = ref.attempts + 1;
+        if (result.ok) {
+          // Plan review change 1: update SENT only WHERE status = 'PENDING'.
+          const marked = await this.prisma.referral.updateMany({
+            where: { id: ref.id, status: 'PENDING' },
+            data: {
+              status: 'SENT',
+              sentAt: now,
+              statusAt: now,
+              attempts: nextAttempts,
+              nextAttemptAt: null,
+              lastError: null,
+              lockedUntil: null,
+            },
+          });
+
+          if (marked.count === 1) {
+            sent += 1;
+          } else {
+            // Re-read: if tenant withdrew mid-send, partner DID get the data, so record sentAt and queue withdrawal notice!
+            const fresh = await this.prisma.referral.findUnique({
+              where: { id: ref.id },
+              select: { status: true, sentAt: true, withdrawalNoticeStatus: true },
+            });
+            if (fresh?.status === 'WITHDRAWN') {
+              await this.prisma.referral.update({
+                where: { id: ref.id },
+                data: {
+                  sentAt: fresh.sentAt ?? now,
+                  attempts: nextAttempts,
+                  lockedUntil: null,
+                  ...(fresh.withdrawalNoticeStatus === null
+                    ? {
+                        withdrawalNoticeStatus: 'PENDING',
+                        withdrawalNoticeNextAttemptAt: now,
+                      }
+                    : {}),
+                },
+              });
+            } else {
+              await this.prisma.referral.update({
+                where: { id: ref.id },
+                data: {
+                  sentAt: fresh?.sentAt ?? now,
+                  attempts: nextAttempts,
+                  lockedUntil: null,
+                },
+              });
+            }
+          }
+          return;
+        }
+
+        // Delivery failed: schedule retry or mark FAILED after 24 hours.
+        const errMsg = result.error ?? `HTTP ${result.statusCode ?? 'error'}`;
+        const nextAt = computeNextAttemptAt(ref.createdAt, nextAttempts, now);
+        if (nextAt === null) {
+          await this.prisma.referral.updateMany({
+            where: { id: ref.id, status: 'PENDING' },
+            data: {
+              status: 'FAILED',
+              statusAt: now,
+              attempts: nextAttempts,
+              nextAttemptAt: null,
+              lastError: errMsg,
+              lockedUntil: null,
+            },
+          });
+          // Ensure lease is cleared even if withdrawn mid-flight.
+          await this.prisma.referral.updateMany({
+            where: { id: ref.id, lockedUntil: { not: null } },
+            data: { lockedUntil: null },
+          });
+          failed += 1;
+        } else {
+          await this.prisma.referral.updateMany({
+            where: { id: ref.id, status: 'PENDING' },
+            data: {
+              attempts: nextAttempts,
+              nextAttemptAt: nextAt,
+              lastError: errMsg,
+              lockedUntil: null,
+            },
+          });
+          await this.prisma.referral.updateMany({
+            where: { id: ref.id, lockedUntil: { not: null } },
+            data: { lockedUntil: null },
+          });
+          retried += 1;
+        }
+      });
+    }
+
+    return { claimed: claimed.length, sent, retried, failed };
+  }
+
+  private async deliverWithdrawalNotices(
+    now: Date,
+    leaseUntil: Date,
+  ): Promise<{ sent: number; failed: number }> {
+    const claimed = await withoutOrgScope(
+      () =>
+        this.prisma.$queryRaw<{ id: string }[]>`
+        WITH due AS (
+          SELECT r.id
+          FROM "referrals" r
+          JOIN "financial_partners" p ON p.id = r."partnerId"
+          WHERE r."withdrawalNoticeStatus" = 'PENDING'
+            AND p.connection = 'API'
+            AND (r."withdrawalNoticeNextAttemptAt" IS NULL OR r."withdrawalNoticeNextAttemptAt" <= ${now})
+            AND (r."withdrawalNoticeLockedUntil" IS NULL OR r."withdrawalNoticeLockedUntil" <= ${now})
+          ORDER BY r."withdrawalNoticeNextAttemptAt" ASC NULLS FIRST
+          LIMIT ${BATCH_LIMIT}
+          FOR UPDATE OF r SKIP LOCKED
+        )
+        UPDATE "referrals" r
+        SET "withdrawalNoticeLockedUntil" = ${leaseUntil}
+        FROM due
+        WHERE r.id = due.id
+        RETURNING r.id
+      `,
+    );
+
+    let sent = 0;
+    let failed = 0;
+
+    for (const { id } of claimed) {
+      await withoutOrgScope(async () => {
+        const ref = await this.prisma.referral.findUnique({
+          where: { id },
+          include: { partner: true, consent: { select: { withdrawnAt: true } } },
+        });
+        if (!ref || ref.withdrawalNoticeStatus !== 'PENDING') return;
+
+        if (!ref.partner.endpointUrl || !ref.partner.signingSecretEnc) {
+          await this.prisma.referral.update({
+            where: { id: ref.id },
+            data: {
+              withdrawalNoticeStatus: 'FAILED',
+              withdrawalNoticeLastError: 'Partner endpoint or signing secret is not configured',
+              withdrawalNoticeLockedUntil: null,
+            },
+          });
+          failed += 1;
+          return;
+        }
+
+        const secret = this.cipher.decrypt(
+          Buffer.from(ref.partner.signingSecretEnc),
+          partnerSigningContext(ref.partner.id),
+        );
+        const body = Buffer.from(
+          JSON.stringify({
+            type: 'referral.consent_withdrawn',
+            id: ref.id,
+          }),
+          'utf8',
+        );
+        const tsSec = Math.floor(now.getTime() / 1000);
+        const signature = signWebhookPayload(secret, tsSec, body);
+
+        const result = await this.transport.send({
+          url: ref.partner.endpointUrl,
+          event: 'referral.consent_withdrawn',
+          deliveryId: `${ref.id}:withdrawn`,
+          signature,
+          body,
+        });
+
+        const nextAttempts = ref.withdrawalNoticeAttempts + 1;
+        if (result.ok) {
+          await this.prisma.referral.update({
+            where: { id: ref.id },
+            data: {
+              withdrawalNoticeStatus: 'SENT',
+              withdrawalNoticeSentAt: now,
+              withdrawalNoticeAttempts: nextAttempts,
+              withdrawalNoticeNextAttemptAt: null,
+              withdrawalNoticeLastError: null,
+              withdrawalNoticeLockedUntil: null,
+            },
+          });
+          sent += 1;
+          return;
+        }
+
+        const errMsg = result.error ?? `HTTP ${result.statusCode ?? 'error'}`;
+        const baseTime = ref.consent.withdrawnAt ?? ref.updatedAt;
+        const nextAt = computeNextAttemptAt(baseTime, nextAttempts, now);
+        if (nextAt === null) {
+          await this.prisma.referral.update({
+            where: { id: ref.id },
+            data: {
+              withdrawalNoticeStatus: 'FAILED',
+              withdrawalNoticeAttempts: nextAttempts,
+              withdrawalNoticeNextAttemptAt: null,
+              withdrawalNoticeLastError: errMsg,
+              withdrawalNoticeLockedUntil: null,
+            },
+          });
+          failed += 1;
+        } else {
+          await this.prisma.referral.update({
+            where: { id: ref.id },
+            data: {
+              withdrawalNoticeAttempts: nextAttempts,
+              withdrawalNoticeNextAttemptAt: nextAt,
+              withdrawalNoticeLastError: errMsg,
+              withdrawalNoticeLockedUntil: null,
+            },
+          });
+          this.log.warn(
+            `Partner withdrawal notice retry scheduled for referral ${ref.id}: ${errMsg}`,
+          );
+        }
+      });
+    }
+
+    return { sent, failed };
+  }
+}

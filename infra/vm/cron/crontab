@@ -3,6 +3,7 @@
 */5   *  *   *   *    /usr/local/bin/job.sh payout-sweep
 *     *  *   *   *    /usr/local/bin/job.sh broadcast-sweep
 *     *  *   *   *    /usr/local/bin/job.sh webhook-sweep
+*     *  *   *   *    /usr/local/bin/job.sh partner-referrals
 30    0  *   *   *    /usr/local/bin/job.sh invoice-run
 40    0  *   *   *    /usr/local/bin/job.sh levy-instalments
 45    0  *   *   *    /usr/local/bin/job.sh late-fees

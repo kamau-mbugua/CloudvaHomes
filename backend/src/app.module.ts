@@ -28,6 +28,7 @@ import { StaysModule } from './modules/stays/stays.module.js';
 import { VacanciesModule } from './modules/vacancies/vacancies.module.js';
 import { WebhookOutboxModule } from './modules/webhooks/webhook-outbox.service.js';
 import { WebhooksModule } from './modules/webhooks/webhooks.module.js';
+import { PartnersModule } from './modules/partners/partners.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 
 @Module({
@@ -59,6 +60,7 @@ import { PrismaModule } from './prisma/prisma.module.js';
     ApiKeysModule,
     PublicApiModule,
     WebhooksModule,
+    PartnersModule,
   ],
   controllers: [HealthController],
 })

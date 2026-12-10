@@ -36,10 +36,10 @@ export function configureApp(app: NestExpressApplication): void {
   app.use(cookieParser());
   app.use(...bodyParsers(BODY_LIMIT));
   app.use(requestContextMiddleware);
-  // Server-to-server public API routes (/api/public/*) never emit CORS headers.
+  // Server-to-server public API (/api/public/*) and partner API (/api/partners/*) never emit CORS headers.
   app.enableCors((req: Request, callback) => {
     const url = req.originalUrl || req.url || '';
-    if (/^\/api\/public(\/|\?|$)/.test(url)) {
+    if (/^\/api\/(public|partners)(\/|\?|$)/.test(url)) {
       callback(null, { origin: false });
       return;
     }
@@ -50,9 +50,9 @@ export function configureApp(app: NestExpressApplication): void {
     });
   });
 
-  // Public server-to-server routes live at /api/public/v1 outside the internal /api/v1 prefix.
+  // Public and partner server-to-server routes live outside the internal /api/v1 prefix.
   app.setGlobalPrefix(API_PREFIX, {
-    exclude: ['api/public/v1/{*path}'],
+    exclude: ['api/public/v1/{*path}', 'api/partners/v1/{*path}'],
   });
 
   app.useGlobalPipes(

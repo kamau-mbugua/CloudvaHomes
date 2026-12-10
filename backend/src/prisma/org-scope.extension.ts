@@ -111,6 +111,9 @@ export const ORG_SCOPED_MODELS = new Set<string>([
   'AccountingSyncRun',
   'AccountingSyncEvent',
   'AccountingConnectAttempt',
+  'OrgFinancialProduct',
+  'PartnerConsent',
+  'Referral',
 ]);
 
 const WHERE_AND = new Set([

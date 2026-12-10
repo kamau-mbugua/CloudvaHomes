@@ -1,0 +1,206 @@
+import { Type } from 'class-transformer';
+import {
+  IsBoolean,
+  IsEnum,
+  IsInt,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Max,
+  MaxLength,
+  Min,
+  MinLength,
+} from 'class-validator';
+import {
+  FinancialProduct,
+  PartnerConnectionKind,
+  PartnerLicenceAuthority,
+  ReferralStatus,
+} from '../../generated/prisma/client.js';
+import { MAX_PARTNER_LINK_LENGTH, MAX_PARTNER_MESSAGE_LENGTH } from './partners.rules.js';
+
+export class CreatePartnerDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(120)
+  name!: string;
+
+  @IsEnum(FinancialProduct)
+  product!: FinancialProduct;
+
+  @IsEnum(PartnerConnectionKind)
+  connection!: PartnerConnectionKind;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(10_000)
+  revenueShareBps?: number;
+
+  @IsOptional()
+  @IsEnum(PartnerLicenceAuthority)
+  licenceAuthority?: PartnerLicenceAuthority | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  licenceNumber?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  privacyPolicyUrl?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  lenderName?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  costSummary?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  repaymentTerms?: string | null;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  minAmount?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  maxAmount?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  endpointUrl?: string | null;
+}
+
+export class UpdatePartnerDto {
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(120)
+  name?: string;
+
+  @IsOptional()
+  @IsEnum(PartnerConnectionKind)
+  connection?: PartnerConnectionKind;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(10_000)
+  revenueShareBps?: number;
+
+  @IsOptional()
+  @IsEnum(PartnerLicenceAuthority)
+  licenceAuthority?: PartnerLicenceAuthority | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  licenceNumber?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  privacyPolicyUrl?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  lenderName?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  costSummary?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  repaymentTerms?: string | null;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  minAmount?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  maxAmount?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  endpointUrl?: string | null;
+}
+
+export class ListReferralsQueryDto {
+  @IsOptional()
+  @IsUUID()
+  partnerId?: string;
+
+  @IsOptional()
+  @IsEnum(ReferralStatus)
+  status?: ReferralStatus;
+}
+
+export class RecordReferralOutcomeDto {
+  @IsEnum(['APPROVED', 'DECLINED', 'EXPIRED'] as const)
+  status!: 'APPROVED' | 'DECLINED' | 'EXPIRED';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  reference?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(MAX_PARTNER_LINK_LENGTH)
+  link?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(MAX_PARTNER_MESSAGE_LENGTH)
+  message?: string;
+}
+
+export class PutOrgFinancialProductDto {
+  @IsEnum(FinancialProduct)
+  product!: FinancialProduct;
+
+  @IsBoolean()
+  enabled!: boolean;
+}
+
+export class CreateTenantReferralDto {
+  @IsUUID()
+  invoiceId!: string;
+
+  /** Amount due (minor units) shown on the consent screen; mismatch returns 409 OFFER_NO_LONGER_AVAILABLE. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  expectedAmountDueMinor?: number;
+}
+
+export class PreviewPartnerOfferQueryDto {
+  @IsUUID()
+  invoiceId!: string;
+}

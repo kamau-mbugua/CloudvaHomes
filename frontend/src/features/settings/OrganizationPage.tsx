@@ -22,6 +22,7 @@ import {
   validateLeaseSettingsForm,
 } from './leaseSettingsRules';
 import { LeaseTemplatesSection } from './LeaseTemplatesSection';
+import { PartnerOffersSection } from './PartnerOffersSection';
 import { WebhooksSection } from './WebhooksSection';
 import { checkReminders, describeReminders, overdueDaysText, readReminders } from './reminders';
 import { LateFeesPanel } from './LateFeesPanel';
@@ -387,6 +388,7 @@ function OrganizationForm({ org }: { org: Organization }) {
             {org.kind !== 'HOST' ? <LeaseSettingsSection org={org} canEdit={canEdit} /> : null}
             {org.kind !== 'HOST' ? <LeaseTemplatesSection canEdit={canEdit} /> : null}
             {org.kind !== 'HOST' ? <GateSettingsSection org={org} canEdit={canEdit} /> : null}
+            {org.kind !== 'HOST' ? <PartnerOffersSection isOwner={isOwner} /> : null}
             <StaffTwoFactorSection org={org} canEdit={canEdit} />
             <ApiKeysSection isOwner={isOwner} />
             <WebhooksSection isOwner={isOwner} />

@@ -1,0 +1,214 @@
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Put,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiExcludeController, ApiTags } from '@nestjs/swagger';
+import type { Request } from 'express';
+import { ok } from '../../common/http/response.js';
+import {
+  OwnerOnly,
+  PlatformAdminOnly,
+  Public,
+  RequireOrg,
+  RequirePermission,
+} from '../auth/decorators.js';
+import { JobsGuard } from '../jobs/job-auth.js';
+import { PartnerApiGuard, type PartnerRequest } from './partner-api.guard.js';
+import { PartnerReferralsJobService } from './partner-referrals-job.service.js';
+import {
+  CreatePartnerDto,
+  CreateTenantReferralDto,
+  ListReferralsQueryDto,
+  PreviewPartnerOfferQueryDto,
+  PutOrgFinancialProductDto,
+  RecordReferralOutcomeDto,
+  UpdatePartnerDto,
+} from './partners.dto.js';
+import { PartnersService } from './partners.service.js';
+import { TenantPartnersService } from './tenant-partners.service.js';
+
+@ApiTags('Platform — Partners')
+@ApiBearerAuth()
+@PlatformAdminOnly()
+@Controller('platform/partners')
+export class PlatformPartnersController {
+  constructor(private readonly partners: PartnersService) {}
+
+  @Get()
+  async list() {
+    return ok(await this.partners.listPartners());
+  }
+
+  @Post()
+  async create(@Body() dto: CreatePartnerDto) {
+    return ok(await this.partners.createPartner(dto));
+  }
+
+  @Get('referrals')
+  async listReferrals(@Query() q: ListReferralsQueryDto) {
+    return ok(await this.partners.listReferralsForAdmin(q));
+  }
+
+  @Post('referrals/:id/download')
+  @HttpCode(200)
+  async downloadReferral(@Param('id', new ParseUUIDPipe()) id: string) {
+    return ok(await this.partners.downloadManualReferral(id));
+  }
+
+  @Post('referrals/:id/outcome')
+  @HttpCode(200)
+  async recordOutcome(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: RecordReferralOutcomeDto,
+  ) {
+    return ok(await this.partners.recordManualOutcome(id, dto));
+  }
+
+  @Patch(':id')
+  async update(@Param('id', new ParseUUIDPipe()) id: string, @Body() dto: UpdatePartnerDto) {
+    return ok(await this.partners.updatePartner(id, dto));
+  }
+
+  @Post(':id/enable')
+  @HttpCode(200)
+  async enable(@Param('id', new ParseUUIDPipe()) id: string) {
+    return ok(await this.partners.enablePartner(id));
+  }
+
+  @Post(':id/disable')
+  @HttpCode(200)
+  async disable(@Param('id', new ParseUUIDPipe()) id: string) {
+    return ok(await this.partners.disablePartner(id));
+  }
+
+  @Post(':id/signing-secret')
+  @HttpCode(200)
+  async rotateSigningSecret(@Param('id', new ParseUUIDPipe()) id: string) {
+    return ok(await this.partners.rotateSigningSecret(id));
+  }
+
+  @Post(':id/inbound-key')
+  @HttpCode(200)
+  async rotateInboundKey(@Param('id', new ParseUUIDPipe()) id: string) {
+    return ok(await this.partners.rotateInboundKey(id));
+  }
+}
+
+@ApiTags('Organisation')
+@ApiBearerAuth()
+@RequireOrg()
+@Controller('organization/financial-products')
+export class OrgFinancialProductsController {
+  constructor(private readonly partners: PartnersService) {}
+
+  @Get()
+  @RequirePermission('settings:view')
+  async list() {
+    return ok(await this.partners.getOrgFinancialProducts());
+  }
+
+  @Put()
+  @OwnerOnly()
+  async set(@Body() dto: PutOrgFinancialProductDto) {
+    return ok(await this.partners.setOrgFinancialProduct(dto));
+  }
+}
+
+@ApiTags('Tenant portal — Partner offers')
+@ApiBearerAuth()
+@Controller('tenant/accounts')
+export class TenantPartnerOffersController {
+  constructor(private readonly tenantPartners: TenantPartnersService) {}
+
+  @Get(':id/partner-offers')
+  async listOffers(@Param('id', new ParseUUIDPipe()) id: string) {
+    return ok(await this.tenantPartners.listOffers(id));
+  }
+
+  @Get(':id/partner-offers/preview')
+  async previewOffer(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Query() q: PreviewPartnerOfferQueryDto,
+  ) {
+    return ok(await this.tenantPartners.previewOffer(id, q.invoiceId));
+  }
+
+  @Post(':id/partner-offers/referrals')
+  async createReferral(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: CreateTenantReferralDto,
+    @Req() req: Request,
+  ) {
+    return ok(
+      await this.tenantPartners.createReferral(id, dto, {
+        ip: req.ip ?? null,
+        userAgent: req.get('user-agent') ?? null,
+      }),
+    );
+  }
+
+  @Get(':id/consents')
+  async listConsents(@Param('id', new ParseUUIDPipe()) id: string) {
+    return ok(await this.tenantPartners.listConsents(id));
+  }
+
+  @Post(':id/consents/:consentId/withdraw')
+  @HttpCode(200)
+  async withdrawConsent(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Param('consentId', new ParseUUIDPipe()) consentId: string,
+  ) {
+    return ok(await this.tenantPartners.withdrawConsent(id, consentId));
+  }
+}
+
+/**
+ * Server-to-server Partner API (`/api/partners/v1/*`).
+ * Excluded from `/api/v1` global prefix and from the public OpenAPI document.
+ */
+@ApiExcludeController()
+@Public()
+@UseGuards(PartnerApiGuard)
+@Controller('api/partners/v1')
+export class PartnerApiController {
+  constructor(private readonly partners: PartnersService) {}
+
+  @Get('referrals/:id')
+  async getReferral(@Req() req: PartnerRequest, @Param('id', new ParseUUIDPipe()) id: string) {
+    return ok(await this.partners.getReferralForPartner(req.financialPartner!, id));
+  }
+
+  @Post('referrals/:id/status')
+  @HttpCode(200)
+  async updateStatus(
+    @Req() req: PartnerRequest,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: RecordReferralOutcomeDto,
+  ) {
+    return ok(await this.partners.updateReferralStatusFromPartner(req.financialPartner!, id, dto));
+  }
+}
+
+@ApiExcludeController()
+@Public()
+@UseGuards(JobsGuard)
+@Controller('internal/jobs')
+export class PartnerReferralsJobsController {
+  constructor(private readonly job: PartnerReferralsJobService) {}
+
+  @Post('partner-referrals')
+  @HttpCode(200)
+  async runDue() {
+    return ok(await this.job.runDue());
+  }
+}
