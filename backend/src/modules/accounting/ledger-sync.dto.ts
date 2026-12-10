@@ -12,7 +12,7 @@ import {
 } from 'class-validator';
 import { PERIOD } from '../billing/billing-math.js';
 
-export class QuickBooksConnectDto {
+export class LedgerConnectDto {
   @IsOptional()
   @IsString()
   @Matches(PERIOD, { message: 'syncFrom must be YYYY-MM' })
@@ -36,7 +36,19 @@ export class QuickBooksCallbackDto {
   realmId!: string;
 }
 
-export class QuickBooksSettingsDto {
+export class XeroCallbackDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(500)
+  code!: string;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(500)
+  state!: string;
+}
+
+export class LedgerSettingsDto {
   @IsString()
   @Matches(PERIOD, { message: 'syncFrom must be YYYY-MM' })
   syncFrom!: string;
@@ -55,7 +67,7 @@ export class AccountLinkItemDto {
   externalId!: string | null;
 }
 
-export class QuickBooksAccountsDto {
+export class LedgerAccountsDto {
   @IsArray()
   @ArrayMaxSize(200)
   @ValidateNested({ each: true })
@@ -63,7 +75,7 @@ export class QuickBooksAccountsDto {
   links!: AccountLinkItemDto[];
 }
 
-export class QuickBooksSyncDto {
+export class LedgerSyncDto {
   @IsOptional()
   @IsString()
   @Matches(PERIOD, { message: 'period must be YYYY-MM' })

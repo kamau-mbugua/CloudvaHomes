@@ -6,20 +6,35 @@ import { NotificationsModule } from '../notifications/notifications.module.js';
 import { AccountingController } from './accounting.controller.js';
 import { AccountingService } from './accounting.service.js';
 import { AccountingSyncJobsController } from './accounting-sync-jobs.controller.js';
-import { QuickBooksSyncController } from './quickbooks-sync.controller.js';
-import { QuickBooksSyncService } from './quickbooks-sync.service.js';
+import {
+  LedgerSyncController,
+  QuickBooksConnectController,
+  XeroConnectController,
+} from './ledger-sync.controller.js';
+import { LedgerSyncService } from './ledger-sync.service.js';
+import { QuickBooksAdapter } from './quickbooks.adapter.js';
 import {
   HttpQuickBooksClient,
   QuickBooksClient,
   SimulatedQuickBooksClient,
 } from './quickbooks.client.js';
+import { XeroAdapter } from './xero.adapter.js';
+import { HttpXeroClient, SimulatedXeroClient, XeroClient } from './xero.client.js';
 
 @Module({
   imports: [NotificationsModule],
-  controllers: [AccountingController, QuickBooksSyncController, AccountingSyncJobsController],
+  controllers: [
+    AccountingController,
+    LedgerSyncController,
+    QuickBooksConnectController,
+    XeroConnectController,
+    AccountingSyncJobsController,
+  ],
   providers: [
     AccountingService,
-    QuickBooksSyncService,
+    QuickBooksAdapter,
+    XeroAdapter,
+    LedgerSyncService,
     JobTokenVerifier,
     JobsGuard,
     {
@@ -34,7 +49,15 @@ import {
             )
           : new SimulatedQuickBooksClient(),
     },
+    {
+      provide: XeroClient,
+      inject: [ENV],
+      useFactory: (env: Env): XeroClient =>
+        env.XERO_MODE === 'live'
+          ? new HttpXeroClient(env.XERO_CLIENT_ID, env.XERO_CLIENT_SECRET)
+          : new SimulatedXeroClient(),
+    },
   ],
-  exports: [AccountingService, QuickBooksSyncService],
+  exports: [AccountingService, LedgerSyncService],
 })
 export class AccountingModule {}

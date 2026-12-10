@@ -3,13 +3,15 @@ import { todayInNairobi } from '../../lib/dates';
 import type {
   AccountMappingView,
   AccountType,
+  AccountingProvider,
   ChartAccountView,
   ExportFormatOption,
   JournalExportFormat,
-  QuickBooksConnectionStatus,
-  QuickBooksExternalAccountView,
-  QuickBooksMonthView,
-  QuickBooksRunView,
+  LedgerConnectionStatus,
+  LedgerExternalAccountView,
+  LedgerMonthView,
+  LedgerProvidersAvailability,
+  LedgerRunView,
 } from './types';
 
 const FULL_MONTH_NAMES = [
@@ -273,8 +275,22 @@ export function lockStatusSentence(throughPeriod: string | null): string {
 }
 
 // ---------------------------------------------------------------------------
-// QuickBooks Online sync helpers (Phase 24, slice 5)
+// External accounting sync helpers (QuickBooks Online & Xero — Phase 24, slices 5 & 6)
 // ---------------------------------------------------------------------------
+
+export const XERO_CLEARING_ACCOUNT_SENTENCE =
+  "Xero doesn't allow journals to bank accounts, so KodiHQ's cash, M-Pesa and bank accounts go to clearing accounts. Reconcile them against your bank feeds in Xero.";
+
+export function providerDisplayName(provider: AccountingProvider): string {
+  return provider === 'XERO' ? 'Xero' : 'QuickBooks Online';
+}
+
+export function anyLedgerProviderAvailable(
+  providers: LedgerProvidersAvailability | undefined,
+): boolean {
+  if (!providers) return false;
+  return providers.QUICKBOOKS.available || providers.XERO.available;
+}
 
 export function formatMonthFullLabel(period: string): string {
   return formatMonthFull(period);
@@ -292,28 +308,39 @@ export function syncFromChoices(now = new Date()): string[] {
   return out;
 }
 
-const DISALLOWED_QBO_ACCOUNT_TYPES = new Set(['Accounts Receivable', 'Accounts Payable']);
-
-/** Leaves out Accounts Receivable and Accounts Payable (QuickBooks rejects journal lines without a customer/vendor). */
+/** Leaves out unusable accounts (A/R & A/P in QuickBooks; bank, system, archived & code-less in Xero). */
 export function filterAllowedExternalAccounts(
-  accounts: readonly QuickBooksExternalAccountView[],
-): QuickBooksExternalAccountView[] {
-  return accounts.filter(
-    (a) => a.active && !DISALLOWED_QBO_ACCOUNT_TYPES.has(a.accountType),
-  );
+  accounts: readonly LedgerExternalAccountView[],
+): LedgerExternalAccountView[] {
+  return accounts.filter((a) => a.usable);
 }
 
-/** Warning sentence when a QuickBooks connection needs to be reconnected. */
-export function needsReconnectSentence(status: QuickBooksConnectionStatus): string | null {
+/** Formats an option label for the Accounts select (`<code> <name>` for Xero). */
+export function formatExternalAccountOption(
+  provider: AccountingProvider,
+  ext: Pick<LedgerExternalAccountView, 'code' | 'name' | 'type'>,
+): string {
+  if (provider === 'XERO') {
+    return ext.code ? `${ext.code} ${ext.name}` : ext.name;
+  }
+  return ext.code ? `${ext.code} — ${ext.name} (${ext.type})` : `${ext.name} (${ext.type})`;
+}
+
+/** Warning sentence when a connection needs to be reconnected. */
+export function needsReconnectSentence(
+  status: LedgerConnectionStatus,
+  provider: AccountingProvider = 'QUICKBOOKS',
+): string | null {
   if (status === 'NEEDS_RECONNECT') {
-    return 'QuickBooks needs you to connect again. Nothing is being sent.';
+    const label = provider === 'XERO' ? 'Xero' : 'QuickBooks';
+    return `${label} needs you to connect again. Nothing is being sent.`;
   }
   return null;
 }
 
 /** Summary sentence for the most recent sync run on the Sync tab. */
 export function lastRunSentence(
-  run: QuickBooksRunView | null,
+  run: LedgerRunView | null,
   formatWhen: (iso: string) => string,
 ): string {
   if (!run) return 'Not sent yet';
@@ -336,7 +363,7 @@ export function lastRunSentence(
 
 /** Status label for each row in the Months table on the Sync tab. */
 export function monthSyncStatusLabel(
-  month: Pick<QuickBooksMonthView, 'period' | 'completedAt'>,
+  month: Pick<LedgerMonthView, 'period' | 'completedAt'>,
   currentPeriod: string,
 ): string {
   if (month.completedAt) return 'Sent completely';

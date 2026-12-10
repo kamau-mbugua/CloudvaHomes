@@ -77,18 +77,23 @@ describe('parseEnv', () => {
     expect(() =>
       parseEnv({ ...base, NODE_ENV: 'production', QUICKBOOKS_MODE: 'simulated' }),
     ).toThrow(/QUICKBOOKS_MODE/);
+    expect(() => parseEnv({ ...base, NODE_ENV: 'production', XERO_MODE: 'simulated' })).toThrow(
+      /XERO_MODE/,
+    );
     expect(() => parseEnv({ ...base, NODE_ENV: 'production' })).toThrow(/STORAGE_BUCKET/);
     const prod = parseEnv({ ...base, NODE_ENV: 'production', STORAGE_BUCKET: 'hodi-files' });
     expect(prod).toMatchObject({
       DARAJA_MODE: 'live',
       QUICKBOOKS_MODE: 'live',
       QUICKBOOKS_ENVIRONMENT: 'production',
+      XERO_MODE: 'live',
       STORAGE_DRIVER: 'gcs',
     });
     expect(parseEnv(base).STORAGE_DRIVER).toBe('local');
     expect(parseEnv(base).DARAJA_MODE).toBe('simulated');
     expect(parseEnv(base).QUICKBOOKS_MODE).toBe('simulated');
     expect(parseEnv(base).QUICKBOOKS_ENVIRONMENT).toBe('sandbox');
+    expect(parseEnv(base).XERO_MODE).toBe('simulated');
   });
 
   it('defaults messaging to the log adapters and proxy hops to 0', () => {

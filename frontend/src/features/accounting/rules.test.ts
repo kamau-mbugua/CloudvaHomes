@@ -9,8 +9,10 @@ import {
   type JournalExportPanelProps,
   type LocksPanelProps,
 } from './AccountingPage';
+import { DisconnectedSyncCard, LedgerAccountsPanel } from './SyncTab';
 import {
   PROPERTY_SCOPE_ACCOUNTING_MESSAGE,
+  XERO_CLEARING_ACCOUNT_SENTENCE,
   canRemoveAccount,
   defaultAccountingPeriod,
   defaultPastelPeriod,
@@ -416,14 +418,150 @@ describe('accounting rules', () => {
       'In progress',
     );
 
-    // Accounts Receivable and Accounts Payable (and inactive accounts) are never offered
+    // Unusable accounts (A/R, A/P, bank, system, archived, code-less) are never offered
     const filtered = filterAllowedExternalAccounts([
-      { id: '1', name: 'Accounts Receivable', acctNum: null, accountType: 'Accounts Receivable', active: true },
-      { id: '2', name: 'Accounts Payable', acctNum: null, accountType: 'Accounts Payable', active: true },
-      { id: '3', name: 'Old Bank', acctNum: '1099', accountType: 'Bank', active: false },
-      { id: '4', name: 'M-Pesa', acctNum: '1010', accountType: 'Bank', active: true },
-      { id: '5', name: 'Rent Income', acctNum: '4000', accountType: 'Income', active: true },
+      {
+        id: '1',
+        name: 'Accounts Receivable',
+        code: null,
+        type: 'Accounts Receivable',
+        usable: false,
+        unusableReason: 'QuickBooks A/R cannot be used',
+      },
+      {
+        id: '2',
+        name: 'Business Bank',
+        code: '090',
+        type: 'BANK',
+        usable: false,
+        unusableReason: "Xero doesn't allow journals to bank accounts",
+      },
+      {
+        id: '4',
+        name: 'M-Pesa',
+        code: '1010',
+        type: 'Bank',
+        usable: true,
+        unusableReason: null,
+      },
+      {
+        id: '5',
+        name: 'Rent Income',
+        code: '4000',
+        type: 'Income',
+        usable: true,
+        unusableReason: null,
+      },
     ]);
     expect(filtered.map((a) => a.id)).toEqual(['4', '5']);
+  });
+
+  it('shows connect buttons per available provider, Xero clearing sentence only for Xero, and only usable accounts (slice 6 test 15)', () => {
+    const bothHtml = renderToStaticMarkup(
+      createElement(DisconnectedSyncCard, {
+        providers: { QUICKBOOKS: { available: true }, XERO: { available: true } },
+        canManage: true,
+        syncFrom: '2026-12',
+        choices: ['2026-12', '2026-11'],
+        pendingProvider: null,
+        onSyncFromChange: () => {},
+        onConnect: () => {},
+      }),
+    );
+    expect(bothHtml).toContain('Connect to QuickBooks');
+    expect(bothHtml).toContain('Connect to Xero');
+
+    const xeroOnlyHtml = renderToStaticMarkup(
+      createElement(DisconnectedSyncCard, {
+        providers: { QUICKBOOKS: { available: false }, XERO: { available: true } },
+        canManage: true,
+        syncFrom: '2026-12',
+        choices: ['2026-12'],
+        pendingProvider: null,
+        onSyncFromChange: () => {},
+        onConnect: () => {},
+      }),
+    );
+    expect(xeroOnlyHtml).not.toContain('Connect to QuickBooks');
+    expect(xeroOnlyHtml).toContain('Connect to Xero');
+
+    const externalAccounts = [
+      {
+        id: 'x-bank',
+        code: '090',
+        name: 'Business Bank',
+        type: 'BANK',
+        usable: false,
+        unusableReason: "Xero doesn't allow journals to bank accounts",
+      },
+      {
+        id: 'x-mpesa',
+        code: '1010',
+        name: 'M-Pesa Clearing',
+        type: 'CURRENT',
+        usable: true,
+        unusableReason: null,
+      },
+    ];
+
+    const xeroAccountsHtml = renderToStaticMarkup(
+      createElement(LedgerAccountsPanel, {
+        provider: 'XERO',
+        accounts: [
+          {
+            code: '1010',
+            name: 'M-Pesa',
+            type: 'ASSET',
+            externalId: null,
+            externalCode: null,
+            externalName: null,
+          },
+        ],
+        externalAccounts,
+        externalAccountsLoading: false,
+        canManage: true,
+        draft: {},
+        dirtyCount: 0,
+        isSaving: false,
+        isMatching: false,
+        isCreating: false,
+        onSelectChange: () => {},
+        onSave: () => {},
+        onMatchAgain: () => {},
+        onCreateMissing: () => {},
+      }),
+    );
+    expect(xeroAccountsHtml).toContain(XERO_CLEARING_ACCOUNT_SENTENCE.replace(/'/g, '&#x27;'));
+    expect(xeroAccountsHtml).toContain('1010 M-Pesa Clearing');
+    expect(xeroAccountsHtml).not.toContain('Business Bank');
+
+    const qboAccountsHtml = renderToStaticMarkup(
+      createElement(LedgerAccountsPanel, {
+        provider: 'QUICKBOOKS',
+        accounts: [
+          {
+            code: '1010',
+            name: 'M-Pesa',
+            type: 'ASSET',
+            externalId: null,
+            externalCode: null,
+            externalName: null,
+          },
+        ],
+        externalAccounts,
+        externalAccountsLoading: false,
+        canManage: true,
+        draft: {},
+        dirtyCount: 0,
+        isSaving: false,
+        isMatching: false,
+        isCreating: false,
+        onSelectChange: () => {},
+        onSave: () => {},
+        onMatchAgain: () => {},
+        onCreateMissing: () => {},
+      }),
+    );
+    expect(qboAccountsHtml).not.toContain('clearing accounts');
   });
 });

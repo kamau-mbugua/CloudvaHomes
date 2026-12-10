@@ -89,12 +89,15 @@ const envSchema = z
     // ── M-Pesa (Daraja) ──
     // "simulated" answers like Daraja without calling it (local dev, demos). Production must be live.
     DARAJA_MODE: z.enum(['live', 'simulated']).optional(),
-    // ── Accounting sync (QuickBooks Online) ──
-    // "simulated" answers like QuickBooks without calling Intuit (local dev, demos). Production must be live.
+    // ── Accounting sync (QuickBooks Online & Xero) ──
+    // "simulated" answers without calling Intuit/Xero (local dev, demos). Production must be live.
     QUICKBOOKS_MODE: z.enum(['live', 'simulated']).optional(),
     QUICKBOOKS_CLIENT_ID: z.string().min(1).optional(),
     QUICKBOOKS_CLIENT_SECRET: z.string().min(1).optional(),
     QUICKBOOKS_ENVIRONMENT: z.enum(['sandbox', 'production']).optional(),
+    XERO_MODE: z.enum(['live', 'simulated']).optional(),
+    XERO_CLIENT_ID: z.string().min(1).optional(),
+    XERO_CLIENT_SECRET: z.string().min(1).optional(),
     // Base URL Safaricom calls back (callback URLs = <base>/api/v1/hooks/pay/<token>/...).
     // Defaults to APP_URL, which reaches the API through the Firebase Hosting /api rewrite.
     PUBLIC_API_URL: z.url().optional(),
@@ -179,6 +182,13 @@ const envSchema = z
         message: 'must be live in production',
       });
     }
+    if (env.NODE_ENV === 'production' && env.XERO_MODE === 'simulated') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['XERO_MODE'],
+        message: 'must be live in production',
+      });
+    }
     need(
       env.EMAIL_PROVIDER === 'smtp',
       ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASS'],
@@ -192,6 +202,7 @@ export type Env = z.infer<typeof envSchema> & {
   DARAJA_MODE: 'live' | 'simulated';
   QUICKBOOKS_MODE: 'live' | 'simulated';
   QUICKBOOKS_ENVIRONMENT: 'sandbox' | 'production';
+  XERO_MODE: 'live' | 'simulated';
   STORAGE_DRIVER: 'local' | 'gcs';
 };
 
@@ -224,6 +235,7 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
     QUICKBOOKS_MODE: env.QUICKBOOKS_MODE ?? (env.NODE_ENV === 'production' ? 'live' : 'simulated'),
     QUICKBOOKS_ENVIRONMENT:
       env.QUICKBOOKS_ENVIRONMENT ?? (env.NODE_ENV === 'production' ? 'production' : 'sandbox'),
+    XERO_MODE: env.XERO_MODE ?? (env.NODE_ENV === 'production' ? 'live' : 'simulated'),
     STORAGE_DRIVER: env.STORAGE_DRIVER ?? (env.NODE_ENV === 'production' ? 'gcs' : 'local'),
   };
 }

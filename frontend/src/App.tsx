@@ -72,7 +72,7 @@ const TenantVisitorsPage = lazy(() => import('./features/tenant/TenantVisitorsPa
 
 const ReportsPage = lazy(() => import('./features/reports/ReportsPage').then((m) => ({ default: m.ReportsPage })));
 const AccountingPage = lazy(() => import('./features/accounting/AccountingPage').then((m) => ({ default: m.AccountingPage })));
-const QuickBooksCallbackPage = lazy(() => import('./features/accounting/QuickBooksCallbackPage').then((m) => ({ default: m.QuickBooksCallbackPage })));
+const LedgerCallbackPage = lazy(() => import('./features/accounting/LedgerCallbackPage').then((m) => ({ default: m.LedgerCallbackPage })));
 const AgreementsPage = lazy(() => import('./features/agency/AgreementsPage').then((m) => ({ default: m.AgreementsPage })));
 const OwnerStatementsPage = lazy(() => import('./features/agency/OwnerStatementsPage').then((m) => ({ default: m.OwnerStatementsPage })));
 const RemittancesPage = lazy(() => import('./features/agency/RemittancesPage').then((m) => ({ default: m.RemittancesPage })));
@@ -209,7 +209,10 @@ const BUILT: Record<string, { element: ReactNode; children?: { path: string; tit
   reports: { element: <ReportsOrHostReportsPage /> },
   accounting: {
     element: <AccountingPage />,
-    children: [{ path: 'quickbooks', title: 'QuickBooks', element: <QuickBooksCallbackPage /> }],
+    children: [
+      { path: 'quickbooks', title: 'QuickBooks', element: <LedgerCallbackPage provider="QUICKBOOKS" /> },
+      { path: 'xero', title: 'Xero', element: <LedgerCallbackPage provider="XERO" /> },
+    ],
   },
   agreements: { element: <AgreementsPage /> },
   'owner-statements': { element: <OwnerStatementsPage /> },

@@ -5,12 +5,12 @@ import { PERIOD } from '../billing/billing-math.js';
 import type { JournalEntry } from './journal-math.js';
 import { iifAccountType } from './journal-export.js';
 
-export type QboPostingType = 'Debit' | 'Credit';
+export type LedgerPostingType = 'Debit' | 'Credit';
 
 export interface DailySummaryLine {
   accountCode: string;
   accountName: string;
-  postingType: QboPostingType;
+  postingType: LedgerPostingType;
   amountMinor: bigint;
 }
 
@@ -19,33 +19,27 @@ export interface DailySummary {
   lines: DailySummaryLine[];
 }
 
-export interface ExternalAccountOption {
+export interface NormalizedExternalAccount {
   id: string;
+  code: string | null;
   name: string;
-  acctNum: string | null;
-  accountType: string;
-  active: boolean;
+  type: string;
+  usable: boolean;
+  unusableReason: string | null;
 }
 
 export interface AccountMatchCandidate {
   code: string;
   externalId: string;
+  externalCode: string | null;
   externalName: string;
 }
 
-export const DISALLOWED_QBO_ACCOUNT_TYPES = new Set<string>([
-  'Accounts Receivable',
-  'Accounts Payable',
-]);
-
-export function isDisallowedQboAccountType(accountType: string): boolean {
-  return DISALLOWED_QBO_ACCOUNT_TYPES.has(accountType);
-}
-
 export const TOKEN_REFRESH_BUFFER_MS = 5 * 60 * 1000;
+export const MAX_RETRY_AFTER_SECONDS = 24 * 60 * 60;
 
 /**
- * Pure daily aggregation for QuickBooks Online:
+ * Pure daily aggregation for external accounting sync (QuickBooks Online & Xero):
  * Per day and per account code, emits one Debit line (sum of debits) and one Credit line
  * (sum of credits). Zero sums emit no line. Lines are sorted by account code ascending,
  * Debit before Credit. Days are sorted ascending; empty days are omitted.
@@ -117,7 +111,7 @@ export function isDayBalanced(lines: readonly DailySummaryLine[]): boolean {
   return debit === credit;
 }
 
-/** DocNumber for a daily summary entry: `KH-YYYY-MM-DD` (13 chars, <= 21 QBO limit). */
+/** DocNumber for QuickBooks Online daily summary entry: `KH-YYYY-MM-DD` (13 chars, <= 21 QBO limit). */
 export function qboDocNumber(day: string): string {
   return `KH-${day}`;
 }
@@ -128,10 +122,13 @@ export function formatDayDMY(day: string): string {
   return `${d}/${m}/${y}`;
 }
 
-/** PrivateNote on every QuickBooks daily journal entry (§2). */
-export function qboPrivateNote(day: string): string {
+/** Narration / PrivateNote on every daily summary journal entry (QuickBooks & Xero). */
+export function dailySummaryNote(day: string): string {
   return `KodiHQ daily summary for ${formatDayDMY(day)}. Changes made here are replaced at the next sync.`;
 }
+
+/** Alias kept for QuickBooks callers and slice 5 tests. */
+export const qboPrivateNote = dailySummaryNote;
 
 function compareSummaryLines(a: DailySummaryLine, b: DailySummaryLine): number {
   if (a.accountCode !== b.accountCode) return a.accountCode < b.accountCode ? -1 : 1;
@@ -140,9 +137,9 @@ function compareSummaryLines(a: DailySummaryLine, b: DailySummaryLine): number {
 }
 
 /**
- * Canonical SHA-256 hash of a day's summary and each line's mapped QuickBooks account id.
+ * Canonical SHA-256 hash of a day's summary and each line's mapped external account id.
  * Order-independent across lines; changes whenever an amount, line, description or mapped
- * QuickBooks account id changes.
+ * external account id changes.
  */
 export function dayPayloadHash(
   day: string,
@@ -159,6 +156,58 @@ export function dayPayloadHash(
   return createHash('sha256')
     .update(JSON.stringify({ day, lines: canonical }))
     .digest('hex');
+}
+
+export type SyncWriteOperation = 'create' | 'update' | 'void';
+
+/**
+ * Deterministic idempotency key for a provider write (create, update, or void).
+ * Includes the operation, connectionId, day, hash, and (for update/void) the externalId,
+ * so one key never covers two different requests and a recreate after a void gets its own key.
+ */
+export function dayIdempotencyKey(params: {
+  operation: SyncWriteOperation;
+  connectionId: string;
+  day: string;
+  hash: string;
+  externalId?: string;
+}): string {
+  const parts = [
+    params.operation,
+    params.connectionId,
+    params.day,
+    params.hash,
+    ...(params.externalId ? [params.externalId] : []),
+  ];
+  return createHash('sha256').update(parts.join(':')).digest('hex');
+}
+
+/** QuickBooks `requestid` query param is capped at 50 chars; use the first 36 hex chars. */
+export function qboRequestId(idempotencyKey: string): string {
+  return idempotencyKey.slice(0, 36);
+}
+
+/**
+ * Parses an HTTP `Retry-After` header (integer seconds or HTTP-date) and clamps it
+ * to `[1, 86400]` seconds (at most 24 hours). Returns undefined when absent or invalid.
+ */
+export function parseRetryAfterSeconds(
+  header: string | null | undefined,
+  now = new Date(),
+): number | undefined {
+  if (!header) return undefined;
+  const trimmed = header.trim();
+  if (!trimmed) return undefined;
+  if (/^\d+$/.test(trimmed)) {
+    const secs = Number(trimmed);
+    if (!Number.isFinite(secs) || secs <= 0) return 1;
+    return Math.min(Math.ceil(secs), MAX_RETRY_AFTER_SECONDS);
+  }
+  const dateMs = Date.parse(trimmed);
+  if (Number.isNaN(dateMs)) return undefined;
+  const diffSecs = Math.ceil((dateMs - now.getTime()) / 1000);
+  if (diffSecs <= 0) return 1;
+  return Math.min(diffSecs, MAX_RETRY_AFTER_SECONDS);
 }
 
 /** Adds `deltaMonths` (positive or negative) to a YYYY-MM period string. */
@@ -207,7 +256,7 @@ export function previousDay(day: string): string {
 }
 
 /**
- * Decides which months a run works on (§3):
+ * Decides which months a run works on:
  * Every month from `syncFrom` through `currentPeriod`, except:
  *  - a month that was sent completely AND is locked (`period <= lockedThrough`);
  *  - a month that was sent completely AND is more than 12 months old (`period < currentPeriod - 12m`).
@@ -242,9 +291,8 @@ export function filterSyncableDays(
 }
 
 /**
- * QuickBooks `AccountType` for "Create missing in QuickBooks" (§4).
+ * QuickBooks `AccountType` for "Create missing in QuickBooks" (slice 5 §4).
  * Reuses `iifAccountType` from `journal-export.ts` for the bank-or-other decision.
- * Sends `AccountType` only and lets QuickBooks pick its default sub-type.
  */
 export function qboAccountType(
   code: string,
@@ -270,24 +318,22 @@ export function qboAccountType(
 }
 
 /**
- * Automatic account matching (§4):
- * For each KodiHQ account not already in `existingCodes`, matches an active non-A/R, non-A/P
- * QuickBooks account whose `acctNum` equals the KodiHQ `code`, otherwise whose name equals
- * the KodiHQ `name` (case and outer spaces ignored).
+ * Automatic account matching (provider-neutral):
+ * For each KodiHQ account not already in `existingCodes`, matches a `usable` external
+ * account whose `code` equals the KodiHQ `code`, otherwise one whose `name` equals the
+ * KodiHQ `name` (case and outer spaces ignored).
  */
 export function matchExternalAccounts(
   chartAccounts: readonly { code: string; name: string }[],
-  externalAccounts: readonly ExternalAccountOption[],
+  externalAccounts: readonly Pick<NormalizedExternalAccount, 'id' | 'code' | 'name' | 'usable'>[],
   existingCodes: ReadonlySet<string>,
 ): AccountMatchCandidate[] {
-  const eligible = externalAccounts.filter(
-    (a) => a.active && !isDisallowedQboAccountType(a.accountType),
-  );
-  const byNum = new Map<string, ExternalAccountOption>();
-  const byName = new Map<string, ExternalAccountOption>();
+  const eligible = externalAccounts.filter((a) => a.usable);
+  const byCode = new Map<string, Pick<NormalizedExternalAccount, 'id' | 'code' | 'name'>>();
+  const byName = new Map<string, Pick<NormalizedExternalAccount, 'id' | 'code' | 'name'>>();
   for (const ext of eligible) {
-    const num = ext.acctNum?.trim();
-    if (num && !byNum.has(num)) byNum.set(num, ext);
+    const code = ext.code?.trim();
+    if (code && !byCode.has(code)) byCode.set(code, ext);
     const normName = ext.name.trim().toLowerCase();
     if (normName && !byName.has(normName)) byName.set(normName, ext);
   }
@@ -295,11 +341,12 @@ export function matchExternalAccounts(
   const matched: AccountMatchCandidate[] = [];
   for (const acc of chartAccounts) {
     if (existingCodes.has(acc.code)) continue;
-    const hit = byNum.get(acc.code.trim()) ?? byName.get(acc.name.trim().toLowerCase());
+    const hit = byCode.get(acc.code.trim()) ?? byName.get(acc.name.trim().toLowerCase());
     if (hit) {
       matched.push({
         code: acc.code,
         externalId: hit.id,
+        externalCode: hit.code,
         externalName: hit.name,
       });
     }
@@ -315,7 +362,7 @@ export function needsTokenRefresh(accessExpiresAt: Date | null, now: Date): bool
 
 /**
  * Returns today's 03:00:00 Africa/Nairobi as a UTC Date.
- * Africa/Nairobi is UTC+3 year-round (no DST), so 03:00 Nairobi is 00:00 UTC of the same date.
+ * Africa/Nairobi is UTC+3 year-round (no DST).
  */
 export function nairobiThreeAmUtc(todayNairobi: string): Date {
   return new Date(`${todayNairobi}T03:00:00+03:00`);

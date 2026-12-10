@@ -3993,6 +3993,7 @@ model PeriodLockMonth {
 
 enum AccountingProvider {
   QUICKBOOKS
+  XERO
 }
 
 enum AccountingConnectionStatus {
@@ -4052,6 +4053,7 @@ model AccountingAccountLink {
   connectionId String   @db.Uuid
   code         String
   externalId   String
+  externalCode String?
   externalName String
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
@@ -4069,7 +4071,7 @@ model AccountingSyncDay {
   connectionId String   @db.Uuid
   day          String // YYYY-MM-DD
   externalId   String
-  syncToken    String
+  syncToken    String?
   hash         String
   sentAt       DateTime @default(now())
 

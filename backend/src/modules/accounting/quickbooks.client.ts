@@ -1,5 +1,13 @@
 import { randomBytes } from 'node:crypto';
-import type { ExternalAccountOption, QboPostingType } from './qbo-sync.js';
+import { parseRetryAfterSeconds, type LedgerPostingType } from './ledger-sync.js';
+
+export interface ExternalAccountOption {
+  id: string;
+  name: string;
+  acctNum: string | null;
+  accountType: string;
+  active: boolean;
+}
 
 export interface QuickBooksTokenResponse {
   accessToken: string;
@@ -15,7 +23,7 @@ export interface CreateQuickBooksAccountInput {
 
 export interface QuickBooksJournalLineInput {
   amount: string; // major units with 2 decimals, e.g. "1234.50"
-  postingType: QboPostingType;
+  postingType: LedgerPostingType;
   externalAccountId: string;
   description: string;
 }
@@ -65,6 +73,7 @@ export class QuickBooksTransientError extends Error {
   constructor(
     public readonly status: number,
     message: string,
+    public readonly retryAfterSeconds?: number,
   ) {
     super(message);
     this.name = 'QuickBooksTransientError';
@@ -112,6 +121,7 @@ export abstract class QuickBooksClient {
     accessToken: string,
     realmId: string,
     input: QuickBooksJournalEntryInput,
+    requestId?: string,
   ): Promise<QuickBooksJournalEntryResult>;
   abstract getJournalEntry(
     accessToken: string,
@@ -234,7 +244,11 @@ export class HttpQuickBooksClient extends QuickBooksClient {
         throw new QuickBooksAuthError('unauthorized', desc);
       }
       if (res.status === 429 || res.status >= 500) {
-        throw new QuickBooksTransientError(res.status, desc);
+        throw new QuickBooksTransientError(
+          res.status,
+          desc,
+          parseRetryAfterSeconds(res.headers.get('retry-after')),
+        );
       }
       throw new QuickBooksApiError(res.status, desc, errCode || undefined);
     }
@@ -333,7 +347,11 @@ export class HttpQuickBooksClient extends QuickBooksClient {
         throw new QuickBooksNotFoundError(msg);
       }
       if (res.status === 429 || res.status >= 500) {
-        throw new QuickBooksTransientError(res.status, msg);
+        throw new QuickBooksTransientError(
+          res.status,
+          msg,
+          parseRetryAfterSeconds(res.headers.get('retry-after')),
+        );
       }
       throw new QuickBooksApiError(res.status, msg, qboCode);
     }
@@ -418,10 +436,14 @@ export class HttpQuickBooksClient extends QuickBooksClient {
     accessToken: string,
     realmId: string,
     input: QuickBooksJournalEntryInput,
+    requestId?: string,
   ): Promise<QuickBooksJournalEntryResult> {
+    const path = requestId
+      ? `journalentry?requestid=${encodeURIComponent(requestId)}`
+      : 'journalentry';
     const data = await this.request<{
       JournalEntry: { Id: string; SyncToken: string };
-    }>(accessToken, realmId, 'POST', 'journalentry', buildQboJournalPayload(input));
+    }>(accessToken, realmId, 'POST', path, buildQboJournalPayload(input));
     return { id: String(data.JournalEntry.Id), syncToken: String(data.JournalEntry.SyncToken) };
   }
 
@@ -478,6 +500,7 @@ interface SimCompany {
   nextEntryId: number;
   accounts: ExternalAccountOption[];
   entries: Map<string, { id: string; syncToken: number; input: QuickBooksJournalEntryInput }>;
+  requestIds: Map<string, QuickBooksJournalEntryResult>;
 }
 
 /**
@@ -522,6 +545,7 @@ export class SimulatedQuickBooksClient extends QuickBooksClient {
           { id: '5', name: 'Rental income', acctNum: '4000', accountType: 'Income', active: true },
         ],
         entries: new Map(),
+        requestIds: new Map(),
       };
       this.companies.set(realmId, co);
     }
@@ -606,11 +630,18 @@ export class SimulatedQuickBooksClient extends QuickBooksClient {
     _accessToken: string,
     realmId: string,
     input: QuickBooksJournalEntryInput,
+    requestId?: string,
   ): Promise<QuickBooksJournalEntryResult> {
     const co = this.ensureCompany(realmId);
+    if (requestId) {
+      const prior = co.requestIds.get(requestId);
+      if (prior) return prior;
+    }
     const id = String(co.nextEntryId++);
     co.entries.set(id, { id, syncToken: 0, input });
-    return { id, syncToken: '0' };
+    const result = { id, syncToken: '0' };
+    if (requestId) co.requestIds.set(requestId, result);
+    return result;
   }
 
   async getJournalEntry(

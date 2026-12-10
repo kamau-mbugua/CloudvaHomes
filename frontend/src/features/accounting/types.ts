@@ -128,15 +128,16 @@ export interface AccountingLocksResponse {
   events: PeriodLockEventView[];
 }
 
-export type QuickBooksConnectionStatus = 'CONNECTED' | 'NEEDS_RECONNECT' | 'DISCONNECTED';
-export type QuickBooksSyncTrigger = 'SCHEDULED' | 'MANUAL';
-export type QuickBooksSyncAction = 'CREATED' | 'UPDATED' | 'DELETED' | 'FAILED';
+export type AccountingProvider = 'QUICKBOOKS' | 'XERO';
+export type LedgerConnectionStatus = 'CONNECTED' | 'NEEDS_RECONNECT' | 'DISCONNECTED';
+export type LedgerSyncTrigger = 'SCHEDULED' | 'MANUAL';
+export type LedgerSyncAction = 'CREATED' | 'UPDATED' | 'DELETED' | 'FAILED';
 
-export interface QuickBooksConnectionView {
+export interface LedgerConnectionView {
   id: string;
-  provider: 'QUICKBOOKS';
+  provider: AccountingProvider;
   companyName: string;
-  status: QuickBooksConnectionStatus;
+  status: LedgerConnectionStatus;
   syncFrom: string;
   syncRequestedAt: string | null;
   running: boolean;
@@ -145,31 +146,33 @@ export interface QuickBooksConnectionView {
   createdAt: string;
 }
 
-export interface QuickBooksAccountRowView {
+export interface LedgerAccountRowView {
   code: string;
   name: string;
   type: AccountType;
   externalId: string | null;
+  externalCode: string | null;
   externalName: string | null;
 }
 
-export interface QuickBooksExternalAccountView {
+export interface LedgerExternalAccountView {
   id: string;
+  code: string | null;
   name: string;
-  acctNum: string | null;
-  accountType: string;
-  active: boolean;
+  type: string;
+  usable: boolean;
+  unusableReason: string | null;
 }
 
-export interface QuickBooksMonthView {
+export interface LedgerMonthView {
   period: string;
   completedAt: string | null;
   locked: boolean;
 }
 
-export interface QuickBooksRunView {
+export interface LedgerRunView {
   id: string;
-  trigger: QuickBooksSyncTrigger;
+  trigger: LedgerSyncTrigger;
   startedById: string | null;
   startedAt: string;
   finishedAt: string | null;
@@ -180,23 +183,28 @@ export interface QuickBooksRunView {
   error: string | null;
 }
 
-export interface QuickBooksEventView {
+export interface LedgerEventView {
   id: string;
   day: string;
-  action: QuickBooksSyncAction;
+  action: LedgerSyncAction;
   message: string | null;
   createdAt: string;
 }
 
-export interface QuickBooksStatusResponse {
-  available: boolean;
-  connection: QuickBooksConnectionView | null;
-  accounts: QuickBooksAccountRowView[];
-  months: QuickBooksMonthView[];
-  runs: QuickBooksRunView[];
+export interface LedgerProvidersAvailability {
+  QUICKBOOKS: { available: boolean };
+  XERO: { available: boolean };
 }
 
-export interface QuickBooksRunEventsResponse {
-  run: QuickBooksRunView;
-  events: QuickBooksEventView[];
+export interface LedgerStatusResponse {
+  providers: LedgerProvidersAvailability;
+  connection: LedgerConnectionView | null;
+  accounts: LedgerAccountRowView[];
+  months: LedgerMonthView[];
+  runs: LedgerRunView[];
+}
+
+export interface LedgerRunEventsResponse {
+  run: LedgerRunView;
+  events: LedgerEventView[];
 }

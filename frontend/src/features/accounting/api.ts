@@ -7,15 +7,16 @@ import type {
   AccountType,
   AccountingChartResponse,
   AccountingLocksResponse,
+  AccountingProvider,
   ExportFormatOption,
   IifDateOrder,
   JournalExportsResponse,
   JournalResponse,
-  QuickBooksAccountRowView,
-  QuickBooksConnectionView,
-  QuickBooksExternalAccountView,
-  QuickBooksRunEventsResponse,
-  QuickBooksStatusResponse,
+  LedgerAccountRowView,
+  LedgerConnectionView,
+  LedgerExternalAccountView,
+  LedgerRunEventsResponse,
+  LedgerStatusResponse,
   TrialBalanceResponse,
 } from './types';
 import type { ApprovalRuleSummary } from '../approvals/approvalRules';
@@ -27,9 +28,9 @@ export const accountingKeys = {
   trialBalance: (period: string) => ['accounting', 'trial-balance', period] as const,
   exports: (period: string) => ['accounting', 'exports', period] as const,
   locks: ['accounting', 'locks'] as const,
-  quickbooks: ['accounting', 'quickbooks'] as const,
-  quickbooksExternalAccounts: ['accounting', 'quickbooks', 'external-accounts'] as const,
-  quickbooksRun: (id: string) => ['accounting', 'quickbooks', 'runs', id] as const,
+  ledger: ['accounting', 'ledger'] as const,
+  ledgerExternalAccounts: ['accounting', 'ledger', 'external-accounts'] as const,
+  ledgerRun: (id: string) => ['accounting', 'ledger', 'runs', id] as const,
 };
 
 export function accountingErrorMessage(error: unknown): string {
@@ -200,105 +201,121 @@ export function useRejectUnlock() {
 }
 
 // ---------------------------------------------------------------------------
-// QuickBooks Online sync (Phase 24, slice 5)
+// External accounting sync (QuickBooks Online & Xero — Phase 24, slices 5 & 6)
 // ---------------------------------------------------------------------------
 
-export function useQuickBooksStatus(enabled = true) {
+export function useLedgerStatus(enabled = true) {
   return useQuery({
-    queryKey: accountingKeys.quickbooks,
-    queryFn: () => api.get<DataEnvelope<QuickBooksStatusResponse>>('/accounting/quickbooks'),
+    queryKey: accountingKeys.ledger,
+    queryFn: () => api.get<DataEnvelope<LedgerStatusResponse>>('/accounting/ledger'),
     enabled,
   });
 }
 
-export function useQuickBooksExternalAccounts(enabled = false) {
+export function useLedgerExternalAccounts(enabled = false) {
   return useQuery({
-    queryKey: accountingKeys.quickbooksExternalAccounts,
+    queryKey: accountingKeys.ledgerExternalAccounts,
     queryFn: () =>
-      api.get<DataEnvelope<{ accounts: QuickBooksExternalAccountView[] }>>(
-        '/accounting/quickbooks/external-accounts',
+      api.get<DataEnvelope<{ accounts: LedgerExternalAccountView[] }>>(
+        '/accounting/ledger/external-accounts',
       ),
     enabled,
   });
 }
 
-export function useQuickBooksRunEvents(runId: string | null) {
+export function useLedgerRunEvents(runId: string | null) {
   return useQuery({
-    queryKey: accountingKeys.quickbooksRun(runId ?? ''),
+    queryKey: accountingKeys.ledgerRun(runId ?? ''),
     queryFn: () =>
-      api.get<DataEnvelope<QuickBooksRunEventsResponse>>(
-        `/accounting/quickbooks/runs/${encodeURIComponent(runId!)}`,
+      api.get<DataEnvelope<LedgerRunEventsResponse>>(
+        `/accounting/ledger/runs/${encodeURIComponent(runId!)}`,
       ),
     enabled: Boolean(runId),
   });
 }
 
-export function useQuickBooksConnect() {
+function providerPath(provider: AccountingProvider): string {
+  return provider === 'QUICKBOOKS' ? 'quickbooks' : 'xero';
+}
+
+export function useLedgerConnect() {
   return useMutation({
-    mutationFn: (body: { syncFrom?: string }) =>
-      api.post<DataEnvelope<{ url: string }>>('/accounting/quickbooks/connect', body, {
-        stepUp: true,
-      }),
+    mutationFn: (params: { provider: AccountingProvider; syncFrom?: string }) =>
+      api.post<DataEnvelope<{ url: string }>>(
+        `/accounting/${providerPath(params.provider)}/connect`,
+        { syncFrom: params.syncFrom },
+        { stepUp: true },
+      ),
   });
 }
 
-export function useQuickBooksCallback() {
+export function useLedgerCallback() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: { code: string; state: string; realmId: string }) =>
-      api.post<DataEnvelope<{ connection: QuickBooksConnectionView }>>(
-        '/accounting/quickbooks/callback',
+    mutationFn: (params: {
+      provider: AccountingProvider;
+      code: string;
+      state: string;
+      realmId?: string;
+    }) => {
+      const body =
+        params.provider === 'QUICKBOOKS'
+          ? { code: params.code, state: params.state, realmId: params.realmId ?? '' }
+          : { code: params.code, state: params.state };
+      return api.post<DataEnvelope<{ connection: LedgerConnectionView }>>(
+        `/accounting/${providerPath(params.provider)}/callback`,
         body,
-      ),
+      );
+    },
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: accountingKeys.quickbooks });
+      await queryClient.invalidateQueries({ queryKey: accountingKeys.ledger });
     },
   });
 }
 
-export function useQuickBooksUpdateSettings() {
+export function useLedgerUpdateSettings() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (body: { syncFrom: string }) =>
-      api.put<DataEnvelope<{ connection: QuickBooksConnectionView }>>(
-        '/accounting/quickbooks/settings',
+      api.put<DataEnvelope<{ connection: LedgerConnectionView }>>(
+        '/accounting/ledger/settings',
         body,
       ),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: accountingKeys.quickbooks });
+      await queryClient.invalidateQueries({ queryKey: accountingKeys.ledger });
     },
   });
 }
 
-export function useQuickBooksSaveAccounts() {
+export function useLedgerSaveAccounts() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (body: { links: { code: string; externalId: string | null }[] }) =>
-      api.put<DataEnvelope<{ accounts: QuickBooksAccountRowView[] }>>(
-        '/accounting/quickbooks/accounts',
+      api.put<DataEnvelope<{ accounts: LedgerAccountRowView[] }>>(
+        '/accounting/ledger/accounts',
         body,
       ),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: accountingKeys.quickbooks });
+      await queryClient.invalidateQueries({ queryKey: accountingKeys.ledger });
     },
   });
 }
 
-export function useQuickBooksMatchAccounts() {
+export function useLedgerMatchAccounts() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () =>
-      api.post<DataEnvelope<{ matchedCount: number; accounts: QuickBooksAccountRowView[] }>>(
-        '/accounting/quickbooks/accounts/match',
+      api.post<DataEnvelope<{ matchedCount: number; accounts: LedgerAccountRowView[] }>>(
+        '/accounting/ledger/accounts/match',
         {},
       ),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: accountingKeys.quickbooks });
+      await queryClient.invalidateQueries({ queryKey: accountingKeys.ledger });
     },
   });
 }
 
-export function useQuickBooksCreateMissingAccounts() {
+export function useLedgerCreateMissingAccounts() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () =>
@@ -306,40 +323,40 @@ export function useQuickBooksCreateMissingAccounts() {
         DataEnvelope<{
           createdCount: number;
           errors: { code: string; name: string; message: string }[];
-          accounts: QuickBooksAccountRowView[];
+          accounts: LedgerAccountRowView[];
         }>
-      >('/accounting/quickbooks/accounts/create', {}),
+      >('/accounting/ledger/accounts/create', {}),
     onSuccess: async () => {
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: accountingKeys.quickbooks }),
-        queryClient.invalidateQueries({ queryKey: accountingKeys.quickbooksExternalAccounts }),
+        queryClient.invalidateQueries({ queryKey: accountingKeys.ledger }),
+        queryClient.invalidateQueries({ queryKey: accountingKeys.ledgerExternalAccounts }),
       ]);
     },
   });
 }
 
-export function useQuickBooksSync() {
+export function useLedgerSync() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (body: { period?: string }) =>
-      api.post<DataEnvelope<{ queued: boolean }>>('/accounting/quickbooks/sync', body),
+      api.post<DataEnvelope<{ queued: boolean }>>('/accounting/ledger/sync', body),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: accountingKeys.quickbooks });
+      await queryClient.invalidateQueries({ queryKey: accountingKeys.ledger });
     },
   });
 }
 
-export function useQuickBooksDisconnect() {
+export function useLedgerDisconnect() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () =>
       api.post<DataEnvelope<{ disconnected: boolean }>>(
-        '/accounting/quickbooks/disconnect',
+        '/accounting/ledger/disconnect',
         {},
         { stepUp: true },
       ),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: accountingKeys.quickbooks });
+      await queryClient.invalidateQueries({ queryKey: accountingKeys.ledger });
     },
   });
 }

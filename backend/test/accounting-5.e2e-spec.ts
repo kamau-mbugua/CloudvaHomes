@@ -2,12 +2,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { periodOf, todayInNairobi } from '../src/modules/billing/billing-math.js';
 import { AccountingService } from '../src/modules/accounting/accounting.service.js';
 import { prevMonthPeriod } from '../src/modules/accounting/period-lock.js';
-import {
-  addMonthsToPeriod,
-  previousDay,
-  type ExternalAccountOption,
-} from '../src/modules/accounting/qbo-sync.js';
-import { QuickBooksSyncService } from '../src/modules/accounting/quickbooks-sync.service.js';
+import { addMonthsToPeriod, previousDay } from '../src/modules/accounting/ledger-sync.js';
+import { LedgerSyncService } from '../src/modules/accounting/ledger-sync.service.js';
 import {
   QuickBooksApiError,
   QuickBooksAuthError,
@@ -16,6 +12,7 @@ import {
   QuickBooksStaleTokenError,
   QuickBooksTransientError,
   type CreateQuickBooksAccountInput,
+  type ExternalAccountOption,
   type QuickBooksJournalEntryInput,
   type QuickBooksJournalEntryResult,
   type QuickBooksTokenResponse,
@@ -300,7 +297,7 @@ describe('Phase 24, slice 5 — QuickBooks Online sync (e2e)', () => {
   let admin: Session;
   let adminOrgId: string;
   const ADMIN_PHONE = '+254727500001';
-  let syncService: QuickBooksSyncService;
+  let syncService: LedgerSyncService;
   let accountingService: AccountingService;
   let savedJobsSecret: string | undefined;
 
@@ -450,7 +447,7 @@ describe('Phase 24, slice 5 — QuickBooks Online sync (e2e)', () => {
     savedJobsSecret = process.env.JOBS_SHARED_SECRET;
     process.env.JOBS_SHARED_SECRET = JOB_SECRET;
     t = await createTestApp([], (b) => b.overrideProvider(QuickBooksClient).useValue(fake));
-    syncService = t.app.get(QuickBooksSyncService);
+    syncService = t.app.get(LedgerSyncService);
     accountingService = t.app.get(AccountingService);
   });
 
@@ -535,7 +532,7 @@ describe('Phase 24, slice 5 — QuickBooks Online sync (e2e)', () => {
     expect(usdRes.error.code).toBe('ACCOUNTING_CURRENCY_MISMATCH');
     expect(usdRes.error.message).toContain('USD');
     expect(fake.revokedTokens.length).toBe(1);
-    const afterUsd = await get(admin, '/accounting/quickbooks');
+    const afterUsd = await get(admin, '/accounting/ledger');
     expect(afterUsd.data.connection).toBeNull();
 
     // Reusing the same state -> 422
@@ -568,7 +565,7 @@ describe('Phase 24, slice 5 — QuickBooks Online sync (e2e)', () => {
     expect(rawBuf).not.toContain('secret-refresh-token');
 
     // Status shows matched accounts: 1010 by AcctNum, 1100 by AcctNum (skipping A/R!), 4000 by Name
-    const status = await get(admin, '/accounting/quickbooks');
+    const status = await get(admin, '/accounting/ledger');
     expect(JSON.stringify(status)).not.toContain('secret-access-token');
     const byCode = new Map<string, { externalId: string | null }>(
       status.data.accounts.map((a: { code: string; externalId: string | null }) => [a.code, a]),
@@ -604,7 +601,7 @@ describe('Phase 24, slice 5 — QuickBooks Online sync (e2e)', () => {
 
     // Disconnect revokes and clears tokens
     const suToken = await stepUp(t, admin, ADMIN_PHONE);
-    await post(admin, '/accounting/quickbooks/disconnect', {}, 200, { 'X-Step-Up': suToken });
+    await post(admin, '/accounting/ledger/disconnect', {}, 200, { 'X-Step-Up': suToken });
     expect(fake.revokedTokens.length).toBeGreaterThanOrEqual(1);
     const disconnectedRow = await t.prisma.accountingConnection.findUniqueOrThrow({
       where: { id: firstConnId },
@@ -636,7 +633,7 @@ describe('Phase 24, slice 5 — QuickBooks Online sync (e2e)', () => {
     await createTenancyAndInvoice(admin, TODAY, KES(10_000));
 
     await connectCompany(admin, 'realm-kes-1', LAST_PERIOD);
-    await post(admin, '/accounting/quickbooks/accounts/create', {});
+    await post(admin, '/accounting/ledger/accounts/create', {});
     await syncService.runDue();
 
     const creates = fake.calls.filter((c) => c.method === 'createJournalEntry');
@@ -667,7 +664,7 @@ describe('Phase 24, slice 5 — QuickBooks Online sync (e2e)', () => {
 
     // Second run sends nothing
     const beforeCount = fake.calls.length;
-    await post(admin, '/accounting/quickbooks/sync', {});
+    await post(admin, '/accounting/ledger/sync', {});
     await syncService.runDue();
     const mutationsAfter = fake.calls
       .slice(beforeCount)
@@ -685,7 +682,7 @@ describe('Phase 24, slice 5 — QuickBooks Online sync (e2e)', () => {
     const ch = await post(admin, '/payment-channels', { kind: 'CASH', name: 'Office Cash' }, 201);
     const channelId = ch.data.id as string;
     await connectCompany(admin, 'realm-kes-1', LAST_PERIOD);
-    await post(admin, '/accounting/quickbooks/accounts/create', {});
+    await post(admin, '/accounting/ledger/accounts/create', {});
     await syncService.runDue();
 
     const syncDayBefore = await t.prisma.accountingSyncDay.findFirstOrThrow({
@@ -706,7 +703,7 @@ describe('Phase 24, slice 5 — QuickBooks Online sync (e2e)', () => {
       },
       201,
     );
-    await post(admin, '/accounting/quickbooks/sync', {});
+    await post(admin, '/accounting/ledger/sync', {});
     await syncService.runDue();
 
     const syncDayAfterPay = await t.prisma.accountingSyncDay.findFirstOrThrow({
@@ -730,7 +727,7 @@ describe('Phase 24, slice 5 — QuickBooks Online sync (e2e)', () => {
       },
       201,
     );
-    await post(admin, '/accounting/quickbooks/sync', {});
+    await post(admin, '/accounting/ledger/sync', {});
     await syncService.runDue();
 
     const syncDayAfterStale = await t.prisma.accountingSyncDay.findFirstOrThrow({
@@ -754,7 +751,7 @@ describe('Phase 24, slice 5 — QuickBooks Online sync (e2e)', () => {
       },
       201,
     );
-    await post(admin, '/accounting/quickbooks/sync', {});
+    await post(admin, '/accounting/ledger/sync', {});
     await syncService.runDue();
 
     const syncDayAfterRecreate = await t.prisma.accountingSyncDay.findFirstOrThrow({
@@ -765,14 +762,14 @@ describe('Phase 24, slice 5 — QuickBooks Online sync (e2e)', () => {
     // Lock LAST_PERIOD, then record a backdated expense in LAST_PERIOD -> late-booked onto CUR_FIRST
     // Only test CUR_FIRST if CUR_FIRST <= YESTERDAY (i.e., today is not the 1st of the month)
     if (CUR_FIRST <= YESTERDAY) {
-      await post(admin, '/accounting/quickbooks/accounts/create', {});
+      await post(admin, '/accounting/ledger/accounts/create', {});
       const suToken = await stepUp(t, admin, ADMIN_PHONE);
       await post(admin, '/accounting/locks', { throughPeriod: LAST_PERIOD }, 201, {
         'X-Step-Up': suToken,
       });
       await createPropertyAndExpense(admin, LAST_DAY_2, KES(1_200), 'REPAIRS');
 
-      await post(admin, '/accounting/quickbooks/sync', {});
+      await post(admin, '/accounting/ledger/sync', {});
       await syncService.runDue();
 
       const lateDay = await t.prisma.accountingSyncDay.findFirst({
@@ -788,7 +785,7 @@ describe('Phase 24, slice 5 — QuickBooks Online sync (e2e)', () => {
   it('10. deletes emptied day in QuickBooks and removes its AccountingSyncDay row', async () => {
     const { expenseId } = await createPropertyAndExpense(admin, LAST_DAY_1, KES(2_500), 'REPAIRS');
     await connectCompany(admin, 'realm-kes-1', LAST_PERIOD);
-    await post(admin, '/accounting/quickbooks/accounts/create', {});
+    await post(admin, '/accounting/ledger/accounts/create', {});
     await syncService.runDue();
 
     const beforeRow = await t.prisma.accountingSyncDay.findFirstOrThrow({
@@ -799,7 +796,7 @@ describe('Phase 24, slice 5 — QuickBooks Online sync (e2e)', () => {
 
     // Move expense to LAST_DAY_2 so LAST_DAY_1 has zero activity
     await patch(admin, `/expenses/${expenseId}`, { incurredOn: LAST_DAY_2 }, 200);
-    await post(admin, '/accounting/quickbooks/sync', {});
+    await post(admin, '/accounting/ledger/sync', {});
     await syncService.runDue();
 
     // Original day deleted in QuickBooks and its AccountingSyncDay row removed
@@ -826,12 +823,12 @@ describe('Phase 24, slice 5 — QuickBooks Online sync (e2e)', () => {
     await connectCompany(admin, 'realm-kes-1', LAST_PERIOD);
     await syncService.runDue();
 
-    const status = await get(admin, '/accounting/quickbooks');
+    const status = await get(admin, '/accounting/ledger');
     const latestRun = status.data.runs[0];
     expect(latestRun.created).toBe(1);
     expect(latestRun.failed).toBe(1);
 
-    const runDetail = await get(admin, `/accounting/quickbooks/runs/${latestRun.id}`);
+    const runDetail = await get(admin, `/accounting/ledger/runs/${latestRun.id}`);
     const failedEvent = runDetail.data.events.find(
       (e: { action: string }) => e.action === 'FAILED',
     );
@@ -840,7 +837,7 @@ describe('Phase 24, slice 5 — QuickBooks Online sync (e2e)', () => {
     expect(failedEvent.message).toContain('5000');
 
     // GET /external-accounts leaves out Accounts Receivable and Accounts Payable
-    const ext = await get(admin, '/accounting/quickbooks/external-accounts');
+    const ext = await get(admin, '/accounting/ledger/external-accounts');
     expect(
       ext.data.accounts.some(
         (a: { accountType: string }) =>
@@ -851,14 +848,14 @@ describe('Phase 24, slice 5 — QuickBooks Online sync (e2e)', () => {
     // Choosing an A/R account -> 422
     const arRes = await put(
       admin,
-      '/accounting/quickbooks/accounts',
+      '/accounting/ledger/accounts',
       { links: [{ code: '1100', externalId: 'ar-1' }] },
       422,
     );
     expect(arRes.error.details[0].message).toContain('Accounts Receivable');
 
     // Create missing creates all unmapped chart accounts with §4 AccountType values
-    const createdRes = await post(admin, '/accounting/quickbooks/accounts/create', {});
+    const createdRes = await post(admin, '/accounting/ledger/accounts/create', {});
     expect(createdRes.data.createdCount).toBeGreaterThan(0);
     const createCalls = fake.calls
       .filter((c) => c.method === 'createAccount')
@@ -875,7 +872,7 @@ describe('Phase 24, slice 5 — QuickBooks Online sync (e2e)', () => {
     expect(typeByName.get(nameOf('2200'))).toBe('Other Current Liability');
 
     // Now syncing again succeeds for LAST_DAY_2!
-    await post(admin, '/accounting/quickbooks/sync', {});
+    await post(admin, '/accounting/ledger/sync', {});
     await syncService.runDue();
     const afterRetry = await t.prisma.accountingSyncDay.findFirst({
       where: { orgId: adminOrgId, day: LAST_DAY_2 },
@@ -913,7 +910,7 @@ describe('Phase 24, slice 5 — QuickBooks Online sync (e2e)', () => {
     // 401 on an API call refreshes once and retries once
     await createTenancyAndInvoice(admin, LAST_DAY_2, KES(8_000));
     fake.failNextCallWith401 = true;
-    await post(admin, '/accounting/quickbooks/sync', {});
+    await post(admin, '/accounting/ledger/sync', {});
     await syncService.runDue();
     const refreshArgs = fake.calls
       .filter((c) => c.method === 'refreshTokens')
@@ -1011,7 +1008,7 @@ describe('Phase 24, slice 5 — QuickBooks Online sync (e2e)', () => {
       where: { id: connId },
       data: { leaseUntil: new Date(Date.now() + 5 * 60_000), syncRequestedAt: new Date() },
     });
-    const busy = await post(admin, '/accounting/quickbooks/sync', {}, 409);
+    const busy = await post(admin, '/accounting/ledger/sync', {}, 409);
     expect(busy.error.code).toBe('SYNC_RUNNING');
     const skipped = await syncService.runDue();
     expect(skipped.claimed).toBe(0);
@@ -1050,13 +1047,13 @@ describe('Phase 24, slice 5 — QuickBooks Online sync (e2e)', () => {
     });
 
     const spy = vi.spyOn(accountingService, 'loadMonthJournal');
-    await post(admin, '/accounting/quickbooks/sync', {});
+    await post(admin, '/accounting/ledger/sync', {});
     await syncService.runDue();
     expect(spy.mock.calls.some((c) => c[0] === LAST_PERIOD)).toBe(false);
 
     // "Send again" for LAST_PERIOD clears AccountingSyncMonth and reads LAST_PERIOD again
     spy.mockClear();
-    await post(admin, '/accounting/quickbooks/sync', { period: LAST_PERIOD });
+    await post(admin, '/accounting/ledger/sync', { period: LAST_PERIOD });
     await syncService.runDue();
     expect(spy.mock.calls.some((c) => c[0] === LAST_PERIOD)).toBe(true);
     spy.mockRestore();
@@ -1067,9 +1064,9 @@ describe('Phase 24, slice 5 — QuickBooks Online sync (e2e)', () => {
   // -------------------------------------------------------------------------
   it('14. enforces permissions, property scope, step-up on connect/disconnect, and cross-org isolation', async () => {
     await connectCompany(admin, 'realm-kes-1', LAST_PERIOD);
-    await post(admin, '/accounting/quickbooks/accounts/create', {});
+    await post(admin, '/accounting/ledger/accounts/create', {});
     await syncService.runDue();
-    const adminStatus = await get(admin, '/accounting/quickbooks');
+    const adminStatus = await get(admin, '/accounting/ledger');
     const runId = adminStatus.data.runs[0].id as string;
 
     // Role with accounting:view only
@@ -1092,11 +1089,11 @@ describe('Phase 24, slice 5 — QuickBooks Online sync (e2e)', () => {
     );
     const viewer = await acceptInvite(t, 'viewer@sync.test');
 
-    await get(viewer, '/accounting/quickbooks', 200);
-    await get(viewer, `/accounting/quickbooks/runs/${runId}`, 200);
-    await post(viewer, '/accounting/quickbooks/sync', {}, 403);
-    await put(viewer, '/accounting/quickbooks/settings', { syncFrom: LAST_PERIOD }, 403);
-    await post(viewer, '/accounting/quickbooks/disconnect', {}, 403);
+    await get(viewer, '/accounting/ledger', 200);
+    await get(viewer, `/accounting/ledger/runs/${runId}`, 200);
+    await post(viewer, '/accounting/ledger/sync', {}, 403);
+    await put(viewer, '/accounting/ledger/settings', { syncFrom: LAST_PERIOD }, 403);
+    await post(viewer, '/accounting/ledger/disconnect', {}, 403);
 
     // Property-limited staff -> 403 even with accounting:view & accounting:manage
     const prop = await post(
@@ -1124,12 +1121,12 @@ describe('Phase 24, slice 5 — QuickBooks Online sync (e2e)', () => {
       201,
     );
     const scoped = await acceptInvite(t, 'scoped@sync.test');
-    await get(scoped, '/accounting/quickbooks', 403);
-    await post(scoped, '/accounting/quickbooks/sync', {}, 403);
+    await get(scoped, '/accounting/ledger', 403);
+    await post(scoped, '/accounting/ledger/sync', {}, 403);
 
     // Connect and disconnect require step-up
     await post(admin, '/accounting/quickbooks/connect', { syncFrom: LAST_PERIOD }, 403);
-    await post(admin, '/accounting/quickbooks/disconnect', {}, 403);
+    await post(admin, '/accounting/ledger/disconnect', {}, 403);
 
     // Another organisation never sees this org's connection or runs
     const { owner: otherAdmin } = await onboardOrg(t, pa, {
@@ -1138,14 +1135,14 @@ describe('Phase 24, slice 5 — QuickBooks Online sync (e2e)', () => {
       ownerEmail: 'other-sync@hodi.invalid',
       ownerPhone: '+254727500099',
     });
-    const otherStatus = await get(otherAdmin, '/accounting/quickbooks');
+    const otherStatus = await get(otherAdmin, '/accounting/ledger');
     expect(otherStatus.data.connection).toBeNull();
-    await get(otherAdmin, `/accounting/quickbooks/runs/${runId}`, 404);
+    await get(otherAdmin, `/accounting/ledger/runs/${runId}`, 404);
 
     // Settings update validates 24-month window
     const tooOld = addMonthsToPeriod(CUR_PERIOD, -25);
-    await put(admin, '/accounting/quickbooks/settings', { syncFrom: tooOld }, 422);
-    const okSettings = await put(admin, '/accounting/quickbooks/settings', {
+    await put(admin, '/accounting/ledger/settings', { syncFrom: tooOld }, 422);
+    const okSettings = await put(admin, '/accounting/ledger/settings', {
       syncFrom: PREV_PERIOD,
     });
     expect(okSettings.data.connection.syncFrom).toBe(PREV_PERIOD);

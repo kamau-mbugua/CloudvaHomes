@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import type { AccountingProvider } from '../../generated/prisma/client.js';
 import {
   currentContext,
   emptyContext,
@@ -8,7 +9,6 @@ import {
 } from '../../common/context/request-context.js';
 import { FieldCipher } from '../../common/crypto/field-cipher.js';
 import { AppError } from '../../common/errors/app-error.js';
-import { toMajorString } from '../../common/money/money.js';
 import { ENV } from '../../config/config.module.js';
 import type { Env } from '../../config/env.js';
 import { DB, type Db } from '../../prisma/prisma.module.js';
@@ -19,13 +19,19 @@ import { PERIOD, periodOf, todayInNairobi } from '../billing/billing-math.js';
 import { requireAllProperties } from '../portfolio/property-scope.js';
 import { AccountingService } from './accounting.service.js';
 import { bankAccountCodes, sha256Hex } from './journal-export.js';
-import { boundaryAt } from './period-lock.js';
 import {
+  LedgerApiError,
+  LedgerAuthError,
+  LedgerTransientError,
+  type LedgerAdapter,
+} from './ledger-adapter.js';
+import {
+  MAX_RETRY_AFTER_SECONDS,
   dailySummaries,
+  dayIdempotencyKey,
   dayPayloadHash,
   filterSyncableDays,
   isDayBalanced,
-  isDisallowedQboAccountType,
   isValidSyncFrom,
   listPeriodsBetween,
   matchExternalAccounts,
@@ -33,26 +39,17 @@ import {
   nairobiThreeAmUtc,
   needsTokenRefresh,
   previousDay,
-  qboAccountType,
-  qboDocNumber,
-  qboPrivateNote,
-} from './qbo-sync.js';
-import {
-  QuickBooksApiError,
-  QuickBooksAuthError,
-  QuickBooksClient,
-  QuickBooksNotFoundError,
-  QuickBooksStaleTokenError,
-  QuickBooksTransientError,
-  type QuickBooksJournalEntryInput,
-} from './quickbooks.client.js';
+  type NormalizedExternalAccount,
+} from './ledger-sync.js';
 import type {
-  QuickBooksAccountsDto,
-  QuickBooksCallbackDto,
-  QuickBooksConnectDto,
-  QuickBooksSettingsDto,
-  QuickBooksSyncDto,
-} from './quickbooks-sync.dto.js';
+  LedgerAccountsDto,
+  LedgerConnectDto,
+  LedgerSettingsDto,
+  LedgerSyncDto,
+} from './ledger-sync.dto.js';
+import { boundaryAt } from './period-lock.js';
+import { QuickBooksAdapter } from './quickbooks.adapter.js';
+import { XeroAdapter } from './xero.adapter.js';
 
 interface StoredTokens {
   accessToken: string;
@@ -65,29 +62,44 @@ const DEFAULT_MAX_JOB_MS = 4 * 60 * 1000;
 const REFRESH_TX_TIMEOUT_MS = 20_000;
 
 @Injectable()
-export class QuickBooksSyncService {
-  private readonly log = new Logger(QuickBooksSyncService.name);
+export class LedgerSyncService {
+  private readonly log = new Logger(LedgerSyncService.name);
+  private readonly adapters: Record<AccountingProvider, LedgerAdapter>;
 
   constructor(
     @Inject(DB) private readonly db: Db,
     private readonly prisma: PrismaService,
     private readonly accounting: AccountingService,
-    private readonly client: QuickBooksClient,
+    private readonly qbo: QuickBooksAdapter,
+    private readonly xero: XeroAdapter,
     private readonly cipher: FieldCipher,
     private readonly audit: AuditService,
     @Inject(ENV) private readonly env: Env,
-  ) {}
-
-  isAvailable(): boolean {
-    return this.client.isConfigured();
+  ) {
+    this.adapters = {
+      QUICKBOOKS: this.qbo,
+      XERO: this.xero,
+    };
   }
 
-  private assertAvailable() {
-    if (!this.isAvailable()) {
+  private adapter(provider: AccountingProvider): LedgerAdapter {
+    return this.adapters[provider];
+  }
+
+  availableProviders(): AccountingProvider[] {
+    const out: AccountingProvider[] = [];
+    if (this.qbo.isConfigured()) out.push('QUICKBOOKS');
+    if (this.xero.isConfigured()) out.push('XERO');
+    return out;
+  }
+
+  private assertProviderAvailable(provider: AccountingProvider) {
+    const ad = this.adapter(provider);
+    if (!ad.isConfigured()) {
       throw new AppError(
         422,
         'ACCOUNTING_NOT_CONFIGURED',
-        'QuickBooks Online is not configured on this server.',
+        `${ad.displayName} is not configured on this server.`,
       );
     }
   }
@@ -109,19 +121,18 @@ export class QuickBooksSyncService {
     const raw = this.cipher.decrypt(Buffer.from(enc), this.tokenContext(orgId, connectionId));
     const parsed = JSON.parse(raw) as Partial<StoredTokens>;
     if (!parsed.accessToken || !parsed.refreshToken) {
-      throw new Error('Malformed encrypted QuickBooks token payload');
+      throw new Error('Malformed encrypted accounting token payload');
     }
     return { accessToken: parsed.accessToken, refreshToken: parsed.refreshToken };
   }
 
-  private redirectUri(): string {
-    return `${this.env.APP_URL.replace(/\/$/, '')}/app/accounting/quickbooks`;
+  private redirectUri(provider: AccountingProvider): string {
+    return `${this.env.APP_URL.replace(/\/$/, '')}${this.adapter(provider).callbackPath}`;
   }
 
   private async findActiveConnection() {
     return this.db.accountingConnection.findFirst({
       where: {
-        provider: 'QUICKBOOKS',
         status: { in: ['CONNECTED', 'NEEDS_RECONNECT'] },
       },
       orderBy: { createdAt: 'desc' },
@@ -131,14 +142,14 @@ export class QuickBooksSyncService {
   private async requireActiveConnection() {
     const conn = await this.findActiveConnection();
     if (!conn) {
-      throw AppError.notFound('QuickBooks connection');
+      throw AppError.notFound('Accounting connection');
     }
     return conn;
   }
 
   private formatConnection(conn: {
     id: string;
-    provider: string;
+    provider: AccountingProvider;
     companyName: string;
     status: string;
     syncFrom: string;
@@ -191,20 +202,15 @@ export class QuickBooksSyncService {
 
   async getStatus() {
     requireAllProperties();
-    if (!this.isAvailable()) {
-      return {
-        available: false,
-        connection: null,
-        accounts: [],
-        months: [],
-        runs: [],
-      };
-    }
+    const providers = {
+      QUICKBOOKS: { available: this.qbo.isConfigured() },
+      XERO: { available: this.xero.isConfigured() },
+    };
 
     const conn = await this.findActiveConnection();
     if (!conn) {
       return {
-        available: true,
+        providers,
         connection: null,
         accounts: [],
         months: [],
@@ -241,6 +247,7 @@ export class QuickBooksSyncService {
         name: a.name,
         type: a.type,
         externalId: link?.externalId ?? null,
+        externalCode: link?.externalCode ?? null,
         externalName: link?.externalName ?? null,
       };
     });
@@ -255,7 +262,7 @@ export class QuickBooksSyncService {
     });
 
     return {
-      available: true,
+      providers,
       connection: this.formatConnection(conn),
       accounts,
       months,
@@ -263,10 +270,10 @@ export class QuickBooksSyncService {
     };
   }
 
-  async connect(dto: QuickBooksConnectDto) {
+  async connect(provider: AccountingProvider, dto: LedgerConnectDto) {
     requireAllProperties();
     requireStepUp();
-    this.assertAvailable();
+    this.assertProviderAvailable(provider);
 
     const ctx = orgContext();
     const currentPeriod = periodOf(todayInNairobi());
@@ -283,6 +290,8 @@ export class QuickBooksSyncService {
     const rawState = randomBytes(32).toString('base64url');
     const stateHash = sha256Hex(rawState);
     const expiresAt = new Date(Date.now() + ATTEMPT_TTL_MS);
+    const action =
+      provider === 'QUICKBOOKS' ? 'accounting.quickbooks.connect' : 'accounting.xero.connect';
 
     await this.db.$transaction(async (tx) => {
       await tx.accountingConnectAttempt.create({
@@ -296,26 +305,27 @@ export class QuickBooksSyncService {
       });
       await this.audit.record(
         {
-          action: 'accounting.quickbooks.connect',
+          action,
           entity: 'organization',
           entityId: ctx.orgId,
-          after: { syncFrom },
+          after: { provider, syncFrom },
         },
         tx,
       );
     });
 
-    const url = this.client.buildAuthorizeUrl({
-      state: rawState,
-      redirectUri: this.redirectUri(),
-    });
+    const url = this.adapter(provider).authorizeUrl(rawState, this.redirectUri(provider));
     return { url };
   }
 
-  async callback(dto: QuickBooksCallbackDto) {
+  async callback(
+    provider: AccountingProvider,
+    dto: { code: string; state: string; realmId?: string },
+  ) {
     requireAllProperties();
-    this.assertAvailable();
+    this.assertProviderAvailable(provider);
 
+    const ad = this.adapter(provider);
     const ctx = orgContext();
     const now = new Date();
     const stateHash = sha256Hex(dto.state);
@@ -324,6 +334,11 @@ export class QuickBooksSyncService {
       where: { stateHash },
     });
 
+    const expiredMsg =
+      provider === 'QUICKBOOKS'
+        ? 'This QuickBooks link has expired. Start again.'
+        : 'This Xero link has expired. Start again.';
+
     if (
       !attempt ||
       attempt.orgId !== ctx.orgId ||
@@ -331,11 +346,7 @@ export class QuickBooksSyncService {
       attempt.usedAt !== null ||
       attempt.expiresAt <= now
     ) {
-      throw new AppError(
-        422,
-        'ACCOUNTING_STATE_INVALID',
-        'This QuickBooks link has expired. Start again.',
-      );
+      throw new AppError(422, 'ACCOUNTING_STATE_INVALID', expiredMsg);
     }
 
     // Mark the state used atomically before doing anything else (single-use).
@@ -344,55 +355,85 @@ export class QuickBooksSyncService {
       data: { usedAt: now },
     });
     if (marked.count !== 1) {
-      throw new AppError(
-        422,
-        'ACCOUNTING_STATE_INVALID',
-        'This QuickBooks link has expired. Start again.',
-      );
+      throw new AppError(422, 'ACCOUNTING_STATE_INVALID', expiredMsg);
     }
 
-    // Check if another company is currently active for this org.
+    // Pre-check for QuickBooks (where realmId is known before exchanging the code) and also
+    // for cross-provider conflicts before spending a token exchange.
+    const activeBefore = await this.findActiveConnection();
+    if (activeBefore) {
+      const sameCompany =
+        activeBefore.provider === provider &&
+        dto.realmId !== undefined &&
+        activeBefore.externalTenantId === dto.realmId;
+      if (activeBefore.provider !== provider || (dto.realmId !== undefined && !sameCompany)) {
+        throw new AppError(
+          409,
+          'ACCOUNTING_CONNECTED',
+          `Disconnect ${activeBefore.companyName} first.`,
+        );
+      }
+    }
+
+    const result = await ad.connect({
+      code: dto.code,
+      redirectUri: this.redirectUri(provider),
+      realmId: dto.realmId,
+    });
+
+    // Re-check active connection now that externalTenantId is known (essential for Xero).
     const active = await this.findActiveConnection();
-    if (active && active.externalTenantId !== dto.realmId) {
+    if (
+      active &&
+      (active.provider !== provider || active.externalTenantId !== result.externalTenantId)
+    ) {
+      try {
+        await ad.revoke(result.tokens.refreshToken);
+      } catch (err) {
+        this.log.warn(
+          `Failed to revoke ${ad.displayName} token after conflict: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
       throw new AppError(409, 'ACCOUNTING_CONNECTED', `Disconnect ${active.companyName} first.`);
     }
 
-    const tokens = await this.client.exchangeCode({
-      code: dto.code,
-      redirectUri: this.redirectUri(),
-    });
-
-    const prefs = await this.client.getPreferences(tokens.accessToken, dto.realmId);
-    const currency = (prefs.homeCurrency ?? '').toUpperCase();
+    const currency = (result.homeCurrency ?? '').toUpperCase();
     if (currency !== 'KES') {
       try {
-        await this.client.revokeToken(tokens.refreshToken);
+        await ad.revoke(result.tokens.refreshToken);
       } catch (err) {
         this.log.warn(
-          `Failed to revoke QuickBooks token after currency mismatch: ${err instanceof Error ? err.message : String(err)}`,
+          `Failed to revoke ${ad.displayName} token after currency mismatch: ${err instanceof Error ? err.message : String(err)}`,
         );
       }
       throw new AppError(
         422,
         'ACCOUNTING_CURRENCY_MISMATCH',
-        `This QuickBooks company keeps its books in ${prefs.homeCurrency ?? 'another currency'}. KodiHQ sends shillings.`,
+        `This ${ad.displayName} company keeps its books in ${result.homeCurrency ?? 'another currency'}. KodiHQ sends shillings.`,
       );
     }
 
-    const info = await this.client.getCompanyInfo(tokens.accessToken, dto.realmId);
-    const externalAccounts = await this.client.listAccounts(tokens.accessToken, dto.realmId);
+    const externalAccounts = await ad.listAccounts(
+      result.tokens.accessToken,
+      result.externalTenantId,
+    );
     const { chart } = await this.accounting.loadChartAndLocks();
 
-    const accessExpiresAt = new Date(now.getTime() + tokens.expiresInSeconds * 1000);
-    const refreshExpiresAt = new Date(now.getTime() + tokens.refreshExpiresInSeconds * 1000);
+    const accessExpiresAt = new Date(now.getTime() + result.tokens.expiresInSeconds * 1000);
+    const refreshExpiresAt =
+      result.tokens.refreshExpiresInSeconds !== null
+        ? new Date(now.getTime() + result.tokens.refreshExpiresInSeconds * 1000)
+        : null;
+    const action =
+      provider === 'QUICKBOOKS' ? 'accounting.quickbooks.callback' : 'accounting.xero.callback';
 
     const saved = await this.db.$transaction(async (tx) => {
       const existing = await tx.accountingConnection.findUnique({
         where: {
           orgId_provider_externalTenantId: {
             orgId: ctx.orgId,
-            provider: 'QUICKBOOKS',
-            externalTenantId: dto.realmId,
+            provider,
+            externalTenantId: result.externalTenantId,
           },
         },
       });
@@ -400,13 +441,13 @@ export class QuickBooksSyncService {
       let conn;
       if (existing) {
         const tokensEnc = this.encryptTokens(ctx.orgId, existing.id, {
-          accessToken: tokens.accessToken,
-          refreshToken: tokens.refreshToken,
+          accessToken: result.tokens.accessToken,
+          refreshToken: result.tokens.refreshToken,
         });
         conn = await tx.accountingConnection.update({
           where: { id: existing.id },
           data: {
-            companyName: info.companyName,
+            companyName: result.companyName,
             status: 'CONNECTED',
             tokensEnc,
             accessExpiresAt,
@@ -423,9 +464,9 @@ export class QuickBooksSyncService {
         const created = await tx.accountingConnection.create({
           data: {
             orgId: ctx.orgId,
-            provider: 'QUICKBOOKS',
-            externalTenantId: dto.realmId,
-            companyName: info.companyName,
+            provider,
+            externalTenantId: result.externalTenantId,
+            companyName: result.companyName,
             status: 'CONNECTED',
             accessExpiresAt,
             refreshExpiresAt,
@@ -435,8 +476,8 @@ export class QuickBooksSyncService {
           },
         });
         const tokensEnc = this.encryptTokens(ctx.orgId, created.id, {
-          accessToken: tokens.accessToken,
-          refreshToken: tokens.refreshToken,
+          accessToken: result.tokens.accessToken,
+          refreshToken: result.tokens.refreshToken,
         });
         conn = await tx.accountingConnection.update({
           where: { id: created.id },
@@ -457,6 +498,7 @@ export class QuickBooksSyncService {
             connectionId: conn.id,
             code: m.code,
             externalId: m.externalId,
+            externalCode: m.externalCode,
             externalName: m.externalName,
           })),
         });
@@ -464,10 +506,11 @@ export class QuickBooksSyncService {
 
       await this.audit.record(
         {
-          action: 'accounting.quickbooks.callback',
+          action,
           entity: 'accounting_connection',
           entityId: conn.id,
           after: {
+            provider,
             companyName: conn.companyName,
             externalTenantId: conn.externalTenantId,
             syncFrom: conn.syncFrom,
@@ -484,11 +527,11 @@ export class QuickBooksSyncService {
     return { connection: this.formatConnection(saved) };
   }
 
-  async updateSettings(dto: QuickBooksSettingsDto) {
+  async updateSettings(dto: LedgerSettingsDto) {
     requireAllProperties();
-    this.assertAvailable();
-
     const conn = await this.requireActiveConnection();
+    this.assertProviderAvailable(conn.provider);
+
     const currentPeriod = periodOf(todayInNairobi());
     if (!isValidSyncFrom(dto.syncFrom, currentPeriod)) {
       throw AppError.fieldInvalid(
@@ -504,11 +547,11 @@ export class QuickBooksSyncService {
       });
       await this.audit.record(
         {
-          action: 'accounting.quickbooks.settings',
+          action: 'accounting.ledger.settings',
           entity: 'accounting_connection',
           entityId: conn.id,
-          before: { syncFrom: conn.syncFrom },
-          after: { syncFrom: dto.syncFrom },
+          before: { provider: conn.provider, syncFrom: conn.syncFrom },
+          after: { provider: conn.provider, syncFrom: dto.syncFrom },
         },
         tx,
       );
@@ -520,33 +563,35 @@ export class QuickBooksSyncService {
 
   async listExternalAccounts() {
     requireAllProperties();
-    this.assertAvailable();
-
     const conn = await this.requireActiveConnection();
-    const all = await this.withValidToken(conn, (accessToken) =>
-      this.client.listAccounts(accessToken, conn.externalTenantId),
+    this.assertProviderAvailable(conn.provider);
+
+    const ad = this.adapter(conn.provider);
+    const all = await this.withValidToken(conn, ad, (accessToken) =>
+      ad.listAccounts(accessToken, conn.externalTenantId),
     );
     const accounts = all
-      .filter((a) => a.active && !isDisallowedQboAccountType(a.accountType))
+      .filter((a) => a.usable)
       .sort((a, b) => {
-        const na = a.acctNum ?? '';
-        const nb = b.acctNum ?? '';
-        if (na && nb && na !== nb) return na < nb ? -1 : 1;
+        const ca = a.code ?? '';
+        const cb = b.code ?? '';
+        if (ca && cb && ca !== cb) return ca < cb ? -1 : 1;
         return a.name.localeCompare(b.name);
       });
     return { accounts };
   }
 
-  async putAccounts(dto: QuickBooksAccountsDto) {
+  async putAccounts(dto: LedgerAccountsDto) {
     requireAllProperties();
-    this.assertAvailable();
-
     const ctx = orgContext();
     const conn = await this.requireActiveConnection();
+    this.assertProviderAvailable(conn.provider);
+
+    const ad = this.adapter(conn.provider);
     const [{ chart }, externalAccounts] = await Promise.all([
       this.accounting.loadChartAndLocks(),
-      this.withValidToken(conn, (accessToken) =>
-        this.client.listAccounts(accessToken, conn.externalTenantId),
+      this.withValidToken(conn, ad, (accessToken) =>
+        ad.listAccounts(accessToken, conn.externalTenantId),
       ),
     ]);
 
@@ -562,13 +607,13 @@ export class QuickBooksSyncService {
         if (!ext) {
           throw AppError.fieldInvalid(
             'links',
-            `QuickBooks account ${item.externalId} was not found.`,
+            `${ad.displayName} account ${item.externalId} was not found.`,
           );
         }
-        if (isDisallowedQboAccountType(ext.accountType)) {
+        if (!ext.usable) {
           throw AppError.fieldInvalid(
             'links',
-            `QuickBooks ${ext.accountType} accounts cannot be used for daily summary journals because QuickBooks requires a customer or vendor on every line.`,
+            ext.unusableReason ?? `${ad.displayName} account ${ext.name} cannot be used.`,
           );
         }
       }
@@ -577,7 +622,7 @@ export class QuickBooksSyncService {
     await this.db.$transaction(async (tx) => {
       const before = await tx.accountingAccountLink.findMany({
         where: { connectionId: conn.id },
-        select: { code: true, externalId: true, externalName: true },
+        select: { code: true, externalId: true, externalCode: true, externalName: true },
         orderBy: { code: 'asc' },
       });
 
@@ -595,10 +640,12 @@ export class QuickBooksSyncService {
               connectionId: conn.id,
               code: item.code,
               externalId: ext.id,
+              externalCode: ext.code,
               externalName: ext.name,
             },
             update: {
               externalId: ext.id,
+              externalCode: ext.code,
               externalName: ext.name,
             },
           });
@@ -607,17 +654,17 @@ export class QuickBooksSyncService {
 
       const after = await tx.accountingAccountLink.findMany({
         where: { connectionId: conn.id },
-        select: { code: true, externalId: true, externalName: true },
+        select: { code: true, externalId: true, externalCode: true, externalName: true },
         orderBy: { code: 'asc' },
       });
 
       await this.audit.record(
         {
-          action: 'accounting.quickbooks.accounts',
+          action: 'accounting.ledger.accounts',
           entity: 'accounting_connection',
           entityId: conn.id,
-          before: { links: before },
-          after: { links: after },
+          before: { provider: conn.provider, links: before },
+          after: { provider: conn.provider, links: after },
         },
         tx,
       );
@@ -629,18 +676,19 @@ export class QuickBooksSyncService {
 
   async matchAccounts() {
     requireAllProperties();
-    this.assertAvailable();
-
     const ctx = orgContext();
     const conn = await this.requireActiveConnection();
+    this.assertProviderAvailable(conn.provider);
+
+    const ad = this.adapter(conn.provider);
     const [{ chart }, existingLinks, externalAccounts] = await Promise.all([
       this.accounting.loadChartAndLocks(),
       this.db.accountingAccountLink.findMany({
         where: { connectionId: conn.id },
         select: { code: true },
       }),
-      this.withValidToken(conn, (accessToken) =>
-        this.client.listAccounts(accessToken, conn.externalTenantId),
+      this.withValidToken(conn, ad, (accessToken) =>
+        ad.listAccounts(accessToken, conn.externalTenantId),
       ),
     ]);
 
@@ -655,15 +703,20 @@ export class QuickBooksSyncService {
             connectionId: conn.id,
             code: m.code,
             externalId: m.externalId,
+            externalCode: m.externalCode,
             externalName: m.externalName,
           })),
         });
         await this.audit.record(
           {
-            action: 'accounting.quickbooks.accounts_match',
+            action: 'accounting.ledger.accounts_match',
             entity: 'accounting_connection',
             entityId: conn.id,
-            after: { matchedCount: matches.length, codes: matches.map((m) => m.code) },
+            after: {
+              provider: conn.provider,
+              matchedCount: matches.length,
+              codes: matches.map((m) => m.code),
+            },
           },
           tx,
         );
@@ -676,10 +729,11 @@ export class QuickBooksSyncService {
 
   async createMissingAccounts() {
     requireAllProperties();
-    this.assertAvailable();
-
     const ctx = orgContext();
     const conn = await this.requireActiveConnection();
+    this.assertProviderAvailable(conn.provider);
+
+    const ad = this.adapter(conn.provider);
     const [{ chart }, existingLinks] = await Promise.all([
       this.accounting.loadChartAndLocks(),
       this.db.accountingAccountLink.findMany({
@@ -696,12 +750,13 @@ export class QuickBooksSyncService {
     const errors: { code: string; name: string; message: string }[] = [];
 
     for (const acc of missing) {
-      const accountType = qboAccountType(acc.code, acc.type, bankCodes);
       try {
-        const created = await this.withValidToken(conn, (accessToken) =>
-          this.client.createAccount(accessToken, conn.externalTenantId, {
+        const created = await this.withValidToken(conn, ad, (accessToken) =>
+          ad.createAccount(accessToken, conn.externalTenantId, {
+            code: acc.code,
             name: acc.name,
-            accountType,
+            kodiType: acc.type,
+            isBankCode: bankCodes.has(acc.code),
           }),
         );
         await this.db.accountingAccountLink.create({
@@ -710,12 +765,13 @@ export class QuickBooksSyncService {
             connectionId: conn.id,
             code: acc.code,
             externalId: created.id,
+            externalCode: created.code,
             externalName: created.name,
           },
         });
         createdCount += 1;
       } catch (err) {
-        if (err instanceof QuickBooksApiError) {
+        if (err instanceof LedgerApiError) {
           errors.push({ code: acc.code, name: acc.name, message: err.message });
           continue;
         }
@@ -725,10 +781,10 @@ export class QuickBooksSyncService {
 
     if (createdCount > 0 || errors.length > 0) {
       await this.audit.record({
-        action: 'accounting.quickbooks.accounts_create',
+        action: 'accounting.ledger.accounts_create',
         entity: 'accounting_connection',
         entityId: conn.id,
-        after: { createdCount, failedCount: errors.length },
+        after: { provider: conn.provider, createdCount, failedCount: errors.length },
       });
     }
 
@@ -736,22 +792,23 @@ export class QuickBooksSyncService {
     return { createdCount, errors, accounts: status.accounts };
   }
 
-  async requestSync(dto: QuickBooksSyncDto) {
+  async requestSync(dto: LedgerSyncDto) {
     requireAllProperties();
-    this.assertAvailable();
-
     const conn = await this.requireActiveConnection();
+    this.assertProviderAvailable(conn.provider);
+
+    const ad = this.adapter(conn.provider);
     if (conn.status === 'NEEDS_RECONNECT') {
       throw new AppError(
         422,
         'ACCOUNTING_RECONNECT_REQUIRED',
-        'QuickBooks needs you to connect again. Nothing is being sent.',
+        `${ad.displayName} needs you to connect again. Nothing is being sent.`,
       );
     }
 
     const now = new Date();
     if (conn.leaseUntil && conn.leaseUntil > now) {
-      throw new AppError(409, 'SYNC_RUNNING', 'A QuickBooks sync is already running.');
+      throw new AppError(409, 'SYNC_RUNNING', `A ${ad.displayName} sync is already running.`);
     }
 
     const currentPeriod = periodOf(todayInNairobi(now));
@@ -776,10 +833,10 @@ export class QuickBooksSyncService {
       });
       await this.audit.record(
         {
-          action: 'accounting.quickbooks.sync',
+          action: 'accounting.ledger.sync',
           entity: 'accounting_connection',
           entityId: conn.id,
-          after: { period: dto.period ?? null },
+          after: { provider: conn.provider, period: dto.period ?? null },
         },
         tx,
       );
@@ -815,18 +872,19 @@ export class QuickBooksSyncService {
   async disconnect() {
     requireAllProperties();
     requireStepUp();
-    this.assertAvailable();
 
     const ctx = orgContext();
     const conn = await this.requireActiveConnection();
+    this.assertProviderAvailable(conn.provider);
 
+    const ad = this.adapter(conn.provider);
     if (conn.tokensEnc) {
       try {
         const tokens = this.decryptTokens(ctx.orgId, conn.id, conn.tokensEnc);
-        await this.client.revokeToken(tokens.refreshToken);
+        await ad.revoke(tokens.refreshToken);
       } catch (err) {
         this.log.warn(
-          `Failed to revoke QuickBooks token on disconnect (${conn.id}): ${err instanceof Error ? err.message : String(err)}`,
+          `Failed to revoke ${ad.displayName} token on disconnect (${conn.id}): ${err instanceof Error ? err.message : String(err)}`,
         );
       }
     }
@@ -849,10 +907,11 @@ export class QuickBooksSyncService {
       });
       await this.audit.record(
         {
-          action: 'accounting.quickbooks.disconnect',
+          action: 'accounting.ledger.disconnect',
           entity: 'accounting_connection',
           entityId: conn.id,
           after: {
+            provider: conn.provider,
             companyName: conn.companyName,
             externalTenantId: conn.externalTenantId,
           },
@@ -876,6 +935,7 @@ export class QuickBooksSyncService {
       tokensEnc: Uint8Array | null;
       accessExpiresAt: Date | null;
     },
+    ad: LedgerAdapter,
     opts?: { force?: boolean; failedAccessToken?: string },
   ): Promise<string> {
     const now = new Date();
@@ -883,8 +943,7 @@ export class QuickBooksSyncService {
       return this.decryptTokens(conn.orgId, conn.id, conn.tokensEnc).accessToken;
     }
 
-    // Important: never throw inside $transaction on invalid_grant, or Postgres rolls back
-    // the NEEDS_RECONNECT update. Return an outcome and throw after commit.
+    // Never throw inside $transaction on invalid_grant, or Postgres rolls back the NEEDS_RECONNECT update.
     type RefreshOutcome =
       | { ok: true; accessToken: string }
       | { ok: false; reason: 'invalid_grant' | 'reconnect'; message: string };
@@ -910,14 +969,13 @@ export class QuickBooksSyncService {
           return {
             ok: false,
             reason: 'reconnect',
-            message: 'QuickBooks needs you to connect again. Nothing is being sent.',
+            message: `${ad.displayName} needs you to connect again. Nothing is being sent.`,
           };
         }
 
         const currentTokens = this.decryptTokens(conn.orgId, conn.id, fresh.tokensEnc);
         const txNow = new Date();
 
-        // Another process already refreshed while we waited on the row lock.
         if (!opts?.force && !needsTokenRefresh(fresh.accessExpiresAt, txNow)) {
           return { ok: true, accessToken: currentTokens.accessToken };
         }
@@ -930,7 +988,7 @@ export class QuickBooksSyncService {
         }
 
         try {
-          const refreshed = await this.client.refreshTokens(currentTokens.refreshToken);
+          const refreshed = await ad.refresh(currentTokens.refreshToken);
           const nextEnc = this.encryptTokens(conn.orgId, conn.id, {
             accessToken: refreshed.accessToken,
             refreshToken: refreshed.refreshToken,
@@ -940,15 +998,16 @@ export class QuickBooksSyncService {
             data: {
               tokensEnc: nextEnc,
               accessExpiresAt: new Date(txNow.getTime() + refreshed.expiresInSeconds * 1000),
-              refreshExpiresAt: new Date(
-                txNow.getTime() + refreshed.refreshExpiresInSeconds * 1000,
-              ),
+              refreshExpiresAt:
+                refreshed.refreshExpiresInSeconds !== null
+                  ? new Date(txNow.getTime() + refreshed.refreshExpiresInSeconds * 1000)
+                  : fresh.refreshExpiresAt,
             },
           });
           return { ok: true, accessToken: refreshed.accessToken };
         } catch (err) {
-          if (err instanceof QuickBooksAuthError && err.kind === 'invalid_grant') {
-            const msg = 'QuickBooks access expired. Connect again to resume syncing.';
+          if (err instanceof LedgerAuthError && err.kind === 'invalid_grant') {
+            const msg = `${ad.displayName} access expired. Connect again to resume syncing.`;
             await tx.accountingConnection.update({
               where: { id: conn.id },
               data: {
@@ -966,7 +1025,7 @@ export class QuickBooksSyncService {
     );
 
     if (!outcome.ok) {
-      throw new QuickBooksAuthError('invalid_grant', outcome.message);
+      throw new LedgerAuthError('invalid_grant', outcome.message);
     }
     return outcome.accessToken;
   }
@@ -979,21 +1038,22 @@ export class QuickBooksSyncService {
       tokensEnc: Uint8Array | null;
       accessExpiresAt: Date | null;
     },
+    ad: LedgerAdapter,
     fn: (accessToken: string) => Promise<T>,
   ): Promise<T> {
     if (conn.status !== 'CONNECTED') {
       throw new AppError(
         422,
         'ACCOUNTING_RECONNECT_REQUIRED',
-        'QuickBooks needs you to connect again. Nothing is being sent.',
+        `${ad.displayName} needs you to connect again. Nothing is being sent.`,
       );
     }
-    const token = await this.getValidAccessToken(conn);
+    const token = await this.getValidAccessToken(conn, ad);
     try {
       return await fn(token);
     } catch (err) {
-      if (err instanceof QuickBooksAuthError && err.kind === 'unauthorized') {
-        const refreshed = await this.getValidAccessToken(conn, {
+      if (err instanceof LedgerAuthError && err.kind === 'unauthorized') {
+        const refreshed = await this.getValidAccessToken(conn, ad, {
           force: true,
           failedAccessToken: token,
         });
@@ -1008,7 +1068,9 @@ export class QuickBooksSyncService {
   // -------------------------------------------------------------------------
 
   async runDue(opts?: { now?: Date; maxRunMs?: number; limit?: number }) {
-    if (!this.isAvailable()) {
+    // Plan review change 1: check availability per provider; claim only configured providers.
+    const available = this.availableProviders();
+    if (available.length === 0) {
       return { claimed: 0, processed: 0 };
     }
 
@@ -1025,6 +1087,7 @@ export class QuickBooksSyncService {
           SELECT id, "orgId", "syncRequestedAt"
           FROM "accounting_connections"
           WHERE status = 'CONNECTED'
+            AND provider::text = ANY(${available}::text[])
             AND ("leaseUntil" IS NULL OR "leaseUntil" <= ${now})
             AND (
               "syncRequestedAt" IS NOT NULL
@@ -1049,7 +1112,6 @@ export class QuickBooksSyncService {
     for (let i = 0; i < claimed.length; i++) {
       const item = claimed[i];
       if (Date.now() >= deadlineMs) {
-        // Release remaining leases immediately so the next tick can pick them up.
         const remainingIds = claimed.slice(i).map((c) => c.id);
         await withoutOrgScope(() =>
           this.prisma.accountingConnection.updateMany({
@@ -1091,6 +1153,15 @@ export class QuickBooksSyncService {
       return;
     }
 
+    const ad = this.adapter(conn.provider);
+    if (!ad.isConfigured()) {
+      await this.db.accountingConnection.updateMany({
+        where: { id: connectionId },
+        data: { leaseUntil: null },
+      });
+      return;
+    }
+
     const run = await this.db.accountingSyncRun.create({
       data: {
         orgId,
@@ -1106,7 +1177,8 @@ export class QuickBooksSyncService {
     let failed = 0;
     let runError: string | null = null;
     let stoppedEarly = false;
-    let authRevoked = false;
+    let retryAfterSeconds: number | null = null;
+    let needsReconnectSaved = false;
 
     const recordEvent = async (
       day: string,
@@ -1124,6 +1196,18 @@ export class QuickBooksSyncService {
       });
     };
 
+    const markForbiddenReconnect = async (message: string) => {
+      await this.db.accountingConnection.update({
+        where: { id: conn.id },
+        data: {
+          status: 'NEEDS_RECONNECT',
+          lastError: message,
+          syncRequestedAt: null,
+        },
+      });
+      needsReconnectSaved = true;
+    };
+
     try {
       const [{ chart, appliedEvents }, links, existingDays, existingMonths] = await Promise.all([
         this.accounting.loadChartAndLocks(),
@@ -1132,6 +1216,15 @@ export class QuickBooksSyncService {
         this.db.accountingSyncMonth.findMany({ where: { connectionId: conn.id } }),
       ]);
 
+      // Xero requires the run's live account list once to get current AccountCodes & usability.
+      let liveAccountsById: Map<string, NormalizedExternalAccount> | null = null;
+      if (ad.requiresLiveAccountsOnRun) {
+        const liveAccounts = await this.withValidToken(conn, ad, (accessToken) =>
+          ad.listAccounts(accessToken, conn.externalTenantId),
+        );
+        liveAccountsById = new Map(liveAccounts.map((a) => [a.id, a]));
+      }
+
       const todayNairobi = todayInNairobi(opts.runStartedAt);
       const yesterdayNairobi = previousDay(todayNairobi);
       const currentPeriod = periodOf(todayNairobi);
@@ -1139,6 +1232,7 @@ export class QuickBooksSyncService {
       const completedPeriods = new Set(existingMonths.map((m) => m.period));
 
       const linksByCode = new Map(links.map((l) => [l.code, l.externalId]));
+      const linkRowByCode = new Map(links.map((l) => [l.code, l]));
       const accountNameByCode = new Map(chart.accounts.map((a) => [a.code, a.name]));
       const syncDayByDay = new Map(existingDays.map((d) => [d.day, d]));
 
@@ -1210,35 +1304,65 @@ export class QuickBooksSyncService {
             continue;
           }
 
+          // For providers that resolve live account codes (Xero), verify every mapped account is still usable.
+          const externalCodesByCode = new Map<string, string>();
+          if (liveAccountsById) {
+            let unusableError: string | null = null;
+            for (const l of summary.lines) {
+              if (externalCodesByCode.has(l.accountCode)) continue;
+              const extId = linksByCode.get(l.accountCode)!;
+              const live = liveAccountsById.get(extId);
+              if (!live) {
+                const savedName = linkRowByCode.get(l.accountCode)?.externalName ?? extId;
+                unusableError = `${ad.displayName} account ${savedName} can't take journals: Account not found in ${ad.displayName}.`;
+                break;
+              }
+              if (!live.usable || !live.code) {
+                unusableError = `${ad.displayName} account ${live.name} can't take journals: ${live.unusableReason ?? 'Account is not usable'}.`;
+                break;
+              }
+              externalCodesByCode.set(l.accountCode, live.code);
+            }
+            if (unusableError) {
+              failed += 1;
+              monthFailed = true;
+              await recordEvent(summary.day, 'FAILED', unusableError);
+              continue;
+            }
+          }
+
           const hash = dayPayloadHash(summary.day, summary.lines, linksByCode);
           const existing = syncDayByDay.get(summary.day);
           if (existing && existing.hash === hash) {
             continue;
           }
 
-          const payload: QuickBooksJournalEntryInput = {
-            txnDate: summary.day,
-            docNumber: qboDocNumber(summary.day),
-            privateNote: qboPrivateNote(summary.day),
-            lines: summary.lines.map((l) => ({
-              amount: toMajorString(l.amountMinor),
-              postingType: l.postingType,
-              externalAccountId: linksByCode.get(l.accountCode)!,
-              description: l.accountName,
-            })),
+          const entryInput = {
+            day: summary.day,
+            lines: summary.lines,
+            externalIdsByCode: linksByCode,
+            externalCodesByCode,
           };
 
           try {
             if (!existing) {
-              const res = await this.withValidToken(conn, (accessToken) =>
-                this.client.createJournalEntry(accessToken, conn.externalTenantId, payload),
+              const createKey = dayIdempotencyKey({
+                operation: 'create',
+                connectionId: conn.id,
+                day: summary.day,
+                hash,
+              });
+              const res = await this.withValidToken(conn, ad, (accessToken) =>
+                ad.createEntry(accessToken, conn.externalTenantId, entryInput, {
+                  create: createKey,
+                }),
               );
               const savedDay = await this.db.accountingSyncDay.create({
                 data: {
                   orgId,
                   connectionId: conn.id,
                   day: summary.day,
-                  externalId: res.id,
+                  externalId: res.externalId,
                   syncToken: res.syncToken,
                   hash,
                 },
@@ -1247,16 +1371,42 @@ export class QuickBooksSyncService {
               created += 1;
               await recordEvent(summary.day, 'CREATED');
             } else {
-              const res = await this.updateOrRecreateEntry(
-                conn,
-                existing.externalId,
-                existing.syncToken,
-                payload,
+              const updateKey = dayIdempotencyKey({
+                operation: 'update',
+                connectionId: conn.id,
+                day: summary.day,
+                hash,
+                externalId: existing.externalId,
+              });
+              const voidKey = dayIdempotencyKey({
+                operation: 'void',
+                connectionId: conn.id,
+                day: summary.day,
+                hash,
+                externalId: existing.externalId,
+              });
+              // A recreate names the entry it replaces, so a day changed back to an earlier
+              // version never reuses that version's first create (which would return the old entry).
+              const recreateKey = dayIdempotencyKey({
+                operation: 'create',
+                connectionId: conn.id,
+                day: summary.day,
+                hash,
+                externalId: existing.externalId,
+              });
+              const res = await this.withValidToken(conn, ad, (accessToken) =>
+                ad.updateEntry(
+                  accessToken,
+                  conn.externalTenantId,
+                  { externalId: existing.externalId, syncToken: existing.syncToken },
+                  entryInput,
+                  { create: recreateKey, update: updateKey, void: voidKey },
+                ),
               );
               const savedDay = await this.db.accountingSyncDay.update({
                 where: { id: existing.id },
                 data: {
-                  externalId: res.id,
+                  externalId: res.externalId,
                   syncToken: res.syncToken,
                   hash,
                   sentAt: new Date(),
@@ -1267,16 +1417,21 @@ export class QuickBooksSyncService {
               await recordEvent(summary.day, 'UPDATED');
             }
           } catch (err) {
-            if (err instanceof QuickBooksAuthError) {
-              authRevoked = true;
+            if (err instanceof LedgerAuthError) {
               runError = err.message;
+              if (err.kind === 'invalid_grant') {
+                needsReconnectSaved = true;
+              } else if (err.kind === 'forbidden') {
+                await markForbiddenReconnect(err.message);
+              }
               monthStoppedEarly = true;
               break;
             }
-            if (err instanceof QuickBooksTransientError) {
+            if (err instanceof LedgerTransientError) {
               stoppedEarly = true;
               monthStoppedEarly = true;
               runError = err.message;
+              retryAfterSeconds = err.retryAfterSeconds ?? null;
               break;
             }
             failed += 1;
@@ -1284,35 +1439,54 @@ export class QuickBooksSyncService {
             await recordEvent(
               summary.day,
               'FAILED',
-              err instanceof Error ? err.message : 'QuickBooks sync failed for this day.',
+              err instanceof Error ? err.message : `${ad.displayName} sync failed for this day.`,
             );
           }
         }
 
-        if (!monthStoppedEarly && !authRevoked) {
+        if (!monthStoppedEarly && !needsReconnectSaved && !runError) {
           for (const emptied of emptiedDays) {
             if (Date.now() >= opts.deadlineMs) {
               stoppedEarly = true;
               monthStoppedEarly = true;
               break;
             }
+            const voidKey = dayIdempotencyKey({
+              operation: 'void',
+              connectionId: conn.id,
+              day: emptied.day,
+              hash: 'empty',
+              externalId: emptied.externalId,
+            });
             try {
-              await this.deleteRemoteEntry(conn, emptied.externalId, emptied.syncToken);
+              await this.withValidToken(conn, ad, (accessToken) =>
+                ad.deleteEntry(
+                  accessToken,
+                  conn.externalTenantId,
+                  { externalId: emptied.externalId, syncToken: emptied.syncToken },
+                  { create: voidKey, void: voidKey },
+                ),
+              );
               await this.db.accountingSyncDay.delete({ where: { id: emptied.id } });
               syncDayByDay.delete(emptied.day);
               deleted += 1;
               await recordEvent(emptied.day, 'DELETED');
             } catch (err) {
-              if (err instanceof QuickBooksAuthError) {
-                authRevoked = true;
+              if (err instanceof LedgerAuthError) {
                 runError = err.message;
+                if (err.kind === 'invalid_grant') {
+                  needsReconnectSaved = true;
+                } else if (err.kind === 'forbidden') {
+                  await markForbiddenReconnect(err.message);
+                }
                 monthStoppedEarly = true;
                 break;
               }
-              if (err instanceof QuickBooksTransientError) {
+              if (err instanceof LedgerTransientError) {
                 stoppedEarly = true;
                 monthStoppedEarly = true;
                 runError = err.message;
+                retryAfterSeconds = err.retryAfterSeconds ?? null;
                 break;
               }
               failed += 1;
@@ -1320,13 +1494,15 @@ export class QuickBooksSyncService {
               await recordEvent(
                 emptied.day,
                 'FAILED',
-                err instanceof Error ? err.message : 'Failed to delete emptied QuickBooks entry.',
+                err instanceof Error
+                  ? err.message
+                  : `Failed to remove emptied ${ad.displayName} entry.`,
               );
             }
           }
         }
 
-        if (authRevoked || stoppedEarly) {
+        if (needsReconnectSaved || stoppedEarly || runError) {
           break;
         }
 
@@ -1348,13 +1524,18 @@ export class QuickBooksSyncService {
         }
       }
     } catch (err) {
-      if (err instanceof QuickBooksAuthError) {
-        authRevoked = true;
-      } else if (err instanceof QuickBooksTransientError) {
+      if (err instanceof LedgerAuthError) {
+        if (err.kind === 'invalid_grant') {
+          needsReconnectSaved = true;
+        } else if (err.kind === 'forbidden') {
+          await markForbiddenReconnect(err.message);
+        }
+      } else if (err instanceof LedgerTransientError) {
         stoppedEarly = true;
+        retryAfterSeconds = err.retryAfterSeconds ?? null;
       }
       runError = err instanceof Error ? err.message : String(err);
-      this.log.error(`QuickBooks sync run ${run.id} failed: ${runError}`);
+      this.log.error(`Accounting sync run ${run.id} (${conn.provider}) failed: ${runError}`);
     } finally {
       const finishedAt = new Date();
       await this.db.accountingSyncRun.update({
@@ -1374,12 +1555,9 @@ export class QuickBooksSyncService {
         select: { status: true, syncRequestedAt: true },
       });
 
-      // A refused refresh has already set NEEDS_RECONNECT. A 401 that survives the retry
-      // leaves the connection CONNECTED, so its error and request are handled like any other.
-      if (currentConn && currentConn.status === 'CONNECTED') {
+      if (currentConn && currentConn.status === 'CONNECTED' && !needsReconnectSaved) {
         let nextSyncRequestedAt: Date | null = currentConn.syncRequestedAt;
         if (stoppedEarly) {
-          // Keep the connection due so the next 5-minute tick continues where we stopped.
           if (nextSyncRequestedAt === null) {
             nextSyncRequestedAt = finishedAt;
           }
@@ -1390,10 +1568,18 @@ export class QuickBooksSyncService {
           nextSyncRequestedAt = null;
         }
 
+        // Honour Retry-After by holding the lease until then (capped at 24h).
+        const nextLeaseUntil =
+          stoppedEarly && retryAfterSeconds !== null
+            ? new Date(
+                finishedAt.getTime() + Math.min(retryAfterSeconds, MAX_RETRY_AFTER_SECONDS) * 1000,
+              )
+            : null;
+
         await this.db.accountingConnection.update({
           where: { id: conn.id },
           data: {
-            leaseUntil: null,
+            leaseUntil: nextLeaseUntil,
             lastRunAt: finishedAt,
             lastError: runError,
             syncRequestedAt: nextSyncRequestedAt,
@@ -1408,93 +1594,6 @@ export class QuickBooksSyncService {
           },
         });
       }
-    }
-  }
-
-  private async updateOrRecreateEntry(
-    conn: {
-      id: string;
-      orgId: string;
-      externalTenantId: string;
-      status: string;
-      tokensEnc: Uint8Array | null;
-      accessExpiresAt: Date | null;
-    },
-    externalId: string,
-    syncToken: string,
-    payload: QuickBooksJournalEntryInput,
-  ) {
-    try {
-      return await this.withValidToken(conn, (accessToken) =>
-        this.client.updateJournalEntry(accessToken, conn.externalTenantId, {
-          ...payload,
-          id: externalId,
-          syncToken,
-        }),
-      );
-    } catch (err) {
-      if (err instanceof QuickBooksStaleTokenError) {
-        const current = await this.withValidToken(conn, (accessToken) =>
-          this.client.getJournalEntry(accessToken, conn.externalTenantId, externalId),
-        );
-        if (!current) {
-          return this.withValidToken(conn, (accessToken) =>
-            this.client.createJournalEntry(accessToken, conn.externalTenantId, payload),
-          );
-        }
-        return this.withValidToken(conn, (accessToken) =>
-          this.client.updateJournalEntry(accessToken, conn.externalTenantId, {
-            ...payload,
-            id: current.id,
-            syncToken: current.syncToken,
-          }),
-        );
-      }
-      if (err instanceof QuickBooksNotFoundError) {
-        return this.withValidToken(conn, (accessToken) =>
-          this.client.createJournalEntry(accessToken, conn.externalTenantId, payload),
-        );
-      }
-      throw err;
-    }
-  }
-
-  private async deleteRemoteEntry(
-    conn: {
-      id: string;
-      orgId: string;
-      externalTenantId: string;
-      status: string;
-      tokensEnc: Uint8Array | null;
-      accessExpiresAt: Date | null;
-    },
-    externalId: string,
-    syncToken: string,
-  ): Promise<void> {
-    try {
-      await this.withValidToken(conn, (accessToken) =>
-        this.client.deleteJournalEntry(accessToken, conn.externalTenantId, externalId, syncToken),
-      );
-    } catch (err) {
-      if (err instanceof QuickBooksNotFoundError) {
-        return; // Already gone in QuickBooks
-      }
-      if (err instanceof QuickBooksStaleTokenError) {
-        const current = await this.withValidToken(conn, (accessToken) =>
-          this.client.getJournalEntry(accessToken, conn.externalTenantId, externalId),
-        );
-        if (!current) return;
-        await this.withValidToken(conn, (accessToken) =>
-          this.client.deleteJournalEntry(
-            accessToken,
-            conn.externalTenantId,
-            current.id,
-            current.syncToken,
-          ),
-        );
-        return;
-      }
-      throw err;
     }
   }
 }

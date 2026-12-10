@@ -3,15 +3,15 @@ import { ApiExcludeController } from '@nestjs/swagger';
 import { ok } from '../../common/http/response.js';
 import { Public } from '../auth/decorators.js';
 import { JobsGuard } from '../jobs/job-auth.js';
-import { QuickBooksSyncService } from './quickbooks-sync.service.js';
+import { LedgerSyncService } from './ledger-sync.service.js';
 
-/** Scheduled QuickBooks Online sync job. Called every 5 minutes by cron / Cloud Scheduler. */
+/** Scheduled accounting sync job (QuickBooks Online & Xero). Called every 5 minutes by cron / Cloud Scheduler. */
 @ApiExcludeController()
 @Public()
 @UseGuards(JobsGuard)
 @Controller('internal/jobs')
 export class AccountingSyncJobsController {
-  constructor(private readonly sync: QuickBooksSyncService) {}
+  constructor(private readonly sync: LedgerSyncService) {}
 
   @Post('accounting-sync')
   @HttpCode(200)

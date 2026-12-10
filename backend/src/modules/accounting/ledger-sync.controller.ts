@@ -3,19 +3,20 @@ import { ApiTags } from '@nestjs/swagger';
 import { ok } from '../../common/http/response.js';
 import { RequireOrg, RequirePermission } from '../auth/decorators.js';
 import {
-  QuickBooksAccountsDto,
+  LedgerAccountsDto,
+  LedgerConnectDto,
+  LedgerSettingsDto,
+  LedgerSyncDto,
   QuickBooksCallbackDto,
-  QuickBooksConnectDto,
-  QuickBooksSettingsDto,
-  QuickBooksSyncDto,
-} from './quickbooks-sync.dto.js';
-import { QuickBooksSyncService } from './quickbooks-sync.service.js';
+  XeroCallbackDto,
+} from './ledger-sync.dto.js';
+import { LedgerSyncService } from './ledger-sync.service.js';
 
 @ApiTags('accounting')
 @RequireOrg()
-@Controller('accounting/quickbooks')
-export class QuickBooksSyncController {
-  constructor(private readonly sync: QuickBooksSyncService) {}
+@Controller('accounting/ledger')
+export class LedgerSyncController {
+  constructor(private readonly sync: LedgerSyncService) {}
 
   @Get()
   @RequirePermission('accounting:view')
@@ -23,23 +24,9 @@ export class QuickBooksSyncController {
     return ok(await this.sync.getStatus());
   }
 
-  @Post('connect')
-  @HttpCode(200)
-  @RequirePermission('accounting:manage')
-  async connect(@Body() dto: QuickBooksConnectDto) {
-    return ok(await this.sync.connect(dto));
-  }
-
-  @Post('callback')
-  @HttpCode(200)
-  @RequirePermission('accounting:manage')
-  async callback(@Body() dto: QuickBooksCallbackDto) {
-    return ok(await this.sync.callback(dto));
-  }
-
   @Put('settings')
   @RequirePermission('accounting:manage')
-  async updateSettings(@Body() dto: QuickBooksSettingsDto) {
+  async updateSettings(@Body() dto: LedgerSettingsDto) {
     return ok(await this.sync.updateSettings(dto));
   }
 
@@ -51,7 +38,7 @@ export class QuickBooksSyncController {
 
   @Put('accounts')
   @RequirePermission('accounting:manage')
-  async putAccounts(@Body() dto: QuickBooksAccountsDto) {
+  async putAccounts(@Body() dto: LedgerAccountsDto) {
     return ok(await this.sync.putAccounts(dto));
   }
 
@@ -72,7 +59,7 @@ export class QuickBooksSyncController {
   @Post('sync')
   @HttpCode(200)
   @RequirePermission('accounting:manage')
-  async requestSync(@Body() dto: QuickBooksSyncDto) {
+  async requestSync(@Body() dto: LedgerSyncDto) {
     return ok(await this.sync.requestSync(dto));
   }
 
@@ -87,5 +74,47 @@ export class QuickBooksSyncController {
   @RequirePermission('accounting:manage')
   async disconnect() {
     return ok(await this.sync.disconnect());
+  }
+}
+
+@ApiTags('accounting')
+@RequireOrg()
+@Controller('accounting/quickbooks')
+export class QuickBooksConnectController {
+  constructor(private readonly sync: LedgerSyncService) {}
+
+  @Post('connect')
+  @HttpCode(200)
+  @RequirePermission('accounting:manage')
+  async connect(@Body() dto: LedgerConnectDto) {
+    return ok(await this.sync.connect('QUICKBOOKS', dto));
+  }
+
+  @Post('callback')
+  @HttpCode(200)
+  @RequirePermission('accounting:manage')
+  async callback(@Body() dto: QuickBooksCallbackDto) {
+    return ok(await this.sync.callback('QUICKBOOKS', dto));
+  }
+}
+
+@ApiTags('accounting')
+@RequireOrg()
+@Controller('accounting/xero')
+export class XeroConnectController {
+  constructor(private readonly sync: LedgerSyncService) {}
+
+  @Post('connect')
+  @HttpCode(200)
+  @RequirePermission('accounting:manage')
+  async connect(@Body() dto: LedgerConnectDto) {
+    return ok(await this.sync.connect('XERO', dto));
+  }
+
+  @Post('callback')
+  @HttpCode(200)
+  @RequirePermission('accounting:manage')
+  async callback(@Body() dto: XeroCallbackDto) {
+    return ok(await this.sync.callback('XERO', dto));
   }
 }

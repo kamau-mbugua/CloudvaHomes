@@ -1,6 +1,7 @@
 import type { JournalEntry } from './journal-math.js';
 import {
   dailySummaries,
+  dayIdempotencyKey,
   dayPayloadHash,
   filterSyncableDays,
   isDayBalanced,
@@ -8,10 +9,12 @@ import {
   matchExternalAccounts,
   monthsToSync,
   needsTokenRefresh,
+  parseRetryAfterSeconds,
   qboAccountType,
   qboDocNumber,
   qboPrivateNote,
-} from './qbo-sync.js';
+  qboRequestId,
+} from './ledger-sync.js';
 
 function entry(
   date: string,
@@ -31,7 +34,7 @@ function entry(
   };
 }
 
-describe('qbo-sync', () => {
+describe('ledger-sync', () => {
   // 1. dailySummaries
   it('1. aggregates entries on three days into gross debit/credit lines per account, sorted and balanced', () => {
     const entries: JournalEntry[] = [
@@ -92,7 +95,7 @@ describe('qbo-sync', () => {
   });
 
   // 2. Day hash
-  it('2. day hash changes on amount, line or mapped QuickBooks id, and is stable across entry order', () => {
+  it('2. day hash changes on amount, line or mapped external id, and is stable across entry order', () => {
     const e1 = entry('2026-04-05', [
       { accountCode: '1100', accountName: 'Rent receivable', debit: 500_00n, credit: 0n },
       { accountCode: '4000', accountName: 'Rental income', debit: 0n, credit: 500_00n },
@@ -127,7 +130,7 @@ describe('qbo-sync', () => {
     const [sLine] = dailySummaries([e1]);
     expect(dayPayloadHash(sLine.day, sLine.lines, links)).not.toBe(hA);
 
-    // Remapping a QuickBooks account id changes the hash
+    // Remapping an external account id changes the hash
     const remapped = new Map(links);
     remapped.set('4000', 'qb-99');
     expect(dayPayloadHash(sA.day, sA.lines, remapped)).not.toBe(hA);
@@ -151,15 +154,15 @@ describe('qbo-sync', () => {
       ]),
     });
 
-    expect(months).toContain('2025-10'); // never-sent > 12m old still included
-    expect(months).not.toContain('2025-09'); // old complete skipped
-    expect(months).not.toContain('2025-11'); // old complete skipped
-    expect(months).toContain('2026-04'); // locked but NOT complete -> included
-    expect(months).not.toContain('2026-05'); // locked and complete -> skipped
-    expect(months).not.toContain('2026-06'); // locked and complete -> skipped
-    expect(months).toContain('2026-07'); // open and complete -> included
-    expect(months).toContain('2026-11'); // open and complete -> included
-    expect(months).toContain('2026-12'); // current month -> included
+    expect(months).toContain('2025-10');
+    expect(months).not.toContain('2025-09');
+    expect(months).not.toContain('2025-11');
+    expect(months).toContain('2026-04');
+    expect(months).not.toContain('2026-05');
+    expect(months).not.toContain('2026-06');
+    expect(months).toContain('2026-07');
+    expect(months).toContain('2026-11');
+    expect(months).toContain('2026-12');
     expect(months.every((m) => m >= '2025-09')).toBe(true);
 
     // Day filtering: nothing before syncFrom-01 and no day on or after today
@@ -177,8 +180,8 @@ describe('qbo-sync', () => {
     expect(filtered.map((d) => d.day)).toEqual(['2026-04-01', '2026-12-09']);
   });
 
-  // 4. Account type for "Create missing"
-  it('4. maps each KodiHQ account type in the §4 table to QuickBooks AccountType', () => {
+  // 4. Account type for "Create missing" (QuickBooks) & automatic matching
+  it('4. maps each KodiHQ account type to QuickBooks AccountType and matches usable accounts', () => {
     const bankCodes = new Set(['1000', '1010', '1020']);
     expect(qboAccountType('1010', 'ASSET', bankCodes)).toBe('Bank');
     expect(qboAccountType('1100', 'ASSET', bankCodes)).toBe('Other Current Asset');
@@ -187,7 +190,7 @@ describe('qbo-sync', () => {
     expect(qboAccountType('4000', 'INCOME', bankCodes)).toBe('Income');
     expect(qboAccountType('5100', 'EXPENSE', bankCodes)).toBe('Expense');
 
-    // Automatic matching ignores A/R and A/P and never overwrites existing links
+    // Automatic matching ignores unusable accounts and never overwrites existing links
     const matches = matchExternalAccounts(
       [
         { code: '1100', name: 'Rent receivable' },
@@ -195,20 +198,14 @@ describe('qbo-sync', () => {
         { code: '5100', name: 'Repairs' },
       ],
       [
-        {
-          id: 'ar',
-          name: 'Rent receivable',
-          acctNum: '1100',
-          accountType: 'Accounts Receivable',
-          active: true,
-        },
-        { id: 'inc', name: '  rental income ', acctNum: null, accountType: 'Income', active: true },
-        { id: 'exp', name: 'Maintenance', acctNum: '5100', accountType: 'Expense', active: true },
+        { id: 'ar', name: 'Rent receivable', code: '1100', usable: false },
+        { id: 'inc', name: '  rental income ', code: null, usable: true },
+        { id: 'exp', name: 'Maintenance', code: '5100', usable: true },
       ],
       new Set(['5100']),
     );
     expect(matches).toEqual([
-      { code: '4000', externalId: 'inc', externalName: '  rental income ' },
+      { code: '4000', externalId: 'inc', externalCode: null, externalName: '  rental income ' },
     ]);
   });
 
@@ -220,8 +217,42 @@ describe('qbo-sync', () => {
     expect(needsTokenRefresh(null, now)).toBe(true);
   });
 
-  // ── Added at review ──
+  // Slice 6, unit test 5: Idempotency key + requestid + Retry-After parsing
+  it('slice 6 (5): idempotency key is stable per operation/connection/day/hash/externalId and differs on any change', () => {
+    const base = {
+      operation: 'create' as const,
+      connectionId: 'conn-1',
+      day: '2026-11-05',
+      hash: 'abc123',
+    };
+    const k1 = dayIdempotencyKey(base);
+    expect(k1).toBe(dayIdempotencyKey({ ...base }));
+    expect(k1).not.toBe(dayIdempotencyKey({ ...base, connectionId: 'conn-2' }));
+    expect(k1).not.toBe(dayIdempotencyKey({ ...base, day: '2026-11-06' }));
+    expect(k1).not.toBe(dayIdempotencyKey({ ...base, hash: 'def456' }));
+    expect(k1).not.toBe(dayIdempotencyKey({ ...base, operation: 'update', externalId: 'ext-1' }));
+    expect(dayIdempotencyKey({ ...base, operation: 'void', externalId: 'ext-1' })).not.toBe(
+      dayIdempotencyKey({ ...base, operation: 'void', externalId: 'ext-2' }),
+    );
+    expect(dayIdempotencyKey({ ...base, operation: 'update', externalId: 'ext-1' })).not.toBe(
+      dayIdempotencyKey({ ...base, operation: 'void', externalId: 'ext-1' }),
+    );
 
+    // QuickBooks requestid is at most 36 hex characters
+    const reqId = qboRequestId(k1);
+    expect(reqId).toHaveLength(36);
+    expect(k1.startsWith(reqId)).toBe(true);
+
+    // Retry-After parsing
+    const now = new Date('2026-12-10T10:00:00Z');
+    expect(parseRetryAfterSeconds('120', now)).toBe(120);
+    expect(parseRetryAfterSeconds('999999', now)).toBe(86_400); // capped at 24h
+    expect(parseRetryAfterSeconds('Thu, 10 Dec 2026 10:03:00 GMT', now)).toBe(180);
+    expect(parseRetryAfterSeconds(null, now)).toBeUndefined();
+    expect(parseRetryAfterSeconds('not-a-date', now)).toBeUndefined();
+  });
+
+  // ── Added at slice 5 review ──
   it('month and sync-from boundaries, and account number before name', () => {
     const done = new Set(['2025-12', '2025-11']);
     const months = monthsToSync({
@@ -240,20 +271,8 @@ describe('qbo-sync', () => {
     const matches = matchExternalAccounts(
       [{ code: '1100', name: 'Rent receivable' }],
       [
-        {
-          id: 'by-name',
-          name: 'Rent receivable',
-          acctNum: null,
-          accountType: 'Other Current Asset',
-          active: true,
-        },
-        {
-          id: 'by-num',
-          name: 'Tenant debtors',
-          acctNum: '1100',
-          accountType: 'Other Current Asset',
-          active: true,
-        },
+        { id: 'by-name', name: 'Rent receivable', code: null, usable: true },
+        { id: 'by-num', name: 'Tenant debtors', code: '1100', usable: true },
       ],
       new Set(),
     );

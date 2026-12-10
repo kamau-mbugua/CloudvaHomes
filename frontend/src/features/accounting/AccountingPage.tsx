@@ -18,8 +18,8 @@ import {
   useApproveUnlock,
   useBooksUnlockRule,
   useDownloadJournalExport,
+  useLedgerStatus,
   useLockBooks,
-  useQuickBooksStatus,
   useRejectUnlock,
   useSaveAccountingChart,
   useUnlockBooks,
@@ -29,6 +29,7 @@ import {
   ACCOUNT_TYPE_LABELS,
   EXPORT_FORMAT_LABELS,
   PROPERTY_SCOPE_ACCOUNTING_MESSAGE,
+  anyLedgerProviderAvailable,
   canRemoveAccount,
   defaultAccountingPeriod,
   defaultPastelPeriod,
@@ -70,10 +71,11 @@ export function AccountingPage() {
   const rawTab = readAccountingTab(filters.get('tab'));
   const rawPeriod = filters.get('period');
   const period = isPeriod(rawPeriod) ? rawPeriod : defaultAccountingPeriod();
-  const qbStatusQ = useQuickBooksStatus(true);
-  const showSyncTab = qbStatusQ.data?.data.available === true;
+  const ledgerStatusQ = useLedgerStatus(true);
+  const showSyncTab = anyLedgerProviderAvailable(ledgerStatusQ.data?.data.providers);
   const visibleTabs = showSyncTab ? [...TABS, { id: 'sync' as const, label: 'Sync' }] : TABS;
-  const tab = rawTab === 'sync' && !showSyncTab && !qbStatusQ.isLoading ? 'trial-balance' : rawTab;
+  const tab =
+    rawTab === 'sync' && !showSyncTab && !ledgerStatusQ.isLoading ? 'trial-balance' : rawTab;
 
   return (
     <div className="pg">
