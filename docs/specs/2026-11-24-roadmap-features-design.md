@@ -783,9 +783,19 @@ wording.
 ### Progress (2026-11-25)
 - [x] Payment history certificate: a PDF the tenant downloads (web and app), with a public
   check at `/verify/<code>`.
-- [ ] Partner framework (`FinancialPartner`, `Referral`, per-organisation opt-out).
-- [ ] Consent records.
-- [ ] Rent advance or pay-later.
+- [x] Partner framework (`FinancialPartner`, `Referral`, per-organisation opt-out). *Done
+  2026-12-10 (slice 1):* the superadmin adds licensed partners (at most one enabled per
+  product), connected by API, by hand or, outside production, simulated. Organisations opt in
+  per product, off by default (changed from opt-out, see the Phase 23 plan), with an owner's
+  step-up code. Referrals go to API partners as signed webhooks with retries for 24 hours, and
+  partners answer through `/api/partners/v1` with a `kpp_` key. The organisation never sees
+  who asks. Commission comes with slice 2.
+- [x] Consent records. *Done 2026-12-10 (slice 1):* each consent stores the text version and
+  its hash, the IP and the device. The tenant sees exactly what will be sent before agreeing,
+  and can withdraw from their profile; a partner that already has the details is told.
+- [ ] Rent advance or pay-later. *Slice 1 (2026-12-10):* "Need more time?" on the web
+  portal, consent and referral, and the partner's answer on the tenant's card. The partner's
+  payment is slice 2.
 - [ ] Deposit financing.
 - [ ] Insurance.
 - [ ] Landlord financing.
@@ -844,7 +854,7 @@ Excel.
   account, with no tenant, landlord or guest names. A changed day updates its entry instead of
   adding another, and an emptied day is deleted. Accounts are matched by number or name, mapped
   by hand, or created in QuickBooks. A sync log shows each run's changes and errors. Live use
-  needs Intuit's production keys. Records one by one is a later slice (see the Phase 24 plan).
+  needs Intuit's production keys. Records one by one is deferred (§15).
 - [x] Xero sync. *Done 2026-12-10 (slice 6):* an organisation connects its Xero organisation
   instead of QuickBooks (one at a time, KES only), and KodiHQ sends one posted manual journal
   per day every night, with no tax added and the same account totals as QuickBooks. Xero
@@ -1130,6 +1140,9 @@ depends on one of them, it leaves room for it but does not build it.
 - Smart locks (phase 22).
 - Reporting rent history to credit bureaus (phase 23).
 - Voting and AGM tools for estates (phase 16).
+- Sending records one by one (customers, invoices, payments, expenses) to QuickBooks and Xero.
+  Phase 24 sends one daily summary journal instead. *Decided 2026-12-10 (owner):* it would send
+  tenant and landlord names to outside ledgers, and can't run beside the daily summary.
 
 ---
 
