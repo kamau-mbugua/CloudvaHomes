@@ -154,12 +154,18 @@ export class PartnerReferralsJobService {
               referralPayloadContext(ref.orgId, ref.id),
             ),
           ) as ReferralPayloadData;
-          if (!('amountDueMinor' in payload)) return;
+          const amount =
+            'requestedAmountMinor' in payload
+              ? payload.requestedAmountMinor
+              : 'amountDueMinor' in payload
+                ? payload.amountDueMinor
+                : null;
+          if (amount === null) return;
 
           const res = await this.partners.reportSimulatedPayment(
             ref.id,
             {
-              amount: payload.amountDueMinor,
+              amount,
               reference: simulatedPaymentReference(ref.id),
               paidAt,
               commission: 0,
@@ -188,6 +194,7 @@ export class PartnerReferralsJobService {
           SELECT r.id
           FROM "referrals" r
           WHERE r.status = 'PAID'
+            AND r."tenantId" IS NOT NULL
             AND r."paymentId" IS NULL
             AND (r."paymentLinkLockedUntil" IS NULL OR r."paymentLinkLockedUntil" <= ${now})
           ORDER BY r."paymentLinkLockedUntil" ASC NULLS FIRST, r."paymentReportedAt" ASC NULLS LAST, r.id ASC
@@ -274,14 +281,29 @@ export class PartnerReferralsJobService {
         if (updated.count === 1) {
           approved += 1;
           const lender = ref.partner.lenderName || ref.partner.name;
-          if (ref.product === 'RENT_GUARANTEE_INSURANCE') {
+          if (ref.landlordId) {
+            const landlord = await this.prisma.landlord.findUnique({
+              where: { id: ref.landlordId },
+              select: { userId: true },
+            });
+            if (landlord?.userId) {
+              await this.notifications.notifyUser({
+                userId: landlord.userId,
+                orgId: ref.orgId,
+                kind: 'PARTNER_REFERRAL_DECISION',
+                title: `${lender} answered your advance request`,
+                body: `${lender} approved your advance request. Open your owner portal to continue.`,
+                actionUrl: '/owner',
+              });
+            }
+          } else if (ref.product === 'RENT_GUARANTEE_INSURANCE' && ref.tenantId) {
             // Plan review change 2: notify requester (while still a member), not the tenant.
             await this.partners.notifyRentGuaranteeRequester(ref.id, ref.orgId, ref.tenantId, {
               kind: 'PARTNER_REFERRAL_DECISION',
               title: (where) => `${lender} answered your rent-guarantee request for ${where}`,
               body: `${lender} approved the rent-guarantee request. Open the tenancy to continue.`,
             });
-          } else {
+          } else if (ref.tenantId) {
             const tenant = await this.prisma.tenant.findUnique({
               where: { id: ref.tenantId },
               select: { userId: true },

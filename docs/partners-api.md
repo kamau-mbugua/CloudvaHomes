@@ -145,6 +145,38 @@ For `product: "RENT_GUARANTEE_INSURANCE"` (landlord rent-guarantee insurance), *
 
 Status updates (`/status`), policy reporting (`/policy`), and policy cancellation (`/policy/cancel`) work identically to `CONTENTS_INSURANCE`. The approval `link` is shown to the organisation on the tenancy. `/payment` returns `409 PAYMENT_NOT_APPLICABLE`.
 
+#### `LANDLORD_FINANCING`
+
+For `product: "LANDLORD_FINANCING"` (landlord rent advance for agencies), **the borrower is the landlord** (not a tenant). There is no `payTo`: the lender deals with the landlord directly, pays the landlord directly, and collects repayments directly. ID numbers, KRA PINs, payout details, tenant details, and staff details are never sent:
+
+```json
+{
+  "type": "referral.created",
+  "id": "019...",
+  "product": "LANDLORD_FINANCING",
+  "data": {
+    "fullName": "Wanjiru Holdings Ltd",
+    "landlordKind": "COMPANY",
+    "phone": "+254712000002",
+    "email": "accounts@wanjiru.example",
+    "agencyName": "Kilimani Estates",
+    "agencyPhone": "+254700000000",
+    "agencyEmail": "office@kilimani.example",
+    "requestedAmountMinor": 50000000,
+    "managedSince": "2025-03-01",
+    "properties": 2,
+    "units": 18,
+    "occupiedUnits": 16,
+    "remittances12m": [
+      { "period": "2026-11", "netMinor": 41000000 },
+      { "period": "2026-10", "netMinor": 39500000 }
+    ]
+  }
+}
+```
+
+Report your decision via `/status` and disbursement via `/payment` (amount capped at `requestedAmountMinor`, no payment matching in KodiHQ). `/policy` returns `409 POLICY_NOT_APPLICABLE`.
+
 ### `referral.consent_withdrawn`
 
 Sent whenever a tenant withdraws consent for a referral that was already delivered to you:
@@ -195,7 +227,7 @@ Report a disbursement after paying into the paybill or bank account in `payTo` w
 }
 ```
 
-- `amount`: minor units (cents), `> 0` and `<= amountDueMinor` from the referral.
+- `amount`: minor units (cents), `> 0` and `<= amountDueMinor` (for `RENT_ADVANCE` / `DEPOSIT_FINANCING`) or `<= requestedAmountMinor` (for `LANDLORD_FINANCING`) from the referral.
 - `reference`: 6 to 40 characters (`A-Z`, `0-9`, `-`), stored upper-cased.
 - `paidAt`: `YYYY-MM-DD` (Africa/Nairobi), not in the future and not before the referral's creation date.
 - `commission`: optional minor units (`0` to `amount`). When omitted, computed from the configured revenue share (`amount * revenueShareBps / 10000`, rounded half up).

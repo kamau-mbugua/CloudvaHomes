@@ -8,7 +8,8 @@ export type FinancialProduct =
   | 'RENT_ADVANCE'
   | 'DEPOSIT_FINANCING'
   | 'CONTENTS_INSURANCE'
-  | 'RENT_GUARANTEE_INSURANCE';
+  | 'RENT_GUARANTEE_INSURANCE'
+  | 'LANDLORD_FINANCING';
 
 export interface OrgFinancialProductRow {
   product: FinancialProduct;
@@ -20,12 +21,18 @@ export interface OrgFinancialProductRow {
 const ORG_FINANCIAL_PRODUCTS_KEY = ['organization', 'financial-products'] as const;
 
 function productTitle(product: FinancialProduct): string {
+  if (product === 'LANDLORD_FINANCING') return 'Landlord financing';
   if (product === 'RENT_GUARANTEE_INSURANCE') return 'Rent guarantee';
   if (product === 'CONTENTS_INSURANCE') return 'Contents insurance';
   return product === 'DEPOSIT_FINANCING' ? 'Deposit financing' : 'Rent advance';
 }
 
 function productSavedMessage(product: FinancialProduct, enabled: boolean): string {
+  if (product === 'LANDLORD_FINANCING') {
+    return enabled
+      ? 'Landlord financing turned on for your agency.'
+      : 'Landlord financing turned off.';
+  }
   if (product === 'RENT_GUARANTEE_INSURANCE') {
     return enabled
       ? 'Rent-guarantee cover turned on for your organisation.'
@@ -49,15 +56,20 @@ function productSavedMessage(product: FinancialProduct, enabled: boolean): strin
 export function PartnerOffersSettingsView({
   products,
   isOwner,
+  orgKind,
   busy,
   onToggle,
 }: {
   products: OrgFinancialProductRow[];
   isOwner: boolean;
+  orgKind?: string;
   busy: boolean;
   onToggle: (product: FinancialProduct, enabled: boolean) => void;
 }) {
-  if (products.length === 0) return null;
+  const visible = products.filter(
+    (item) => item.product !== 'LANDLORD_FINANCING' || !orgKind || orgKind === 'AGENCY',
+  );
+  if (visible.length === 0) return null;
 
   return (
     <section className="fm__section">
@@ -66,7 +78,7 @@ export function PartnerOffersSettingsView({
         With partner offers, a licensed partner pays the rent or deposit and the tenant repays the
         partner. Your organisation never sees who asks.
       </p>
-      {products.map((item) => (
+      {visible.map((item) => (
         <label key={item.product} className="tm__toggle">
           <input
             type="checkbox"
@@ -90,7 +102,13 @@ export function PartnerOffersSettingsView({
   );
 }
 
-export function PartnerOffersSection({ isOwner }: { isOwner: boolean }) {
+export function PartnerOffersSection({
+  isOwner,
+  orgKind,
+}: {
+  isOwner: boolean;
+  orgKind?: string;
+}) {
   const queryClient = useQueryClient();
   const toast = useToast();
 
@@ -126,6 +144,7 @@ export function PartnerOffersSection({ isOwner }: { isOwner: boolean }) {
     <PartnerOffersSettingsView
       products={products}
       isOwner={isOwner}
+      orgKind={orgKind}
       busy={toggle.isPending}
       onToggle={(product, enabled) => toggle.mutate({ product, enabled })}
     />

@@ -6,7 +6,8 @@ export type FinancialProduct =
   | 'RENT_ADVANCE'
   | 'DEPOSIT_FINANCING'
   | 'CONTENTS_INSURANCE'
-  | 'RENT_GUARANTEE_INSURANCE';
+  | 'RENT_GUARANTEE_INSURANCE'
+  | 'LANDLORD_FINANCING';
 export type PartnerConnectionKind = 'API' | 'MANUAL' | 'SIMULATED';
 export type PartnerLicenceAuthority = 'CBK' | 'IRA';
 export type CommissionSource = 'REPORTED' | 'REVENUE_SHARE';

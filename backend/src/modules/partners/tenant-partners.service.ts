@@ -334,6 +334,12 @@ export class TenantPartnersService {
     tenancyId?: string,
     requestId?: string,
   ): void {
+    if (product === 'LANDLORD_FINANCING') {
+      throw AppError.fieldInvalid(
+        'product',
+        'Landlord financing is only available in the owner portal.',
+      );
+    }
     if (product === 'RENT_GUARANTEE_INSURANCE') {
       if (!requestId || invoiceId || tenancyId) {
         throw AppError.fieldInvalid(
@@ -529,12 +535,14 @@ export class TenantPartnersService {
       }),
     ]);
 
+    const tenancy = request.tenancy;
     if (
       !orgProduct ||
       !enabledPartner ||
       enabledPartner.id !== request.partnerId ||
-      request.tenancy.status !== 'ACTIVE' ||
-      request.tenancy.kind !== 'OCCUPANCY'
+      !tenancy ||
+      tenancy.status !== 'ACTIVE' ||
+      tenancy.kind !== 'OCCUPANCY'
     ) {
       throw AppError.conflict(
         'This rent-guarantee offer is no longer available.',
@@ -578,15 +586,13 @@ export class TenantPartnersService {
       organizationName: org.name,
       organizationPhone: org.phone,
       organizationEmail: org.email,
-      propertyName: request.tenancy.unit.property.name,
-      location: request.tenancy.unit.property.location ?? null,
-      county: request.tenancy.unit.property.county ?? null,
-      unitNumber: request.tenancy.unit.number,
-      monthlyRentMinor: request.tenancy.rentAmount,
-      tenancyStartDate: formatDateOnly(request.tenancy.startDate),
-      leaseEndDate: request.tenancy.leaseEndDate
-        ? formatDateOnly(request.tenancy.leaseEndDate)
-        : null,
+      propertyName: tenancy.unit.property.name,
+      location: tenancy.unit.property.location ?? null,
+      county: tenancy.unit.property.county ?? null,
+      unitNumber: tenancy.unit.number,
+      monthlyRentMinor: tenancy.rentAmount,
+      tenancyStartDate: formatDateOnly(tenancy.startDate),
+      leaseEndDate: tenancy.leaseEndDate ? formatDateOnly(tenancy.leaseEndDate) : null,
       figures,
     });
 
@@ -753,9 +759,14 @@ export class TenantPartnersService {
       const firstOpenInvoiceId = openInOrder[0]?.id ?? null;
       const today = todayInNairobi();
 
-      // Rent guarantee is requested by staff (returned in `requests`), not self-initiated in `offers`.
+      // Rent guarantee is requested by staff (returned in `requests`), and landlord financing is in the owner portal.
       const offers = partners
-        .filter((p) => enabledByOrg.has(p.product) && p.product !== 'RENT_GUARANTEE_INSURANCE')
+        .filter(
+          (p) =>
+            enabledByOrg.has(p.product) &&
+            p.product !== 'RENT_GUARANTEE_INSURANCE' &&
+            p.product !== 'LANDLORD_FINANCING',
+        )
         .map((partner) => {
           if (partner.product === 'CONTENTS_INSURANCE') {
             const eligibleTenancies: {
@@ -885,6 +896,7 @@ export class TenantPartnersService {
           (req) =>
             enabledByOrg.has('RENT_GUARANTEE_INSURANCE') &&
             enabledRgPartner?.id === req.partnerId &&
+            req.tenancy != null &&
             req.tenancy.status === 'ACTIVE' &&
             req.tenancy.kind === 'OCCUPANCY',
         )
@@ -899,7 +911,7 @@ export class TenantPartnersService {
           repaymentTerms: req.partner.repaymentTerms,
           privacyPolicyUrl: req.partner.privacyPolicyUrl,
           tenancyId: req.tenancyId,
-          unitLabel: `${req.tenancy.unit.property.name} ${req.tenancy.unit.number}`,
+          unitLabel: `${req.tenancy!.unit.property.name} ${req.tenancy!.unit.number}`,
           requestedAt: req.requestedAt.toISOString(),
           expiresAt: req.expiresAt.toISOString(),
         }));
@@ -957,6 +969,12 @@ export class TenantPartnersService {
   ) {
     this.validateSubject(product, subject.invoiceId, subject.tenancyId, subject.requestId);
     return this.asTenant(accountId, async (tenant) => {
+      if (product === 'LANDLORD_FINANCING') {
+        throw AppError.fieldInvalid(
+          'product',
+          'Landlord financing is only available in the owner portal.',
+        );
+      }
       if (product === 'RENT_GUARANTEE_INSURANCE') {
         const snap = await this.buildRentGuaranteeSnapshot(this.db, tenant, subject.requestId!);
         const consentText = consentTextForProduct(product, snap.partner.lenderName, snap.orgName);

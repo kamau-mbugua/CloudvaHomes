@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api/client';
 import type { DataEnvelope, PageEnvelope } from '../../lib/api/types';
 import { useCan } from '../../lib/auth/useAuth';
+import { formatDay, todayInNairobi } from '../../lib/dates';
 import { useToast } from '../../lib/useToast';
 import { ConfirmDelete } from '../../components/ConfirmDelete';
 import { EmptyState } from '../../components/EmptyState';
@@ -27,6 +28,80 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'ledger', label: 'Ledger' },
   { id: 'statement', label: 'Statement' },
 ];
+
+export interface LandlordFinancingState {
+  available: boolean;
+  request: {
+    id: string;
+    status: 'REQUESTED' | 'AGREED' | 'DECLINED' | 'EXPIRED' | 'CANCELLED';
+    lenderName: string;
+    requestedAt: string;
+    expiresAt: string;
+    answeredAt: string | null;
+  } | null;
+}
+
+export function LandlordFinancingLine({
+  landlordName,
+  financing,
+  canUpdate,
+  busy,
+  onSuggest,
+  onCancel,
+}: {
+  landlordName: string;
+  financing: LandlordFinancingState;
+  canUpdate: boolean;
+  busy?: boolean;
+  onSuggest: () => void;
+  onCancel: (requestId: string) => void;
+}) {
+  const { available, request } = financing;
+  if (!available && !request) return null;
+
+  return (
+    <Fact label="Landlord financing">
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        {request?.status === 'REQUESTED' ? (
+          <>
+            <span>
+              Waiting for {landlordName} (until {formatDay(todayInNairobi(new Date(request.expiresAt)))})
+            </span>
+            {canUpdate ? (
+              <button
+                type="button"
+                className="nx-btn nx-btn--sm"
+                disabled={busy}
+                onClick={() => onCancel(request.id)}
+              >
+                Cancel request
+              </button>
+            ) : null}
+          </>
+        ) : request?.status === 'AGREED' ? (
+          <span>{landlordName} agreed</span>
+        ) : request?.status === 'DECLINED' ? (
+          <span>{landlordName} declined</span>
+        ) : request?.status === 'EXPIRED' ? (
+          <span>The request expired</span>
+        ) : request?.status === 'CANCELLED' ? (
+          <span>Cancelled</span>
+        ) : null}
+
+        {available && canUpdate ? (
+          <button
+            type="button"
+            className="nx-btn nx-btn--sm"
+            disabled={busy}
+            onClick={onSuggest}
+          >
+            Suggest an advance
+          </button>
+        ) : null}
+      </div>
+    </Fact>
+  );
+}
 
 /**
  * One landlord: balance tiles (payable, deposits held), then three tabs. Overview has the
@@ -57,6 +132,34 @@ export function LandlordDetailPage() {
     queryKey: [...keys.properties, { landlordId }],
     queryFn: () => api.get<PageEnvelope<Property>>('/properties', { landlordId, pageSize: 100 }),
     enabled: canSeeProperties,
+  });
+  const financingKey = [...keys.landlords, landlordId, 'financing'] as const;
+  const financing = useQuery({
+    queryKey: financingKey,
+    queryFn: () =>
+      api
+        .get<DataEnvelope<LandlordFinancingState>>(`/landlords/${landlordId}/financing`)
+        .then((r) => r.data),
+  });
+
+  const suggestFinancing = useMutation({
+    mutationFn: () =>
+      api.post(`/landlords/${landlordId}/financing-requests`, {}, { stepUp: true }),
+    onSuccess: async () => {
+      toast.saved('Advance suggestion sent to the landlord.');
+      await queryClient.invalidateQueries({ queryKey: financingKey });
+    },
+    onError: (error) => toast.failed(portfolioErrorMessage(error)),
+  });
+
+  const cancelFinancing = useMutation({
+    mutationFn: (requestId: string) =>
+      api.post(`/landlords/${landlordId}/financing-requests/${requestId}/cancel`, {}),
+    onSuccess: async () => {
+      toast.saved('Financing request cancelled.');
+      await queryClient.invalidateQueries({ queryKey: financingKey });
+    },
+    onError: (error) => toast.failed(portfolioErrorMessage(error)),
   });
 
   const remove = useMutation({
@@ -186,6 +289,16 @@ export function LandlordDetailPage() {
                 <RevealId masked={l.idNumberMasked} load={() => fetchIdNumber('landlords', l.id)} />
               </Fact>
               <Fact label="KRA PIN">{l.kraPin}</Fact>
+              {financing.data ? (
+                <LandlordFinancingLine
+                  landlordName={l.name}
+                  financing={financing.data}
+                  canUpdate={canUpdate}
+                  busy={suggestFinancing.isPending || cancelFinancing.isPending}
+                  onSuggest={() => suggestFinancing.mutate()}
+                  onCancel={(requestId) => cancelFinancing.mutate(requestId)}
+                />
+              ) : null}
             </dl>
           </section>
         </>

@@ -388,7 +388,7 @@ function OrganizationForm({ org }: { org: Organization }) {
             {org.kind !== 'HOST' ? <LeaseSettingsSection org={org} canEdit={canEdit} /> : null}
             {org.kind !== 'HOST' ? <LeaseTemplatesSection canEdit={canEdit} /> : null}
             {org.kind !== 'HOST' ? <GateSettingsSection org={org} canEdit={canEdit} /> : null}
-            {org.kind !== 'HOST' ? <PartnerOffersSection isOwner={isOwner} /> : null}
+            {org.kind !== 'HOST' ? <PartnerOffersSection isOwner={isOwner} orgKind={org.kind} /> : null}
             <StaffTwoFactorSection org={org} canEdit={canEdit} />
             <ApiKeysSection isOwner={isOwner} />
             <WebhooksSection isOwner={isOwner} />

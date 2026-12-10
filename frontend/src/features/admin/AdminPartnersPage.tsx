@@ -29,6 +29,7 @@ import {
 } from './partnersApi';
 
 function adminProductLabel(product: FinancialProduct): string {
+  if (product === 'LANDLORD_FINANCING') return 'Landlord financing';
   if (product === 'RENT_GUARANTEE_INSURANCE') return 'Rent guarantee';
   if (product === 'CONTENTS_INSURANCE') return 'Contents insurance';
   return product === 'DEPOSIT_FINANCING' ? 'Deposit financing' : 'Rent advance';
@@ -542,6 +543,7 @@ export function AdminPartnersPage() {
               <option value="DEPOSIT_FINANCING">Deposit financing</option>
               <option value="CONTENTS_INSURANCE">Contents insurance</option>
               <option value="RENT_GUARANTEE_INSURANCE">Rent guarantee</option>
+              <option value="LANDLORD_FINANCING">Landlord financing</option>
             </select>
             <select
               className="inp"
@@ -932,6 +934,7 @@ export function PartnerProductSelect({
         <option value="DEPOSIT_FINANCING">Deposit financing</option>
         <option value="CONTENTS_INSURANCE">Contents insurance</option>
         <option value="RENT_GUARANTEE_INSURANCE">Rent guarantee</option>
+        <option value="LANDLORD_FINANCING">Landlord financing</option>
       </select>
     </label>
   );

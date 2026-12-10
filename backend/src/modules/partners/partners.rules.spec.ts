@@ -1,9 +1,11 @@
 import {
   CONTENTS_INSURANCE_CONSENT_VERSION,
   DEPOSIT_FINANCING_CONSENT_VERSION,
+  LANDLORD_FINANCING_CONSENT_VERSION,
   RENT_GUARANTEE_CONSENT_VERSION,
   buildContentsInsuranceReferralData,
   buildDepositFinancingReferralData,
+  buildLandlordFinancingReferralData,
   buildPayTo,
   buildRentAdvanceReferralData,
   buildRentGuaranteeReferralData,
@@ -14,14 +16,17 @@ import {
   computeCommission,
   consentTextForContentsInsurance,
   consentTextForDepositFinancing,
+  consentTextForLandlordFinancing,
   consentTextForRentGuarantee,
   depositOwedMinor,
   isContentsInsuranceEligible,
   isDepositFinancingEligible,
+  isLandlordFinancingEligible,
   isPaymentLinkable,
   isRentAdvanceEligible,
   isRentGuaranteeAvailable,
   isValidCoverRange,
+  isValidLandlordFinancingAmount,
   normalizePolicyNumber,
   policyStatusOf,
 } from './partners.rules.js';
@@ -938,5 +943,155 @@ describe('partners.rules', () => {
 
     const bad = checkPartnerEnableRequirements({ ...base, licenceAuthority: 'CBK' });
     expect(bad.map((i) => i.field)).toContain('licenceAuthority');
+  });
+
+  // Slice 6, test 1: Landlord financing eligibility (each condition in §3 alone hides the offer)
+  it('slice 6 (1). isLandlordFinancingEligible: each condition in §3 alone hides the offer', () => {
+    const base = {
+      orgKind: 'AGENCY',
+      orgProductEnabled: true,
+      partnerEnabled: true,
+      landlordStatus: 'ACTIVE',
+      hasPortalAccess: true,
+      hasPaidRemittance12m: true,
+      hasOpenReferral: false,
+      hasOpenRequest: false,
+      forStaffRequest: false,
+    };
+
+    expect(isLandlordFinancingEligible(base)).toBe(true);
+    expect(isLandlordFinancingEligible({ ...base, orgKind: 'LANDLORD' })).toBe(false);
+    expect(isLandlordFinancingEligible({ ...base, orgKind: 'HOST' })).toBe(false);
+    expect(isLandlordFinancingEligible({ ...base, orgProductEnabled: false })).toBe(false);
+    expect(isLandlordFinancingEligible({ ...base, partnerEnabled: false })).toBe(false);
+    expect(isLandlordFinancingEligible({ ...base, landlordStatus: 'INACTIVE' })).toBe(false);
+    expect(isLandlordFinancingEligible({ ...base, hasPortalAccess: false })).toBe(false);
+    expect(isLandlordFinancingEligible({ ...base, hasPaidRemittance12m: false })).toBe(false);
+    expect(isLandlordFinancingEligible({ ...base, hasOpenReferral: true })).toBe(false);
+
+    // For a landlord browsing offers, an open staff request doesn't hide eligibility
+    expect(isLandlordFinancingEligible({ ...base, hasOpenRequest: true })).toBe(true);
+    // For a staff request, an existing REQUESTED request hides eligibility
+    expect(
+      isLandlordFinancingEligible({ ...base, hasOpenRequest: true, forStaffRequest: true }),
+    ).toBe(false);
+
+    // Amount check: whole shillings (multiple of 100) within [minAmount, maxAmount]
+    expect(isValidLandlordFinancingAmount(500_000_00n, 100_000_00n, 1_000_000_00n)).toBe(true);
+    expect(isValidLandlordFinancingAmount(100_000_00n, 100_000_00n, 1_000_000_00n)).toBe(true);
+    expect(isValidLandlordFinancingAmount(1_000_000_00n, 100_000_00n, 1_000_000_00n)).toBe(true);
+    expect(isValidLandlordFinancingAmount(99_999_00n, 100_000_00n, 1_000_000_00n)).toBe(false);
+    expect(isValidLandlordFinancingAmount(1_000_001_00n, 100_000_00n, 1_000_000_00n)).toBe(false);
+    expect(isValidLandlordFinancingAmount(500_000_50n, 100_000_00n, 1_000_000_00n)).toBe(false);
+  });
+
+  // Slice 6, test 2: Landlord financing payload has exact §5 keys, no PII/staff/payTo, remittances12m filtered & sorted
+  it('slice 6 (2). landlord financing payload has exact §5 keys, no ID/KRA/payout/tenant/staff/payTo, remittances12m newest first', () => {
+    const data = buildLandlordFinancingReferralData({
+      name: 'Wanjiru Holdings Ltd',
+      landlordKind: 'COMPANY',
+      phone: '+254712000002',
+      email: 'accounts@wanjiru.example',
+      agencyName: 'Kilimani Estates',
+      agencyPhone: '+254700000000',
+      agencyEmail: 'office@kilimani.example',
+      requestedAmountMinor: 500_000_00n,
+      managedSince: '2025-03-01',
+      properties: 2,
+      units: 18,
+      occupiedUnits: 16,
+      remittances: [
+        { period: '2026-10', direction: 'TO_LANDLORD', status: 'PAID', net: 395_000_00n },
+        { period: '2026-11', direction: 'TO_LANDLORD', status: 'PAID', net: 410_000_00n },
+        // Excluded: draft, wrong direction, outside window
+        { period: '2026-12', direction: 'TO_LANDLORD', status: 'DRAFT', net: 420_000_00n },
+        { period: '2026-09', direction: 'FROM_LANDLORD', status: 'PAID', net: 50_000_00n },
+        { period: '2024-01', direction: 'TO_LANDLORD', status: 'PAID', net: 300_000_00n },
+      ],
+      windowPeriods: [
+        '2026-01',
+        '2026-02',
+        '2026-03',
+        '2026-04',
+        '2026-05',
+        '2026-06',
+        '2026-07',
+        '2026-08',
+        '2026-09',
+        '2026-10',
+        '2026-11',
+        '2026-12',
+      ],
+    });
+
+    expect(Object.keys(data).sort()).toEqual([
+      'agencyEmail',
+      'agencyName',
+      'agencyPhone',
+      'email',
+      'fullName',
+      'landlordKind',
+      'managedSince',
+      'occupiedUnits',
+      'phone',
+      'properties',
+      'remittances12m',
+      'requestedAmountMinor',
+      'units',
+    ]);
+    expect(data.remittances12m).toEqual([
+      { period: '2026-11', netMinor: 410_000_00 },
+      { period: '2026-10', netMinor: 395_000_00 },
+    ]);
+    const serialized = JSON.stringify(data);
+    expect(serialized).not.toContain('idNumber');
+    expect(serialized).not.toContain('kraPin');
+    expect(serialized).not.toContain('payout');
+    expect(serialized).not.toContain('payTo');
+    expect(serialized).not.toContain('tenant');
+    expect(serialized).not.toContain('requestedBy');
+  });
+
+  // Slice 6, test 3: Consent text & version
+  it('slice 6 (3). landlord financing consent text names agency, lender and every shared field; version is V1', () => {
+    expect(LANDLORD_FINANCING_CONSENT_VERSION).toBe('LANDLORD_FINANCING_CONSENT_V1');
+    const text = consentTextForLandlordFinancing('KodiAdvance Kenya', 'Kilimani Estates');
+    expect(text).toContain('Kilimani Estates');
+    expect(text).toContain('KodiAdvance Kenya');
+    expect(text).toContain('name, phone number, email address');
+    expect(text).toContain("whether I'm an individual or a company");
+    expect(text).toContain("the amount I'm asking for");
+    expect(text).toContain('when Kilimani Estates started managing my properties');
+    expect(text).toContain('how many properties and units Kilimani Estates manages for me');
+    expect(text).toContain('how many are let');
+    expect(text).toContain(
+      'net amount of each rent remittance Kilimani Estates paid me over the last 12 months',
+    );
+    expect(text).toContain("KodiHQ doesn't lend money");
+  });
+
+  // Slice 6, test 4: Landlord financing partner requires CBK licence and amount range
+  it('slice 6 (4). landlord financing partner requires CBK licence and amount range', () => {
+    const base = {
+      product: 'LANDLORD_FINANCING' as const,
+      connection: 'MANUAL' as const,
+      licenceAuthority: 'CBK' as const,
+      licenceNumber: 'CBK/DCP/009',
+      privacyPolicyUrl: 'https://lender.example/privacy',
+      lenderName: 'KodiAdvance Kenya',
+      costSummary: '3% per month',
+      repaymentTerms: 'Repay over 3 to 6 months',
+      minAmount: 100_000_00n,
+      maxAmount: 2_000_000_00n,
+      endpointUrl: null,
+      hasSigningSecret: false,
+    };
+    expect(checkPartnerEnableRequirements(base)).toEqual([]);
+
+    const badLicence = checkPartnerEnableRequirements({ ...base, licenceAuthority: 'IRA' });
+    expect(badLicence.map((i) => i.field)).toContain('licenceAuthority');
+
+    const badRange = checkPartnerEnableRequirements({ ...base, minAmount: 0n, maxAmount: 0n });
+    expect(badRange.map((i) => i.field)).toContain('minAmount');
   });
 });

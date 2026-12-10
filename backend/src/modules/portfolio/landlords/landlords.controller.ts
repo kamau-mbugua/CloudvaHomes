@@ -59,4 +59,30 @@ export class LandlordsController {
   async remove(@Param('id', ParseUUIDPipe) id: string) {
     await this.landlords.remove(id);
   }
+
+  /** Agency view of landlord financing availability and latest request (Phase 23, slice 6). */
+  @Get(':id/financing')
+  @RequirePermission('landlords:view')
+  async financing(@Param('id', ParseUUIDPipe) id: string) {
+    return ok(await this.landlords.getFinancing(id));
+  }
+
+  /** Suggest a rent advance to a landlord (Phase 23, slice 6; requires step-up). */
+  @Post(':id/financing-requests')
+  @HttpCode(201)
+  @RequirePermission('landlords:update')
+  async requestFinancing(@Param('id', ParseUUIDPipe) id: string) {
+    return ok(await this.landlords.requestFinancing(id));
+  }
+
+  /** Cancel an open landlord financing request (Phase 23, slice 6). */
+  @Post(':id/financing-requests/:requestId/cancel')
+  @HttpCode(200)
+  @RequirePermission('landlords:update')
+  async cancelFinancingRequest(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('requestId', ParseUUIDPipe) requestId: string,
+  ) {
+    return ok(await this.landlords.cancelFinancingRequest(id, requestId));
+  }
 }

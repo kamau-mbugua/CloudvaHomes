@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { AppError } from '../../../common/errors/app-error.js';
 import { toSkipTake } from '../../../common/http/pagination.js';
 import { paginated } from '../../../common/http/response.js';
@@ -6,7 +6,15 @@ import type { Landlord, Prisma } from '../../../generated/prisma/client.js';
 import { violatesUnique } from '../../../prisma/errors.js';
 import { DB, type Db, type Tx } from '../../../prisma/prisma.module.js';
 import { AuditService } from '../../audit/audit.service.js';
-import { orgContext } from '../../auth/decorators.js';
+import { orgContext, requireStepUp } from '../../auth/decorators.js';
+import { todayInNairobi } from '../../billing/billing-math.js';
+import { NotificationsService } from '../../notifications/notifications.service.js';
+import {
+  CONSENT_REQUEST_DAYS,
+  OPEN_LANDLORD_REFERRAL_STATUSES,
+  isLandlordFinancingEligible,
+} from '../../partners/partners.rules.js';
+import { lastMonths } from '../../tenant-portal/tenant-insights.js';
 import { nextCode } from '../codes.js';
 import { optionalEmail, requireAgency, requiredPhone, upper } from '../fields.js';
 import { IdNumbers } from '../id-numbers.js';
@@ -42,6 +50,7 @@ export class LandlordsService {
     @Inject(DB) private readonly db: Db,
     private readonly audit: AuditService,
     private readonly ids: IdNumbers,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
   private toLandlord(l: LandlordRow) {
@@ -182,12 +191,329 @@ export class LandlordsService {
       );
     }
     await this.db.$transaction(async (tx) => {
+      const [consentCount, reqCount, refCount] = await Promise.all([
+        tx.partnerConsent.count({ where: { landlordId: id } }),
+        tx.partnerConsentRequest.count({ where: { landlordId: id } }),
+        tx.referral.count({ where: { landlordId: id } }),
+      ]);
+      if (consentCount > 0 || reqCount > 0 || refCount > 0) {
+        throw AppError.conflict(
+          "This landlord has records that can't be deleted. Mark them inactive instead.",
+          'LANDLORD_HAS_RECORDS',
+        );
+      }
       await tx.landlord.delete({ where: { id } });
       await this.audit.record(
         { action: 'landlord.delete', entity: 'landlord', entityId: id, before: snapshot(l) },
         tx,
       );
     });
+  }
+
+  /**
+   * Phase 23, slice 6 (§7, §9, §10): agency view of landlord financing on the landlord's page.
+   * Returns only whether a new request is available and the latest agency request's status.
+   * Never exposes the lender's decision, amount, payment, or landlord-started referrals.
+   */
+  async getFinancing(id: string) {
+    await requireAgency(this.db);
+    const l = await this.find(id);
+    const windowPeriods = lastMonths(todayInNairobi(), 12);
+
+    const [orgProduct, partner, paidRemittances12m, openRefCount, openReqCount, latestRequest] =
+      await Promise.all([
+        this.db.orgFinancialProduct.findFirst({
+          where: { product: 'LANDLORD_FINANCING' },
+          select: { id: true },
+        }),
+        this.db.financialPartner.findFirst({
+          where: { product: 'LANDLORD_FINANCING', enabled: true },
+          select: { id: true },
+        }),
+        this.db.remittance.count({
+          where: {
+            landlordId: id,
+            direction: 'TO_LANDLORD',
+            status: 'PAID',
+            period: { in: windowPeriods },
+          },
+        }),
+        this.db.referral.count({
+          where: {
+            landlordId: id,
+            product: 'LANDLORD_FINANCING',
+            status: { in: [...OPEN_LANDLORD_REFERRAL_STATUSES] },
+          },
+        }),
+        this.db.partnerConsentRequest.count({
+          where: {
+            landlordId: id,
+            product: 'LANDLORD_FINANCING',
+            status: 'REQUESTED',
+          },
+        }),
+        this.db.partnerConsentRequest.findFirst({
+          where: { landlordId: id, product: 'LANDLORD_FINANCING' },
+          orderBy: [{ requestedAt: 'desc' }, { id: 'desc' }],
+          select: {
+            id: true,
+            status: true,
+            requestedAt: true,
+            expiresAt: true,
+            answeredAt: true,
+            partner: { select: { name: true, lenderName: true } },
+          },
+        }),
+      ]);
+
+    const available = isLandlordFinancingEligible({
+      orgKind: 'AGENCY',
+      orgProductEnabled: Boolean(orgProduct),
+      partnerEnabled: Boolean(partner),
+      landlordStatus: l.status,
+      hasPortalAccess: Boolean(l.userId),
+      hasPaidRemittance12m: paidRemittances12m > 0,
+      hasOpenReferral: openRefCount > 0,
+      hasOpenRequest: openReqCount > 0,
+      forStaffRequest: true,
+    });
+
+    return {
+      available,
+      request: latestRequest
+        ? {
+            id: latestRequest.id,
+            status: latestRequest.status,
+            lenderName: latestRequest.partner.lenderName || latestRequest.partner.name,
+            requestedAt: latestRequest.requestedAt.toISOString(),
+            expiresAt: latestRequest.expiresAt.toISOString(),
+            answeredAt: latestRequest.answeredAt ? latestRequest.answeredAt.toISOString() : null,
+          }
+        : null,
+    };
+  }
+
+  /**
+   * Phase 23, slice 6 (§7): agency staff suggest a rent advance to a landlord.
+   * Requires landlords:update, step-up code, agency org, and is audited.
+   */
+  async requestFinancing(id: string) {
+    requireStepUp();
+    await requireAgency(this.db);
+    const ctx = orgContext();
+    await this.find(id);
+    const windowPeriods = lastMonths(todayInNairobi(), 12);
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + CONSENT_REQUEST_DAYS * 86_400_000);
+
+    let created: {
+      id: string;
+      status: string;
+      requestedAt: Date;
+      expiresAt: Date;
+      answeredAt: Date | null;
+      lenderName: string;
+      userId: string | null;
+    };
+
+    try {
+      created = await this.db.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "landlords" WHERE id = ${id}::uuid FOR UPDATE`;
+
+        const [liveLandlord, orgProduct, partner, paidRemittances12m, openRefCount, openReqCount] =
+          await Promise.all([
+            tx.landlord.findUnique({
+              where: { id },
+              select: { status: true, userId: true },
+            }),
+            tx.orgFinancialProduct.findFirst({
+              where: { product: 'LANDLORD_FINANCING' },
+              select: { id: true },
+            }),
+            tx.financialPartner.findFirst({
+              where: { product: 'LANDLORD_FINANCING', enabled: true },
+              select: { id: true, name: true, lenderName: true },
+            }),
+            tx.remittance.count({
+              where: {
+                landlordId: id,
+                direction: 'TO_LANDLORD',
+                status: 'PAID',
+                period: { in: windowPeriods },
+              },
+            }),
+            tx.referral.count({
+              where: {
+                landlordId: id,
+                product: 'LANDLORD_FINANCING',
+                status: { in: [...OPEN_LANDLORD_REFERRAL_STATUSES] },
+              },
+            }),
+            tx.partnerConsentRequest.count({
+              where: {
+                landlordId: id,
+                product: 'LANDLORD_FINANCING',
+                status: 'REQUESTED',
+              },
+            }),
+          ]);
+
+        const ok =
+          liveLandlord &&
+          partner &&
+          isLandlordFinancingEligible({
+            orgKind: 'AGENCY',
+            orgProductEnabled: Boolean(orgProduct),
+            partnerEnabled: true,
+            landlordStatus: liveLandlord.status,
+            hasPortalAccess: Boolean(liveLandlord.userId),
+            hasPaidRemittance12m: paidRemittances12m > 0,
+            hasOpenReferral: openRefCount > 0,
+            hasOpenRequest: openReqCount > 0,
+            forStaffRequest: true,
+          });
+
+        if (!ok) {
+          throw AppError.conflict(
+            'Landlord financing is not available for this landlord right now.',
+            'LANDLORD_FINANCING_NOT_AVAILABLE',
+          );
+        }
+
+        const reqRow = await tx.partnerConsentRequest.create({
+          data: {
+            orgId: ctx.orgId,
+            landlordId: id,
+            tenantId: null,
+            tenancyId: null,
+            partnerId: partner.id,
+            product: 'LANDLORD_FINANCING',
+            requestedById: ctx.userId,
+            requestedAt: now,
+            expiresAt,
+            status: 'REQUESTED',
+          },
+        });
+
+        await this.audit.record(
+          {
+            action: 'landlord.financing.request',
+            entity: 'landlord',
+            entityId: id,
+            after: {
+              requestId: reqRow.id,
+              product: 'LANDLORD_FINANCING',
+              expiresAt: expiresAt.toISOString(),
+            },
+          },
+          tx,
+        );
+
+        return {
+          id: reqRow.id,
+          status: reqRow.status,
+          requestedAt: reqRow.requestedAt,
+          expiresAt: reqRow.expiresAt,
+          answeredAt: reqRow.answeredAt,
+          lenderName: partner.lenderName || partner.name,
+          userId: liveLandlord.userId,
+        };
+      });
+    } catch (err) {
+      if (violatesUnique(err, 'partner_consent_requests_landlord_open_uidx')) {
+        throw AppError.conflict(
+          'A financing request is already open for this landlord.',
+          'LANDLORD_FINANCING_NOT_AVAILABLE',
+        );
+      }
+      throw err;
+    }
+
+    // Notify landlord in-app + push (never SMS, §7).
+    if (created.userId && this.notifications) {
+      const org = await this.db.organization.findUnique({
+        where: { id: ctx.orgId },
+        select: { name: true },
+      });
+      const agencyName = org?.name ?? 'Your agency';
+      await this.notifications.notifyUser({
+        userId: created.userId,
+        orgId: ctx.orgId,
+        kind: 'PARTNER_CONSENT_REQUEST',
+        title: `${agencyName} suggests an advance against your rent from ${created.lenderName}`,
+        body: 'Open your owner portal to review what will be shared and agree or decline.',
+        actionUrl: '/owner',
+      });
+    }
+
+    return {
+      id: created.id,
+      status: created.status,
+      lenderName: created.lenderName,
+      requestedAt: created.requestedAt.toISOString(),
+      expiresAt: created.expiresAt.toISOString(),
+      answeredAt: created.answeredAt ? created.answeredAt.toISOString() : null,
+    };
+  }
+
+  /**
+   * Phase 23, slice 6 (§7): agency staff cancel an open REQUESTED financing request.
+   */
+  async cancelFinancingRequest(id: string, requestId: string) {
+    await requireAgency(this.db);
+    await this.find(id);
+    const now = new Date();
+
+    const result = await this.db.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<{ id: string; status: string }[]>`
+        SELECT id, status::text AS status
+        FROM "partner_consent_requests"
+        WHERE id = ${requestId}::uuid AND "landlordId" = ${id}::uuid
+        FOR UPDATE
+      `;
+      if (!locked[0]) {
+        throw AppError.notFound('Consent request');
+      }
+
+      const changed = await tx.partnerConsentRequest.updateMany({
+        where: { id: requestId, landlordId: id, status: 'REQUESTED' },
+        data: { status: 'CANCELLED', answeredAt: now },
+      });
+      if (changed.count === 0) {
+        throw AppError.conflict('This request is no longer open.', 'REQUEST_NOT_OPEN');
+      }
+
+      await this.audit.record(
+        {
+          action: 'landlord.financing.cancel',
+          entity: 'landlord',
+          entityId: id,
+          after: { requestId, status: 'CANCELLED' },
+        },
+        tx,
+      );
+
+      return tx.partnerConsentRequest.findUniqueOrThrow({
+        where: { id: requestId },
+        select: {
+          id: true,
+          status: true,
+          requestedAt: true,
+          expiresAt: true,
+          answeredAt: true,
+          partner: { select: { name: true, lenderName: true } },
+        },
+      });
+    });
+
+    return {
+      id: result.id,
+      status: result.status,
+      lenderName: result.partner.lenderName || result.partner.name,
+      requestedAt: result.requestedAt.toISOString(),
+      expiresAt: result.expiresAt.toISOString(),
+      answeredAt: result.answeredAt ? result.answeredAt.toISOString() : null,
+    };
   }
 
   private async find(id: string): Promise<LandlordRow> {

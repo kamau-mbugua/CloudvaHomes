@@ -502,7 +502,12 @@ export class PartnersService {
         const paymentReceived = r.paymentId !== null;
         const paymentReversed = Boolean(r.payment?.reversedBy);
         let notReceivedDays: number | null = null;
-        if (r.status === 'PAID' && !paymentReceived && r.paymentReportedAt) {
+        if (
+          r.status === 'PAID' &&
+          !paymentReceived &&
+          r.paymentReportedAt &&
+          r.product !== 'LANDLORD_FINANCING'
+        ) {
           const ageDays = Math.floor((now.getTime() - r.paymentReportedAt.getTime()) / 86_400_000);
           if (ageDays >= NOT_RECEIVED_THRESHOLD_DAYS) {
             notReceivedDays = ageDays;
@@ -857,7 +862,8 @@ export class PartnersService {
     ref: {
       id: string;
       orgId: string;
-      tenantId: string;
+      tenantId: string | null;
+      landlordId: string | null;
       partnerId: string;
       product: FinancialProduct;
       invoiceId: string | null;
@@ -921,13 +927,18 @@ export class PartnersService {
       referralPayloadContext(ref.orgId, ref.id),
     );
     const payload = JSON.parse(payloadJson) as ReferralPayloadData;
-    if (!('amountDueMinor' in payload)) {
+    const maxAmountDue =
+      'requestedAmountMinor' in payload
+        ? BigInt(payload.requestedAmountMinor)
+        : 'amountDueMinor' in payload
+          ? BigInt(payload.amountDueMinor)
+          : null;
+    if (maxAmountDue === null) {
       throw AppError.conflict(
         'Payment reporting does not apply to insurance referrals.',
         'PAYMENT_NOT_APPLICABLE',
       );
     }
-    const maxAmountDue = BigInt(payload.amountDueMinor);
     if (amountMinor > maxAmountDue) {
       throw AppError.fieldInvalid(
         'amount',
@@ -1041,32 +1052,50 @@ export class PartnersService {
       return this.applyPartnerPayment(fresh, dto, opts);
     }
 
-    // Attempt immediate payment link (catches paymentId unique violation outside $transaction).
-    const linked = await this.tryLinkReferralPayment(ref.id, opts.now);
+    // Attempt immediate payment link for tenant referrals only (landlord advances are paid directly).
+    const linked = ref.tenantId ? await this.tryLinkReferralPayment(ref.id, opts.now) : false;
 
-    // Send in-app + push notice (not SMS): "<lender> paid KES X to <org>" (§2).
-    const [tenant, org] = await Promise.all([
-      this.prisma.tenant.findUnique({
-        where: { id: ref.tenantId },
+    const lender = ref.partner.lenderName || ref.partner.name;
+    if (ref.landlordId) {
+      const landlord = await this.prisma.landlord.findUnique({
+        where: { id: ref.landlordId },
         select: { userId: true },
-      }),
-      this.prisma.organization.findUnique({
-        where: { id: ref.orgId },
-        select: { name: true },
-      }),
-    ]);
-    if (tenant?.userId) {
-      const lender = ref.partner.lenderName || ref.partner.name;
-      const orgName = org?.name ?? payload.organizationName;
-      await this.notifications.notifyUser({
-        userId: tenant.userId,
-        orgId: ref.orgId,
-        tenantId: ref.tenantId,
-        kind: 'PARTNER_REFERRAL_PAYMENT',
-        title: `${lender} paid KES ${formatKesMinor(amountMinor)} to ${orgName}`,
-        body: `Reference ${normalizedRef}. Open your portal to view your receipt once matched.`,
-        actionUrl: ref.invoiceId ? `/tenant/invoices/${ref.invoiceId}` : '/tenant',
       });
+      if (landlord?.userId) {
+        await this.notifications.notifyUser({
+          userId: landlord.userId,
+          orgId: ref.orgId,
+          kind: 'PARTNER_REFERRAL_PAYMENT',
+          title: `${lender} paid your advance`,
+          body: `${lender} reported a payment of KES ${formatKesMinor(amountMinor)} (ref ${normalizedRef}).`,
+          actionUrl: '/owner',
+        });
+      }
+    } else if (ref.tenantId) {
+      // Send in-app + push notice (not SMS): "<lender> paid KES X to <org>" (§2).
+      const [tenant, org] = await Promise.all([
+        this.prisma.tenant.findUnique({
+          where: { id: ref.tenantId },
+          select: { userId: true },
+        }),
+        this.prisma.organization.findUnique({
+          where: { id: ref.orgId },
+          select: { name: true },
+        }),
+      ]);
+      if (tenant?.userId) {
+        const orgName =
+          org?.name ?? ('organizationName' in payload ? payload.organizationName : 'your landlord');
+        await this.notifications.notifyUser({
+          userId: tenant.userId,
+          orgId: ref.orgId,
+          tenantId: ref.tenantId,
+          kind: 'PARTNER_REFERRAL_PAYMENT',
+          title: `${lender} paid KES ${formatKesMinor(amountMinor)} to ${orgName}`,
+          body: `Reference ${normalizedRef}. Open your portal to view your receipt once matched.`,
+          actionUrl: ref.invoiceId ? `/tenant/invoices/${ref.invoiceId}` : '/tenant',
+        });
+      }
     }
 
     return {
@@ -1091,7 +1120,7 @@ export class PartnersService {
     ref: {
       id: string;
       orgId: string;
-      tenantId: string;
+      tenantId: string | null;
       tenancyId: string | null;
       partnerId: string;
       product: FinancialProduct;
@@ -1269,7 +1298,7 @@ export class PartnersService {
         data: {
           orgId: ref.orgId,
           tenancyId: ref.tenancyId!,
-          tenantId: ref.tenantId,
+          tenantId: ref.tenantId!,
           partnerId: ref.partnerId,
           referralId: ref.id,
           product: ref.product,
@@ -1316,11 +1345,13 @@ export class PartnersService {
       return this.applyPartnerPolicy(fresh, dto, opts);
     }
 
-    const tenant = await this.prisma.tenant.findUnique({
-      where: { id: ref.tenantId },
-      select: { userId: true },
-    });
-    if (tenant?.userId) {
+    const tenant = ref.tenantId
+      ? await this.prisma.tenant.findUnique({
+          where: { id: ref.tenantId },
+          select: { userId: true },
+        })
+      : null;
+    if (tenant?.userId && ref.tenantId) {
       await this.notifications.notifyUser({
         userId: tenant.userId,
         orgId: ref.orgId,
@@ -1335,7 +1366,7 @@ export class PartnersService {
       });
     }
 
-    if (ref.product === 'RENT_GUARANTEE_INSURANCE') {
+    if (ref.product === 'RENT_GUARANTEE_INSURANCE' && ref.tenantId) {
       await this.notifyRentGuaranteeRequester(ref.id, ref.orgId, ref.tenantId, {
         kind: 'PARTNER_REFERRAL_POLICY',
         title: (where) =>
@@ -1518,7 +1549,7 @@ export class PartnersService {
             {
               id: string;
               orgId: string;
-              tenantId: string;
+              tenantId: string | null;
               status: string;
               paymentId: string | null;
               paymentReference: string | null;
@@ -1531,7 +1562,7 @@ export class PartnersService {
             FOR UPDATE
           `;
           const ref = lockedRows[0];
-          if (!ref || ref.status !== 'PAID' || ref.paymentId !== null) {
+          if (!ref || ref.status !== 'PAID' || ref.paymentId !== null || !ref.tenantId) {
             return ref?.paymentId !== null && ref?.paymentId !== undefined;
           }
           if (!ref.paymentReference || ref.paymentAmount === null || ref.paymentAmount <= 0n) {
@@ -1802,7 +1833,8 @@ export class PartnersService {
     ref: {
       id: string;
       orgId: string;
-      tenantId: string;
+      tenantId: string | null;
+      landlordId: string | null;
       partnerId: string;
       invoiceId: string | null;
       product: FinancialProduct;
@@ -1900,10 +1932,28 @@ export class PartnersService {
     }
 
     // Notify recipient in-app + push (never SMS).
-    // Plan review change 2: for RENT_GUARANTEE_INSURANCE, notify the requester (only while still
-    // an active member of the organisation), NOT the tenant.
     const lender = ref.partner.lenderName || ref.partner.name;
-    if (ref.product === 'RENT_GUARANTEE_INSURANCE') {
+    if (ref.landlordId) {
+      const landlord = await this.prisma.landlord.findUnique({
+        where: { id: ref.landlordId },
+        select: { userId: true },
+      });
+      if (landlord?.userId) {
+        await this.notifications.notifyUser({
+          userId: landlord.userId,
+          orgId: ref.orgId,
+          kind: 'PARTNER_REFERRAL_DECISION',
+          title: `${lender} answered your advance request`,
+          body:
+            dto.status === 'APPROVED'
+              ? `${lender} approved your advance request. Open your owner portal to continue.`
+              : dto.status === 'DECLINED'
+                ? `${lender} declined your advance request.`
+                : `Your advance request with ${lender} has expired.`,
+          actionUrl: '/owner',
+        });
+      }
+    } else if (ref.product === 'RENT_GUARANTEE_INSURANCE' && ref.tenantId) {
       await this.notifyRentGuaranteeRequester(ref.id, ref.orgId, ref.tenantId, {
         kind: 'PARTNER_REFERRAL_DECISION',
         title: (where) => `${lender} answered your rent-guarantee request for ${where}`,
@@ -1914,7 +1964,7 @@ export class PartnersService {
               ? `${lender} declined the rent-guarantee request.`
               : `The rent-guarantee request with ${lender} has expired.`,
       });
-    } else {
+    } else if (ref.tenantId) {
       const tenant = await this.prisma.tenant.findUnique({
         where: { id: ref.tenantId },
         select: { userId: true },
@@ -1971,7 +2021,7 @@ export class PartnersService {
         },
       }),
     );
-    if (!req?.requestedById) return;
+    if (!req?.requestedById || !req.tenancy) return;
 
     const activeMember = await this.prisma.membership.findFirst({
       where: { orgId, userId: req.requestedById, status: 'ACTIVE' },
@@ -1995,8 +2045,12 @@ export class PartnersService {
   // -------------------------------------------------------------------------
 
   async getOrgFinancialProducts() {
-    orgContext();
-    const [enabledPartners, orgProducts] = await Promise.all([
+    const ctx = orgContext();
+    const [org, enabledPartners, orgProducts] = await Promise.all([
+      this.db.organization.findUniqueOrThrow({
+        where: { id: ctx.orgId },
+        select: { kind: true },
+      }),
       this.prisma.financialPartner.findMany({
         where: { enabled: true },
         select: { product: true, lenderName: true, name: true },
@@ -2007,17 +2061,32 @@ export class PartnersService {
     ]);
 
     const enabledByOrg = new Map(orgProducts.map((p) => [p.product, p.enabledAt]));
-    return enabledPartners.map((partner) => ({
-      product: partner.product,
-      partnerName: partner.lenderName || partner.name,
-      enabled: enabledByOrg.has(partner.product),
-      enabledAt: enabledByOrg.get(partner.product)?.toISOString() ?? null,
-    }));
+    return enabledPartners
+      .filter((partner) => partner.product !== 'LANDLORD_FINANCING' || org.kind === 'AGENCY')
+      .map((partner) => ({
+        product: partner.product,
+        partnerName: partner.lenderName || partner.name,
+        enabled: enabledByOrg.has(partner.product),
+        enabledAt: enabledByOrg.get(partner.product)?.toISOString() ?? null,
+      }));
   }
 
   async setOrgFinancialProduct(dto: PutOrgFinancialProductDto) {
     requireStepUp();
     const ctx = orgContext();
+
+    if (dto.product === 'LANDLORD_FINANCING') {
+      const org = await this.db.organization.findUniqueOrThrow({
+        where: { id: ctx.orgId },
+        select: { kind: true },
+      });
+      if (org.kind !== 'AGENCY') {
+        throw AppError.fieldInvalid(
+          'product',
+          'Landlord financing is only available for letting agencies.',
+        );
+      }
+    }
 
     if (dto.enabled) {
       const activePartner = await this.prisma.financialPartner.findFirst({

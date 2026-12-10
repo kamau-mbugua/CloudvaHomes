@@ -25,14 +25,17 @@ import {
   RequirePermission,
 } from '../auth/decorators.js';
 import { JobsGuard } from '../jobs/job-auth.js';
+import { LandlordPartnersService } from './landlord-partners.service.js';
 import { PartnerApiGuard, type PartnerRequest } from './partner-api.guard.js';
 import { PartnerReferralsJobService } from './partner-referrals-job.service.js';
 import {
   CancelReferralPolicyDto,
   CommissionReportQueryDto,
+  CreateOwnerReferralDto,
   CreatePartnerDto,
   CreateTenantReferralDto,
   ListReferralsQueryDto,
+  PreviewOwnerPartnerOfferQueryDto,
   PreviewPartnerOfferQueryDto,
   PutOrgFinancialProductDto,
   RecordReferralOutcomeDto,
@@ -233,6 +236,68 @@ export class TenantPartnerOffersController {
     @Param('consentId', new ParseUUIDPipe()) consentId: string,
   ) {
     return ok(await this.tenantPartners.withdrawConsent(id, consentId));
+  }
+}
+
+/**
+ * Owner-portal partner offers and consent routes (`/api/v1/owner/landlords/:id/...`).
+ * Authorised exclusively via `OwnerService.as` (landlord ownership), keeping every other
+ * owner-portal route strictly read-only.
+ */
+@ApiTags('Owner portal — Partner offers')
+@ApiBearerAuth()
+@Controller('owner/landlords')
+export class OwnerPartnerOffersController {
+  constructor(private readonly landlordPartners: LandlordPartnersService) {}
+
+  @Get(':id/partner-offers')
+  async listOffers(@Param('id', new ParseUUIDPipe()) id: string) {
+    return ok(await this.landlordPartners.listOffers(id));
+  }
+
+  @Get(':id/partner-offers/preview')
+  async previewOffer(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Query() q: PreviewOwnerPartnerOfferQueryDto,
+  ) {
+    return ok(await this.landlordPartners.previewOffer(id, q));
+  }
+
+  @Post(':id/partner-offers/referrals')
+  async createReferral(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: CreateOwnerReferralDto,
+    @Req() req: Request,
+  ) {
+    return ok(
+      await this.landlordPartners.createReferral(id, dto, {
+        ip: req.ip ?? null,
+        userAgent: req.get('user-agent') ?? null,
+      }),
+    );
+  }
+
+  @Post(':id/partner-offers/requests/:requestId/decline')
+  @HttpCode(200)
+  async declineConsentRequest(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Param('requestId', new ParseUUIDPipe()) requestId: string,
+  ) {
+    return ok(await this.landlordPartners.declineConsentRequest(id, requestId));
+  }
+
+  @Get(':id/partner-consents')
+  async listConsents(@Param('id', new ParseUUIDPipe()) id: string) {
+    return ok(await this.landlordPartners.listConsents(id));
+  }
+
+  @Post(':id/partner-consents/:consentId/withdraw')
+  @HttpCode(200)
+  async withdrawConsent(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Param('consentId', new ParseUUIDPipe()) consentId: string,
+  ) {
+    return ok(await this.landlordPartners.withdrawConsent(id, consentId));
   }
 }
 

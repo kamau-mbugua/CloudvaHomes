@@ -13,10 +13,15 @@ export const RENT_ADVANCE_CONSENT_VERSION = 'RENT_ADVANCE_CONSENT_V2';
 export const DEPOSIT_FINANCING_CONSENT_VERSION = 'DEPOSIT_FINANCING_CONSENT_V1';
 export const CONTENTS_INSURANCE_CONSENT_VERSION = 'CONTENTS_INSURANCE_CONSENT_V1';
 export const RENT_GUARANTEE_CONSENT_VERSION = 'RENT_GUARANTEE_CONSENT_V1';
+export const LANDLORD_FINANCING_CONSENT_VERSION = 'LANDLORD_FINANCING_CONSENT_V1';
 export const DEPOSIT_FINANCING_WINDOW_DAYS = 30;
 export const CONTENTS_INSURANCE_RENEWAL_DAYS = 30;
 export const CONSENT_REQUEST_DAYS = 14;
-export const LOAN_PRODUCTS: readonly FinancialProduct[] = ['RENT_ADVANCE', 'DEPOSIT_FINANCING'];
+export const LOAN_PRODUCTS: readonly FinancialProduct[] = [
+  'RENT_ADVANCE',
+  'DEPOSIT_FINANCING',
+  'LANDLORD_FINANCING',
+];
 export const INSURANCE_PRODUCTS: readonly FinancialProduct[] = [
   'CONTENTS_INSURANCE',
   'RENT_GUARANTEE_INSURANCE',
@@ -31,6 +36,12 @@ export const OPEN_REFERRAL_STATUSES: readonly ReferralStatus[] = [
   'PAID',
 ];
 export const OPEN_INSURANCE_REFERRAL_STATUSES: readonly ReferralStatus[] = [
+  'PENDING',
+  'SENT',
+  'APPROVED',
+];
+/** Plan review change 1 (slice 6): landlord referrals are open while PENDING, SENT or APPROVED (not PAID). */
+export const OPEN_LANDLORD_REFERRAL_STATUSES: readonly ReferralStatus[] = [
   'PENDING',
   'SENT',
   'APPROVED',
@@ -137,11 +148,28 @@ export interface RentGuaranteeReferralData {
   };
 }
 
+export interface LandlordFinancingReferralData {
+  fullName: string;
+  landlordKind: 'INDIVIDUAL' | 'COMPANY';
+  phone: string;
+  email: string | null;
+  agencyName: string;
+  agencyPhone: string;
+  agencyEmail: string;
+  requestedAmountMinor: number;
+  managedSince: string; // YYYY-MM-DD
+  properties: number;
+  units: number;
+  occupiedUnits: number;
+  remittances12m: { period: string; netMinor: number }[];
+}
+
 export type ReferralPayloadData =
   | RentAdvanceReferralData
   | DepositFinancingReferralData
   | ContentsInsuranceReferralData
-  | RentGuaranteeReferralData;
+  | RentGuaranteeReferralData
+  | LandlordFinancingReferralData;
 
 export type InsurancePolicyStatus = 'ACTIVE' | 'EXPIRED' | 'CANCELLED';
 
@@ -193,10 +221,22 @@ export function consentTextForRentGuarantee(insurerName: string, organizationNam
   );
 }
 
+export function consentTextForLandlordFinancing(lenderName: string, agencyName: string): string {
+  return (
+    `I agree that KodiHQ may share my name, phone number, email address, whether I'm an individual ` +
+    `or a company, the amount I'm asking for, when ${agencyName} started managing my properties, ` +
+    `how many properties and units ${agencyName} manages for me and how many are let, and the net amount ` +
+    `of each rent remittance ${agencyName} paid me over the last 12 months with ${lenderName} so they ` +
+    `can offer me an advance. KodiHQ doesn't lend money. ${lenderName} handles my details under its ` +
+    `own privacy policy and sets its own terms.`
+  );
+}
+
 export function consentVersionForProduct(product: FinancialProduct): string {
   if (product === 'DEPOSIT_FINANCING') return DEPOSIT_FINANCING_CONSENT_VERSION;
   if (product === 'CONTENTS_INSURANCE') return CONTENTS_INSURANCE_CONSENT_VERSION;
   if (product === 'RENT_GUARANTEE_INSURANCE') return RENT_GUARANTEE_CONSENT_VERSION;
+  if (product === 'LANDLORD_FINANCING') return LANDLORD_FINANCING_CONSENT_VERSION;
   return RENT_ADVANCE_CONSENT_VERSION;
 }
 
@@ -209,6 +249,9 @@ export function consentTextForProduct(
   if (product === 'CONTENTS_INSURANCE') return consentTextForContentsInsurance(lenderName);
   if (product === 'RENT_GUARANTEE_INSURANCE') {
     return consentTextForRentGuarantee(lenderName, organizationName ?? '');
+  }
+  if (product === 'LANDLORD_FINANCING') {
+    return consentTextForLandlordFinancing(lenderName, organizationName ?? '');
   }
   return consentTextForRentAdvance(lenderName);
 }
@@ -455,6 +498,97 @@ export function buildRentGuaranteeReferralData(input: {
       paidLate: input.figures.late,
       unpaid: input.figures.unpaid,
     },
+  };
+}
+
+/**
+ * Eligibility check for landlord financing (§3 + Plan review change 1).
+ * `hasOpenRequest` only blocks staff requests (a landlord can still answer their own request or
+ * start directly when `forStaffRequest` is false).
+ */
+export function isLandlordFinancingEligible(params: {
+  orgKind: string;
+  orgProductEnabled: boolean;
+  partnerEnabled: boolean;
+  landlordStatus: string;
+  hasPortalAccess: boolean;
+  hasPaidRemittance12m: boolean;
+  hasOpenReferral: boolean;
+  hasOpenRequest?: boolean;
+  forStaffRequest?: boolean;
+}): boolean {
+  if (params.orgKind !== 'AGENCY') return false;
+  if (!params.orgProductEnabled) return false;
+  if (!params.partnerEnabled) return false;
+  if (params.landlordStatus !== 'ACTIVE') return false;
+  if (!params.hasPortalAccess) return false;
+  if (!params.hasPaidRemittance12m) return false;
+  if (params.hasOpenReferral) return false;
+  if (params.forStaffRequest && params.hasOpenRequest) return false;
+  return true;
+}
+
+/**
+ * Plan review change 3: amount is in minor units, must be whole shillings (multiple of 100)
+ * and within [minAmount, maxAmount].
+ */
+export function isValidLandlordFinancingAmount(
+  amountMinor: bigint,
+  minAmount: bigint,
+  maxAmount: bigint,
+): boolean {
+  if (amountMinor <= 0n) return false;
+  if (amountMinor % 100n !== 0n) return false;
+  if (amountMinor < minAmount || amountMinor > maxAmount) return false;
+  return true;
+}
+
+/**
+ * Single builder for landlord-financing preview and encrypted referral payload (§5).
+ * Never sends ID number, KRA PIN, payout details, tenant/staff data, or payTo.
+ * `remittances12m` includes only PAID TO_LANDLORD remittances in `windowPeriods`, newest first.
+ */
+export function buildLandlordFinancingReferralData(input: {
+  name: string;
+  landlordKind: 'INDIVIDUAL' | 'COMPANY';
+  phone: string;
+  email: string | null;
+  agencyName: string;
+  agencyPhone: string;
+  agencyEmail: string;
+  requestedAmountMinor: bigint;
+  managedSince: string; // YYYY-MM-DD
+  properties: number;
+  units: number;
+  occupiedUnits: number;
+  windowPeriods: readonly string[];
+  remittances: readonly {
+    period: string;
+    direction: string;
+    status: string;
+    net: bigint;
+  }[];
+}): LandlordFinancingReferralData {
+  const windowSet = new Set(input.windowPeriods);
+  const remittances12m = input.remittances
+    .filter((r) => r.status === 'PAID' && r.direction === 'TO_LANDLORD' && windowSet.has(r.period))
+    .sort((a, b) => b.period.localeCompare(a.period))
+    .map((r) => ({ period: r.period, netMinor: Number(r.net) }));
+
+  return {
+    fullName: input.name,
+    landlordKind: input.landlordKind,
+    phone: input.phone,
+    email: input.email ?? null,
+    agencyName: input.agencyName,
+    agencyPhone: input.agencyPhone,
+    agencyEmail: input.agencyEmail,
+    requestedAmountMinor: Number(input.requestedAmountMinor),
+    managedSince: input.managedSince,
+    properties: input.properties,
+    units: input.units,
+    occupiedUnits: input.occupiedUnits,
+    remittances12m,
   };
 }
 
@@ -753,7 +887,7 @@ export function computeCommission(
 export function isPaymentLinkable(
   referral: {
     orgId: string;
-    tenantId: string;
+    tenantId: string | null;
     paymentReference: string | null;
     paymentAmount: bigint | null;
   },
@@ -767,6 +901,7 @@ export function isPaymentLinkable(
     linkedReferralId: string | null;
   },
 ): boolean {
+  if (!referral.tenantId) return false;
   if (payment.orgId !== referral.orgId) return false;
   if (payment.tenantId !== referral.tenantId) return false;
   if (!referral.paymentReference || !payment.reference) return false;

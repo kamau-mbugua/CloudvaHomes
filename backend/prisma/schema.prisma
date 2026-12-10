@@ -370,9 +370,12 @@ model Landlord {
 
   organization Organization          @relation(fields: [orgId], references: [id], onDelete: Cascade)
   properties   Property[]
-  agreements   ManagementAgreement[]
-  ledger       LandlordLedgerEntry[]
-  remittances  Remittance[]
+  agreements             ManagementAgreement[]
+  ledger                 LandlordLedgerEntry[]
+  remittances            Remittance[]
+  partnerConsents        PartnerConsent[]
+  referrals              Referral[]
+  partnerConsentRequests PartnerConsentRequest[]
 
   @@unique([orgId, code])
   @@unique([orgId, idNumberIndex])
@@ -4161,6 +4164,7 @@ enum FinancialProduct {
   DEPOSIT_FINANCING
   CONTENTS_INSURANCE
   RENT_GUARANTEE_INSURANCE
+  LANDLORD_FINANCING
 }
 
 enum PartnerConsentRequestStatus {
@@ -4251,7 +4255,8 @@ model PartnerConsent {
   id          String           @id @default(uuid(7)) @db.Uuid
   orgId       String           @db.Uuid
   userId      String           @db.Uuid
-  tenantId    String           @db.Uuid
+  tenantId    String?          @db.Uuid
+  landlordId  String?          @db.Uuid
   partnerId   String           @db.Uuid
   product     FinancialProduct
   textVersion String
@@ -4262,18 +4267,23 @@ model PartnerConsent {
   withdrawnAt DateTime?
 
   partner   FinancialPartner @relation(fields: [partnerId], references: [id], onDelete: Restrict)
+  landlord  Landlord?        @relation(fields: [landlordId], references: [id], onDelete: Restrict)
   referrals Referral[]
 
+  // + check constraint (raw migration): exactly one of tenantId or landlordId is set
   @@index([orgId, tenantId, givenAt])
+  @@index([orgId, landlordId, givenAt])
   @@index([userId, tenantId])
+  @@index([userId, landlordId])
   @@map("partner_consents")
 }
 
-/// Rent-advance (and future product) referral (org-scoped; never exposed to org staff).
+/// Financial partner referral for a tenant or landlord (org-scoped; never exposed to org staff).
 model Referral {
   id                            String           @id @default(uuid(7)) @db.Uuid
   orgId                         String           @db.Uuid
-  tenantId                      String           @db.Uuid
+  tenantId                      String?          @db.Uuid
+  landlordId                    String?          @db.Uuid
   partnerId                     String           @db.Uuid
   product                       FinancialProduct
   consentId                     String           @db.Uuid
@@ -4308,17 +4318,20 @@ model Referral {
   createdAt                     DateTime          @default(now())
   updatedAt                     DateTime          @updatedAt
 
-  partner         FinancialPartner @relation(fields: [partnerId], references: [id], onDelete: Restrict)
-  consent         PartnerConsent   @relation(fields: [consentId], references: [id], onDelete: Restrict)
-  payment         Payment?         @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  partner               FinancialPartner       @relation(fields: [partnerId], references: [id], onDelete: Restrict)
+  consent               PartnerConsent         @relation(fields: [consentId], references: [id], onDelete: Restrict)
+  payment               Payment?               @relation(fields: [paymentId], references: [id], onDelete: Restrict)
   tenancy               Tenancy?               @relation(fields: [tenancyId], references: [id], onDelete: Restrict)
+  landlord              Landlord?              @relation(fields: [landlordId], references: [id], onDelete: Restrict)
   insurancePolicy       InsurancePolicy?
   partnerConsentRequest PartnerConsentRequest?
 
-  // + check constraint (raw migration): exactly one of invoiceId or tenancyId is set
+  // + check constraint (raw migration): tenant+XOR(invoiceId,tenancyId) OR landlord+null/null
   // + partial unique (raw migration): at most one open referral (PENDING, SENT, APPROVED, PAID) per tenant+invoice
   // + partial unique (raw migration): at most one open insurance referral (PENDING, SENT, APPROVED) per tenant+tenancy+product
+  // + partial unique (raw migration): at most one open landlord referral (PENDING, SENT, APPROVED) per landlord+product
   @@index([orgId, tenantId, createdAt])
+  @@index([orgId, landlordId, createdAt])
   @@index([orgId, tenancyId])
   @@index([partnerId, status, createdAt])
   @@index([status, nextAttemptAt, lockedUntil])
@@ -4357,12 +4370,13 @@ model InsurancePolicy {
   @@map("insurance_policies")
 }
 
-/// Organisation's request for a tenant's agreement to share records with an insurer (org-scoped).
+/// Organisation's request for a tenant's or landlord's agreement to share records with a partner (org-scoped).
 model PartnerConsentRequest {
   id            String                      @id @default(uuid(7)) @db.Uuid
   orgId         String                      @db.Uuid
-  tenancyId     String                      @db.Uuid
-  tenantId      String                      @db.Uuid
+  tenancyId     String?                     @db.Uuid
+  tenantId      String?                     @db.Uuid
+  landlordId    String?                     @db.Uuid
   partnerId     String                      @db.Uuid
   product       FinancialProduct
   requestedById String?                     @db.Uuid
@@ -4374,15 +4388,19 @@ model PartnerConsentRequest {
   createdAt     DateTime                    @default(now())
   updatedAt     DateTime                    @updatedAt
 
-  tenancy     Tenancy          @relation(fields: [tenancyId], references: [id], onDelete: Restrict)
-  tenant      Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  tenancy     Tenancy?         @relation(fields: [tenancyId], references: [id], onDelete: Restrict)
+  tenant      Tenant?          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  landlord    Landlord?        @relation(fields: [landlordId], references: [id], onDelete: Restrict)
   partner     FinancialPartner @relation(fields: [partnerId], references: [id], onDelete: Restrict)
   requestedBy User?            @relation("PartnerConsentRequester", fields: [requestedById], references: [id], onDelete: SetNull)
   referral    Referral?        @relation(fields: [referralId], references: [id], onDelete: Restrict)
 
-  // + partial unique (raw migration): one REQUESTED request per tenancy and product
+  // + check constraint (raw migration): (tenantId+tenancyId) XOR landlordId
+  // + partial unique (raw migration): one REQUESTED request per tenancy+product, and one per landlord+product
   @@index([orgId, tenancyId, product, createdAt])
+  @@index([orgId, landlordId, product, createdAt])
   @@index([tenantId, status])
+  @@index([landlordId, status])
   @@index([status, expiresAt])
   @@map("partner_consent_requests")
 }

@@ -156,7 +156,9 @@ function OrganizationDetail({ org }: { org: PlatformOrganization }) {
                         ? 'Contents insurance'
                         : p === 'RENT_GUARANTEE_INSURANCE'
                           ? 'Rent guarantee'
-                          : p,
+                          : p === 'LANDLORD_FINANCING'
+                            ? 'Landlord financing'
+                            : p,
                 )
                 .join(', ')
             : 'None'}

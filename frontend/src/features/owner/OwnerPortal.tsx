@@ -20,6 +20,7 @@ import {
 import { PAYOUT_METHOD } from '../agency/labels';
 import type { OwnerWorkOrderItem } from '../agency/types';
 import { ArrearsSummary, BalanceTiles, MonthRangeBar, OccupancySummary, PayoutCards, StatementView } from '../agency/ui';
+import { OwnerDashboardPartnerOffers } from './OwnerPartnerOffers';
 
 /**
  * The owner portal (`/owner`): a landlord of an agency sees their own figures, read only.
@@ -89,6 +90,8 @@ export function OwnerOverviewPage() {
       </section>
 
       <OwnerRepairsSection landlordId={owner.landlordId} agencyName={org.name} />
+
+      <OwnerDashboardPartnerOffers landlordId={owner.landlordId} />
 
       {d.occupancy && d.occupancy.rows.length > 0 ? <OccupancySummary report={d.occupancy} title="Your properties" /> : null}
       {d.arrears ? <ArrearsSummary arrears={d.arrears} /> : null}

@@ -308,3 +308,31 @@ export class CancelReferralPolicyDto {
   @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'cancelledOn must be a YYYY-MM-DD date' })
   cancelledOn!: string;
 }
+
+export class PreviewOwnerPartnerOfferQueryDto {
+  @IsEnum(FinancialProduct)
+  product!: FinancialProduct;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  amount!: number;
+
+  @IsOptional()
+  @IsUUID()
+  requestId?: string;
+}
+
+export class CreateOwnerReferralDto {
+  @IsEnum(FinancialProduct)
+  product!: FinancialProduct;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  amount!: number;
+
+  @IsOptional()
+  @IsUUID()
+  requestId?: string;
+}
