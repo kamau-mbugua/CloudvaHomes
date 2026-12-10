@@ -127,3 +127,76 @@ export interface AccountingLocksResponse {
   pending: PeriodLockEventView | null;
   events: PeriodLockEventView[];
 }
+
+export type QuickBooksConnectionStatus = 'CONNECTED' | 'NEEDS_RECONNECT' | 'DISCONNECTED';
+export type QuickBooksSyncTrigger = 'SCHEDULED' | 'MANUAL';
+export type QuickBooksSyncAction = 'CREATED' | 'UPDATED' | 'DELETED' | 'FAILED';
+
+export interface QuickBooksConnectionView {
+  id: string;
+  provider: 'QUICKBOOKS';
+  companyName: string;
+  status: QuickBooksConnectionStatus;
+  syncFrom: string;
+  syncRequestedAt: string | null;
+  running: boolean;
+  lastRunAt: string | null;
+  lastError: string | null;
+  createdAt: string;
+}
+
+export interface QuickBooksAccountRowView {
+  code: string;
+  name: string;
+  type: AccountType;
+  externalId: string | null;
+  externalName: string | null;
+}
+
+export interface QuickBooksExternalAccountView {
+  id: string;
+  name: string;
+  acctNum: string | null;
+  accountType: string;
+  active: boolean;
+}
+
+export interface QuickBooksMonthView {
+  period: string;
+  completedAt: string | null;
+  locked: boolean;
+}
+
+export interface QuickBooksRunView {
+  id: string;
+  trigger: QuickBooksSyncTrigger;
+  startedById: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+  created: number;
+  updated: number;
+  deleted: number;
+  failed: number;
+  error: string | null;
+}
+
+export interface QuickBooksEventView {
+  id: string;
+  day: string;
+  action: QuickBooksSyncAction;
+  message: string | null;
+  createdAt: string;
+}
+
+export interface QuickBooksStatusResponse {
+  available: boolean;
+  connection: QuickBooksConnectionView | null;
+  accounts: QuickBooksAccountRowView[];
+  months: QuickBooksMonthView[];
+  runs: QuickBooksRunView[];
+}
+
+export interface QuickBooksRunEventsResponse {
+  run: QuickBooksRunView;
+  events: QuickBooksEventView[];
+}

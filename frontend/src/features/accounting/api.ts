@@ -11,6 +11,11 @@ import type {
   IifDateOrder,
   JournalExportsResponse,
   JournalResponse,
+  QuickBooksAccountRowView,
+  QuickBooksConnectionView,
+  QuickBooksExternalAccountView,
+  QuickBooksRunEventsResponse,
+  QuickBooksStatusResponse,
   TrialBalanceResponse,
 } from './types';
 import type { ApprovalRuleSummary } from '../approvals/approvalRules';
@@ -22,6 +27,9 @@ export const accountingKeys = {
   trialBalance: (period: string) => ['accounting', 'trial-balance', period] as const,
   exports: (period: string) => ['accounting', 'exports', period] as const,
   locks: ['accounting', 'locks'] as const,
+  quickbooks: ['accounting', 'quickbooks'] as const,
+  quickbooksExternalAccounts: ['accounting', 'quickbooks', 'external-accounts'] as const,
+  quickbooksRun: (id: string) => ['accounting', 'quickbooks', 'runs', id] as const,
 };
 
 export function accountingErrorMessage(error: unknown): string {
@@ -187,6 +195,151 @@ export function useRejectUnlock() {
         queryClient.invalidateQueries({ queryKey: accountingKeys.all }),
         queryClient.invalidateQueries({ queryKey: ['approvals'] }),
       ]);
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// QuickBooks Online sync (Phase 24, slice 5)
+// ---------------------------------------------------------------------------
+
+export function useQuickBooksStatus(enabled = true) {
+  return useQuery({
+    queryKey: accountingKeys.quickbooks,
+    queryFn: () => api.get<DataEnvelope<QuickBooksStatusResponse>>('/accounting/quickbooks'),
+    enabled,
+  });
+}
+
+export function useQuickBooksExternalAccounts(enabled = false) {
+  return useQuery({
+    queryKey: accountingKeys.quickbooksExternalAccounts,
+    queryFn: () =>
+      api.get<DataEnvelope<{ accounts: QuickBooksExternalAccountView[] }>>(
+        '/accounting/quickbooks/external-accounts',
+      ),
+    enabled,
+  });
+}
+
+export function useQuickBooksRunEvents(runId: string | null) {
+  return useQuery({
+    queryKey: accountingKeys.quickbooksRun(runId ?? ''),
+    queryFn: () =>
+      api.get<DataEnvelope<QuickBooksRunEventsResponse>>(
+        `/accounting/quickbooks/runs/${encodeURIComponent(runId!)}`,
+      ),
+    enabled: Boolean(runId),
+  });
+}
+
+export function useQuickBooksConnect() {
+  return useMutation({
+    mutationFn: (body: { syncFrom?: string }) =>
+      api.post<DataEnvelope<{ url: string }>>('/accounting/quickbooks/connect', body, {
+        stepUp: true,
+      }),
+  });
+}
+
+export function useQuickBooksCallback() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { code: string; state: string; realmId: string }) =>
+      api.post<DataEnvelope<{ connection: QuickBooksConnectionView }>>(
+        '/accounting/quickbooks/callback',
+        body,
+      ),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: accountingKeys.quickbooks });
+    },
+  });
+}
+
+export function useQuickBooksUpdateSettings() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { syncFrom: string }) =>
+      api.put<DataEnvelope<{ connection: QuickBooksConnectionView }>>(
+        '/accounting/quickbooks/settings',
+        body,
+      ),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: accountingKeys.quickbooks });
+    },
+  });
+}
+
+export function useQuickBooksSaveAccounts() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { links: { code: string; externalId: string | null }[] }) =>
+      api.put<DataEnvelope<{ accounts: QuickBooksAccountRowView[] }>>(
+        '/accounting/quickbooks/accounts',
+        body,
+      ),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: accountingKeys.quickbooks });
+    },
+  });
+}
+
+export function useQuickBooksMatchAccounts() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      api.post<DataEnvelope<{ matchedCount: number; accounts: QuickBooksAccountRowView[] }>>(
+        '/accounting/quickbooks/accounts/match',
+        {},
+      ),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: accountingKeys.quickbooks });
+    },
+  });
+}
+
+export function useQuickBooksCreateMissingAccounts() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      api.post<
+        DataEnvelope<{
+          createdCount: number;
+          errors: { code: string; name: string; message: string }[];
+          accounts: QuickBooksAccountRowView[];
+        }>
+      >('/accounting/quickbooks/accounts/create', {}),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: accountingKeys.quickbooks }),
+        queryClient.invalidateQueries({ queryKey: accountingKeys.quickbooksExternalAccounts }),
+      ]);
+    },
+  });
+}
+
+export function useQuickBooksSync() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { period?: string }) =>
+      api.post<DataEnvelope<{ queued: boolean }>>('/accounting/quickbooks/sync', body),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: accountingKeys.quickbooks });
+    },
+  });
+}
+
+export function useQuickBooksDisconnect() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      api.post<DataEnvelope<{ disconnected: boolean }>>(
+        '/accounting/quickbooks/disconnect',
+        {},
+        { stepUp: true },
+      ),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: accountingKeys.quickbooks });
     },
   });
 }

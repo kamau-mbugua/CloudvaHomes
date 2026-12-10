@@ -21,4 +21,5 @@
 0     7  *   *   *    /usr/local/bin/job.sh stays-daily
 0     8  *   *   *    /usr/local/bin/job.sh caretaker-daily
 */15  *  *   *   *    /usr/local/bin/job.sh maintenance-late
+*/5   *  *   *   *    /usr/local/bin/job.sh accounting-sync
 45    2  *   *   *    /usr/local/bin/backup.sh

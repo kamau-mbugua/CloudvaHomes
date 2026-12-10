@@ -6,6 +6,10 @@ import type {
   ChartAccountView,
   ExportFormatOption,
   JournalExportFormat,
+  QuickBooksConnectionStatus,
+  QuickBooksExternalAccountView,
+  QuickBooksMonthView,
+  QuickBooksRunView,
 } from './types';
 
 const FULL_MONTH_NAMES = [
@@ -47,10 +51,10 @@ export const ACCOUNT_TYPE_LABELS: Record<AccountType, string> = {
   EXPENSE: 'Expense',
 };
 
-export type AccountingTab = 'trial-balance' | 'journal' | 'chart' | 'locks';
+export type AccountingTab = 'trial-balance' | 'journal' | 'chart' | 'locks' | 'sync';
 
 export function readAccountingTab(raw: string): AccountingTab {
-  if (raw === 'journal' || raw === 'chart' || raw === 'locks') return raw;
+  if (raw === 'journal' || raw === 'chart' || raw === 'locks' || raw === 'sync') return raw;
   return 'trial-balance';
 }
 
@@ -266,4 +270,76 @@ export function isValidUnlockReason(raw: string): boolean {
 export function lockStatusSentence(throughPeriod: string | null): string {
   if (!throughPeriod) return 'No months are locked';
   return `Books are locked through ${formatMonthFull(throughPeriod)}`;
+}
+
+// ---------------------------------------------------------------------------
+// QuickBooks Online sync helpers (Phase 24, slice 5)
+// ---------------------------------------------------------------------------
+
+export function formatMonthFullLabel(period: string): string {
+  return formatMonthFull(period);
+}
+
+/** The 24 latest months ending at the current Nairobi month, newest first. */
+export function syncFromChoices(now = new Date()): string[] {
+  const cur = todayInNairobi(now).slice(0, 7);
+  const out: string[] = [];
+  let p = cur;
+  for (let i = 0; i < 24; i++) {
+    out.push(p);
+    p = prevMonth(p);
+  }
+  return out;
+}
+
+const DISALLOWED_QBO_ACCOUNT_TYPES = new Set(['Accounts Receivable', 'Accounts Payable']);
+
+/** Leaves out Accounts Receivable and Accounts Payable (QuickBooks rejects journal lines without a customer/vendor). */
+export function filterAllowedExternalAccounts(
+  accounts: readonly QuickBooksExternalAccountView[],
+): QuickBooksExternalAccountView[] {
+  return accounts.filter(
+    (a) => a.active && !DISALLOWED_QBO_ACCOUNT_TYPES.has(a.accountType),
+  );
+}
+
+/** Warning sentence when a QuickBooks connection needs to be reconnected. */
+export function needsReconnectSentence(status: QuickBooksConnectionStatus): string | null {
+  if (status === 'NEEDS_RECONNECT') {
+    return 'QuickBooks needs you to connect again. Nothing is being sent.';
+  }
+  return null;
+}
+
+/** Summary sentence for the most recent sync run on the Sync tab. */
+export function lastRunSentence(
+  run: QuickBooksRunView | null,
+  formatWhen: (iso: string) => string,
+): string {
+  if (!run) return 'Not sent yet';
+  const when = formatWhen(run.finishedAt ?? run.startedAt);
+  if (run.error) {
+    return `Last run ${when} stopped: ${run.error}`;
+  }
+  const changed = run.created + run.updated + run.deleted;
+  if (run.failed > 0 && changed === 0) {
+    return `Last run ${when}, ${run.failed} ${run.failed === 1 ? 'day' : 'days'} failed`;
+  }
+  if (run.failed > 0) {
+    return `Last sent ${when}, ${changed} ${changed === 1 ? 'day' : 'days'} changed, ${run.failed} failed`;
+  }
+  if (changed === 0) {
+    return `Last sent ${when}, no changes`;
+  }
+  return `Last sent ${when}, ${changed} ${changed === 1 ? 'day' : 'days'} changed`;
+}
+
+/** Status label for each row in the Months table on the Sync tab. */
+export function monthSyncStatusLabel(
+  month: Pick<QuickBooksMonthView, 'period' | 'completedAt'>,
+  currentPeriod: string,
+): string {
+  if (month.completedAt) return 'Sent completely';
+  if (month.period === currentPeriod) return 'In progress';
+  return 'Not sent completely';
 }

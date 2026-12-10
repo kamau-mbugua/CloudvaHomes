@@ -3986,3 +3986,160 @@ model PeriodLockMonth {
   @@index([orgId, period])
   @@map("period_lock_months")
 }
+
+// ---------------------------------------------------------------------------
+// Phase 24, slice 5: QuickBooks Online sync
+// ---------------------------------------------------------------------------
+
+enum AccountingProvider {
+  QUICKBOOKS
+}
+
+enum AccountingConnectionStatus {
+  CONNECTED
+  NEEDS_RECONNECT // a refresh failed: the organisation must connect again
+  DISCONNECTED
+}
+
+enum AccountingSyncTrigger {
+  SCHEDULED
+  MANUAL
+}
+
+enum AccountingSyncAction {
+  CREATED
+  UPDATED
+  DELETED
+  FAILED
+}
+
+/// Phase 24, slice 5: one row per external company an organisation has connected.
+model AccountingConnection {
+  id               String                     @id @default(uuid(7)) @db.Uuid
+  orgId            String                     @db.Uuid
+  provider         AccountingProvider
+  externalTenantId String // QuickBooks realmId
+  companyName      String
+  status           AccountingConnectionStatus
+  tokensEnc        Bytes? // FieldCipher JSON { accessToken, refreshToken }; null once disconnected
+  accessExpiresAt  DateTime?
+  refreshExpiresAt DateTime?
+  syncFrom         String // YYYY-MM, the first month sent
+  syncRequestedAt  DateTime? // "Sync now", picked up by the job
+  leaseUntil       DateTime? // a run in progress
+  lastRunAt        DateTime?
+  lastError        String?
+  connectedById    String                     @db.Uuid
+  disconnectedById String?                    @db.Uuid
+  disconnectedAt   DateTime?
+  createdAt        DateTime                   @default(now())
+  updatedAt        DateTime                   @updatedAt
+
+  accountLinks AccountingAccountLink[]
+  syncDays     AccountingSyncDay[]
+  syncMonths   AccountingSyncMonth[]
+  syncRuns     AccountingSyncRun[]
+
+  // + partial unique (raw migration): only one non-DISCONNECTED connection per organisation
+  @@unique([orgId, provider, externalTenantId])
+  @@index([status, leaseUntil])
+  @@map("accounting_connections")
+}
+
+model AccountingAccountLink {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  orgId        String   @db.Uuid
+  connectionId String   @db.Uuid
+  code         String
+  externalId   String
+  externalName String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  connection AccountingConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, code])
+  @@index([orgId, connectionId])
+  @@map("accounting_account_links")
+}
+
+model AccountingSyncDay {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  orgId        String   @db.Uuid
+  connectionId String   @db.Uuid
+  day          String // YYYY-MM-DD
+  externalId   String
+  syncToken    String
+  hash         String
+  sentAt       DateTime @default(now())
+
+  connection AccountingConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, day])
+  @@index([orgId, connectionId, day])
+  @@map("accounting_sync_days")
+}
+
+model AccountingSyncMonth {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  orgId        String   @db.Uuid
+  connectionId String   @db.Uuid
+  period       String // YYYY-MM
+  completedAt  DateTime
+
+  connection AccountingConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, period])
+  @@index([orgId, connectionId])
+  @@map("accounting_sync_months")
+}
+
+model AccountingSyncRun {
+  id           String                @id @default(uuid(7)) @db.Uuid
+  orgId        String                @db.Uuid
+  connectionId String                @db.Uuid
+  trigger      AccountingSyncTrigger
+  startedById  String?               @db.Uuid
+  startedAt    DateTime              @default(now())
+  finishedAt   DateTime?
+  created      Int                   @default(0)
+  updated      Int                   @default(0)
+  deleted      Int                   @default(0)
+  failed       Int                   @default(0)
+  error        String?
+
+  connection AccountingConnection  @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  events     AccountingSyncEvent[]
+
+  @@index([orgId, connectionId, startedAt])
+  @@map("accounting_sync_runs")
+}
+
+model AccountingSyncEvent {
+  id        String               @id @default(uuid(7)) @db.Uuid
+  orgId     String               @db.Uuid
+  runId     String               @db.Uuid
+  day       String // YYYY-MM-DD
+  action    AccountingSyncAction
+  message   String?
+  createdAt DateTime             @default(now())
+
+  run AccountingSyncRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([orgId, runId])
+  @@map("accounting_sync_events")
+}
+
+model AccountingConnectAttempt {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  orgId     String    @db.Uuid
+  userId    String    @db.Uuid
+  stateHash String    @unique
+  syncFrom  String // YYYY-MM
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([orgId])
+  @@map("accounting_connect_attempts")
+}

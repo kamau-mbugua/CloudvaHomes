@@ -15,12 +15,17 @@ import {
   defaultAccountingPeriod,
   defaultPastelPeriod,
   exportFileName,
+  filterAllowedExternalAccounts,
   isPropertyScopeError,
   isValidPastelPeriod,
   isValidUnlockReason,
+  lastRunSentence,
   lockStatusSentence,
   lockableMonths,
+  monthSyncStatusLabel,
+  needsReconnectSentence,
   readAccountingTab,
+  syncFromChoices,
   unlockTargets,
   validateChartDraft,
   type ChartDraftAccount,
@@ -329,5 +334,96 @@ describe('accounting rules', () => {
       ),
     );
     expect(lateEntryHtml).toContain('dated 14 Mar 2025, booked late');
+  });
+
+  it('formats Sync tab sentences and excludes A/R and A/P accounts (test 15)', () => {
+    expect(readAccountingTab('sync')).toBe('sync');
+
+    const now = new Date('2026-12-10T09:00:00+03:00');
+    const choices = syncFromChoices(now);
+    expect(choices).toHaveLength(24);
+    expect(choices[0]).toBe('2026-12');
+    expect(choices[23]).toBe('2025-01');
+
+    const fmt = () => '10/12/2026 03:04';
+    expect(lastRunSentence(null, fmt)).toBe('Not sent yet');
+    expect(
+      lastRunSentence(
+        {
+          id: 'r1',
+          trigger: 'SCHEDULED',
+          startedById: null,
+          startedAt: '2026-12-10T00:04:00Z',
+          finishedAt: '2026-12-10T00:04:05Z',
+          created: 2,
+          updated: 1,
+          deleted: 0,
+          failed: 0,
+          error: null,
+        },
+        fmt,
+      ),
+    ).toBe('Last sent 10/12/2026 03:04, 3 days changed');
+
+    expect(
+      lastRunSentence(
+        {
+          id: 'r2',
+          trigger: 'MANUAL',
+          startedById: null,
+          startedAt: '2026-12-10T00:04:00Z',
+          finishedAt: '2026-12-10T00:04:05Z',
+          created: 0,
+          updated: 0,
+          deleted: 0,
+          failed: 0,
+          error: null,
+        },
+        fmt,
+      ),
+    ).toBe('Last sent 10/12/2026 03:04, no changes');
+
+    expect(
+      lastRunSentence(
+        {
+          id: 'r3',
+          trigger: 'SCHEDULED',
+          startedById: null,
+          startedAt: '2026-12-10T00:04:00Z',
+          finishedAt: '2026-12-10T00:04:05Z',
+          created: 0,
+          updated: 0,
+          deleted: 0,
+          failed: 0,
+          error: 'QuickBooks rate limit exceeded',
+        },
+        fmt,
+      ),
+    ).toBe('Last run 10/12/2026 03:04 stopped: QuickBooks rate limit exceeded');
+
+    expect(needsReconnectSentence('CONNECTED')).toBeNull();
+    expect(needsReconnectSentence('NEEDS_RECONNECT')).toBe(
+      'QuickBooks needs you to connect again. Nothing is being sent.',
+    );
+
+    expect(monthSyncStatusLabel({ period: '2026-11', completedAt: '2026-12-01T00:00:00Z' }, '2026-12')).toBe(
+      'Sent completely',
+    );
+    expect(monthSyncStatusLabel({ period: '2026-11', completedAt: null }, '2026-12')).toBe(
+      'Not sent completely',
+    );
+    expect(monthSyncStatusLabel({ period: '2026-12', completedAt: null }, '2026-12')).toBe(
+      'In progress',
+    );
+
+    // Accounts Receivable and Accounts Payable (and inactive accounts) are never offered
+    const filtered = filterAllowedExternalAccounts([
+      { id: '1', name: 'Accounts Receivable', acctNum: null, accountType: 'Accounts Receivable', active: true },
+      { id: '2', name: 'Accounts Payable', acctNum: null, accountType: 'Accounts Payable', active: true },
+      { id: '3', name: 'Old Bank', acctNum: '1099', accountType: 'Bank', active: false },
+      { id: '4', name: 'M-Pesa', acctNum: '1010', accountType: 'Bank', active: true },
+      { id: '5', name: 'Rent Income', acctNum: '4000', accountType: 'Income', active: true },
+    ]);
+    expect(filtered.map((a) => a.id)).toEqual(['4', '5']);
   });
 });

@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { currentContext } from '../../common/context/request-context.js';
 import { formatDateOnly } from '../../common/dates/date-only.js';
 import { AppError } from '../../common/errors/app-error.js';
 import { DB, type Db } from '../../prisma/prisma.module.js';
@@ -197,6 +198,26 @@ export class AccountingService {
 
   // The journal and the chart cover the whole organisation (payments carry no property, so a
   // per-property journal wouldn't balance): staff limited to some properties are refused.
+  async loadChartAndLocks(): Promise<{
+    chart: EffectiveChart;
+    appliedEvents: readonly LockBoundaryEvent[];
+  }> {
+    const [chart, appliedEvents] = await Promise.all([
+      this.loadEffectiveChart(),
+      this.loadAppliedLockEvents(),
+    ]);
+    return { chart, appliedEvents };
+  }
+
+  async loadMonthJournal(
+    period: string,
+    chart: EffectiveChart,
+    appliedEvents: readonly LockBoundaryEvent[],
+  ) {
+    const records = await this.loadMonthRecords(period, appliedEvents);
+    return buildJournal(records, chart);
+  }
+
   async getChart() {
     requireAllProperties();
     const chart = await this.loadEffectiveChart();
@@ -283,10 +304,11 @@ export class AccountingService {
     period: string,
     preloadedLockEvents?: readonly LockBoundaryEvent[],
   ): Promise<JournalRecords> {
-    const ctx = orgContext();
+    const orgId = currentContext()?.orgId;
+    if (!orgId) throw AppError.unauthenticated();
     const [org, lockEvents] = await Promise.all([
       this.db.organization.findUniqueOrThrow({
-        where: { id: ctx.orgId },
+        where: { id: orgId },
         select: { kind: true },
       }),
       preloadedLockEvents ? Promise.resolve(preloadedLockEvents) : this.loadAppliedLockEvents(),

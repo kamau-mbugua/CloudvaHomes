@@ -89,6 +89,12 @@ const envSchema = z
     // ── M-Pesa (Daraja) ──
     // "simulated" answers like Daraja without calling it (local dev, demos). Production must be live.
     DARAJA_MODE: z.enum(['live', 'simulated']).optional(),
+    // ── Accounting sync (QuickBooks Online) ──
+    // "simulated" answers like QuickBooks without calling Intuit (local dev, demos). Production must be live.
+    QUICKBOOKS_MODE: z.enum(['live', 'simulated']).optional(),
+    QUICKBOOKS_CLIENT_ID: z.string().min(1).optional(),
+    QUICKBOOKS_CLIENT_SECRET: z.string().min(1).optional(),
+    QUICKBOOKS_ENVIRONMENT: z.enum(['sandbox', 'production']).optional(),
     // Base URL Safaricom calls back (callback URLs = <base>/api/v1/hooks/pay/<token>/...).
     // Defaults to APP_URL, which reaches the API through the Firebase Hosting /api rewrite.
     PUBLIC_API_URL: z.url().optional(),
@@ -166,6 +172,13 @@ const envSchema = z
         message: 'must be live in production',
       });
     }
+    if (env.NODE_ENV === 'production' && env.QUICKBOOKS_MODE === 'simulated') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['QUICKBOOKS_MODE'],
+        message: 'must be live in production',
+      });
+    }
     need(
       env.EMAIL_PROVIDER === 'smtp',
       ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASS'],
@@ -177,6 +190,8 @@ export type Env = z.infer<typeof envSchema> & {
   LOG_LEVEL: (typeof LOG_LEVELS)[number];
   LOG_FORMAT: 'json' | 'pretty';
   DARAJA_MODE: 'live' | 'simulated';
+  QUICKBOOKS_MODE: 'live' | 'simulated';
+  QUICKBOOKS_ENVIRONMENT: 'sandbox' | 'production';
   STORAGE_DRIVER: 'local' | 'gcs';
 };
 
@@ -206,6 +221,9 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
     LOG_FORMAT: env.LOG_FORMAT ?? (env.NODE_ENV === 'production' ? 'json' : 'pretty'),
     ENABLE_DOCS: env.NODE_ENV !== 'production' || env.ENABLE_DOCS,
     DARAJA_MODE: env.DARAJA_MODE ?? (env.NODE_ENV === 'production' ? 'live' : 'simulated'),
+    QUICKBOOKS_MODE: env.QUICKBOOKS_MODE ?? (env.NODE_ENV === 'production' ? 'live' : 'simulated'),
+    QUICKBOOKS_ENVIRONMENT:
+      env.QUICKBOOKS_ENVIRONMENT ?? (env.NODE_ENV === 'production' ? 'production' : 'sandbox'),
     STORAGE_DRIVER: env.STORAGE_DRIVER ?? (env.NODE_ENV === 'production' ? 'gcs' : 'local'),
   };
 }

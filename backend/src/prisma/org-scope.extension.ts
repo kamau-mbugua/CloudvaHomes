@@ -104,6 +104,13 @@ export const ORG_SCOPED_MODELS = new Set<string>([
   'JournalExport',
   'PeriodLockEvent',
   'PeriodLockMonth',
+  'AccountingConnection',
+  'AccountingAccountLink',
+  'AccountingSyncDay',
+  'AccountingSyncMonth',
+  'AccountingSyncRun',
+  'AccountingSyncEvent',
+  'AccountingConnectAttempt',
 ]);
 
 const WHERE_AND = new Set([

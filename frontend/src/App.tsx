@@ -72,6 +72,7 @@ const TenantVisitorsPage = lazy(() => import('./features/tenant/TenantVisitorsPa
 
 const ReportsPage = lazy(() => import('./features/reports/ReportsPage').then((m) => ({ default: m.ReportsPage })));
 const AccountingPage = lazy(() => import('./features/accounting/AccountingPage').then((m) => ({ default: m.AccountingPage })));
+const QuickBooksCallbackPage = lazy(() => import('./features/accounting/QuickBooksCallbackPage').then((m) => ({ default: m.QuickBooksCallbackPage })));
 const AgreementsPage = lazy(() => import('./features/agency/AgreementsPage').then((m) => ({ default: m.AgreementsPage })));
 const OwnerStatementsPage = lazy(() => import('./features/agency/OwnerStatementsPage').then((m) => ({ default: m.OwnerStatementsPage })));
 const RemittancesPage = lazy(() => import('./features/agency/RemittancesPage').then((m) => ({ default: m.RemittancesPage })));
@@ -206,7 +207,10 @@ const BUILT: Record<string, { element: ReactNode; children?: { path: string; tit
   reconciliation: { element: <ReconciliationPage />, children: [{ path: ':inboundId', title: 'Transaction details', element: <InboundDetailPage /> }] },
   expenses: { element: <ExpensesPage /> },
   reports: { element: <ReportsOrHostReportsPage /> },
-  accounting: { element: <AccountingPage /> },
+  accounting: {
+    element: <AccountingPage />,
+    children: [{ path: 'quickbooks', title: 'QuickBooks', element: <QuickBooksCallbackPage /> }],
+  },
   agreements: { element: <AgreementsPage /> },
   'owner-statements': { element: <OwnerStatementsPage /> },
   remittances: { element: <RemittancesPage />, children: [{ path: ':remittanceId', title: 'Remittance details', element: <RemittanceDetailPage /> }] },

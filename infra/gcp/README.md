@@ -358,6 +358,21 @@ gcloud scheduler jobs create http hodi-webhook-sweep --location "$REGION" \
   --attempt-deadline 2m
 ```
 
+## 14c-2. Accounting sync (phase 24, slice 5)
+
+Every 5 minutes (`*/5 * * * * /usr/local/bin/job.sh accounting-sync` on the VM), claims connected
+QuickBooks Online companies with a pending manual sync or due for their nightly 03:00 Nairobi run
+(`FOR UPDATE SKIP LOCKED`, 10-minute lease, 4-minute run cap) and posts daily summary journals:
+
+```bash
+gcloud scheduler jobs create http hodi-accounting-sync --location "$REGION" \
+  --schedule "*/5 * * * *" --time-zone "Africa/Nairobi" \
+  --uri "$API_URL/api/v1/internal/jobs/accounting-sync" --http-method POST \
+  --headers "Content-Type=application/json" --message-body '{}' \
+  --oidc-service-account-email "$SCHED_SA" --oidc-token-audience "$API_URL" \
+  --attempt-deadline 5m
+```
+
 ## 14d. Planned maintenance (phase 18, slice 6)
 
 Daily at 01:30 Nairobi (`30 1 * * * /usr/local/bin/job.sh planned-maintenance` on the VM), creates

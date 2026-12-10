@@ -388,7 +388,25 @@ function iifText(raw: string): string {
   return toAscii(raw.replace(/[\t\r\n"]/g, ' '));
 }
 
-function iifAccountType(code: string, type: AccountType, bankCodes: ReadonlySet<string>): string {
+export function bankAccountCodes(chart: EffectiveChart): Set<string> {
+  const bankCodes = new Set<string>();
+  for (const m of chart.mappings) {
+    if (
+      m.key.startsWith('CHANNEL:') ||
+      m.key.startsWith('CASH_IN:') ||
+      m.key.startsWith('MONEY_OUT:')
+    ) {
+      bankCodes.add(m.code);
+    }
+  }
+  return bankCodes;
+}
+
+export function iifAccountType(
+  code: string,
+  type: AccountType,
+  bankCodes: ReadonlySet<string>,
+): string {
   switch (type) {
     case 'ASSET':
       // Receivables are deliberately OCASSET, not AR: QuickBooks requires a customer on every
@@ -406,16 +424,7 @@ function iifAccountType(code: string, type: AccountType, bankCodes: ReadonlySet<
 }
 
 export function buildIif(input: JournalExportInput, dateOrder: IifDateOrder): Buffer {
-  const bankCodes = new Set<string>();
-  for (const m of input.chart.mappings) {
-    if (
-      m.key.startsWith('CHANNEL:') ||
-      m.key.startsWith('CASH_IN:') ||
-      m.key.startsWith('MONEY_OUT:')
-    ) {
-      bankCodes.add(m.code);
-    }
-  }
+  const bankCodes = bankAccountCodes(input.chart);
 
   // Gather distinct accounts used in the month's lines
   const usedAccountsMap = new Map<string, { code: string; name: string; type: AccountType }>();

@@ -19,10 +19,12 @@ import {
   useBooksUnlockRule,
   useDownloadJournalExport,
   useLockBooks,
+  useQuickBooksStatus,
   useRejectUnlock,
   useSaveAccountingChart,
   useUnlockBooks,
 } from './api';
+import { SyncTab } from './SyncTab';
 import {
   ACCOUNT_TYPE_LABELS,
   EXPORT_FORMAT_LABELS,
@@ -65,15 +67,19 @@ const JOURNAL_PAGE_SIZE = 100;
 
 export function AccountingPage() {
   const filters = useListFilters();
-  const tab = readAccountingTab(filters.get('tab'));
+  const rawTab = readAccountingTab(filters.get('tab'));
   const rawPeriod = filters.get('period');
   const period = isPeriod(rawPeriod) ? rawPeriod : defaultAccountingPeriod();
+  const qbStatusQ = useQuickBooksStatus(true);
+  const showSyncTab = qbStatusQ.data?.data.available === true;
+  const visibleTabs = showSyncTab ? [...TABS, { id: 'sync' as const, label: 'Sync' }] : TABS;
+  const tab = rawTab === 'sync' && !showSyncTab && !qbStatusQ.isLoading ? 'trial-balance' : rawTab;
 
   return (
     <div className="pg">
       <div className="pf__tabsrow">
         <div className="pf__tabs" role="tablist" aria-label="Accounting">
-          {TABS.map((t) => (
+          {visibleTabs.map((t) => (
             <button
               key={t.id}
               type="button"
@@ -89,7 +95,7 @@ export function AccountingPage() {
           ))}
         </div>
 
-        {tab !== 'chart' && tab !== 'locks' ? (
+        {tab !== 'chart' && tab !== 'locks' && tab !== 'sync' ? (
           <div className="ad__filters" style={{ margin: 0 }}>
             <MonthPicker
               value={period}
@@ -104,6 +110,7 @@ export function AccountingPage() {
       {tab === 'journal' ? <JournalTab period={period} /> : null}
       {tab === 'chart' ? <ChartTab /> : null}
       {tab === 'locks' ? <LocksTab /> : null}
+      {tab === 'sync' ? <SyncTab /> : null}
     </div>
   );
 }
