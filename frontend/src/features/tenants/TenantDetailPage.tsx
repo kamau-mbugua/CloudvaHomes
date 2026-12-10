@@ -1,11 +1,11 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useDocumentTitle } from '../../lib/pageTitle';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api/client';
 import type { DataEnvelope, PageEnvelope } from '../../lib/api/types';
 import { useCan } from '../../lib/auth/useAuth';
-import { formatDateTime, formatDay } from '../../lib/dates';
+import { formatDateTime, formatDay, todayInNairobi } from '../../lib/dates';
 import { useToast } from '../../lib/useToast';
 import { ConfirmDelete } from '../../components/ConfirmDelete';
 import { EmptyState } from '../../components/EmptyState';
@@ -33,6 +33,24 @@ export interface TenancyContentsInsuranceView {
   status: 'ACTIVE' | 'EXPIRED' | 'CANCELLED';
 }
 
+export interface TenancyRentGuaranteeView {
+  available: boolean;
+  request: {
+    id: string;
+    status: 'REQUESTED' | 'AGREED' | 'DECLINED' | 'EXPIRED' | 'CANCELLED';
+    insurerName: string;
+    requestedAt: string;
+    expiresAt: string;
+    answeredAt: string | null;
+  } | null;
+  decision: {
+    status: string;
+    partnerLink: string | null;
+    partnerMessage: string | null;
+  } | null;
+  policy: TenancyContentsInsuranceView | null;
+}
+
 export function TenancyContentsInsuranceLine({
   policy,
   unitLabel,
@@ -51,39 +69,213 @@ export function TenancyContentsInsuranceLine({
   );
 }
 
+export function TenancyRentGuaranteeLine({
+  rentGuarantee,
+  unitLabel,
+  canUpdate,
+  busy,
+  onRequest,
+  onCancel,
+}: {
+  rentGuarantee: TenancyRentGuaranteeView;
+  unitLabel?: string;
+  canUpdate?: boolean;
+  busy?: boolean;
+  onRequest?: () => void;
+  onCancel?: (requestId: string) => void;
+}) {
+  const { available, request, decision, policy } = rentGuarantee;
+  const label = `Rent guarantee${unitLabel ? ` (${unitLabel})` : ''}`;
+
+  let statusNode: ReactNode = null;
+  if (policy) {
+    const statusTag =
+      policy.status === 'EXPIRED'
+        ? ' · Expired'
+        : policy.status === 'CANCELLED'
+          ? ' · Cancelled'
+          : '';
+    statusNode = (
+      <>
+        {policy.insurerName} · policy {policy.policyNumber} · {formatDay(policy.coverStart)} to{' '}
+        {formatDay(policy.coverEnd)}
+        {statusTag}
+      </>
+    );
+  } else if (request?.status === 'AGREED' && decision) {
+    const insurer = request.insurerName;
+    if (decision.status === 'PENDING' || decision.status === 'SENT') {
+      statusNode = <>Sent to {insurer}</>;
+    } else if (decision.status === 'APPROVED') {
+      statusNode = (
+        <>
+          {insurer} approved: continue on their site
+          {decision.partnerLink ? (
+            <>
+              {' '}
+              <a
+                href={decision.partnerLink}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="ad__link"
+              >
+                Continue on {insurer}
+              </a>
+            </>
+          ) : null}
+        </>
+      );
+    } else if (decision.status === 'DECLINED') {
+      statusNode = <>{insurer} declined</>;
+    } else if (decision.status === 'EXPIRED') {
+      statusNode = <>Expired</>;
+    } else if (decision.status === 'WITHDRAWN') {
+      statusNode = <>The tenant withdrew their agreement</>;
+    }
+  } else if (request) {
+    if (request.status === 'REQUESTED') {
+      statusNode = (
+        <>
+          Waiting for the tenant (until {formatDay(todayInNairobi(new Date(request.expiresAt)))})
+          {canUpdate && onCancel ? (
+            <>
+              {' '}
+              <button
+                type="button"
+                className="nx-btn nx-btn--sm"
+                disabled={busy}
+                onClick={() => onCancel(request.id)}
+              >
+                Cancel request
+              </button>
+            </>
+          ) : null}
+        </>
+      );
+    } else if (request.status === 'DECLINED') {
+      statusNode = <>The tenant declined</>;
+    } else if (request.status === 'EXPIRED') {
+      statusNode = <>The request expired</>;
+    } else if (request.status === 'CANCELLED') {
+      statusNode = <>Cancelled</>;
+    }
+  }
+
+  if (!statusNode && !(available && canUpdate && onRequest)) return null;
+
+  return (
+    <div
+      className="ad__sub"
+      style={{
+        marginTop: '0.5rem',
+        display: 'flex',
+        flexWrap: 'wrap',
+        alignItems: 'center',
+        gap: '0.5rem',
+      }}
+    >
+      <span>
+        {label}
+        {statusNode ? <>: {statusNode}</> : null}
+      </span>
+      {available && canUpdate && onRequest ? (
+        <button
+          type="button"
+          className="nx-btn nx-btn--sm"
+          disabled={busy}
+          onClick={onRequest}
+        >
+          Get rent-guarantee cover
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 function TenancyContentsInsuranceLines({
   tenancies,
+  canUpdate,
 }: {
   tenancies: { id: string; unitLabel: string }[];
+  canUpdate: boolean;
 }) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+
   const queries = useQueries({
     queries: tenancies.map((t) => ({
       queryKey: ['tenancy', t.id, 'detail'],
       queryFn: () =>
         api
-          .get<DataEnvelope<Tenancy & { contentsInsurance?: TenancyContentsInsuranceView | null }>>(
-            `/tenancies/${encodeURIComponent(t.id)}`,
-          )
-          .then((r) => ({ unitLabel: t.unitLabel, policy: r.data.contentsInsurance ?? null })),
+          .get<
+            DataEnvelope<
+              Tenancy & {
+                contentsInsurance?: TenancyContentsInsuranceView | null;
+                rentGuarantee?: TenancyRentGuaranteeView | null;
+              }
+            >
+          >(`/tenancies/${encodeURIComponent(t.id)}`)
+          .then((r) => ({
+            tenancyId: t.id,
+            unitLabel: t.unitLabel,
+            policy: r.data.contentsInsurance ?? null,
+            rentGuarantee: r.data.rentGuarantee ?? null,
+          })),
     })),
+  });
+
+  const requestMut = useMutation({
+    mutationFn: (tenancyId: string) =>
+      api.post(`/tenancies/${encodeURIComponent(tenancyId)}/rent-guarantee`, {}, { stepUp: true }),
+    onSuccess: async (_data, tenancyId) => {
+      toast.saved('Rent-guarantee request sent to tenant.');
+      await queryClient.invalidateQueries({ queryKey: ['tenancy', tenancyId, 'detail'] });
+    },
+    onError: (err) => toast.failed(portfolioErrorMessage(err)),
+  });
+
+  const cancelMut = useMutation({
+    mutationFn: ({ tenancyId, requestId }: { tenancyId: string; requestId: string }) =>
+      api.post(
+        `/tenancies/${encodeURIComponent(tenancyId)}/rent-guarantee/${encodeURIComponent(requestId)}/cancel`,
+      ),
+    onSuccess: async (_data, vars) => {
+      toast.saved('Rent-guarantee request cancelled.');
+      await queryClient.invalidateQueries({ queryKey: ['tenancy', vars.tenancyId, 'detail'] });
+    },
+    onError: (err) => toast.failed(portfolioErrorMessage(err)),
   });
 
   const items = queries
     .map((q) => q.data)
-    .filter(
-      (d): d is { unitLabel: string; policy: TenancyContentsInsuranceView } =>
-        Boolean(d && d.policy),
-    );
+    .filter((d): d is NonNullable<typeof d> => Boolean(d && (d.policy || d.rentGuarantee)));
   if (items.length === 0) return null;
+
+  const busy = requestMut.isPending || cancelMut.isPending;
 
   return (
     <div>
       {items.map((item) => (
-        <TenancyContentsInsuranceLine
-          key={`${item.unitLabel}-${item.policy.policyNumber}`}
-          policy={item.policy}
-          unitLabel={tenancies.length > 1 ? item.unitLabel : undefined}
-        />
+        <div key={item.tenancyId}>
+          {item.policy ? (
+            <TenancyContentsInsuranceLine
+              policy={item.policy}
+              unitLabel={tenancies.length > 1 ? item.unitLabel : undefined}
+            />
+          ) : null}
+          {item.rentGuarantee ? (
+            <TenancyRentGuaranteeLine
+              rentGuarantee={item.rentGuarantee}
+              unitLabel={tenancies.length > 1 ? item.unitLabel : undefined}
+              canUpdate={canUpdate}
+              busy={busy}
+              onRequest={() => requestMut.mutate(item.tenancyId)}
+              onCancel={(requestId) =>
+                cancelMut.mutate({ tenancyId: item.tenancyId, requestId })
+              }
+            />
+          ) : null}
+        </div>
       ))}
     </div>
   );
@@ -104,6 +296,7 @@ export function TenantDetailPage() {
   const canUpdate = useCan('tenants:update');
   const canDelete = useCan('tenants:delete');
   const canMoveIn = useCan('tenancies:create');
+  const canUpdateTenancy = useCan('tenancies:update');
   const canSeeTenancies = useCan('tenancies:view');
   const canSeePayments = useCan('payments:view');
   const [params, setParams] = useSearchParams();
@@ -270,6 +463,7 @@ export function TenantDetailPage() {
                           tenancies={rows
                             .filter((r) => r.kind !== 'OWNERSHIP' && r.status !== 'ENDED')
                             .map((r) => ({ id: r.id, unitLabel: `${r.unit.property.name} ${r.unit.number}` }))}
+                          canUpdate={canUpdateTenancy}
                         />
                       </>}
             </section>

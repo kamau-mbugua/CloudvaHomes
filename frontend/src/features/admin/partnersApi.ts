@@ -2,7 +2,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, api } from '../../lib/api/client';
 import type { DataEnvelope } from '../../lib/api/types';
 
-export type FinancialProduct = 'RENT_ADVANCE' | 'DEPOSIT_FINANCING' | 'CONTENTS_INSURANCE';
+export type FinancialProduct =
+  | 'RENT_ADVANCE'
+  | 'DEPOSIT_FINANCING'
+  | 'CONTENTS_INSURANCE'
+  | 'RENT_GUARANTEE_INSURANCE';
 export type PartnerConnectionKind = 'API' | 'MANUAL' | 'SIMULATED';
 export type PartnerLicenceAuthority = 'CBK' | 'IRA';
 export type CommissionSource = 'REPORTED' | 'REVENUE_SHARE';

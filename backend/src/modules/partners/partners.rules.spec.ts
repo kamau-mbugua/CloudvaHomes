@@ -1,10 +1,12 @@
 import {
   CONTENTS_INSURANCE_CONSENT_VERSION,
   DEPOSIT_FINANCING_CONSENT_VERSION,
+  RENT_GUARANTEE_CONSENT_VERSION,
   buildContentsInsuranceReferralData,
   buildDepositFinancingReferralData,
   buildPayTo,
   buildRentAdvanceReferralData,
+  buildRentGuaranteeReferralData,
   checkPartnerEnableRequirements,
   checkPaymentReportStatus,
   checkPolicyReportStatus,
@@ -12,11 +14,13 @@ import {
   computeCommission,
   consentTextForContentsInsurance,
   consentTextForDepositFinancing,
+  consentTextForRentGuarantee,
   depositOwedMinor,
   isContentsInsuranceEligible,
   isDepositFinancingEligible,
   isPaymentLinkable,
   isRentAdvanceEligible,
+  isRentGuaranteeAvailable,
   isValidCoverRange,
   normalizePolicyNumber,
   policyStatusOf,
@@ -773,5 +777,166 @@ describe('partners.rules', () => {
     expect(
       checkPolicyReportStatus('ISSUED', issued, { ...issued, premiumMinor: 130_000n }).kind,
     ).toBe('already_reported');
+  });
+
+  // Slice 5, test 1: Requesting rent guarantee (each condition alone + cross-product policy isolation)
+  it('slice 5 (1). isRentGuaranteeAvailable: each condition alone hides it; rent-guarantee & contents policies do not block each other', () => {
+    const base = {
+      orgProductEnabled: true,
+      partnerEnabled: true,
+      tenancyStatus: 'ACTIVE',
+      tenancyKind: 'OCCUPANCY',
+      hasOpenRequest: false,
+      hasOpenReferral: false,
+      policies: [] as {
+        product: 'CONTENTS_INSURANCE' | 'RENT_GUARANTEE_INSURANCE';
+        coverEnd: string;
+        cancelledOn: string | null;
+      }[],
+      today: '2026-12-10',
+    };
+
+    expect(isRentGuaranteeAvailable(base)).toBe(true);
+    expect(isRentGuaranteeAvailable({ ...base, orgProductEnabled: false })).toBe(false);
+    expect(isRentGuaranteeAvailable({ ...base, partnerEnabled: false })).toBe(false);
+    expect(isRentGuaranteeAvailable({ ...base, tenancyStatus: 'NOTICE' })).toBe(false);
+    expect(isRentGuaranteeAvailable({ ...base, tenancyStatus: 'ENDED' })).toBe(false);
+    expect(isRentGuaranteeAvailable({ ...base, tenancyKind: 'OWNERSHIP' })).toBe(false);
+    expect(isRentGuaranteeAvailable({ ...base, hasOpenRequest: true })).toBe(false);
+    expect(isRentGuaranteeAvailable({ ...base, hasOpenReferral: true })).toBe(false);
+
+    const rgPolicy = {
+      product: 'RENT_GUARANTEE_INSURANCE' as const,
+      coverEnd: '2027-06-01',
+      cancelledOn: null,
+    };
+    expect(isRentGuaranteeAvailable({ ...base, policies: [rgPolicy] })).toBe(false);
+    expect(
+      isContentsInsuranceEligible({
+        orgProductEnabled: true,
+        partnerEnabled: true,
+        tenancyStatus: 'ACTIVE',
+        tenancyKind: 'OCCUPANCY',
+        hasOpenReferral: false,
+        policies: [rgPolicy],
+        today: '2026-12-10',
+      }),
+    ).toBe(true);
+
+    const ciPolicy = {
+      product: 'CONTENTS_INSURANCE' as const,
+      coverEnd: '2027-06-01',
+      cancelledOn: null,
+    };
+    expect(isRentGuaranteeAvailable({ ...base, policies: [ciPolicy] })).toBe(true);
+    expect(
+      isContentsInsuranceEligible({
+        orgProductEnabled: true,
+        partnerEnabled: true,
+        tenancyStatus: 'ACTIVE',
+        tenancyKind: 'OCCUPANCY',
+        hasOpenReferral: false,
+        policies: [ciPolicy],
+        today: '2026-12-10',
+      }),
+    ).toBe(false);
+  });
+
+  // Slice 5, test 2: Rent-guarantee payload has exact §3 keys, no ID number, no staff details
+  it('slice 5 (2). rent guarantee payload has exact §3 keys, no ID number and no staff details', () => {
+    const data = buildRentGuaranteeReferralData({
+      firstName: 'Amina',
+      lastName: 'Ochieng',
+      phone: '+254712000001',
+      email: 'amina@example.com',
+      organizationName: 'Kilimani Estates',
+      organizationPhone: '+254700000000',
+      organizationEmail: 'office@kilimani.example',
+      propertyName: 'Kilimani Heights',
+      location: 'Argwings Kodhek Rd',
+      county: 'Nairobi',
+      unitNumber: 'A1',
+      monthlyRentMinor: 25_000_00n,
+      tenancyStartDate: '2026-01-01',
+      leaseEndDate: '2027-12-31',
+      figures: {
+        invoices: 12,
+        billed: 300_000_00n,
+        paid: 300_000_00n,
+        onTime: 11,
+        late: 1,
+        unpaid: 0,
+      },
+    });
+
+    expect(Object.keys(data).sort()).toEqual([
+      'county',
+      'email',
+      'fullName',
+      'leaseEndDate',
+      'location',
+      'monthlyRentMinor',
+      'organizationEmail',
+      'organizationName',
+      'organizationPhone',
+      'paymentHistory12m',
+      'phone',
+      'propertyName',
+      'tenancyStartDate',
+      'unitNumber',
+    ]);
+    expect(data.paymentHistory12m).toEqual({
+      invoices: 12,
+      paidOnTime: 11,
+      paidLate: 1,
+      unpaid: 0,
+    });
+    expect(JSON.stringify(data)).not.toContain('idNumber');
+    expect(JSON.stringify(data)).not.toContain('requestedBy');
+    // Review: the values, not only the keys, are the organisation's business contact.
+    expect(data).toMatchObject({
+      fullName: 'Amina Ochieng',
+      organizationName: 'Kilimani Estates',
+      organizationPhone: '+254700000000',
+      organizationEmail: 'office@kilimani.example',
+      monthlyRentMinor: 25_000_00,
+      leaseEndDate: '2027-12-31',
+    });
+  });
+
+  // Slice 5, test 3: Rent-guarantee consent text & version
+  it('slice 5 (3). rent guarantee consent text names org, insurer, shared fields, and org seeing answer; version is V1', () => {
+    expect(RENT_GUARANTEE_CONSENT_VERSION).toBe('RENT_GUARANTEE_CONSENT_V1');
+    const text = consentTextForRentGuarantee('BimaSure Kenya', 'Kilimani Estates');
+    expect(text).toContain('Kilimani Estates');
+    expect(text).toContain('BimaSure Kenya');
+    expect(text).toContain('name, phone number, email address');
+    expect(text).toContain("my home's property name, location, county and unit number");
+    expect(text).toContain('my monthly rent, my tenancy start and lease end dates');
+    expect(text).toContain('summary of my rent payments over the last 12 months');
+    expect(text).toContain('Kilimani Estates will see whether I agree or decline');
+    expect(text).toContain("KodiHQ doesn't sell insurance");
+  });
+
+  // Slice 5, test 4: Rent-guarantee partner requires IRA licence and no amount range
+  it('slice 5 (4). rent guarantee partner requires IRA licence and no amount range', () => {
+    const base = {
+      product: 'RENT_GUARANTEE_INSURANCE' as const,
+      connection: 'MANUAL' as const,
+      licenceAuthority: 'IRA' as const,
+      licenceNumber: 'IRA/002/2026',
+      privacyPolicyUrl: 'https://insurer.example/privacy',
+      lenderName: 'RentGuard Kenya',
+      costSummary: '4% of annual rent',
+      repaymentTerms: 'Covers up to 6 months unpaid rent',
+      minAmount: 0n,
+      maxAmount: 0n,
+      endpointUrl: null,
+      hasSigningSecret: false,
+    };
+    expect(checkPartnerEnableRequirements(base)).toEqual([]);
+
+    const bad = checkPartnerEnableRequirements({ ...base, licenceAuthority: 'CBK' });
+    expect(bad.map((i) => i.field)).toContain('licenceAuthority');
   });
 });

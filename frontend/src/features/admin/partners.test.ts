@@ -9,7 +9,10 @@ import {
   PartnerProductSelect,
 } from './AdminPartnersPage';
 import { PartnerOffersSettingsView } from '../settings/PartnerOffersSection';
-import { TenancyContentsInsuranceLine } from '../tenants/TenantDetailPage';
+import {
+  TenancyContentsInsuranceLine,
+  TenancyRentGuaranteeLine,
+} from '../tenants/TenantDetailPage';
 
 describe('Superadmin Partners page (test 15)', () => {
   it('shows secrets once with warning, renders Download only for MANUAL partners, and shows withdrawal date', () => {
@@ -411,5 +414,179 @@ describe('Superadmin Partners page (test 15)', () => {
     );
     expect(tableHtml.match(/Record policy/g)?.length).toBe(1);
     expect(tableHtml.match(/Record payment/g)?.length).toBe(1);
+  });
+
+  it('slice 5 (test 12): org rent guarantee line in every state and settings row', () => {
+    const noop = () => {};
+    const baseReq = {
+      id: 'req-1',
+      insurerName: 'RentGuard Kenya',
+      requestedAt: '2026-12-10T08:00:00Z',
+      expiresAt: '2026-12-24T08:00:00Z',
+      answeredAt: null,
+    };
+
+    const availHtml = renderToStaticMarkup(
+      createElement(TenancyRentGuaranteeLine, {
+        rentGuarantee: { available: true, request: null, decision: null, policy: null },
+        canUpdate: true,
+        onRequest: noop,
+      }),
+    );
+    expect(availHtml).toContain('Get rent-guarantee cover');
+
+    const waitingHtml = renderToStaticMarkup(
+      createElement(TenancyRentGuaranteeLine, {
+        rentGuarantee: {
+          available: false,
+          request: { ...baseReq, status: 'REQUESTED' },
+          decision: null,
+          policy: null,
+        },
+        canUpdate: true,
+        onCancel: noop,
+      }),
+    );
+    expect(waitingHtml).toContain('Waiting for the tenant');
+    expect(waitingHtml).toContain('Cancel request');
+
+    expect(
+      renderToStaticMarkup(
+        createElement(TenancyRentGuaranteeLine, {
+          rentGuarantee: {
+            available: true,
+            request: { ...baseReq, status: 'DECLINED' },
+            decision: null,
+            policy: null,
+          },
+        }),
+      ),
+    ).toContain('The tenant declined');
+
+    expect(
+      renderToStaticMarkup(
+        createElement(TenancyRentGuaranteeLine, {
+          rentGuarantee: {
+            available: true,
+            request: { ...baseReq, status: 'EXPIRED' },
+            decision: null,
+            policy: null,
+          },
+        }),
+      ),
+    ).toContain('The request expired');
+
+    expect(
+      renderToStaticMarkup(
+        createElement(TenancyRentGuaranteeLine, {
+          rentGuarantee: {
+            available: true,
+            request: { ...baseReq, status: 'CANCELLED' },
+            decision: null,
+            policy: null,
+          },
+        }),
+      ),
+    ).toContain('Cancelled');
+
+    expect(
+      renderToStaticMarkup(
+        createElement(TenancyRentGuaranteeLine, {
+          rentGuarantee: {
+            available: false,
+            request: { ...baseReq, status: 'AGREED' },
+            decision: { status: 'SENT', partnerLink: null, partnerMessage: null },
+            policy: null,
+          },
+        }),
+      ),
+    ).toContain('Sent to RentGuard Kenya');
+
+    const approvedHtml = renderToStaticMarkup(
+      createElement(TenancyRentGuaranteeLine, {
+        rentGuarantee: {
+          available: false,
+          request: { ...baseReq, status: 'AGREED' },
+          decision: {
+            status: 'APPROVED',
+            partnerLink: 'https://insurer.example/go',
+            partnerMessage: null,
+          },
+          policy: null,
+        },
+      }),
+    );
+    expect(approvedHtml).toContain('RentGuard Kenya approved: continue on their site');
+    expect(approvedHtml).toContain('https://insurer.example/go');
+
+    expect(
+      renderToStaticMarkup(
+        createElement(TenancyRentGuaranteeLine, {
+          rentGuarantee: {
+            available: true,
+            request: { ...baseReq, status: 'AGREED' },
+            decision: { status: 'WITHDRAWN', partnerLink: null, partnerMessage: null },
+            policy: null,
+          },
+        }),
+      ),
+    ).toContain('The tenant withdrew their agreement');
+
+    const polHtml = renderToStaticMarkup(
+      createElement(TenancyRentGuaranteeLine, {
+        rentGuarantee: {
+          available: false,
+          request: { ...baseReq, status: 'AGREED' },
+          decision: { status: 'ISSUED', partnerLink: null, partnerMessage: null },
+          policy: {
+            insurerName: 'RentGuard Kenya',
+            policyNumber: 'RG-POL-001',
+            coverStart: '2026-12-10',
+            coverEnd: '2027-12-09',
+            status: 'ACTIVE',
+          },
+        },
+      }),
+    );
+    expect(polHtml).toContain('Rent guarantee: RentGuard Kenya · policy RG-POL-001');
+
+    const settingsHtml = renderToStaticMarkup(
+      createElement(PartnerOffersSettingsView, {
+        products: [
+          {
+            product: 'RENT_GUARANTEE_INSURANCE',
+            partnerName: 'RentGuard Kenya',
+            enabled: false,
+            enabledAt: null,
+          },
+        ],
+        isOwner: true,
+        busy: false,
+        onToggle: noop,
+      }),
+    );
+    expect(settingsHtml).toContain('Rent guarantee (RentGuard Kenya)');
+  });
+
+  it('review: the waiting line shows the Nairobi day the request expires', () => {
+    const html = renderToStaticMarkup(
+      createElement(TenancyRentGuaranteeLine, {
+        rentGuarantee: {
+          available: false,
+          request: {
+            id: 'req-1',
+            insurerName: 'RentGuard Kenya',
+            status: 'REQUESTED',
+            requestedAt: '2026-12-10T22:30:00.000Z',
+            // 01:30 on 25 Dec in Nairobi.
+            expiresAt: '2026-12-24T22:30:00.000Z',
+            answeredAt: null,
+          },
+          decision: null,
+          policy: null,
+        },
+      }),
+    );
+    expect(html).toContain('Waiting for the tenant (until 25 Dec 2026)');
   });
 });

@@ -66,6 +66,9 @@ export class PartnerReferralsJobService {
     // Pass 4: link unlinked PAID referrals to matching tenant payments (§3).
     const linked = await this.linkPaidReferrals(now, leaseUntil);
 
+    // Pass 5 (slice 5): expire REQUESTED partner consent requests past expiresAt.
+    const requestsExpired = await this.expireConsentRequests(now);
+
     return {
       simulatedPaid: simPaid,
       simulatedApproved: simApproved,
@@ -73,7 +76,18 @@ export class PartnerReferralsJobService {
       withdrawalsSent: withdrawals.sent,
       withdrawalsFailed: withdrawals.failed,
       paymentsLinked: linked,
+      requestsExpired,
     };
+  }
+
+  private async expireConsentRequests(now: Date): Promise<number> {
+    const res = await withoutOrgScope(() =>
+      this.prisma.partnerConsentRequest.updateMany({
+        where: { status: 'REQUESTED', expiresAt: { lt: now } },
+        data: { status: 'EXPIRED', answeredAt: now },
+      }),
+    );
+    return res.count;
   }
 
   private async reportApprovedSimulated(now: Date, leaseUntil: Date): Promise<number> {
@@ -259,21 +273,30 @@ export class PartnerReferralsJobService {
         });
         if (updated.count === 1) {
           approved += 1;
-          const tenant = await this.prisma.tenant.findUnique({
-            where: { id: ref.tenantId },
-            select: { userId: true },
-          });
-          if (tenant?.userId) {
-            const lender = ref.partner.lenderName || ref.partner.name;
-            await this.notifications.notifyUser({
-              userId: tenant.userId,
-              orgId: ref.orgId,
-              tenantId: ref.tenantId,
+          const lender = ref.partner.lenderName || ref.partner.name;
+          if (ref.product === 'RENT_GUARANTEE_INSURANCE') {
+            // Plan review change 2: notify requester (while still a member), not the tenant.
+            await this.partners.notifyRentGuaranteeRequester(ref.id, ref.orgId, ref.tenantId, {
               kind: 'PARTNER_REFERRAL_DECISION',
-              title: `${lender} answered your request`,
-              body: `${lender} approved your rent-advance request. Open your portal to continue.`,
-              actionUrl: ref.invoiceId ? `/tenant/invoices/${ref.invoiceId}` : '/tenant',
+              title: (where) => `${lender} answered your rent-guarantee request for ${where}`,
+              body: `${lender} approved the rent-guarantee request. Open the tenancy to continue.`,
             });
+          } else {
+            const tenant = await this.prisma.tenant.findUnique({
+              where: { id: ref.tenantId },
+              select: { userId: true },
+            });
+            if (tenant?.userId) {
+              await this.notifications.notifyUser({
+                userId: tenant.userId,
+                orgId: ref.orgId,
+                tenantId: ref.tenantId,
+                kind: 'PARTNER_REFERRAL_DECISION',
+                title: `${lender} answered your request`,
+                body: `${lender} approved your rent-advance request. Open your portal to continue.`,
+                actionUrl: ref.invoiceId ? `/tenant/invoices/${ref.invoiceId}` : '/tenant',
+              });
+            }
           }
         } else {
           await this.prisma.referral.updateMany({

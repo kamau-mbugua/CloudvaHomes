@@ -110,6 +110,41 @@ For `product: "CONTENTS_INSURANCE"` (tenant home contents insurance), referrals 
 
 After approving the referral via `POST /api/partners/v1/referrals/:id/status`, report the issued policy using `POST /api/partners/v1/referrals/:id/policy`. Payment reporting (`/payment`) does not apply to insurance referrals and returns `409 PAYMENT_NOT_APPLICABLE`.
 
+#### `RENT_GUARANTEE_INSURANCE`
+
+For `product: "RENT_GUARANTEE_INSURANCE"` (landlord rent-guarantee insurance), **the organisation is the insurer's customer and policyholder** (`organizationPhone` and `organizationEmail` are the organisation's business contact details — never a staff member's details, and never the tenant's ID number). Referrals are created once the tenant agrees to the organisation's request:
+
+```json
+{
+  "type": "referral.created",
+  "id": "019...",
+  "product": "RENT_GUARANTEE_INSURANCE",
+  "data": {
+    "fullName": "Amina Ochieng",
+    "phone": "+254712000001",
+    "email": "amina@example.com",
+    "organizationName": "Kilimani Estates",
+    "organizationPhone": "+254700000000",
+    "organizationEmail": "office@kilimani.example",
+    "propertyName": "Kilimani Heights",
+    "location": "Argwings Kodhek Rd",
+    "county": "Nairobi",
+    "unitNumber": "A1",
+    "monthlyRentMinor": 2500000,
+    "tenancyStartDate": "2026-01-01",
+    "leaseEndDate": "2027-12-31",
+    "paymentHistory12m": {
+      "invoices": 12,
+      "paidOnTime": 11,
+      "paidLate": 1,
+      "unpaid": 0
+    }
+  }
+}
+```
+
+Status updates (`/status`), policy reporting (`/policy`), and policy cancellation (`/policy/cancel`) work identically to `CONTENTS_INSURANCE`. The approval `link` is shown to the organisation on the tenancy. `/payment` returns `409 PAYMENT_NOT_APPLICABLE`.
+
 ### `referral.consent_withdrawn`
 
 Sent whenever a tenant withdraws consent for a referral that was already delivered to you:

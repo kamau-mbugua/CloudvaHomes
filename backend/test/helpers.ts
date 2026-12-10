@@ -231,7 +231,7 @@ export async function raceAgainstRowLock<T>(
   rowId: string,
   request: () => Promise<T>,
   change: string,
-  table: 'referrals' | 'insurance_policies' = 'referrals',
+  table: 'referrals' | 'insurance_policies' | 'partner_consent_requests' = 'referrals',
 ): Promise<T> {
   let locked!: () => void;
   const isLocked = new Promise<void>((r) => (locked = r));

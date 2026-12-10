@@ -1272,6 +1272,7 @@ export class PartnersService {
           tenantId: ref.tenantId,
           partnerId: ref.partnerId,
           referralId: ref.id,
+          product: ref.product,
           insurerName,
           policyNumber: normalizedPolicyNumber,
           coverStart: coverStartDate,
@@ -1325,9 +1326,21 @@ export class PartnersService {
         orgId: ref.orgId,
         tenantId: ref.tenantId,
         kind: 'PARTNER_REFERRAL_POLICY',
-        title: `${insurerName} issued your contents insurance policy ${normalizedPolicyNumber}`,
+        title:
+          ref.product === 'RENT_GUARANTEE_INSURANCE'
+            ? `${insurerName} issued rent-guarantee policy ${normalizedPolicyNumber}`
+            : `${insurerName} issued your contents insurance policy ${normalizedPolicyNumber}`,
         body: `Cover runs ${dto.coverStart} to ${dto.coverEnd}. Open your portal to view your policy.`,
         actionUrl: '/tenant',
+      });
+    }
+
+    if (ref.product === 'RENT_GUARANTEE_INSURANCE') {
+      await this.notifyRentGuaranteeRequester(ref.id, ref.orgId, ref.tenantId, {
+        kind: 'PARTNER_REFERRAL_POLICY',
+        title: (where) =>
+          `${insurerName} issued rent-guarantee policy ${normalizedPolicyNumber} for ${where}`,
+        body: `Cover runs ${dto.coverStart} to ${dto.coverEnd}.`,
       });
     }
 
@@ -1886,27 +1899,42 @@ export class PartnersService {
       return this.applyPartnerDecision(fresh, dto, opts);
     }
 
-    // Notify tenant in-app + push (never SMS, §7).
-    const tenant = await this.prisma.tenant.findUnique({
-      where: { id: ref.tenantId },
-      select: { userId: true },
-    });
-    if (tenant?.userId) {
-      const lender = ref.partner.lenderName || ref.partner.name;
-      await this.notifications.notifyUser({
-        userId: tenant.userId,
-        orgId: ref.orgId,
-        tenantId: ref.tenantId,
+    // Notify recipient in-app + push (never SMS).
+    // Plan review change 2: for RENT_GUARANTEE_INSURANCE, notify the requester (only while still
+    // an active member of the organisation), NOT the tenant.
+    const lender = ref.partner.lenderName || ref.partner.name;
+    if (ref.product === 'RENT_GUARANTEE_INSURANCE') {
+      await this.notifyRentGuaranteeRequester(ref.id, ref.orgId, ref.tenantId, {
         kind: 'PARTNER_REFERRAL_DECISION',
-        title: `${lender} answered your request`,
+        title: (where) => `${lender} answered your rent-guarantee request for ${where}`,
         body:
           dto.status === 'APPROVED'
-            ? `${lender} approved your rent-advance request. Open your portal to continue.`
+            ? `${lender} approved the rent-guarantee request. Open the tenancy to continue.`
             : dto.status === 'DECLINED'
-              ? `${lender} declined your rent-advance request.`
-              : `Your rent-advance request with ${lender} has expired.`,
-        actionUrl: ref.invoiceId ? `/tenant/invoices/${ref.invoiceId}` : '/tenant',
+              ? `${lender} declined the rent-guarantee request.`
+              : `The rent-guarantee request with ${lender} has expired.`,
       });
+    } else {
+      const tenant = await this.prisma.tenant.findUnique({
+        where: { id: ref.tenantId },
+        select: { userId: true },
+      });
+      if (tenant?.userId) {
+        await this.notifications.notifyUser({
+          userId: tenant.userId,
+          orgId: ref.orgId,
+          tenantId: ref.tenantId,
+          kind: 'PARTNER_REFERRAL_DECISION',
+          title: `${lender} answered your request`,
+          body:
+            dto.status === 'APPROVED'
+              ? `${lender} approved your rent-advance request. Open your portal to continue.`
+              : dto.status === 'DECLINED'
+                ? `${lender} declined your rent-advance request.`
+                : `Your rent-advance request with ${lender} has expired.`,
+          actionUrl: ref.invoiceId ? `/tenant/invoices/${ref.invoiceId}` : '/tenant',
+        });
+      }
     }
 
     return {
@@ -1918,6 +1946,48 @@ export class PartnersService {
       sentAt: updated.sentAt ? updated.sentAt.toISOString() : null,
       statusAt: updated.statusAt.toISOString(),
     };
+  }
+
+  /**
+   * Notifies the staff member who requested rent-guarantee cover, only while they are still
+   * an active member of the organisation (Plan review change 2).
+   */
+  async notifyRentGuaranteeRequester(
+    referralId: string,
+    orgId: string,
+    tenantId: string,
+    msg: { kind: string; title: (where: string) => string; body: string },
+  ): Promise<void> {
+    const req = await withoutOrgScope(() =>
+      this.prisma.partnerConsentRequest.findUnique({
+        where: { referralId },
+        select: {
+          requestedById: true,
+          tenancy: {
+            select: {
+              unit: { select: { number: true, property: { select: { name: true } } } },
+            },
+          },
+        },
+      }),
+    );
+    if (!req?.requestedById) return;
+
+    const activeMember = await this.prisma.membership.findFirst({
+      where: { orgId, userId: req.requestedById, status: 'ACTIVE' },
+      select: { id: true },
+    });
+    if (!activeMember) return;
+
+    const where = `${req.tenancy.unit.property.name} ${req.tenancy.unit.number}`;
+    await this.notifications.notifyUser({
+      userId: req.requestedById,
+      orgId,
+      kind: msg.kind,
+      title: msg.title(where),
+      body: msg.body,
+      actionUrl: `/app/tenants/${tenantId}`,
+    });
   }
 
   // -------------------------------------------------------------------------

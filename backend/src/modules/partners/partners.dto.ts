@@ -203,6 +203,10 @@ export class CreateTenantReferralDto {
   @IsUUID()
   tenancyId?: string;
 
+  @IsOptional()
+  @IsUUID()
+  requestId?: string;
+
   @IsEnum(FinancialProduct)
   product!: FinancialProduct;
 
@@ -222,6 +226,10 @@ export class PreviewPartnerOfferQueryDto {
   @IsOptional()
   @IsUUID()
   tenancyId?: string;
+
+  @IsOptional()
+  @IsUUID()
+  requestId?: string;
 
   @IsEnum(FinancialProduct)
   product!: FinancialProduct;

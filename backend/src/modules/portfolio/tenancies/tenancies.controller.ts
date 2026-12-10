@@ -177,6 +177,23 @@ export class TenanciesController {
     return ok(await this.rentChanges.renew(id, dto));
   }
 
+  /** Phase 23, slice 5: request tenant consent for rent-guarantee cover (step-up, audited). */
+  @Post(':id/rent-guarantee')
+  @RequirePermission('tenancies:update')
+  async requestRentGuarantee(@Param('id', ParseUUIDPipe) id: string) {
+    return ok(await this.tenancies.requestRentGuarantee(id));
+  }
+
+  @Post(':id/rent-guarantee/:requestId/cancel')
+  @HttpCode(200)
+  @RequirePermission('tenancies:update')
+  async cancelRentGuaranteeRequest(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('requestId', ParseUUIDPipe) requestId: string,
+  ) {
+    return ok(await this.tenancies.cancelRentGuaranteeRequest(id, requestId));
+  }
+
   @Delete(':id')
   @HttpCode(204)
   @RequirePermission('tenancies:delete')

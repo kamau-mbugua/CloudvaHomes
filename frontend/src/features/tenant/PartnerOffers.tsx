@@ -2,13 +2,17 @@ import { useState } from 'react';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, api } from '../../lib/api/client';
 import type { DataEnvelope } from '../../lib/api/types';
-import { formatDay } from '../../lib/dates';
+import { formatDay, todayInNairobi } from '../../lib/dates';
 import { formatKES } from '../../lib/money';
 import { useToast } from '../../lib/useToast';
 import { Sheet } from '../../components/Sheet';
 import { keys } from './api';
 
-export type FinancialProduct = 'RENT_ADVANCE' | 'DEPOSIT_FINANCING' | 'CONTENTS_INSURANCE';
+export type FinancialProduct =
+  | 'RENT_ADVANCE'
+  | 'DEPOSIT_FINANCING'
+  | 'CONTENTS_INSURANCE'
+  | 'RENT_GUARANTEE_INSURANCE';
 
 export type ReferralStatus =
   | 'PENDING'
@@ -49,6 +53,7 @@ export interface EligibleOfferTenancy {
 
 export interface TenantInsurancePolicy {
   id: string;
+  product?: FinancialProduct;
   tenancyId: string;
   organizationName: string;
   insurerName: string;
@@ -60,6 +65,22 @@ export interface TenantInsurancePolicy {
   cancelledOn: string | null;
   status: InsurancePolicyStatus;
   sharedWithOrganization: boolean;
+}
+
+export interface TenantConsentRequest {
+  id: string;
+  product: FinancialProduct;
+  organizationName: string;
+  insurerName: string;
+  licenceAuthority: string | null;
+  licenceNumber: string | null;
+  costSummary: string | null;
+  repaymentTerms: string | null;
+  privacyPolicyUrl: string | null;
+  tenancyId: string;
+  unitLabel: string;
+  requestedAt: string;
+  expiresAt: string;
 }
 
 export interface TenantPartnerOffer {
@@ -97,6 +118,7 @@ export interface TenantReferral {
 
 export interface TenantOffersResponse {
   offers: TenantPartnerOffer[];
+  requests?: TenantConsentRequest[];
   referrals: TenantReferral[];
   policies?: TenantInsurancePolicy[];
 }
@@ -147,14 +169,38 @@ export interface ContentsInsuranceReferralData {
   tenancyStartDate: string;
 }
 
+export interface RentGuaranteeReferralData {
+  fullName: string;
+  phone: string;
+  email: string | null;
+  organizationName: string;
+  organizationPhone: string;
+  organizationEmail: string;
+  propertyName: string;
+  location: string | null;
+  county: string | null;
+  unitNumber: string;
+  monthlyRentMinor: number;
+  tenancyStartDate: string;
+  leaseEndDate: string | null;
+  paymentHistory12m: {
+    invoices: number;
+    paidOnTime: number;
+    paidLate: number;
+    unpaid: number;
+  };
+}
+
 export type ReferralPayloadData =
   | RentAdvanceReferralData
   | DepositFinancingReferralData
-  | ContentsInsuranceReferralData;
+  | ContentsInsuranceReferralData
+  | RentGuaranteeReferralData;
 
 export interface TenantOfferPreview {
   invoiceId?: string | null;
   tenancyId?: string | null;
+  requestId?: string | null;
   product: FinancialProduct;
   partner: {
     lenderName: string;
@@ -181,6 +227,7 @@ export interface TenantConsentRow {
 }
 
 function productLabel(product: FinancialProduct): string {
+  if (product === 'RENT_GUARANTEE_INSURANCE') return 'Rent guarantee';
   if (product === 'CONTENTS_INSURANCE') return 'Contents insurance';
   return product === 'DEPOSIT_FINANCING' ? 'Deposit financing' : 'Rent advance';
 }
@@ -188,7 +235,7 @@ function productLabel(product: FinancialProduct): string {
 function referralStatusSentence(
   referral: Pick<
     TenantReferral,
-    'status' | 'lenderName' | 'paymentAmount' | 'paymentPaidAt' | 'receiptNumber'
+    'product' | 'status' | 'lenderName' | 'paymentAmount' | 'paymentPaidAt' | 'receiptNumber'
   >,
 ): string {
   switch (referral.status) {
@@ -196,6 +243,10 @@ function referralStatusSentence(
     case 'SENT':
       return `Sent to ${referral.lenderName}`;
     case 'APPROVED':
+      // A rent-guarantee insurer continues with the organisation, not the tenant.
+      if (referral.product === 'RENT_GUARANTEE_INSURANCE') {
+        return `${referral.lenderName} approved the request`;
+      }
       return `${referral.lenderName} approved: continue on their site`;
     case 'PAID':
       if (referral.receiptNumber) {
@@ -362,9 +413,18 @@ export function ContentsInsuranceOfferCard({
   );
 }
 
-export function InsurancePolicyCard({ policy }: { policy: TenantInsurancePolicy }) {
-  const statusTag =
-    policy.status === 'EXPIRED' ? 'Expired' : policy.status === 'CANCELLED' ? 'Cancelled' : null;
+export function RentGuaranteeRequestCard({
+  request,
+  declining,
+  onReview,
+  onDecline,
+}: {
+  request: TenantConsentRequest;
+  declining?: boolean;
+  onReview: () => void;
+  onDecline: () => void;
+}) {
+  const licence = [request.licenceAuthority, request.licenceNumber].filter(Boolean).join(' · ');
   return (
     <div
       className="ag__card"
@@ -378,13 +438,60 @@ export function InsurancePolicyCard({ policy }: { policy: TenantInsurancePolicy 
       }}
     >
       <div>
-        <div className="ad__sub">Contents insurance</div>
+        <strong>{request.organizationName} asks to share your rent record</strong>
+        <div className="ad__sub">
+          {request.insurerName}
+          {licence ? ` · Licence: ${licence}` : ''} · {request.unitLabel} · Expires{' '}
+          {formatDay(todayInNairobi(new Date(request.expiresAt)))}
+        </div>
+      </div>
+      <div style={{ display: 'flex', gap: '0.5rem' }}>
+        <button
+          type="button"
+          className="nx-btn nx-btn--sm"
+          disabled={declining}
+          onClick={onDecline}
+        >
+          {declining ? 'Declining…' : 'Decline'}
+        </button>
+        <button
+          type="button"
+          className="nx-btn nx-btn--sm nx-btn--primary"
+          disabled={declining}
+          onClick={onReview}
+        >
+          Review
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function InsurancePolicyCard({ policy }: { policy: TenantInsurancePolicy }) {
+  const statusTag =
+    policy.status === 'EXPIRED' ? 'Expired' : policy.status === 'CANCELLED' ? 'Cancelled' : null;
+  const isRentGuarantee = policy.product === 'RENT_GUARANTEE_INSURANCE';
+  return (
+    <div
+      className="ag__card"
+      style={{
+        padding: '0.9rem 1rem',
+        display: 'flex',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        gap: 12,
+        flexWrap: 'wrap',
+      }}
+    >
+      <div>
+        <div className="ad__sub">{isRentGuarantee ? 'Rent guarantee' : 'Contents insurance'}</div>
         <strong>
-          {policy.insurerName} · policy {policy.policyNumber} · cover{' '}
-          {formatDay(policy.coverStart)} to {formatDay(policy.coverEnd)}
+          {isRentGuarantee
+            ? `Rent guarantee for ${policy.organizationName}: ${policy.insurerName} · policy ${policy.policyNumber} · cover ${formatDay(policy.coverStart)} to ${formatDay(policy.coverEnd)}`
+            : `${policy.insurerName} · policy ${policy.policyNumber} · cover ${formatDay(policy.coverStart)} to ${formatDay(policy.coverEnd)}`}
           {statusTag ? ` · ${statusTag}` : ''}
         </strong>
-        {policy.sharedWithOrganization ? (
+        {!isRentGuarantee && policy.sharedWithOrganization ? (
           <div className="ad__sub">Shared with {policy.organizationName}</div>
         ) : null}
       </div>
@@ -441,7 +548,26 @@ export function RentAdvanceConsentContent({
           <div><dt>Phone</dt><dd>{data.phone}</dd></div>
           <div><dt>Email</dt><dd>{data.email ?? '—'}</dd></div>
           <div><dt>Landlord / Agency</dt><dd>{data.organizationName}</dd></div>
-          {'propertyName' in data ? (
+          {'organizationPhone' in data ? (
+            <>
+              <div><dt>Organisation phone</dt><dd>{data.organizationPhone}</dd></div>
+              <div><dt>Organisation email</dt><dd>{data.organizationEmail}</dd></div>
+              <div><dt>Property</dt><dd>{data.propertyName}</dd></div>
+              <div><dt>Unit</dt><dd>{data.unitNumber}</dd></div>
+              <div><dt>Location</dt><dd>{data.location ?? '—'}</dd></div>
+              <div><dt>County</dt><dd>{data.county ?? '—'}</dd></div>
+              <div><dt>Monthly rent</dt><dd className="num">{formatKES(data.monthlyRentMinor)}</dd></div>
+              <div><dt>Tenancy start date</dt><dd>{formatDay(data.tenancyStartDate)}</dd></div>
+              <div><dt>Lease end date</dt><dd>{data.leaseEndDate ? formatDay(data.leaseEndDate) : '—'}</dd></div>
+              <div>
+                <dt>Last 12 months</dt>
+                <dd>
+                  {data.paymentHistory12m.invoices} invoices · {data.paymentHistory12m.paidOnTime} paid on time ·{' '}
+                  {data.paymentHistory12m.paidLate} paid late · {data.paymentHistory12m.unpaid} unpaid
+                </dd>
+              </div>
+            </>
+          ) : 'propertyName' in data ? (
             <>
               <div><dt>Property</dt><dd>{data.propertyName}</dd></div>
               <div><dt>Unit</dt><dd>{data.unitNumber}</dd></div>
@@ -592,24 +718,35 @@ function OfferConsentModal({
   accountId,
   invoiceId,
   tenancyId,
+  requestId,
   product,
   onClose,
 }: {
   accountId: string;
   invoiceId?: string;
   tenancyId?: string;
+  requestId?: string;
   product: FinancialProduct;
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const subjectParam = tenancyId
-    ? `tenancyId=${encodeURIComponent(tenancyId)}`
-    : `invoiceId=${encodeURIComponent(invoiceId ?? '')}`;
+  const subjectParam = requestId
+    ? `requestId=${encodeURIComponent(requestId)}`
+    : tenancyId
+      ? `tenancyId=${encodeURIComponent(tenancyId)}`
+      : `invoiceId=${encodeURIComponent(invoiceId ?? '')}`;
 
   const previewQuery = useQuery({
-    queryKey: [...keys.account(accountId), 'partner-offer-preview', invoiceId ?? '', tenancyId ?? '', product],
+    queryKey: [
+      ...keys.account(accountId),
+      'partner-offer-preview',
+      invoiceId ?? '',
+      tenancyId ?? '',
+      requestId ?? '',
+      product,
+    ],
     queryFn: () =>
       api
         .get<DataEnvelope<TenantOfferPreview>>(
@@ -622,9 +759,11 @@ function OfferConsentModal({
     mutationFn: (expectedAmountDueMinor?: number) =>
       api.post<DataEnvelope<TenantReferral>>(
         `/tenant/accounts/${encodeURIComponent(accountId)}/partner-offers/referrals`,
-        tenancyId
-          ? { tenancyId, product }
-          : { invoiceId, product, expectedAmountDueMinor },
+        requestId
+          ? { requestId, product }
+          : tenancyId
+            ? { tenancyId, product }
+            : { invoiceId, product, expectedAmountDueMinor },
       ),
     onSuccess: async () => {
       toast.saved('Your request has been sent.');
@@ -678,10 +817,14 @@ function OfferConsentModal({
 }
 
 export function TenantDashboardPartnerOffers({ accountIds }: { accountIds: string[] }) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const [decliningId, setDecliningId] = useState<string | null>(null);
   const [openTarget, setOpenTarget] = useState<{
     accountId: string;
     invoiceId?: string;
     tenancyId?: string;
+    requestId?: string;
     product: FinancialProduct;
   } | null>(null);
 
@@ -697,8 +840,26 @@ export function TenantDashboardPartnerOffers({ accountIds }: { accountIds: strin
     })),
   });
 
+  const declineMut = useMutation({
+    mutationFn: ({ accountId, requestId }: { accountId: string; requestId: string }) =>
+      api.post(
+        `/tenant/accounts/${encodeURIComponent(accountId)}/partner-offers/requests/${encodeURIComponent(requestId)}/decline`,
+      ),
+    onSuccess: async (_data, vars) => {
+      toast.saved('Request declined.');
+      await queryClient.invalidateQueries({
+        queryKey: [...keys.account(vars.accountId), 'partner-offers'],
+      });
+    },
+    onError: (err) => {
+      toast.failed(err instanceof Error ? err.message : 'Could not decline the request.');
+    },
+    onSettled: () => setDecliningId(null),
+  });
+
   const referrals: TenantReferral[] = [];
   const policies: TenantInsurancePolicy[] = [];
+  const consentRequests: { accountId: string; request: TenantConsentRequest }[] = [];
   const eligibleLoans: {
     accountId: string;
     offer: TenantPartnerOffer;
@@ -718,6 +879,9 @@ export function TenantDashboardPartnerOffers({ accountIds }: { accountIds: strin
     for (const p of q.data.policies ?? []) {
       policies.push(p);
     }
+    for (const request of q.data.requests ?? []) {
+      consentRequests.push({ accountId: q.data.accountId, request });
+    }
     for (const offer of q.data.offers ?? []) {
       for (const inv of offer.eligibleInvoices ?? []) {
         eligibleLoans.push({ accountId: q.data.accountId, offer, inv });
@@ -731,6 +895,7 @@ export function TenantDashboardPartnerOffers({ accountIds }: { accountIds: strin
   if (
     referrals.length === 0 &&
     policies.length === 0 &&
+    consentRequests.length === 0 &&
     eligibleLoans.length === 0 &&
     eligibleInsurance.length === 0
   ) {
@@ -739,6 +904,24 @@ export function TenantDashboardPartnerOffers({ accountIds }: { accountIds: strin
 
   return (
     <section aria-label="Partner offers" style={{ display: 'grid', gap: '0.5rem' }}>
+      {consentRequests.map(({ accountId, request }) => (
+        <RentGuaranteeRequestCard
+          key={request.id}
+          request={request}
+          declining={decliningId === request.id}
+          onReview={() =>
+            setOpenTarget({
+              accountId,
+              requestId: request.id,
+              product: 'RENT_GUARANTEE_INSURANCE',
+            })
+          }
+          onDecline={() => {
+            setDecliningId(request.id);
+            declineMut.mutate({ accountId, requestId: request.id });
+          }}
+        />
+      ))}
       {policies.map((p) => (
         <InsurancePolicyCard key={p.id} policy={p} />
       ))}
@@ -795,6 +978,7 @@ export function TenantDashboardPartnerOffers({ accountIds }: { accountIds: strin
           accountId={openTarget.accountId}
           invoiceId={openTarget.invoiceId}
           tenancyId={openTarget.tenancyId}
+          requestId={openTarget.requestId}
           product={openTarget.product}
           onClose={() => setOpenTarget(null)}
         />

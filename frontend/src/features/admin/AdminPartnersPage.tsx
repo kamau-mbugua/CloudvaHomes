@@ -29,8 +29,13 @@ import {
 } from './partnersApi';
 
 function adminProductLabel(product: FinancialProduct): string {
+  if (product === 'RENT_GUARANTEE_INSURANCE') return 'Rent guarantee';
   if (product === 'CONTENTS_INSURANCE') return 'Contents insurance';
   return product === 'DEPOSIT_FINANCING' ? 'Deposit financing' : 'Rent advance';
+}
+
+function isInsuranceProduct(product: FinancialProduct): boolean {
+  return product === 'CONTENTS_INSURANCE' || product === 'RENT_GUARANTEE_INSURANCE';
 }
 
 export interface OneTimeSecretBannerProps {
@@ -184,7 +189,7 @@ export function AdminReferralsTable({
                   </button>
                 ) : null}
                 {r.partnerConnection === 'MANUAL' &&
-                r.product !== 'CONTENTS_INSURANCE' &&
+                !isInsuranceProduct(r.product) &&
                 r.status === 'APPROVED' &&
                 onOpenPayment ? (
                   <button
@@ -197,7 +202,7 @@ export function AdminReferralsTable({
                   </button>
                 ) : null}
                 {r.partnerConnection === 'MANUAL' &&
-                r.product === 'CONTENTS_INSURANCE' &&
+                isInsuranceProduct(r.product) &&
                 r.status === 'APPROVED' &&
                 onOpenPolicy ? (
                   <button
@@ -210,7 +215,7 @@ export function AdminReferralsTable({
                   </button>
                 ) : null}
                 {r.partnerConnection === 'MANUAL' &&
-                r.product === 'CONTENTS_INSURANCE' &&
+                isInsuranceProduct(r.product) &&
                 r.status === 'ISSUED' &&
                 r.policy &&
                 !r.policy.cancelledOn &&
@@ -536,6 +541,7 @@ export function AdminPartnersPage() {
               <option value="RENT_ADVANCE">Rent advance</option>
               <option value="DEPOSIT_FINANCING">Deposit financing</option>
               <option value="CONTENTS_INSURANCE">Contents insurance</option>
+              <option value="RENT_GUARANTEE_INSURANCE">Rent guarantee</option>
             </select>
             <select
               className="inp"
@@ -925,6 +931,7 @@ export function PartnerProductSelect({
         <option value="RENT_ADVANCE">Rent advance</option>
         <option value="DEPOSIT_FINANCING">Deposit financing</option>
         <option value="CONTENTS_INSURANCE">Contents insurance</option>
+        <option value="RENT_GUARANTEE_INSURANCE">Rent guarantee</option>
       </select>
     </label>
   );
@@ -987,7 +994,7 @@ export function PartnerEditorFields({
   onCostSummary: (v: string) => void;
   onRepaymentTerms: (v: string) => void;
 }) {
-  const isInsurance = product === 'CONTENTS_INSURANCE';
+  const isInsurance = isInsuranceProduct(product);
   return (
     <>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem' }}>
@@ -1142,7 +1149,7 @@ function PartnerEditorCard({
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
-    const isInsurance = product === 'CONTENTS_INSURANCE';
+    const isInsurance = isInsuranceProduct(product);
     const body = {
       name,
       ...(partner ? {} : { product }),
@@ -1200,7 +1207,7 @@ function PartnerEditorCard({
         onProduct={(next) => {
           setProduct(next);
           if (!partner) {
-            setLicenceAuthority(next === 'CONTENTS_INSURANCE' ? 'IRA' : 'CBK');
+            setLicenceAuthority(isInsuranceProduct(next) ? 'IRA' : 'CBK');
           }
         }}
         onConnection={setConnection}

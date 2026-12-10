@@ -193,8 +193,18 @@ export class TenantPartnerOffersController {
       await this.tenantPartners.previewOffer(id, q.product, {
         invoiceId: q.invoiceId,
         tenancyId: q.tenancyId,
+        requestId: q.requestId,
       }),
     );
+  }
+
+  @Post(':id/partner-offers/requests/:requestId/decline')
+  @HttpCode(200)
+  async declineConsentRequest(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Param('requestId', new ParseUUIDPipe()) requestId: string,
+  ) {
+    return ok(await this.tenantPartners.declineConsentRequest(id, requestId));
   }
 
   @Post(':id/partner-offers/referrals')

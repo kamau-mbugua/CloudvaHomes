@@ -9,6 +9,7 @@ import {
   ReferralStatusCard,
   RentAdvanceConsentContent,
   RentAdvanceOfferCard,
+  RentGuaranteeRequestCard,
   type TenantInsurancePolicy,
   type TenantOfferPreview,
   type TenantReferral,
@@ -480,5 +481,152 @@ describe('Tenant partner offers UI (Test 14)', () => {
       }),
     );
     expect(cancelled).toContain('Cancelled');
+  });
+
+  it('slice 5 (Test 12): renders rent guarantee request card, §3 consent fields, and rent guarantee policy card wording', () => {
+    const reqHtml = renderToStaticMarkup(
+      createElement(RentGuaranteeRequestCard, {
+        request: {
+          id: 'req-1',
+          product: 'RENT_GUARANTEE_INSURANCE',
+          organizationName: 'Kilimani Estates',
+          insurerName: 'RentGuard Kenya',
+          licenceAuthority: 'IRA',
+          licenceNumber: 'IRA/RG/2026/01',
+          costSummary: '4% of annual rent',
+          repaymentTerms: 'Covers up to 6 months unpaid rent',
+          privacyPolicyUrl: 'https://insurer.example/privacy',
+          tenancyId: 'ten-1',
+          unitLabel: 'Kilimani Heights A1',
+          requestedAt: '2026-12-10T08:00:00Z',
+          expiresAt: '2026-12-24T08:00:00Z',
+        },
+        onReview: noop,
+        onDecline: noop,
+      }),
+    );
+    expect(reqHtml).toContain('Kilimani Estates asks to share your rent record');
+    expect(reqHtml).toContain('RentGuard Kenya');
+    expect(reqHtml).toContain('IRA · IRA/RG/2026/01');
+    expect(reqHtml).toContain('Review');
+    expect(reqHtml).toContain('Decline');
+
+    const rgPreview: TenantOfferPreview = {
+      requestId: 'req-1',
+      tenancyId: 'ten-1',
+      product: 'RENT_GUARANTEE_INSURANCE',
+      partner: {
+        lenderName: 'RentGuard Kenya',
+        licenceAuthority: 'IRA',
+        licenceNumber: 'IRA/RG/2026/01',
+        costSummary: '4% of annual rent',
+        repaymentTerms: 'Covers up to 6 months unpaid rent',
+        privacyPolicyUrl: 'https://insurer.example/privacy',
+      },
+      consent: {
+        version: 'RENT_GUARANTEE_CONSENT_V1',
+        text: 'Kilimani Estates has asked to insure the rent for my home with RentGuard Kenya. Kilimani Estates will see whether I agree or decline.',
+      },
+      data: {
+        fullName: 'Amina Ochieng',
+        phone: '+254712000001',
+        email: 'amina@example.com',
+        organizationName: 'Kilimani Estates',
+        organizationPhone: '+254700000000',
+        organizationEmail: 'office@kilimani.example',
+        propertyName: 'Kilimani Heights',
+        location: 'Argwings Kodhek Rd',
+        county: 'Nairobi',
+        unitNumber: 'A1',
+        monthlyRentMinor: 2500000,
+        tenancyStartDate: '2026-01-01',
+        leaseEndDate: '2027-12-31',
+        paymentHistory12m: { invoices: 12, paidOnTime: 11, paidLate: 1, unpaid: 0 },
+      },
+    };
+    const consentHtml = renderToStaticMarkup(
+      createElement(RentAdvanceConsentContent, {
+        preview: rgPreview,
+        submitting: false,
+        onAgree: noop,
+        onCancel: noop,
+      }),
+    );
+    expect(consentHtml).toContain('+254700000000');
+    expect(consentHtml).toContain('office@kilimani.example');
+    expect(consentHtml).toContain('Kilimani Heights');
+    expect(consentHtml).toContain('12 invoices');
+    expect(consentHtml).toContain('11 paid on time');
+    expect(consentHtml).toContain('Kilimani Estates will see whether I agree or decline');
+
+    const policyHtml = renderToStaticMarkup(
+      createElement(InsurancePolicyCard, {
+        policy: {
+          id: 'pol-rg',
+          product: 'RENT_GUARANTEE_INSURANCE',
+          tenancyId: 'ten-1',
+          organizationName: 'Kilimani Estates',
+          insurerName: 'RentGuard Kenya',
+          policyNumber: 'RG-POL-001',
+          coverStart: '2026-12-10',
+          coverEnd: '2027-12-09',
+          premiumMinor: 1000000,
+          sumInsuredMinor: 21000000,
+          cancelledOn: null,
+          status: 'ACTIVE',
+          sharedWithOrganization: true,
+        },
+      }),
+    );
+    expect(policyHtml).toContain(
+      'Rent guarantee for Kilimani Estates: RentGuard Kenya · policy RG-POL-001 · cover',
+    );
+    expect(policyHtml).not.toContain('Shared with Kilimani Estates');
+  });
+
+  it('review: a rent-guarantee request shows its Nairobi expiry day, and an approval reads as the organisation\'s', () => {
+    const reqHtml = renderToStaticMarkup(
+      createElement(RentGuaranteeRequestCard, {
+        request: {
+          id: 'req-1',
+          product: 'RENT_GUARANTEE_INSURANCE',
+          organizationName: 'Kilimani Estates',
+          insurerName: 'RentGuard Kenya',
+          licenceAuthority: 'IRA',
+          licenceNumber: 'IRA/RG/2026/01',
+          costSummary: null,
+          repaymentTerms: null,
+          privacyPolicyUrl: null,
+          tenancyId: 'ten-1',
+          unitLabel: 'Kilimani Heights A1',
+          requestedAt: '2026-12-10T22:30:00.000Z',
+          // 01:30 on 25 Dec in Nairobi.
+          expiresAt: '2026-12-24T22:30:00.000Z',
+        },
+        onReview: noop,
+        onDecline: noop,
+      }),
+    );
+    expect(reqHtml).toContain('Expires 25 Dec 2026');
+
+    const approvedHtml = renderToStaticMarkup(
+      createElement(ReferralStatusCard, {
+        referral: {
+          id: 'ref-rg',
+          invoiceId: null,
+          tenancyId: 'ten-1',
+          product: 'RENT_GUARANTEE_INSURANCE',
+          lenderName: 'RentGuard Kenya',
+          status: 'APPROVED',
+          partnerReference: null,
+          partnerLink: null,
+          partnerMessage: null,
+          statusAt: '2026-12-10T10:00:00.000Z',
+          createdAt: '2026-12-10T09:00:00.000Z',
+        },
+      }),
+    );
+    expect(approvedHtml).toContain('RentGuard Kenya approved the request');
+    expect(approvedHtml).not.toContain('continue on their site');
   });
 });

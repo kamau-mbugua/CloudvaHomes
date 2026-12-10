@@ -11,13 +11,18 @@ import type { Prisma, TenancyStatus } from '../../../generated/prisma/client.js'
 import { violatesUnique } from '../../../prisma/errors.js';
 import { DB, type Db, type Tx } from '../../../prisma/prisma.module.js';
 import { AuditService } from '../../audit/audit.service.js';
-import { orgContext } from '../../auth/decorators.js';
+import { orgContext, requireStepUp } from '../../auth/decorators.js';
 import { UploadsService } from '../../files/uploads.service.js';
 import { formatKesMinor, NotificationsService } from '../../notifications/notifications.service.js';
 import { readOrgDocumentInstructions } from '../../../common/pdf/pdf.js';
 // Pure date helpers only — no billing module dependency.
 import { addDays, noticeTerms, todayInNairobi } from '../../billing/billing-math.js';
-import { policyStatusOf } from '../../partners/partners.rules.js';
+import {
+  CONSENT_REQUEST_DAYS,
+  OPEN_INSURANCE_REFERRAL_STATUSES,
+  isRentGuaranteeAvailable,
+  policyStatusOf,
+} from '../../partners/partners.rules.js';
 import { normalizePhone } from '../../auth/identifiers.js';
 import { tenancyScope } from '../property-scope.js';
 import { mapTenantConflict, TenantsService } from '../tenants/tenants.service.js';
@@ -341,36 +346,373 @@ export class TenanciesService {
 
   async get(id: string) {
     const row = await this.find(id);
-    // Phase 23, slice 4 (§7): show latest contents insurance policy whose consent stands.
-    // Never select or return premium, sum insured, commission, partnerId, or referral.
-    const policy = await this.db.insurancePolicy.findFirst({
-      where: { tenancyId: id, referral: { consent: { withdrawnAt: null } } },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      select: {
-        insurerName: true,
-        policyNumber: true,
-        coverStart: true,
-        coverEnd: true,
-        cancelledOn: true,
-      },
-    });
     const today = todayInNairobi();
-    const contentsInsurance = policy
-      ? {
-          insurerName: policy.insurerName,
-          policyNumber: policy.policyNumber,
-          coverStart: formatDateOnly(policy.coverStart),
-          coverEnd: formatDateOnly(policy.coverEnd),
-          status: policyStatusOf(
-            {
-              coverEnd: formatDateOnly(policy.coverEnd),
-              cancelledOn: policy.cancelledOn ? formatDateOnly(policy.cancelledOn) : null,
+
+    // Phase 23, slice 4 & 5:
+    // - contentsInsurance: latest CONTENTS_INSURANCE policy whose consent stands.
+    // - rentGuarantee: availability, latest request, insurer decision (once agreed),
+    //   and latest RENT_GUARANTEE_INSURANCE policy (stays visible even if consent withdrawn).
+    // Never select or return payload, consent, commission, premium, sumInsured, or partnerId.
+    const [
+      contentsPolicy,
+      rgOrgProduct,
+      rgPartner,
+      rgLatestRequest,
+      rgOpenReqCount,
+      rgOpenRefCount,
+      rgPolicies,
+    ] = await Promise.all([
+      this.db.insurancePolicy.findFirst({
+        where: {
+          tenancyId: id,
+          product: 'CONTENTS_INSURANCE',
+          referral: { consent: { withdrawnAt: null } },
+        },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        select: {
+          insurerName: true,
+          policyNumber: true,
+          coverStart: true,
+          coverEnd: true,
+          cancelledOn: true,
+        },
+      }),
+      this.db.orgFinancialProduct.findFirst({
+        where: { product: 'RENT_GUARANTEE_INSURANCE' },
+        select: { id: true },
+      }),
+      this.db.financialPartner.findFirst({
+        where: { product: 'RENT_GUARANTEE_INSURANCE', enabled: true },
+        select: { id: true, name: true, lenderName: true },
+      }),
+      this.db.partnerConsentRequest.findFirst({
+        where: { tenancyId: id, product: 'RENT_GUARANTEE_INSURANCE' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        select: {
+          id: true,
+          status: true,
+          requestedAt: true,
+          expiresAt: true,
+          answeredAt: true,
+          partner: { select: { name: true, lenderName: true } },
+          referral: {
+            select: {
+              status: true,
+              partnerLink: true,
+              partnerMessage: true,
             },
+          },
+        },
+      }),
+      this.db.partnerConsentRequest.count({
+        where: { tenancyId: id, product: 'RENT_GUARANTEE_INSURANCE', status: 'REQUESTED' },
+      }),
+      this.db.referral.count({
+        where: {
+          tenancyId: id,
+          product: 'RENT_GUARANTEE_INSURANCE',
+          status: { in: [...OPEN_INSURANCE_REFERRAL_STATUSES] },
+        },
+      }),
+      this.db.insurancePolicy.findMany({
+        where: { tenancyId: id, product: 'RENT_GUARANTEE_INSURANCE' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        select: {
+          insurerName: true,
+          policyNumber: true,
+          coverStart: true,
+          coverEnd: true,
+          cancelledOn: true,
+        },
+      }),
+    ]);
+
+    const formatOrgPolicy = (p: {
+      insurerName: string;
+      policyNumber: string;
+      coverStart: Date;
+      coverEnd: Date;
+      cancelledOn: Date | null;
+    }) => {
+      const coverStart = formatDateOnly(p.coverStart);
+      const coverEnd = formatDateOnly(p.coverEnd);
+      const cancelledOn = p.cancelledOn ? formatDateOnly(p.cancelledOn) : null;
+      return {
+        insurerName: p.insurerName,
+        policyNumber: p.policyNumber,
+        coverStart,
+        coverEnd,
+        status: policyStatusOf({ coverEnd, cancelledOn }, today),
+      };
+    };
+
+    const contentsInsurance = contentsPolicy ? formatOrgPolicy(contentsPolicy) : null;
+
+    const rgPolicyInputs = rgPolicies.map((p) => ({
+      product: 'RENT_GUARANTEE_INSURANCE' as const,
+      coverEnd: formatDateOnly(p.coverEnd),
+      cancelledOn: p.cancelledOn ? formatDateOnly(p.cancelledOn) : null,
+    }));
+
+    const available = isRentGuaranteeAvailable({
+      orgProductEnabled: Boolean(rgOrgProduct),
+      partnerEnabled: Boolean(rgPartner),
+      tenancyStatus: row.status,
+      tenancyKind: row.kind,
+      hasOpenRequest: rgOpenReqCount > 0,
+      hasOpenReferral: rgOpenRefCount > 0,
+      policies: rgPolicyInputs,
+      today,
+    });
+
+    const latestRgPolicy = rgPolicies[0] ? formatOrgPolicy(rgPolicies[0]) : null;
+    const rentGuarantee = {
+      available,
+      request: rgLatestRequest
+        ? {
+            id: rgLatestRequest.id,
+            status: rgLatestRequest.status,
+            insurerName: rgLatestRequest.partner.lenderName || rgLatestRequest.partner.name,
+            requestedAt: rgLatestRequest.requestedAt.toISOString(),
+            expiresAt: rgLatestRequest.expiresAt.toISOString(),
+            answeredAt: rgLatestRequest.answeredAt
+              ? rgLatestRequest.answeredAt.toISOString()
+              : null,
+          }
+        : null,
+      decision:
+        rgLatestRequest?.status === 'AGREED' && rgLatestRequest.referral
+          ? {
+              status: rgLatestRequest.referral.status,
+              partnerLink: rgLatestRequest.referral.partnerLink,
+              partnerMessage: rgLatestRequest.referral.partnerMessage,
+            }
+          : null,
+      policy: latestRgPolicy,
+    };
+
+    return { ...toTenancy(row), contentsInsurance, rentGuarantee };
+  }
+
+  /**
+   * Phase 23, slice 5 (§2): staff request tenant consent for rent-guarantee cover on a tenancy.
+   * Requires tenancies:update, step-up code, property scope, and is audited.
+   */
+  async requestRentGuarantee(id: string) {
+    requireStepUp();
+    const ctx = orgContext();
+    const row = await this.find(id);
+    const today = todayInNairobi();
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + CONSENT_REQUEST_DAYS * 86_400_000);
+
+    let created: {
+      id: string;
+      status: string;
+      requestedAt: Date;
+      expiresAt: Date;
+      answeredAt: Date | null;
+      insurerName: string;
+    };
+
+    try {
+      created = await this.db.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "tenancies" WHERE id = ${id}::uuid FOR UPDATE`;
+
+        const [liveTenancy, orgProduct, partner, openReqCount, openRefCount, rgPolicies] =
+          await Promise.all([
+            tx.tenancy.findUnique({
+              where: { id },
+              select: { status: true, kind: true },
+            }),
+            tx.orgFinancialProduct.findFirst({
+              where: { product: 'RENT_GUARANTEE_INSURANCE' },
+              select: { id: true },
+            }),
+            tx.financialPartner.findFirst({
+              where: { product: 'RENT_GUARANTEE_INSURANCE', enabled: true },
+              select: { id: true, name: true, lenderName: true },
+            }),
+            tx.partnerConsentRequest.count({
+              where: { tenancyId: id, product: 'RENT_GUARANTEE_INSURANCE', status: 'REQUESTED' },
+            }),
+            tx.referral.count({
+              where: {
+                tenancyId: id,
+                product: 'RENT_GUARANTEE_INSURANCE',
+                status: { in: [...OPEN_INSURANCE_REFERRAL_STATUSES] },
+              },
+            }),
+            tx.insurancePolicy.findMany({
+              where: { tenancyId: id, product: 'RENT_GUARANTEE_INSURANCE' },
+              select: { coverEnd: true, cancelledOn: true },
+            }),
+          ]);
+
+        const ok =
+          liveTenancy &&
+          partner &&
+          isRentGuaranteeAvailable({
+            orgProductEnabled: Boolean(orgProduct),
+            partnerEnabled: true,
+            tenancyStatus: liveTenancy.status,
+            tenancyKind: liveTenancy.kind,
+            hasOpenRequest: openReqCount > 0,
+            hasOpenReferral: openRefCount > 0,
+            policies: rgPolicies.map((p) => ({
+              product: 'RENT_GUARANTEE_INSURANCE' as const,
+              coverEnd: formatDateOnly(p.coverEnd),
+              cancelledOn: p.cancelledOn ? formatDateOnly(p.cancelledOn) : null,
+            })),
             today,
-          ),
+          });
+
+        if (!ok) {
+          throw AppError.conflict(
+            'Rent-guarantee cover is not available for this tenancy right now.',
+            'RENT_GUARANTEE_NOT_AVAILABLE',
+          );
         }
-      : null;
-    return { ...toTenancy(row), contentsInsurance };
+
+        const reqRow = await tx.partnerConsentRequest.create({
+          data: {
+            orgId: ctx.orgId,
+            tenancyId: id,
+            tenantId: row.tenantId,
+            partnerId: partner.id,
+            product: 'RENT_GUARANTEE_INSURANCE',
+            requestedById: ctx.userId,
+            requestedAt: now,
+            expiresAt,
+            status: 'REQUESTED',
+          },
+        });
+
+        await this.audit.record(
+          {
+            action: 'tenancy.rent_guarantee.request',
+            entity: 'tenancy',
+            entityId: id,
+            after: {
+              requestId: reqRow.id,
+              product: 'RENT_GUARANTEE_INSURANCE',
+              expiresAt: expiresAt.toISOString(),
+            },
+          },
+          tx,
+        );
+
+        return {
+          id: reqRow.id,
+          status: reqRow.status,
+          requestedAt: reqRow.requestedAt,
+          expiresAt: reqRow.expiresAt,
+          answeredAt: reqRow.answeredAt,
+          insurerName: partner.lenderName || partner.name,
+        };
+      });
+    } catch (err) {
+      if (violatesUnique(err, 'partner_consent_requests_tenancy_open_uidx')) {
+        throw AppError.conflict(
+          'A rent-guarantee request is already open for this tenancy.',
+          'RENT_GUARANTEE_NOT_AVAILABLE',
+        );
+      }
+      throw err;
+    }
+
+    // Notify tenant in-app + push (never SMS, §2).
+    const [tenantUser, org] = await Promise.all([
+      this.db.tenant.findUnique({
+        where: { id: row.tenantId },
+        select: { userId: true },
+      }),
+      this.db.organization.findUnique({
+        where: { id: ctx.orgId },
+        select: { name: true },
+      }),
+    ]);
+    if (tenantUser?.userId && this.notifications) {
+      const orgName = org?.name ?? 'Your landlord';
+      await this.notifications.notifyUser({
+        userId: tenantUser.userId,
+        orgId: ctx.orgId,
+        tenantId: row.tenantId,
+        kind: 'PARTNER_CONSENT_REQUEST',
+        title: `${orgName} asks you to share your rent record with ${created.insurerName} for rent-guarantee insurance`,
+        body: 'Open your portal to review what will be shared and agree or decline.',
+        actionUrl: '/tenant',
+      });
+    }
+
+    return {
+      id: created.id,
+      status: created.status,
+      insurerName: created.insurerName,
+      requestedAt: created.requestedAt.toISOString(),
+      expiresAt: created.expiresAt.toISOString(),
+      answeredAt: created.answeredAt ? created.answeredAt.toISOString() : null,
+    };
+  }
+
+  /**
+   * Phase 23, slice 5 (§2): staff cancel an open REQUESTED rent-guarantee consent request.
+   */
+  async cancelRentGuaranteeRequest(id: string, requestId: string) {
+    await this.find(id);
+    const now = new Date();
+
+    const result = await this.db.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<{ id: string; status: string }[]>`
+        SELECT id, status::text AS status
+        FROM "partner_consent_requests"
+        WHERE id = ${requestId}::uuid AND "tenancyId" = ${id}::uuid
+        FOR UPDATE
+      `;
+      if (!locked[0]) {
+        throw AppError.notFound('Consent request');
+      }
+
+      const changed = await tx.partnerConsentRequest.updateMany({
+        where: { id: requestId, tenancyId: id, status: 'REQUESTED' },
+        data: { status: 'CANCELLED', answeredAt: now },
+      });
+      if (changed.count === 0) {
+        throw AppError.conflict('This request is no longer open.', 'REQUEST_NOT_OPEN');
+      }
+
+      await this.audit.record(
+        {
+          action: 'tenancy.rent_guarantee.cancel',
+          entity: 'tenancy',
+          entityId: id,
+          after: { requestId, status: 'CANCELLED' },
+        },
+        tx,
+      );
+
+      const updated = await tx.partnerConsentRequest.findUniqueOrThrow({
+        where: { id: requestId },
+        select: {
+          id: true,
+          status: true,
+          requestedAt: true,
+          expiresAt: true,
+          answeredAt: true,
+          partner: { select: { name: true, lenderName: true } },
+        },
+      });
+      return updated;
+    });
+
+    return {
+      id: result.id,
+      status: result.status,
+      insurerName: result.partner.lenderName || result.partner.name,
+      requestedAt: result.requestedAt.toISOString(),
+      expiresAt: result.expiresAt.toISOString(),
+      answeredAt: result.answeredAt ? result.answeredAt.toISOString() : null,
+    };
   }
 
   async moveIn(
@@ -1045,13 +1387,14 @@ export class TenanciesService {
           'TENANCY_INVOICED',
         );
       }
-      // Plan review change 1 (Phase 23 slice 4): refuse deleting a tenancy with partner referrals
-      // or policies without naming a partner, insurance or referral.
-      const [refCount, polCount] = await Promise.all([
+      // Plan review change 1 (Phase 23 slice 4 & 5): refuse deleting a tenancy with partner requests,
+      // referrals, or policies without naming a partner, insurance or referral.
+      const [reqCount, refCount, polCount] = await Promise.all([
+        tx.partnerConsentRequest.count({ where: { tenancyId: id } }),
         tx.referral.count({ where: { tenancyId: id } }),
         tx.insurancePolicy.count({ where: { tenancyId: id } }),
       ]);
-      if (refCount > 0 || polCount > 0) {
+      if (reqCount > 0 || refCount > 0 || polCount > 0) {
         throw AppError.conflict(
           "This tenancy has records that can't be deleted. Record a move-out instead.",
           'TENANCY_HAS_RECORDS',

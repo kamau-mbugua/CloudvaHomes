@@ -24,6 +24,7 @@ import {
   buildDepositFinancingReferralData,
   buildPayTo,
   buildRentAdvanceReferralData,
+  buildRentGuaranteeReferralData,
   consentTextForProduct,
   consentTextHash,
   consentVersionForProduct,
@@ -327,18 +328,34 @@ export class TenantPartnersService {
     };
   }
 
-  private validateSubject(product: FinancialProduct, invoiceId?: string, tenancyId?: string): void {
-    if (isInsuranceProduct(product)) {
-      if (!tenancyId || invoiceId) {
+  private validateSubject(
+    product: FinancialProduct,
+    invoiceId?: string,
+    tenancyId?: string,
+    requestId?: string,
+  ): void {
+    if (product === 'RENT_GUARANTEE_INSURANCE') {
+      if (!requestId || invoiceId || tenancyId) {
         throw AppError.fieldInvalid(
-          'tenancyId',
-          'Contents insurance requires tenancyId and must not include invoiceId.',
+          'requestId',
+          'Rent-guarantee insurance requires requestId and must not include invoiceId or tenancyId.',
         );
       }
-    } else if (!invoiceId || tenancyId) {
+      return;
+    }
+    if (product === 'CONTENTS_INSURANCE') {
+      if (!tenancyId || invoiceId || requestId) {
+        throw AppError.fieldInvalid(
+          'tenancyId',
+          'Contents insurance requires tenancyId and must not include invoiceId or requestId.',
+        );
+      }
+      return;
+    }
+    if (!invoiceId || tenancyId || requestId) {
       throw AppError.fieldInvalid(
         'invoiceId',
-        'Loan products require invoiceId and must not include tenancyId.',
+        'Loan products require invoiceId and must not include tenancyId or requestId.',
       );
     }
   }
@@ -394,10 +411,10 @@ export class TenantPartnersService {
         },
         select: { id: true },
       }),
-      // Plan review change 2: count every non-cancelled policy, even if consent was withdrawn.
+      // Plan review change 2 (slice 4) + §5 (slice 5): count every non-cancelled policy for THIS product.
       tx.insurancePolicy.findMany({
-        where: { tenancyId },
-        select: { coverEnd: true, cancelledOn: true },
+        where: { tenancyId, product },
+        select: { coverEnd: true, cancelledOn: true, product: true },
       }),
       tx.organization.findUniqueOrThrow({
         where: { id: tenant.orgId },
@@ -460,7 +477,137 @@ export class TenantPartnersService {
     };
   }
 
-  /** Lists eligible partner offers per product, referrals, and issued policies (§7). */
+  /**
+   * Shared by preview and Agree for RENT_GUARANTEE_INSURANCE (§3 + Plan review change 1).
+   * Re-checks REQUESTED status, org product on, request.partnerId still the enabled partner,
+   * and tenancy ACTIVE.
+   */
+  private async buildRentGuaranteeSnapshot(tx: Db, tenant: OwnedTenant, requestId: string) {
+    const request = await tx.partnerConsentRequest.findFirst({
+      where: {
+        id: requestId,
+        tenantId: tenant.id,
+        product: 'RENT_GUARANTEE_INSURANCE',
+      },
+      include: {
+        partner: true,
+        tenancy: {
+          select: {
+            id: true,
+            status: true,
+            kind: true,
+            rentAmount: true,
+            startDate: true,
+            leaseEndDate: true,
+            unit: {
+              select: {
+                number: true,
+                property: { select: { name: true, location: true, county: true } },
+              },
+            },
+          },
+        },
+      },
+    });
+    if (!request) {
+      throw AppError.notFound('Consent request');
+    }
+    if (request.status !== 'REQUESTED') {
+      throw AppError.conflict('This request is no longer open.', 'REQUEST_NOT_OPEN');
+    }
+
+    const [orgProduct, enabledPartner, org] = await Promise.all([
+      tx.orgFinancialProduct.findUnique({
+        where: { orgId_product: { orgId: tenant.orgId, product: 'RENT_GUARANTEE_INSURANCE' } },
+      }),
+      this.prisma.financialPartner.findFirst({
+        where: { product: 'RENT_GUARANTEE_INSURANCE', enabled: true },
+      }),
+      tx.organization.findUniqueOrThrow({
+        where: { id: tenant.orgId },
+        select: { name: true, phone: true, email: true },
+      }),
+    ]);
+
+    if (
+      !orgProduct ||
+      !enabledPartner ||
+      enabledPartner.id !== request.partnerId ||
+      request.tenancy.status !== 'ACTIVE' ||
+      request.tenancy.kind !== 'OCCUPANCY'
+    ) {
+      throw AppError.conflict(
+        'This rent-guarantee offer is no longer available.',
+        'OFFER_NO_LONGER_AVAILABLE',
+      );
+    }
+
+    const today = todayInNairobi();
+    const fromDate = parseDateOnly(`${lastMonths(today, 12)[0]}-01`);
+    const toDate = parseDateOnly(today);
+    const historyInvoices = await tx.invoice.findMany({
+      where: {
+        tenantId: tenant.id,
+        tenancy: { kind: 'OCCUPANCY' },
+        status: { not: 'VOID' },
+        dueDate: { gte: fromDate, lte: toDate },
+      },
+      select: {
+        dueDate: true,
+        total: true,
+        creditedAmount: true,
+        allocations: { select: { amount: true, payment: { select: { receivedAt: true } } } },
+      },
+    });
+    const figures = certificateFigures(
+      historyInvoices.map((i) => ({
+        dueDate: i.dueDate,
+        net: i.total - i.creditedAmount,
+        allocations: i.allocations.map((a) => ({
+          amount: a.amount,
+          receivedAt: a.payment.receivedAt,
+        })),
+      })),
+    );
+
+    const data = buildRentGuaranteeReferralData({
+      firstName: tenant.firstName,
+      lastName: tenant.lastName,
+      phone: tenant.phone,
+      email: tenant.email,
+      organizationName: org.name,
+      organizationPhone: org.phone,
+      organizationEmail: org.email,
+      propertyName: request.tenancy.unit.property.name,
+      location: request.tenancy.unit.property.location ?? null,
+      county: request.tenancy.unit.property.county ?? null,
+      unitNumber: request.tenancy.unit.number,
+      monthlyRentMinor: request.tenancy.rentAmount,
+      tenancyStartDate: formatDateOnly(request.tenancy.startDate),
+      leaseEndDate: request.tenancy.leaseEndDate
+        ? formatDateOnly(request.tenancy.leaseEndDate)
+        : null,
+      figures,
+    });
+
+    return {
+      request,
+      orgName: org.name,
+      partner: {
+        id: request.partner.id,
+        name: request.partner.name,
+        lenderName: request.partner.lenderName || request.partner.name,
+        licenceAuthority: request.partner.licenceAuthority,
+        licenceNumber: request.partner.licenceNumber,
+        costSummary: request.partner.costSummary,
+        repaymentTerms: request.partner.repaymentTerms,
+        privacyPolicyUrl: request.partner.privacyPolicyUrl,
+      },
+      data,
+    };
+  }
+
+  /** Lists eligible partner offers per product, open rent-guarantee requests, referrals, and issued policies (§6/§7). */
   async listOffers(accountId: string) {
     return this.asTenant(accountId, async (tenant) => {
       const [
@@ -473,6 +620,7 @@ export class TenantPartnersService {
         referrals,
         policies,
         channels,
+        consentRequests,
       ] = await Promise.all([
         this.prisma.financialPartner.findMany({
           where: { enabled: true },
@@ -552,9 +700,29 @@ export class TenantPartnersService {
           },
           orderBy: { createdAt: 'asc' },
         }),
+        this.db.partnerConsentRequest.findMany({
+          where: {
+            tenantId: tenant.id,
+            status: 'REQUESTED',
+            product: 'RENT_GUARANTEE_INSURANCE',
+          },
+          include: {
+            partner: true,
+            tenancy: {
+              select: {
+                id: true,
+                status: true,
+                kind: true,
+                unit: { select: { number: true, property: { select: { name: true } } } },
+              },
+            },
+          },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        }),
       ]);
 
       const enabledByOrg = new Set(orgProducts.map((p) => p.product));
+      const enabledPartnerByProduct = new Map(partners.map((p) => [p.product, p]));
       const openInvoiceIds = new Set(
         referrals
           .filter((r) => r.invoiceId !== null && OPEN_REFERRAL_STATUSES.includes(r.status))
@@ -567,26 +735,29 @@ export class TenantPartnersService {
           )
           .map((r) => `${r.product}:${r.tenancyId}`),
       );
-      const policiesByTenancy = new Map<
+      const policiesByProductTenancy = new Map<
         string,
-        { coverEnd: string; cancelledOn: string | null }[]
+        { product: FinancialProduct; coverEnd: string; cancelledOn: string | null }[]
       >();
       for (const p of policies) {
-        const list = policiesByTenancy.get(p.tenancyId) ?? [];
+        const key = `${p.product}:${p.tenancyId}`;
+        const list = policiesByProductTenancy.get(key) ?? [];
         list.push({
+          product: p.product,
           coverEnd: formatDateOnly(p.coverEnd),
           cancelledOn: p.cancelledOn ? formatDateOnly(p.cancelledOn) : null,
         });
-        policiesByTenancy.set(p.tenancyId, list);
+        policiesByProductTenancy.set(key, list);
       }
 
       const firstOpenInvoiceId = openInOrder[0]?.id ?? null;
       const today = todayInNairobi();
 
+      // Rent guarantee is requested by staff (returned in `requests`), not self-initiated in `offers`.
       const offers = partners
-        .filter((p) => enabledByOrg.has(p.product))
+        .filter((p) => enabledByOrg.has(p.product) && p.product !== 'RENT_GUARANTEE_INSURANCE')
         .map((partner) => {
-          if (isInsuranceProduct(partner.product)) {
+          if (partner.product === 'CONTENTS_INSURANCE') {
             const eligibleTenancies: {
               tenancyId: string;
               unitLabel: string;
@@ -601,7 +772,7 @@ export class TenantPartnersService {
                   tenancyStatus: ten.status,
                   tenancyKind: ten.kind,
                   hasOpenReferral: openInsuranceTenancyKeys.has(`${partner.product}:${ten.id}`),
-                  policies: policiesByTenancy.get(ten.id) ?? [],
+                  policies: policiesByProductTenancy.get(`${partner.product}:${ten.id}`) ?? [],
                   today,
                 })
               ) {
@@ -706,8 +877,36 @@ export class TenantPartnersService {
           };
         });
 
+      // Plan review change 1: list only rent-guarantee requests whose org product is on,
+      // whose partner is still the enabled partner, and whose tenancy is ACTIVE.
+      const enabledRgPartner = enabledPartnerByProduct.get('RENT_GUARANTEE_INSURANCE');
+      const requests = consentRequests
+        .filter(
+          (req) =>
+            enabledByOrg.has('RENT_GUARANTEE_INSURANCE') &&
+            enabledRgPartner?.id === req.partnerId &&
+            req.tenancy.status === 'ACTIVE' &&
+            req.tenancy.kind === 'OCCUPANCY',
+        )
+        .map((req) => ({
+          id: req.id,
+          product: req.product,
+          organizationName: org.name,
+          insurerName: req.partner.lenderName || req.partner.name,
+          licenceAuthority: req.partner.licenceAuthority,
+          licenceNumber: req.partner.licenceNumber,
+          costSummary: req.partner.costSummary,
+          repaymentTerms: req.partner.repaymentTerms,
+          privacyPolicyUrl: req.partner.privacyPolicyUrl,
+          tenancyId: req.tenancyId,
+          unitLabel: `${req.tenancy.unit.property.name} ${req.tenancy.unit.number}`,
+          requestedAt: req.requestedAt.toISOString(),
+          expiresAt: req.expiresAt.toISOString(),
+        }));
+
       return {
         offers,
+        requests,
         referrals: referrals.map((r) => ({
           id: r.id,
           invoiceId: r.invoiceId,
@@ -716,8 +915,9 @@ export class TenantPartnersService {
           lenderName: r.partner.lenderName || r.partner.name,
           status: r.status,
           partnerReference: r.partnerReference,
-          partnerLink: r.partnerLink,
-          partnerMessage: r.partnerMessage,
+          // A rent-guarantee insurer's link and message are for the organisation, the policyholder.
+          partnerLink: r.product === 'RENT_GUARANTEE_INSURANCE' ? null : r.partnerLink,
+          partnerMessage: r.product === 'RENT_GUARANTEE_INSURANCE' ? null : r.partnerMessage,
           paymentAmount: r.paymentAmount !== null ? Number(r.paymentAmount) : null,
           paymentPaidAt: r.paymentPaidAt ? formatDateOnly(r.paymentPaidAt) : null,
           paymentLinkedAt: r.paymentLinkedAt ? r.paymentLinkedAt.toISOString() : null,
@@ -731,6 +931,7 @@ export class TenantPartnersService {
           const cancelledOn = p.cancelledOn ? formatDateOnly(p.cancelledOn) : null;
           return {
             id: p.id,
+            product: p.product,
             tenancyId: p.tenancyId,
             organizationName: org.name,
             insurerName: p.insurerName,
@@ -748,14 +949,37 @@ export class TenantPartnersService {
     });
   }
 
-  /** Returns partner terms, consent text/version, and actual tenant values to be sent (§7). */
+  /** Returns partner terms, consent text/version, and actual tenant values to be sent (§6/§7). */
   async previewOffer(
     accountId: string,
     product: FinancialProduct,
-    subject: { invoiceId?: string; tenancyId?: string },
+    subject: { invoiceId?: string; tenancyId?: string; requestId?: string },
   ) {
-    this.validateSubject(product, subject.invoiceId, subject.tenancyId);
+    this.validateSubject(product, subject.invoiceId, subject.tenancyId, subject.requestId);
     return this.asTenant(accountId, async (tenant) => {
+      if (product === 'RENT_GUARANTEE_INSURANCE') {
+        const snap = await this.buildRentGuaranteeSnapshot(this.db, tenant, subject.requestId!);
+        const consentText = consentTextForProduct(product, snap.partner.lenderName, snap.orgName);
+        return {
+          requestId: subject.requestId!,
+          tenancyId: snap.request.tenancyId,
+          product,
+          partner: {
+            lenderName: snap.partner.lenderName,
+            licenceAuthority: snap.partner.licenceAuthority,
+            licenceNumber: snap.partner.licenceNumber,
+            costSummary: snap.partner.costSummary,
+            repaymentTerms: snap.partner.repaymentTerms,
+            privacyPolicyUrl: snap.partner.privacyPolicyUrl,
+          },
+          consent: {
+            version: consentVersionForProduct(product),
+            text: consentText,
+          },
+          data: snap.data,
+        };
+      }
+
       if (isInsuranceProduct(product)) {
         const snap = await this.buildInsuranceSnapshot(
           this.db,
@@ -826,7 +1050,7 @@ export class TenantPartnersService {
     dto: CreateTenantReferralDto,
     meta: { ip: string | null; userAgent: string | null },
   ) {
-    this.validateSubject(dto.product, dto.invoiceId, dto.tenancyId);
+    this.validateSubject(dto.product, dto.invoiceId, dto.tenancyId, dto.requestId);
     return this.asTenant(accountId, async (tenant) => {
       const ctx = sessionContext();
 
@@ -834,8 +1058,26 @@ export class TenantPartnersService {
         const created = await this.db.$transaction(async (tx) => {
           let partner: { id: string; lenderName: string };
           let data: ReferralPayloadData;
+          let orgNameForConsent: string | undefined;
+          let resolvedTenancyId: string | null = null;
 
-          if (isInsuranceProduct(dto.product)) {
+          if (dto.product === 'RENT_GUARANTEE_INSURANCE') {
+            // Lock the request row to serialize against cancel / decline / expiry.
+            await tx.$executeRaw`
+              SELECT id FROM "partner_consent_requests"
+              WHERE id = ${dto.requestId!}::uuid AND "tenantId" = ${tenant.id}::uuid
+              FOR UPDATE
+            `;
+            const snap = await this.buildRentGuaranteeSnapshot(
+              tx as unknown as Db,
+              tenant,
+              dto.requestId!,
+            );
+            partner = snap.partner;
+            data = snap.data;
+            orgNameForConsent = snap.orgName;
+            resolvedTenancyId = snap.request.tenancyId;
+          } else if (isInsuranceProduct(dto.product)) {
             // Lock the tenancy row to prevent concurrent duplicate insurance referrals.
             await tx.$executeRaw`
               SELECT id FROM "tenancies" WHERE id = ${dto.tenancyId!}::uuid AND "orgId" = ${tenant.orgId}::uuid FOR UPDATE
@@ -854,6 +1096,7 @@ export class TenantPartnersService {
             }
             partner = snap.partner;
             data = snap.data;
+            resolvedTenancyId = dto.tenancyId!;
           } else {
             // Lock the invoice row to prevent concurrent payment / duplicate referral races.
             await tx.$executeRaw`
@@ -884,7 +1127,11 @@ export class TenantPartnersService {
             data = snap.data;
           }
 
-          const consentText = consentTextForProduct(dto.product, partner.lenderName);
+          const consentText = consentTextForProduct(
+            dto.product,
+            partner.lenderName,
+            orgNameForConsent,
+          );
           const consent = await tx.partnerConsent.create({
             data: {
               orgId: tenant.orgId,
@@ -908,7 +1155,7 @@ export class TenantPartnersService {
               product: dto.product,
               consentId: consent.id,
               invoiceId: isInsuranceProduct(dto.product) ? null : dto.invoiceId!,
-              tenancyId: isInsuranceProduct(dto.product) ? dto.tenancyId! : null,
+              tenancyId: isInsuranceProduct(dto.product) ? resolvedTenancyId : null,
               status: 'PENDING',
               payloadEnc: Uint8Array.from(Buffer.alloc(0)),
               nextAttemptAt: now,
@@ -924,6 +1171,16 @@ export class TenantPartnersService {
             where: { id: ref.id },
             data: { payloadEnc },
           });
+
+          if (dto.product === 'RENT_GUARANTEE_INSURANCE') {
+            const changed = await tx.partnerConsentRequest.updateMany({
+              where: { id: dto.requestId!, tenantId: tenant.id, status: 'REQUESTED' },
+              data: { status: 'AGREED', answeredAt: now, referralId: saved.id },
+            });
+            if (changed.count === 0) {
+              throw AppError.conflict('This request is no longer open.', 'REQUEST_NOT_OPEN');
+            }
+          }
 
           return {
             referral: saved,
@@ -956,6 +1213,33 @@ export class TenantPartnersService {
         }
         throw err;
       }
+    });
+  }
+
+  /** The tenant declines an open rent-guarantee request (§6). */
+  async declineConsentRequest(accountId: string, requestId: string) {
+    return this.asTenant(accountId, async (tenant) => {
+      const now = new Date();
+      await this.db.$transaction(async (tx) => {
+        const locked = await tx.$queryRaw<{ id: string; status: string }[]>`
+          SELECT id, status::text AS status
+          FROM "partner_consent_requests"
+          WHERE id = ${requestId}::uuid AND "tenantId" = ${tenant.id}::uuid
+          FOR UPDATE
+        `;
+        if (!locked[0]) {
+          throw AppError.notFound('Consent request');
+        }
+        const changed = await tx.partnerConsentRequest.updateMany({
+          where: { id: requestId, tenantId: tenant.id, status: 'REQUESTED' },
+          data: { status: 'DECLINED', answeredAt: now },
+        });
+        if (changed.count === 0) {
+          throw AppError.conflict('This request is no longer open.', 'REQUEST_NOT_OPEN');
+        }
+      });
+
+      return { id: requestId, status: 'DECLINED', answeredAt: now.toISOString() };
     });
   }
 

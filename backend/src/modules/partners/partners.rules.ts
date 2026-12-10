@@ -12,10 +12,15 @@ import type { CertFigures } from '../tenant-portal/payment-certificate.js';
 export const RENT_ADVANCE_CONSENT_VERSION = 'RENT_ADVANCE_CONSENT_V2';
 export const DEPOSIT_FINANCING_CONSENT_VERSION = 'DEPOSIT_FINANCING_CONSENT_V1';
 export const CONTENTS_INSURANCE_CONSENT_VERSION = 'CONTENTS_INSURANCE_CONSENT_V1';
+export const RENT_GUARANTEE_CONSENT_VERSION = 'RENT_GUARANTEE_CONSENT_V1';
 export const DEPOSIT_FINANCING_WINDOW_DAYS = 30;
 export const CONTENTS_INSURANCE_RENEWAL_DAYS = 30;
+export const CONSENT_REQUEST_DAYS = 14;
 export const LOAN_PRODUCTS: readonly FinancialProduct[] = ['RENT_ADVANCE', 'DEPOSIT_FINANCING'];
-export const INSURANCE_PRODUCTS: readonly FinancialProduct[] = ['CONTENTS_INSURANCE'];
+export const INSURANCE_PRODUCTS: readonly FinancialProduct[] = [
+  'CONTENTS_INSURANCE',
+  'RENT_GUARANTEE_INSURANCE',
+];
 export const PARTNER_KEY_PREFIX = 'kpp_';
 export const MAX_PARTNER_LINK_LENGTH = 2048;
 export const MAX_PARTNER_MESSAGE_LENGTH = 280;
@@ -110,8 +115,33 @@ export interface ContentsInsuranceReferralData {
   tenancyStartDate: string; // YYYY-MM-DD
 }
 
+export interface RentGuaranteeReferralData {
+  fullName: string;
+  phone: string;
+  email: string | null;
+  organizationName: string;
+  organizationPhone: string;
+  organizationEmail: string;
+  propertyName: string;
+  location: string | null;
+  county: string | null;
+  unitNumber: string;
+  monthlyRentMinor: number;
+  tenancyStartDate: string; // YYYY-MM-DD
+  leaseEndDate: string | null; // YYYY-MM-DD | null
+  paymentHistory12m: {
+    invoices: number;
+    paidOnTime: number;
+    paidLate: number;
+    unpaid: number;
+  };
+}
+
 export type ReferralPayloadData =
-  RentAdvanceReferralData | DepositFinancingReferralData | ContentsInsuranceReferralData;
+  | RentAdvanceReferralData
+  | DepositFinancingReferralData
+  | ContentsInsuranceReferralData
+  | RentGuaranteeReferralData;
 
 export type InsurancePolicyStatus = 'ACTIVE' | 'EXPIRED' | 'CANCELLED';
 
@@ -152,15 +182,34 @@ export function consentTextForContentsInsurance(insurerName: string): string {
   );
 }
 
+export function consentTextForRentGuarantee(insurerName: string, organizationName: string): string {
+  return (
+    `${organizationName} has asked to insure the rent for my home with ${insurerName}. ` +
+    `I agree that KodiHQ may share my name, phone number, email address, my home's property name, ` +
+    `location, county and unit number, my monthly rent, my tenancy start and lease end dates, ` +
+    `and a summary of my rent payments over the last 12 months with ${insurerName} so they can offer ` +
+    `${organizationName} rent-guarantee insurance. ${organizationName} will see whether I agree or decline. ` +
+    `KodiHQ doesn't sell insurance. ${insurerName} handles my details under its own privacy policy from then on.`
+  );
+}
+
 export function consentVersionForProduct(product: FinancialProduct): string {
   if (product === 'DEPOSIT_FINANCING') return DEPOSIT_FINANCING_CONSENT_VERSION;
   if (product === 'CONTENTS_INSURANCE') return CONTENTS_INSURANCE_CONSENT_VERSION;
+  if (product === 'RENT_GUARANTEE_INSURANCE') return RENT_GUARANTEE_CONSENT_VERSION;
   return RENT_ADVANCE_CONSENT_VERSION;
 }
 
-export function consentTextForProduct(product: FinancialProduct, lenderName: string): string {
+export function consentTextForProduct(
+  product: FinancialProduct,
+  lenderName: string,
+  organizationName?: string,
+): string {
   if (product === 'DEPOSIT_FINANCING') return consentTextForDepositFinancing(lenderName);
   if (product === 'CONTENTS_INSURANCE') return consentTextForContentsInsurance(lenderName);
+  if (product === 'RENT_GUARANTEE_INSURANCE') {
+    return consentTextForRentGuarantee(lenderName, organizationName ?? '');
+  }
   return consentTextForRentAdvance(lenderName);
 }
 
@@ -304,15 +353,21 @@ export function policyStatusOf(
 }
 
 /**
- * True if any non-cancelled policy covers today + 30 days (regardless of consent withdrawal,
- * Plan review change 2).
+ * True if any non-cancelled policy (for `product`, when given) covers today + 30 days
+ * (regardless of consent withdrawal).
  */
 export function hasCoveringPolicy(
-  policies: readonly { coverEnd: string; cancelledOn: string | null }[],
+  policies: readonly { coverEnd: string; cancelledOn: string | null; product?: FinancialProduct }[],
   today: string,
+  product?: FinancialProduct,
 ): boolean {
   const renewalCutoff = addDaysDateOnly(today, CONTENTS_INSURANCE_RENEWAL_DAYS);
-  return policies.some((p) => p.cancelledOn === null && p.coverEnd >= renewalCutoff);
+  return policies.some(
+    (p) =>
+      p.cancelledOn === null &&
+      p.coverEnd >= renewalCutoff &&
+      (product === undefined || p.product === undefined || p.product === product),
+  );
 }
 
 /**
@@ -324,7 +379,7 @@ export function isContentsInsuranceEligible(params: {
   tenancyStatus: string;
   tenancyKind: string;
   hasOpenReferral: boolean;
-  policies: readonly { coverEnd: string; cancelledOn: string | null }[];
+  policies: readonly { coverEnd: string; cancelledOn: string | null; product?: FinancialProduct }[];
   today: string; // YYYY-MM-DD (Nairobi)
 }): boolean {
   if (!params.orgProductEnabled) return false;
@@ -332,8 +387,75 @@ export function isContentsInsuranceEligible(params: {
   if (params.tenancyStatus !== 'ACTIVE') return false;
   if (params.tenancyKind !== 'OCCUPANCY') return false;
   if (params.hasOpenReferral) return false;
-  if (hasCoveringPolicy(params.policies, params.today)) return false;
+  if (hasCoveringPolicy(params.policies, params.today, 'CONTENTS_INSURANCE')) return false;
   return true;
+}
+
+/**
+ * Availability check for staff requesting rent-guarantee insurance on a tenancy (§2).
+ */
+export function isRentGuaranteeAvailable(params: {
+  orgProductEnabled: boolean;
+  partnerEnabled: boolean;
+  tenancyStatus: string;
+  tenancyKind: string;
+  hasOpenRequest: boolean;
+  hasOpenReferral: boolean;
+  policies: readonly { coverEnd: string; cancelledOn: string | null; product?: FinancialProduct }[];
+  today: string; // YYYY-MM-DD (Nairobi)
+}): boolean {
+  if (!params.orgProductEnabled) return false;
+  if (!params.partnerEnabled) return false;
+  if (params.tenancyStatus !== 'ACTIVE') return false;
+  if (params.tenancyKind !== 'OCCUPANCY') return false;
+  if (params.hasOpenRequest) return false;
+  if (params.hasOpenReferral) return false;
+  if (hasCoveringPolicy(params.policies, params.today, 'RENT_GUARANTEE_INSURANCE')) return false;
+  return true;
+}
+
+/**
+ * Single builder for rent-guarantee preview and encrypted referral payload (§3).
+ * Uses the organisation's business phone/email — never a staff member's details, never an ID number.
+ */
+export function buildRentGuaranteeReferralData(input: {
+  firstName: string;
+  lastName: string;
+  phone: string;
+  email: string | null;
+  organizationName: string;
+  organizationPhone: string;
+  organizationEmail: string;
+  propertyName: string;
+  location: string | null;
+  county: string | null;
+  unitNumber: string;
+  monthlyRentMinor: bigint;
+  tenancyStartDate: string;
+  leaseEndDate: string | null;
+  figures: CertFigures;
+}): RentGuaranteeReferralData {
+  return {
+    fullName: `${input.firstName} ${input.lastName}`.trim(),
+    phone: input.phone,
+    email: input.email ?? null,
+    organizationName: input.organizationName,
+    organizationPhone: input.organizationPhone,
+    organizationEmail: input.organizationEmail,
+    propertyName: input.propertyName,
+    location: input.location ?? null,
+    county: input.county ?? null,
+    unitNumber: input.unitNumber,
+    monthlyRentMinor: Number(input.monthlyRentMinor),
+    tenancyStartDate: input.tenancyStartDate,
+    leaseEndDate: input.leaseEndDate ?? null,
+    paymentHistory12m: {
+      invoices: input.figures.invoices,
+      paidOnTime: input.figures.onTime,
+      paidLate: input.figures.late,
+      unpaid: input.figures.unpaid,
+    },
+  };
 }
 
 /**
