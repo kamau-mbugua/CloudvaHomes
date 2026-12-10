@@ -838,7 +838,14 @@ Excel.
   Each export is recorded with who ran it, when, and a hash of the month's journal and of the
   file. The page shows which exports the books have changed since. Pastel and IIF exports
   refuse account codes or names those programs can't take.
-- [ ] QuickBooks Online and Xero sync.
+- [x] QuickBooks Online sync. *Done 2026-12-10 (slice 5):* an organisation connects its
+  QuickBooks Online company from the Accounting page's Sync tab (step-up, KES companies only),
+  and KodiHQ sends one journal entry per day every night: the day's debits and credits per
+  account, with no tenant, landlord or guest names. A changed day updates its entry instead of
+  adding another, and an emptied day is deleted. Accounts are matched by number or name, mapped
+  by hand, or created in QuickBooks. A sync log shows each run's changes and errors. Live use
+  needs Intuit's production keys. Records one by one is a later slice (see the Phase 24 plan).
+- [ ] Xero sync.
 - [x] Period locking. *Done 2026-12-10 (slice 4):* the Locks tab locks the books through an
   ended month. Records added later for a locked month keep their own dates but are booked on
   the 1st of the first open month, marked as booked late, so a locked month's journal never
