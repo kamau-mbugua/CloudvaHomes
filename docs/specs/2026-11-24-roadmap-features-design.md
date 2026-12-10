@@ -793,9 +793,14 @@ wording.
 - [x] Consent records. *Done 2026-12-10 (slice 1):* each consent stores the text version and
   its hash, the IP and the device. The tenant sees exactly what will be sent before agreeing,
   and can withdraw from their profile; a partner that already has the details is told.
-- [ ] Rent advance or pay-later. *Slice 1 (2026-12-10):* "Need more time?" on the web
-  portal, consent and referral, and the partner's answer on the tenant's card. The partner's
-  payment is slice 2.
+- [x] Rent advance or pay-later. *Slice 1 (2026-12-10):* "Need more time?" on the web
+  portal, consent and referral, and the partner's answer on the tenant's card. *Done
+  2026-12-10 (slice 2):* the partner pays into the organisation's own paybill or bank account
+  with the tenant's account number (no partner payment channel, see the Phase 23 plan), then
+  reports the amount and reference. KodiHQ links the report to the tenant's payment by tenant,
+  reference and amount, and the tenant sees the receipt; a report with no payment after 3
+  days shows as "Not received". The superadmin records payments for manual partners and gets
+  a monthly commission report with a CSV.
 - [ ] Deposit financing.
 - [ ] Insurance.
 - [ ] Landlord financing.
