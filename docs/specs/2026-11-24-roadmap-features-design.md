@@ -801,7 +801,11 @@ wording.
   reference and amount, and the tenant sees the receipt; a report with no payment after 3
   days shows as "Not received". The superadmin records payments for manual partners and gets
   a monthly commission report with a CSV.
-- [ ] Deposit financing.
+- [x] Deposit financing. *Done 2026-12-10 (slice 3):* the move-in invoice offers "Pay your
+  deposit over time?" in the web portal, for the deposit still owed, while it's the tenant's
+  oldest unpaid invoice and until 30 days after move-in. Consent, the referral, the partner's
+  payment report and its link to the tenant's payment work as for rent advance. Organisations
+  turn it on separately, and the partner never gets the ID number.
 - [ ] Insurance.
 - [ ] Landlord financing.
 - [ ] Google Play declarations, before any loan feature reaches the app.
