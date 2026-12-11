@@ -725,7 +725,21 @@ Smart lock integrations (Nuki, TTLock). The code is typed in by the host for now
 - [x] House manual per listing (`Listing.houseManual`), shown on the guest page once confirmed.
 - [x] Door code (`Listing.accessCodeEnc`, encrypted; host views it on request, audited), shown
   from check-in day to check-out day with nothing owed.
-- [ ] Pre-arrival form (guests, IDs, arrival time, house rules); the door code also waits for it.
+- [x] Pre-arrival form (guests, IDs, arrival time, house rules); the door code also waits for it.
+  *Done 2026-12-11 (slice 1):*
+  - **Off by default:** the host turns on "Guests register before arrival" and, separately,
+    "Ask for a photo of each ID" in Site settings.
+  - **On the guest page,** while the booking is confirmed and up to check-in day: each guest's
+    name, document, nationality and number (encrypted), an ID photo when asked for, arrival
+    time, car plate and the house rules tick. A saved number is shown masked and kept on later
+    saves unless the guest changes it.
+  - **Host-made bookings get a guest page link** too, once the site is published. The
+    check-in details text adds "Arrival details: {link}" while the form isn't complete.
+  - **The door code waits** for a complete form; the house manual doesn't.
+  - **Staff** see the details on the booking (masked); full numbers and photos need
+    `guests:update` and are audited. The guest register lists one row per registered guest.
+  - **ID numbers, photos and car plates are deleted** 90 days after check-out by the daily job
+    (names and arrival time kept; Legal to confirm the period).
 - [ ] Self check-in and check-out.
 - [ ] Reviews and host replies on the public listing.
 - [ ] The host rates the guest.
