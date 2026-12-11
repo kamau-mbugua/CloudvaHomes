@@ -431,3 +431,8 @@ test 7, and a web review test:
 - the statement's deduction total, and "Record payment" on a paid lender payment.
 
 The rerun caught all 15, plus mutants of both fixes.
+
+**After commit (security review):** changing a lender's pay-to account (paybill or bank fields)
+didn't need a step-up code, and the audit didn't record the old and new account. Slice 8 sends
+money to that account automatically, so both are now required. e2e test 12 failed before the
+fix.

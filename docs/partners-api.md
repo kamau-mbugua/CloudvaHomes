@@ -316,3 +316,7 @@ End an `ACTIVE` repayment plan from the next remittance drafted.
 
 - `reason`: `"REPAID"` or `"OTHER"`.
 - Moves `ACTIVE` → `ENDED`; repeating on an already `ENDED` plan returns `200` with no change.
+
+#### Automatic M-Pesa lender payments
+
+Agencies with automatic M-Pesa lender payments turned on send each deducted repayment directly from their M-Pesa shortcode to the lender's configured paybill and account reference after the landlord's remittance is paid. When Safaricom confirms the B2B payment, KodiHQ marks the repayment paid and delivers the standard `referral.repayment_paid` webhook with the M-Pesa receipt as `reference`.

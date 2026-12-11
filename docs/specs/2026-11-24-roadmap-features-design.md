@@ -817,7 +817,7 @@ wording.
     the insurer gets the tenant's details, 12-month payment summary and the organisation's
     business contact. The organisation sees its request, the insurer's decision and link, and
     the policy, but never the data sent or the commission.
-- [x] Landlord financing. *Done 2026-12-10 (slices 6 and 7):*
+- [x] Landlord financing. *Done 2026-12-10 (slices 6, 7 and 8):*
   - **Asking.** An agency's landlord asks a licensed lender (CBK licence) for an advance against
     their future rent from the owner portal, or answers a request the agency sends. The lender
     gets the landlord's details, the amount asked for, their portfolio counts and 12 months of
@@ -828,7 +828,11 @@ wording.
     The lender reports a monthly instalment and a total. Each remittance is reduced by the
     instalment, shown on the statement, and booked to "Due to lenders". The agency pays the
     lender, records it, and the lender is told. Whether withdrawing consent stops the
-    deductions is set per lender. Paying lenders automatically through M-Pesa is slice 8.
+    deductions is set per lender.
+  - **Paying lenders by M-Pesa.** The agency's owner can choose to have each deduction sent
+    to the lender's paybill from the agency's own M-Pesa account once the remittance is paid
+    (business-to-business; Safaricom must approve the shortcode). Failed or unconfirmed
+    payments are never resent automatically: staff retry, confirm or record them by hand.
 - [ ] Google Play declarations, before any loan feature reaches the app.
 
 ---
