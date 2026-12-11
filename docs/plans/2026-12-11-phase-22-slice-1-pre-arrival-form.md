@@ -327,3 +327,14 @@ behaviour bug, which came from a gap in this brief.
   backs it up.
 - **Security note checked:** `getPhotoForStaff` has no permission check of its own, but its only
   route requires `guests:update`, and a mutant weakening that guard was killed.
+
+### Fixed after commit (security review, Claude)
+
+- **Attaching and replacing photos got round the upload cap.** The cap counts unattached
+  `GUEST_ID` uploads from the last 24 hours, but a save attaches photos (so they stop counting),
+  and replacing one releases it with `createdAt` set to 1970 (so it never counts again). A
+  guest link could upload, attach and replace in a loop, piling released files up until
+  `upload-cleanup` ran. Uploads are now also limited to `4 × booking.guests` a day per booking
+  (`pub:guest-id:{bookingId}` through `RateLimitService`, 429 after that), whatever happens to
+  the rows. New e2e test 6c: a one-guest booking that attaches each new photo is refused the
+  fifth upload. It failed before the fix.
