@@ -1246,6 +1246,12 @@ export class PublicSiteService {
   ) {
     await this.rateLimit.hit({ key: `pub:booking:ip:${ip}`, limit: 60, windowSeconds: 60 });
     const booking = await this.findBookingByToken(token);
+    // Released photos leave the unattached cap, so uploads per booking are also counted here.
+    await this.rateLimit.hit({
+      key: `pub:guest-id:${booking.id}`,
+      limit: 4 * booking.guests,
+      windowSeconds: 86_400,
+    });
     const site = await withoutOrgScope(() =>
       this.prisma.hostSite.findUnique({
         where: { orgId: booking.orgId },

@@ -495,6 +495,35 @@ describe('Phase 22, slice 1 — Pre-arrival guest registration form (e2e)', () =
     expect((await t.prisma.upload.findUniqueOrThrow({ where: { id: p2 } })).attachedAt).toBeNull();
   });
 
+  it('6c. attaching and replacing photos does not get round the upload cap: 4 × guests a day per booking', async () => {
+    await patch(host, '/host/site', {
+      slug: 'kilimani-stays',
+      published: true,
+      guestRegistration: true,
+      guestIdPhotos: true,
+    });
+    const { listingId } = await seedListing();
+    const { token } = await createHostBooking(listingId, { guests: 1 });
+    // Each save attaches the new photo and releases the last, so at most one is ever unattached
+    for (let i = 0; i < 4; i++) {
+      const photo = (await uploadPhoto(token)).data!.id;
+      await put(null, `/public/bookings/${token}/registration`, {
+        arrivalTime: '15:00',
+        people: [
+          {
+            name: 'Amina Wanjiru',
+            document: 'NATIONAL_ID',
+            nationality: 'KE',
+            idNumber: '12345678',
+            photoUploadId: photo,
+          },
+        ],
+      });
+    }
+    const refused = await uploadPhoto(token, TINY_PNG, 'id5.png', 429);
+    expect(refused.error?.code).toBe('RATE_LIMITED');
+  });
+
   // ── 7. Door code ──
   it('7. door code: held back until registration is complete, then shown under existing rules; house manual unaffected', async () => {
     await patch(host, '/host/site', {
