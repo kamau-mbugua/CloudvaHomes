@@ -1174,3 +1174,51 @@ export function simulatedPolicyNumber(referralId: string): string {
 export function simulatedPolicyCoverEnd(coverStart: string): string {
   return addDaysDateOnly(addYearsDateOnly(coverStart, 1), -1);
 }
+
+export interface LenderPaymentSendCheckInput {
+  /** Required for automatic sends after remittance payment; omit for manual /send. */
+  lenderPaymentsMode?: 'RECORDED' | 'MPESA';
+  paybillShortcode: string | null;
+  paybillAccount: string | null;
+  amountMinor: bigint;
+  hasPayoutAccount: boolean;
+}
+
+export interface LenderPaymentSendBlocker {
+  code: 'LENDER_PAYMENTS_OFF' | 'LENDER_PAYBILL_MISSING' | 'WHOLE_SHILLINGS' | 'NO_PAYOUT_ACCOUNT';
+  reason: string;
+}
+
+/**
+ * Checks the §2 conditions for sending a lender payment by M-Pesa B2B.
+ * Returns null when the payment can be sent, or the blocking code and plain-language reason.
+ */
+export function lenderPaymentSendBlocker(
+  input: LenderPaymentSendCheckInput,
+): LenderPaymentSendBlocker | null {
+  if (input.lenderPaymentsMode !== undefined && input.lenderPaymentsMode !== 'MPESA') {
+    return {
+      code: 'LENDER_PAYMENTS_OFF',
+      reason: 'Automatic M-Pesa lender payments are switched off.',
+    };
+  }
+  if (!input.paybillShortcode?.trim() || !input.paybillAccount?.trim()) {
+    return {
+      code: 'LENDER_PAYBILL_MISSING',
+      reason: 'The lender has no M-Pesa paybill configured.',
+    };
+  }
+  if (input.amountMinor <= 0n || input.amountMinor % 100n !== 0n) {
+    return {
+      code: 'WHOLE_SHILLINGS',
+      reason: 'M-Pesa sends whole shillings only.',
+    };
+  }
+  if (!input.hasPayoutAccount) {
+    return {
+      code: 'NO_PAYOUT_ACCOUNT',
+      reason: 'No M-Pesa payout account is set up.',
+    };
+  }
+  return null;
+}

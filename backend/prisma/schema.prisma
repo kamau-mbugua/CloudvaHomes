@@ -2179,16 +2179,19 @@ enum PayoutState {
   UNCERTAIN
 }
 
-/// One attempt to send a remittance or deposit refund by M-Pesa B2C. Never retried automatically.
+/// One attempt to send a remittance, deposit refund, vendor bill, or lender payment by M-Pesa (B2C/B2B). Never retried automatically.
 model Payout {
   id                       String      @id @default(uuid(7)) @db.Uuid
   orgId                    String      @db.Uuid
   remittanceId             String?     @db.Uuid
   depositSettlementId      String?     @db.Uuid
   vendorBillId             String?     @db.Uuid
+  lenderPaymentId          String?     @db.Uuid
   accountId                String      @db.Uuid
   amount                   BigInt
-  phone                    String
+  phone                    String?
+  paybill                  String?
+  accountReference         String?
   state                    PayoutState @default(PENDING)
   originatorConversationId String      @unique
   conversationId           String?
@@ -2202,12 +2205,14 @@ model Payout {
   createdAt                DateTime    @default(now())
   completedAt              DateTime?
 
-  account    PayoutAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
-  vendorBill VendorBill?   @relation(fields: [vendorBillId], references: [id], onDelete: Restrict)
+  account       PayoutAccount  @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  vendorBill    VendorBill?    @relation(fields: [vendorBillId], references: [id], onDelete: Restrict)
+  lenderPayment LenderPayment? @relation(fields: [lenderPaymentId], references: [id], onDelete: Restrict)
 
   @@index([orgId, remittanceId])
   @@index([orgId, depositSettlementId])
   @@index([orgId, vendorBillId])
+  @@index([orgId, lenderPaymentId])
   @@index([state, createdAt])
   @@map("payouts")
 }
@@ -4256,12 +4261,13 @@ model FinancialPartner {
 
 /// Org opt-in per financial product. Off by default; a row means on.
 model OrgFinancialProduct {
-  id                   String           @id @default(uuid(7)) @db.Uuid
-  orgId                String           @db.Uuid
+  id                   String            @id @default(uuid(7)) @db.Uuid
+  orgId                String            @db.Uuid
   product              FinancialProduct
-  remittanceDeductions Boolean          @default(false)
-  enabledAt            DateTime         @default(now())
-  enabledById          String           @db.Uuid
+  remittanceDeductions Boolean           @default(false)
+  lenderPayments       LenderPaymentMode @default(RECORDED)
+  enabledAt            DateTime          @default(now())
+  enabledById          String            @db.Uuid
 
   @@unique([orgId, product])
   @@index([orgId])
@@ -4444,8 +4450,14 @@ enum RepaymentPlanEndReason {
   OTHER
 }
 
+enum LenderPaymentMode {
+  RECORDED
+  MPESA
+}
+
 enum LenderPaymentStatus {
   DUE
+  SENDING
   PAID
 }
 
@@ -4505,6 +4517,7 @@ model LenderPayment {
   remittance    Remittance       @relation(fields: [remittanceId], references: [id], onDelete: Restrict)
   landlord      Landlord         @relation(fields: [landlordId], references: [id], onDelete: Restrict)
   partner       FinancialPartner @relation(fields: [partnerId], references: [id], onDelete: Restrict)
+  payouts       Payout[]
 
   @@index([orgId, status, createdAt])
   @@index([orgId, paidAt])

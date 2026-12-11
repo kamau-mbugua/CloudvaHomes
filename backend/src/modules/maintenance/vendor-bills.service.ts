@@ -182,7 +182,9 @@ export class VendorBillsService {
         ? {
             state: latestPayout.state,
             amount: latestPayout.amount,
-            maskedPhone: row.vendor.payoutHint ?? maskMpesaPhone(latestPayout.phone),
+            maskedPhone:
+              row.vendor.payoutHint ??
+              (latestPayout.phone ? maskMpesaPhone(latestPayout.phone) : null),
             receipt: latestPayout.receipt,
             resultDesc: latestPayout.resultDesc,
             createdAt: latestPayout.createdAt,
@@ -395,7 +397,9 @@ export class VendorBillsService {
         after: {
           number: bill.number,
           payoutId: event.payout.id,
-          to: bill.vendor.payoutHint ?? maskMpesaPhone(event.payout.phone),
+          to:
+            bill.vendor.payoutHint ??
+            (event.payout.phone ? maskMpesaPhone(event.payout.phone) : null),
           code: event.code ?? null,
           desc: event.desc ?? null,
         },

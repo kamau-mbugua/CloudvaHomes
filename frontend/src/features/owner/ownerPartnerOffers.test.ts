@@ -689,3 +689,197 @@ describe('Phase 23, slice 7 — web review test (Claude)', () => {
     expect(paidHtml).not.toContain('Record payment');
   });
 });
+
+describe('Phase 23, slice 8 — web test 10 (M-Pesa lender payment setting & statuses)', () => {
+  it('shows automatic M-Pesa lender payment setting while either remittanceDeductions or lenderPayments is on', () => {
+    const base = {
+      product: 'LANDLORD_FINANCING' as const,
+      partnerName: 'KodiAdvance Kenya',
+      enabled: true,
+      enabledAt: '2026-12-10T00:00:00.000Z',
+      landlordRepayment: 'FROM_REMITTANCES' as const,
+      remittanceDeductions: false,
+      lenderPayments: 'RECORDED' as const,
+    };
+
+    // Both off: M-Pesa setting hidden
+    const bothOffHtml = renderToStaticMarkup(
+      createElement(PartnerOffersSettingsView, {
+        products: [base],
+        isOwner: true,
+        orgKind: 'AGENCY',
+        busy: false,
+        onToggle: () => {},
+      }),
+    );
+    expect(bothOffHtml).toContain('Repay advances from remittances');
+    expect(bothOffHtml).not.toContain('Pay lenders automatically by M-Pesa');
+
+    // remittanceDeductions on: M-Pesa setting shown with Safaricom B2B note
+    const deductionsOnHtml = renderToStaticMarkup(
+      createElement(PartnerOffersSettingsView, {
+        products: [{ ...base, remittanceDeductions: true }],
+        isOwner: true,
+        orgKind: 'AGENCY',
+        busy: false,
+        onToggle: () => {},
+      }),
+    );
+    expect(deductionsOnHtml).toContain('Pay lenders automatically by M-Pesa');
+    expect(deductionsOnHtml).toContain('B2B PayBill with Safaricom');
+
+    // Plan review change 1: deductions off while lenderPayments is still MPESA → still visible
+    const mpesaOnlyHtml = renderToStaticMarkup(
+      createElement(PartnerOffersSettingsView, {
+        products: [{ ...base, remittanceDeductions: false, lenderPayments: 'MPESA' }],
+        isOwner: true,
+        orgKind: 'AGENCY',
+        busy: false,
+        onToggle: () => {},
+      }),
+    );
+    expect(mpesaOnlyHtml).toContain('Pay lenders automatically by M-Pesa');
+  });
+
+  it('renders DUE (paybill vs bank-only, failed reason), SENDING, UNCERTAIN (Confirm payment), and PAID rows', () => {
+    const baseRow = {
+      id: 'lp-1',
+      amountMinor: 50_000_00,
+      lenderName: 'KodiAdvance Kenya',
+      partnerReference: 'KA-99',
+      payTo: {
+        paybillShortcode: '522522',
+        paybillAccount: 'KODIADV',
+        bankName: 'Equity',
+        bankAccountNumber: '0123456',
+        bankAccountName: 'KodiAdvance Ltd',
+      },
+      landlord: { id: 'l1', code: 'L0001', name: 'Wanjiru Holdings Ltd' },
+      remittance: { id: 'rem-1', number: 'REM-2027-000001', period: '2027-01' },
+      method: null,
+      reference: null,
+      paidAt: null,
+      createdAt: '2027-01-06T00:00:00.000Z',
+    };
+
+    // DUE with paybill + previous FAILED payout
+    const dueFailedHtml = renderToStaticMarkup(
+      createElement(LenderPaymentsListView, {
+        rows: [
+          {
+            ...baseRow,
+            status: 'DUE',
+            payout: {
+              id: 'p1',
+              state: 'FAILED',
+              paybill: '522522',
+              accountReference: 'KODIADV',
+              receipt: null,
+              resultDesc: 'Insufficient balance',
+              resolvedNote: null,
+              createdAt: '2027-01-06T00:01:00.000Z',
+              completedAt: '2027-01-06T00:02:00.000Z',
+            },
+          },
+        ],
+        canPay: true,
+        onRecordPayment: () => {},
+        onSendMpesa: () => {},
+        onResolvePayout: () => {},
+      }),
+    );
+    expect(dueFailedHtml).toContain('Due');
+    expect(dueFailedHtml).toContain('Failed: Insufficient balance');
+    expect(dueFailedHtml).toContain('Send by M-Pesa');
+    expect(dueFailedHtml).toContain('Record payment');
+
+    // DUE bank-only lender: no "Send by M-Pesa" button
+    const bankOnlyHtml = renderToStaticMarkup(
+      createElement(LenderPaymentsListView, {
+        rows: [
+          {
+            ...baseRow,
+            id: 'lp-bank',
+            status: 'DUE',
+            payTo: {
+              ...baseRow.payTo,
+              paybillShortcode: null,
+              paybillAccount: null,
+            },
+            payout: null,
+          },
+        ],
+        canPay: true,
+        onRecordPayment: () => {},
+        onSendMpesa: () => {},
+        onResolvePayout: () => {},
+      }),
+    );
+    expect(bankOnlyHtml).not.toContain('Send by M-Pesa');
+    expect(bankOnlyHtml).toContain('Record payment');
+
+    // SENDING (PENDING): no action buttons
+    const sendingHtml = renderToStaticMarkup(
+      createElement(LenderPaymentsListView, {
+        rows: [
+          {
+            ...baseRow,
+            id: 'lp-sending',
+            status: 'SENDING',
+            payout: {
+              id: 'p2',
+              state: 'PENDING',
+              paybill: '522522',
+              accountReference: 'KODIADV',
+              receipt: null,
+              resultDesc: null,
+              resolvedNote: null,
+              createdAt: '2027-01-06T00:01:00.000Z',
+              completedAt: null,
+            },
+          },
+        ],
+        canPay: true,
+        onRecordPayment: () => {},
+        onSendMpesa: () => {},
+        onResolvePayout: () => {},
+      }),
+    );
+    expect(sendingHtml).toContain('Sending…');
+    expect(sendingHtml).not.toContain('Send by M-Pesa');
+    expect(sendingHtml).not.toContain('Record payment');
+    expect(sendingHtml).not.toContain('Confirm payment');
+
+    // SENDING + UNCERTAIN: shows Unconfirmed, reason, and Confirm payment
+    const uncertainHtml = renderToStaticMarkup(
+      createElement(LenderPaymentsListView, {
+        rows: [
+          {
+            ...baseRow,
+            id: 'lp-uncertain',
+            status: 'SENDING',
+            payout: {
+              id: 'p3',
+              state: 'UNCERTAIN',
+              paybill: '522522',
+              accountReference: 'KODIADV',
+              receipt: null,
+              resultDesc: 'No answer from M-Pesa. Check the B2C statement.',
+              resolvedNote: null,
+              createdAt: '2027-01-06T00:01:00.000Z',
+              completedAt: null,
+            },
+          },
+        ],
+        canPay: true,
+        onRecordPayment: () => {},
+        onSendMpesa: () => {},
+        onResolvePayout: () => {},
+      }),
+    );
+    expect(uncertainHtml).toContain('Unconfirmed');
+    expect(uncertainHtml).toContain('No answer from M-Pesa');
+    expect(uncertainHtml).toContain('Confirm payment');
+    expect(uncertainHtml).not.toContain('Record payment');
+  });
+});

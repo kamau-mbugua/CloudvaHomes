@@ -66,9 +66,18 @@ const stateError = (message: string) => AppError.conflict(message, 'REMITTANCE_S
  * Payouts to landlords (design §5.3): draft → approve (a different person) → paid, or
  * cancelled. Paying writes the REMITTANCE ledger entry, bringing the balance covered to zero.
  */
+export type LenderPaymentCreatedHook = (event: {
+  orgId: string;
+  lenderPaymentId: string;
+  lenderName: string;
+  amountMinor: bigint;
+  actorUserId: string;
+}) => Promise<void>;
+
 @Injectable()
 export class RemittancesService {
   private readonly log = new Logger(RemittancesService.name);
+  private lenderPaymentCreatedHook?: LenderPaymentCreatedHook;
 
   constructor(
     @Inject(DB) private readonly db: Db,
@@ -78,6 +87,11 @@ export class RemittancesService {
     @Optional() private readonly notifications?: NotificationsService,
     @Optional() private readonly outbox?: WebhookOutbox,
   ) {}
+
+  /** Registers a post-commit hook called when paying a remittance creates a LenderPayment (slice 8). */
+  onLenderPaymentCreated(hook: LenderPaymentCreatedHook) {
+    this.lenderPaymentCreatedHook = hook;
+  }
 
   private async view(rows: Row[]) {
     const ids = [
@@ -427,8 +441,18 @@ export class RemittancesService {
         masked,
       }),
     );
-    if (paidMeta?.lenderName && r.loanRepayment > 0n) {
-      await this.notifyLenderPaymentDue(r.orgId, r.loanRepayment, paidMeta.lenderName);
+    if (paidMeta?.lenderPaymentId && paidMeta.lenderName && r.loanRepayment > 0n) {
+      if (this.lenderPaymentCreatedHook) {
+        await this.lenderPaymentCreatedHook({
+          orgId: r.orgId,
+          lenderPaymentId: paidMeta.lenderPaymentId,
+          lenderName: paidMeta.lenderName,
+          amountMinor: r.loanRepayment,
+          actorUserId: ctx.userId,
+        });
+      } else {
+        await this.notifyLenderPaymentDue(r.orgId, r.loanRepayment, paidMeta.lenderName);
+      }
     }
     return this.get(id);
   }
@@ -474,7 +498,7 @@ export class RemittancesService {
     >,
     from: 'APPROVED' | 'SENDING',
     paid: PaidWith,
-  ): Promise<{ lenderName: string | null }> {
+  ): Promise<{ lenderName: string | null; lenderPaymentId: string | null }> {
     const { count } = await tx.remittance.updateMany({
       where: { id: r.id, status: from },
       data: {
@@ -500,6 +524,7 @@ export class RemittancesService {
     });
 
     let lenderName: string | null = null;
+    let lenderPaymentId: string | null = null;
     if (r.loanRepayment > 0n && r.repaymentPlanId) {
       await tx.$queryRaw`
         SELECT id FROM "repayment_plans" WHERE id = ${r.repaymentPlanId}::uuid FOR UPDATE
@@ -541,7 +566,7 @@ export class RemittancesService {
         throw stateError('Someone else just updated the repayment plan');
       }
 
-      await tx.lenderPayment.create({
+      const createdLp = await tx.lenderPayment.create({
         data: {
           orgId: r.orgId,
           repaymentPlanId: plan.id,
@@ -551,7 +576,9 @@ export class RemittancesService {
           amountMinor: r.loanRepayment,
           status: 'DUE',
         },
+        select: { id: true },
       });
+      lenderPaymentId = createdLp.id;
 
       // Plan review change 2: only API partners get partner_webhook_deliveries rows.
       if (plan.partner.connection === 'API') {
@@ -595,7 +622,7 @@ export class RemittancesService {
       type: 'remittance.paid',
       entityId: r.id,
     });
-    return { lenderName };
+    return { lenderName, lenderPaymentId };
   }
 
   async cancel(id: string, dto: CancelRemittanceDto) {
@@ -694,7 +721,7 @@ function payoutView(p: Payout | undefined) {
     id: p.id,
     state: p.state,
     amount: p.amount,
-    phone: `•••• ${p.phone.slice(-4)}`,
+    phone: p.phone ? `•••• ${p.phone.slice(-4)}` : null,
     receipt: p.receipt,
     resultDesc: p.resultDesc,
     resolvedNote: p.resolvedNote,

@@ -151,13 +151,13 @@ export function parseB2cResult(body: unknown): B2cResult | null {
   ).reduce<Record<string, unknown>>((acc, p) => ({ ...acc, [p.Key]: p.Value }), {});
   const receipt =
     text(params.TransactionReceipt) || (typeof r.TransactionID === 'string' ? r.TransactionID : '');
+  const rawAmount = params.TransactionAmount ?? params.Amount;
   return {
     originatorConversationId: r.OriginatorConversationID,
     conversationId: text(r.ConversationID),
     resultCode: text(r.ResultCode),
     resultDesc: text(r.ResultDesc),
     receipt: receipt || null,
-    amount:
-      params.TransactionAmount !== undefined ? kesToCents(text(params.TransactionAmount)) : null,
+    amount: rawAmount !== undefined ? kesToCents(text(rawAmount)) : null,
   };
 }

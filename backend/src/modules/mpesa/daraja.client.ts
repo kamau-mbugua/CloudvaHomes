@@ -48,6 +48,39 @@ export interface B2cRequest {
   timeoutUrl: string;
 }
 
+export interface B2bRequest {
+  initiatorName: string;
+  securityCredential: string;
+  shortcode: string; // the agency's B2C/B2B shortcode paying out (PartyA)
+  paybill: string; // the lender's paybill shortcode (PartyB)
+  accountReference: string; // the lender's paybill account number
+  amountKes: number; // whole shillings
+  remarks: string; // ≤ 100 chars
+  resultUrl: string;
+  timeoutUrl: string;
+}
+
+/**
+ * Builds the Daraja B2B BusinessPayBill request body.
+ * Confirm the API version and fields with Safaricom before go-live.
+ */
+export function buildB2bRequestBody(r: B2bRequest) {
+  return {
+    Initiator: r.initiatorName,
+    SecurityCredential: r.securityCredential,
+    CommandID: 'BusinessPayBill',
+    SenderIdentifierType: '4',
+    RecieverIdentifierType: '4',
+    Amount: r.amountKes,
+    PartyA: r.shortcode,
+    PartyB: r.paybill,
+    AccountReference: r.accountReference,
+    Remarks: r.remarks,
+    QueueTimeOutURL: r.timeoutUrl,
+    ResultURL: r.resultUrl,
+  };
+}
+
 export interface B2cAccepted {
   conversationId: string;
   originatorConversationId: string;
@@ -61,6 +94,14 @@ export abstract class DarajaClient {
    */
   b2c(_t: DarajaTarget, _r: B2cRequest): Promise<B2cAccepted> {
     return Promise.reject(darajaError('B2C payments aren’t available'));
+  }
+
+  /**
+   * Business-to-business paybill payment (phase 23, slice 8: lender repayments). Accepted only
+   * means queued: the outcome arrives on the result URL.
+   */
+  b2b(_t: DarajaTarget, _r: B2bRequest): Promise<B2cAccepted> {
+    return Promise.reject(darajaError('B2B payments aren’t available'));
   }
 
   abstract stkPush(t: DarajaTarget, r: StkPushRequest): Promise<StkPushResult>;
@@ -206,6 +247,20 @@ export class HttpDarajaClient extends DarajaClient {
     };
   }
 
+  /** Confirm the API version and fields with Safaricom before go-live. */
+  override async b2b(t: DarajaTarget, r: B2bRequest): Promise<B2cAccepted> {
+    const body = await this.post<Record<string, string>>(
+      t,
+      '/mpesa/b2b/v1/paymentrequest',
+      buildB2bRequestBody(r),
+    );
+    if (body.ResponseCode !== '0') throw darajaError(body.ResponseDescription ?? 'request refused');
+    return {
+      conversationId: body.ConversationID!,
+      originatorConversationId: body.OriginatorConversationID!,
+    };
+  }
+
   async registerC2b(
     t: DarajaTarget,
     r: { shortCode: string; confirmationUrl: string; validationUrl: string },
@@ -269,6 +324,44 @@ export class SimulatedDarajaClient extends DarajaClient {
       };
       this.onB2cResult?.(payload).catch((e: unknown) =>
         this.log.error({ err: e }, 'Simulated B2C result failed'),
+      );
+    }, this.delayMs).unref();
+    return Promise.resolve(ids);
+  }
+
+  /** Succeeds after `delayMs`; amounts ending in 1 shilling fail ("insufficient funds"). */
+  override b2b(_t: DarajaTarget, r: B2bRequest): Promise<B2cAccepted> {
+    const ids = {
+      conversationId: `AG_SIM_B2B_${randomBytes(6).toString('hex')}`,
+      originatorConversationId: `SIMB2B-${randomBytes(6).toString('hex')}`,
+    };
+    const failed = r.amountKes % 10 === 1;
+    setTimeout(() => {
+      const txId = failed ? '' : `SIMB2B${randomBytes(3).toString('hex').toUpperCase()}`;
+      const payload = {
+        Result: {
+          ResultType: 0,
+          ResultCode: failed ? 2001 : 0,
+          ResultDesc: failed
+            ? 'The balance is insufficient for the transaction.'
+            : 'The service request is processed successfully.',
+          OriginatorConversationID: ids.originatorConversationId,
+          ConversationID: ids.conversationId,
+          TransactionID: txId,
+          ...(failed
+            ? {}
+            : {
+                ResultParameters: {
+                  ResultParameter: [
+                    { Key: 'Amount', Value: r.amountKes },
+                    { Key: 'ReceiverPartyPublicName', Value: `${r.paybill} - Simulated Paybill` },
+                  ],
+                },
+              }),
+        },
+      };
+      this.onB2cResult?.(payload).catch((e: unknown) =>
+        this.log.error({ err: e }, 'Simulated B2B result failed'),
       );
     }, this.delayMs).unref();
     return Promise.resolve(ids);

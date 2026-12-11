@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { FieldCipher } from '../../common/crypto/field-cipher.js';
 import { emptyContext, runWithContext } from '../../common/context/request-context.js';
+import { formatDateOnly, parseDateOnly } from '../../common/dates/date-only.js';
 import { AppError } from '../../common/errors/app-error.js';
 import { smsKes } from '../../common/money/money.js';
 import { ENV } from '../../config/config.module.js';
@@ -18,12 +19,14 @@ import { payoutHookUrls } from '../banks/urls.js';
 import { DarajaClient, type DarajaTarget } from '../mpesa/daraja.client.js';
 import { parseB2cResult, toMsisdn } from '../mpesa/daraja.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
+import { lenderPaymentSendBlocker } from '../partners/partners.rules.js';
 import {
   DepositSettlementService,
   maskMpesaPhone,
 } from '../payments/deposit-settlement/deposit-settlement.service.js';
 import { LedgerService } from '../payments/ledger.service.js';
-import { propertyScope } from '../portfolio/property-scope.js';
+import { requireAgency } from '../portfolio/fields.js';
+import { landlordScope, propertyScope } from '../portfolio/property-scope.js';
 import type {
   BulkFileQueryDto,
   ResolvePayoutDto,
@@ -699,6 +702,542 @@ export class PayoutsService {
     });
   }
 
+  // ── Lender repayment M-Pesa B2B payouts (phase 23, slice 8) ──
+
+  /**
+   * Called after a remittance payment transaction commits when a LenderPayment was created.
+   * Never throws into the remittance payment path (Plan review change 3).
+   */
+  async afterRemittancePaid(event: {
+    orgId: string;
+    lenderPaymentId: string;
+    lenderName: string;
+    amountMinor: bigint;
+    actorUserId: string;
+  }) {
+    try {
+      const [orgProduct, lp, account] = await Promise.all([
+        this.db.orgFinancialProduct.findUnique({
+          where: { orgId_product: { orgId: event.orgId, product: 'LANDLORD_FINANCING' } },
+          select: { lenderPayments: true },
+        }),
+        this.db.lenderPayment.findUnique({
+          where: { id: event.lenderPaymentId },
+          include: {
+            partner: {
+              select: {
+                id: true,
+                name: true,
+                lenderName: true,
+                paybillShortcode: true,
+                paybillAccount: true,
+              },
+            },
+            remittance: { select: { number: true, period: true } },
+          },
+        }),
+        this.db.payoutAccount.findFirst({ where: { kind: 'MPESA_B2C' } }),
+      ]);
+      if (!lp) return;
+
+      const mode = orgProduct?.lenderPayments ?? 'RECORDED';
+      if (mode !== 'MPESA') {
+        // Plan review change 2: RECORDED sends slice 7's due notice only (don't touch B2C secrets).
+        await this.remittances.notifyLenderPaymentDue(
+          event.orgId,
+          event.amountMinor,
+          event.lenderName,
+        );
+        return;
+      }
+
+      const hasAccount = Boolean(account && this.secrets(account));
+      const blocker = lenderPaymentSendBlocker({
+        lenderPaymentsMode: mode,
+        paybillShortcode: lp.partner.paybillShortcode,
+        paybillAccount: lp.partner.paybillAccount,
+        amountMinor: lp.amountMinor,
+        hasPayoutAccount: hasAccount,
+      });
+
+      if (blocker) {
+        // Plan review change 2: MPESA but blocked sends the "by hand" notice only.
+        await this.notifyLenderPaymentByHand(
+          event.orgId,
+          event.lenderName,
+          event.amountMinor,
+          blocker.reason,
+        );
+        return;
+      }
+
+      // Plan review change 2: MPESA and sending — no upfront notice; outcome notices follow.
+      await this.claimAndDispatchLenderPayment({
+        lp,
+        account: account!,
+        actorUserId: event.actorUserId,
+        idempotencyKey: undefined,
+        throwOnDarajaRefusal: false,
+      });
+    } catch (err) {
+      this.log.error(
+        { err, orgId: event.orgId, lenderPaymentId: event.lenderPaymentId },
+        'Automatic M-Pesa lender payment failed unexpectedly',
+      );
+      try {
+        const still = await this.prisma.lenderPayment.findUnique({
+          where: { id: event.lenderPaymentId },
+          select: { status: true },
+        });
+        if (still?.status === 'DUE') {
+          await this.notifyLenderPaymentByHand(
+            event.orgId,
+            event.lenderName,
+            event.amountMinor,
+            'Couldn’t start the M-Pesa payment',
+          );
+        }
+      } catch (notifyErr) {
+        this.log.warn(
+          { err: notifyErr, orgId: event.orgId, lenderPaymentId: event.lenderPaymentId },
+          'Fallback lender payment notice failed',
+        );
+      }
+    }
+  }
+
+  /** Staff manual send of a DUE lender payment by M-Pesa B2B. */
+  async sendLenderPayment(lenderPaymentId: string, idempotencyKey?: string) {
+    requireStepUp();
+    await requireAgency(this.db);
+    const ctx = orgContext();
+
+    if (idempotencyKey) {
+      const done = await this.db.payout.findFirst({ where: { idempotencyKey } });
+      if (done) {
+        if (done.lenderPaymentId !== lenderPaymentId) {
+          throw AppError.conflict(
+            'This Idempotency-Key was already used for another payout',
+            'IDEMPOTENCY_MISMATCH',
+          );
+        }
+        return this.getLenderPaymentView(lenderPaymentId);
+      }
+    }
+
+    const lp = await this.db.lenderPayment.findFirst({
+      where: { id: lenderPaymentId, landlord: landlordScope() },
+      include: {
+        partner: {
+          select: {
+            id: true,
+            name: true,
+            lenderName: true,
+            paybillShortcode: true,
+            paybillAccount: true,
+          },
+        },
+        remittance: { select: { number: true, period: true } },
+      },
+    });
+    if (!lp) throw AppError.notFound('Lender payment');
+    if (lp.status === 'SENDING') {
+      throw AppError.conflict(
+        'An M-Pesa payment is already in progress for this lender payment.',
+        'LENDER_PAYMENT_SENDING',
+      );
+    }
+    if (lp.status !== 'DUE') {
+      throw AppError.conflict(
+        'This lender payment has already been recorded as paid.',
+        'LENDER_PAYMENT_NOT_DUE',
+      );
+    }
+
+    const account = await this.db.payoutAccount.findFirst({ where: { kind: 'MPESA_B2C' } });
+    const hasAccount = Boolean(account && this.secrets(account));
+    const blocker = lenderPaymentSendBlocker({
+      paybillShortcode: lp.partner.paybillShortcode,
+      paybillAccount: lp.partner.paybillAccount,
+      amountMinor: lp.amountMinor,
+      hasPayoutAccount: hasAccount,
+    });
+    if (blocker) {
+      throw new AppError(422, blocker.code, blocker.reason);
+    }
+
+    await this.claimAndDispatchLenderPayment({
+      lp,
+      account: account!,
+      actorUserId: ctx.userId,
+      idempotencyKey,
+      throwOnDarajaRefusal: true,
+    });
+
+    return this.getLenderPaymentView(lenderPaymentId);
+  }
+
+  /** Staff resolution of an UNCERTAIN lender-payment B2B payout after checking M-Pesa. */
+  async resolveLenderPayment(lenderPaymentId: string, dto: ResolvePayoutDto) {
+    requireStepUp();
+    await requireAgency(this.db);
+    const ctx = orgContext();
+
+    const lp = await this.db.lenderPayment.findFirst({
+      where: { id: lenderPaymentId, landlord: landlordScope() },
+      include: {
+        partner: { select: { name: true, lenderName: true } },
+        remittance: { select: { number: true } },
+      },
+    });
+    if (!lp) throw AppError.notFound('Lender payment');
+
+    const p = await this.db.payout.findFirst({
+      where: { lenderPaymentId, state: 'UNCERTAIN' },
+    });
+    if (!p) {
+      throw AppError.conflict(
+        'There is no unconfirmed lender payout to resolve.',
+        'NO_UNCERTAIN_PAYOUT',
+      );
+    }
+
+    const note = dto.note.trim();
+    if (dto.outcome === 'PAID') {
+      await this.succeed(p.id, dto.receipt!.toUpperCase(), ctx.userId, note);
+    } else {
+      await this.db.payout.update({
+        where: { id: p.id },
+        data: { resolvedById: ctx.userId, resolvedNote: note },
+      });
+      await this.fail(p.id, null, `Not paid (checked by a person): ${note}`, ctx.userId, false);
+    }
+
+    await this.audit.record({
+      action: 'lender_payment.payout_resolve',
+      entity: 'lender_payment',
+      entityId: lenderPaymentId,
+      after: {
+        remittanceNumber: lp.remittance.number,
+        payoutId: p.id,
+        paybill: p.paybill,
+        accountReference: p.accountReference,
+        outcome: dto.outcome,
+        receipt: dto.receipt?.toUpperCase() ?? null,
+        note,
+      },
+    });
+
+    return this.getLenderPaymentView(lenderPaymentId);
+  }
+
+  private async getLenderPaymentView(lenderPaymentId: string) {
+    const lp = await this.db.lenderPayment.findFirst({
+      where: { id: lenderPaymentId, landlord: landlordScope() },
+      include: {
+        landlord: { select: { id: true, code: true, name: true } },
+        remittance: { select: { id: true, number: true, period: true } },
+        partner: {
+          select: {
+            id: true,
+            name: true,
+            lenderName: true,
+            paybillShortcode: true,
+            paybillAccount: true,
+            bankName: true,
+            bankAccountNumber: true,
+            bankAccountName: true,
+          },
+        },
+        repaymentPlan: {
+          select: {
+            referral: { select: { partnerReference: true } },
+          },
+        },
+        payouts: {
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+        },
+      },
+    });
+    if (!lp) throw AppError.notFound('Lender payment');
+    const latestPayout = lp.payouts[0];
+    return {
+      id: lp.id,
+      status: lp.status,
+      amountMinor: Number(lp.amountMinor),
+      lenderName: lp.partner.lenderName || lp.partner.name,
+      partnerReference: lp.repaymentPlan.referral.partnerReference,
+      payTo: {
+        paybillShortcode: lp.partner.paybillShortcode,
+        paybillAccount: lp.partner.paybillAccount,
+        bankName: lp.partner.bankName,
+        bankAccountNumber: lp.partner.bankAccountNumber,
+        bankAccountName: lp.partner.bankAccountName,
+      },
+      landlord: lp.landlord,
+      remittance: lp.remittance,
+      method: lp.method,
+      reference: lp.reference,
+      paidAt: lp.paidAt ? formatDateOnly(lp.paidAt) : null,
+      payout: latestPayout
+        ? {
+            id: latestPayout.id,
+            state: latestPayout.state,
+            paybill: latestPayout.paybill,
+            accountReference: latestPayout.accountReference,
+            receipt: latestPayout.receipt,
+            resultDesc: latestPayout.resultDesc,
+            resolvedNote: latestPayout.resolvedNote,
+            createdAt: latestPayout.createdAt.toISOString(),
+            completedAt: latestPayout.completedAt ? latestPayout.completedAt.toISOString() : null,
+          }
+        : null,
+      createdAt: lp.createdAt.toISOString(),
+    };
+  }
+
+  private async claimAndDispatchLenderPayment(params: {
+    lp: {
+      id: string;
+      orgId: string;
+      amountMinor: bigint;
+      partner: {
+        name: string;
+        lenderName: string | null;
+        paybillShortcode: string | null;
+        paybillAccount: string | null;
+      };
+      remittance: { number: string; period: string };
+    };
+    account: PayoutAccount;
+    actorUserId: string;
+    idempotencyKey?: string;
+    throwOnDarajaRefusal: boolean;
+  }) {
+    const { lp, account, actorUserId, idempotencyKey, throwOnDarajaRefusal } = params;
+    const paybill = lp.partner.paybillShortcode!.trim();
+    const accountReference = lp.partner.paybillAccount!.trim();
+    const lenderName = lp.partner.lenderName || lp.partner.name;
+    const { target, secrets } = this.target(account);
+
+    const ourRef = `HODI-${randomUUID()}`;
+    let payoutId: string;
+    try {
+      payoutId = await this.db.$transaction(async (tx) => {
+        const locked = await tx.$queryRaw<{ id: string; status: string }[]>`
+          SELECT "id", "status"::text AS "status"
+          FROM "lender_payments"
+          WHERE "id" = ${lp.id}::uuid
+          FOR UPDATE
+        `;
+        const row = locked[0];
+        if (!row) throw AppError.notFound('Lender payment');
+        if (row.status === 'SENDING') {
+          throw AppError.conflict(
+            'An M-Pesa payment is already in progress for this lender payment.',
+            'LENDER_PAYMENT_SENDING',
+          );
+        }
+        if (row.status !== 'DUE') {
+          throw AppError.conflict(
+            'This lender payment has already been recorded as paid.',
+            'LENDER_PAYMENT_NOT_DUE',
+          );
+        }
+
+        const openCount = await tx.payout.count({
+          where: { lenderPaymentId: lp.id, state: { in: ['PENDING', 'UNCERTAIN'] } },
+        });
+        if (openCount > 0) {
+          throw AppError.conflict(
+            'An M-Pesa payment is already in progress for this lender payment.',
+            'LENDER_PAYMENT_SENDING',
+          );
+        }
+
+        await tx.lenderPayment.update({
+          where: { id: lp.id },
+          data: { status: 'SENDING' },
+        });
+
+        const p = await tx.payout.create({
+          data: {
+            orgId: lp.orgId,
+            remittanceId: null,
+            depositSettlementId: null,
+            vendorBillId: null,
+            lenderPaymentId: lp.id,
+            accountId: account.id,
+            amount: lp.amountMinor,
+            phone: null,
+            paybill,
+            accountReference,
+            originatorConversationId: ourRef,
+            idempotencyKey: idempotencyKey ?? null,
+            requestedById: actorUserId,
+          },
+        });
+
+        await this.audit.record(
+          {
+            action: 'lender_payment.payout_send',
+            entity: 'lender_payment',
+            entityId: lp.id,
+            orgId: lp.orgId,
+            actorId: actorUserId,
+            after: {
+              remittanceNumber: lp.remittance.number,
+              payoutId: p.id,
+              amountMinor: Number(lp.amountMinor),
+              paybill,
+              accountReference,
+            },
+          },
+          tx,
+        );
+
+        return p.id;
+      });
+    } catch (e) {
+      if (idempotencyKey && violatesUnique(e, 'idempotencyKey')) {
+        return;
+      }
+      if (
+        violatesUnique(e, 'payouts_one_open_per_lender_payment') ||
+        violatesUnique(e, 'lenderPaymentId')
+      ) {
+        throw AppError.conflict(
+          'An M-Pesa payment is already in progress for this lender payment.',
+          'LENDER_PAYMENT_SENDING',
+        );
+      }
+      throw e;
+    }
+
+    await this.dispatchB2b({
+      payoutId,
+      account,
+      target,
+      secrets,
+      paybill,
+      accountReference,
+      amount: lp.amountMinor,
+      remarks: `${lp.remittance.number} ${lp.remittance.period} ${lenderName}`.slice(0, 100),
+      lenderNotice: { orgId: lp.orgId, lenderName, amountMinor: lp.amountMinor },
+      throwOnDarajaRefusal,
+    });
+  }
+
+  private async notifyLenderPaymentByHand(
+    orgId: string,
+    lenderName: string,
+    amountMinor: bigint,
+    reason: string,
+  ) {
+    try {
+      const recipients = await this.notifications.findStaffWithPermission(orgId, {
+        permission: 'remittances:pay',
+        requireAllProperties: true,
+      });
+      await this.notifications.notifyUsers(recipients, {
+        orgId,
+        kind: 'APPROVALS_PENDING',
+        title: `Pay ${lenderName} ${smsKes(amountMinor)} by hand`,
+        body: `Pay ${lenderName} ${smsKes(amountMinor)} by hand: ${reason}`,
+        actionUrl: '/app/remittances?tab=lender-payments',
+      });
+    } catch (err) {
+      this.log.warn({ err, orgId }, 'Lender payment by-hand notification failed');
+    }
+  }
+
+  private async notifyLenderPaymentIssue(
+    orgId: string,
+    lenderName: string,
+    amountMinor: bigint,
+    kind: 'FAILED' | 'UNCERTAIN',
+    detail: string,
+  ) {
+    try {
+      const recipients = await this.notifications.findStaffWithPermission(orgId, {
+        permission: 'remittances:pay',
+        requireAllProperties: true,
+      });
+      await this.notifications.notifyUsers(recipients, {
+        orgId,
+        kind: 'APPROVALS_PENDING',
+        title:
+          kind === 'FAILED'
+            ? `M-Pesa payment to ${lenderName} (${smsKes(amountMinor)}) failed`
+            : `M-Pesa payment to ${lenderName} (${smsKes(amountMinor)}) unconfirmed`,
+        body: detail,
+        actionUrl: '/app/remittances?tab=lender-payments',
+      });
+    } catch (err) {
+      this.log.warn({ err, orgId }, 'Lender payment payout issue notification failed');
+    }
+  }
+
+  private async dispatchB2b(p: {
+    payoutId: string;
+    account: PayoutAccount;
+    target: DarajaTarget;
+    secrets: B2cSecrets;
+    paybill: string;
+    accountReference: string;
+    amount: bigint;
+    remarks: string;
+    lenderNotice: { orgId: string; lenderName: string; amountMinor: bigint };
+    throwOnDarajaRefusal: boolean;
+  }) {
+    const urls = payoutHookUrls(this.env, p.account.callbackToken);
+    try {
+      const accepted = await this.daraja.b2b(p.target, {
+        initiatorName: p.account.initiatorName,
+        securityCredential: p.secrets.securityCredential,
+        shortcode: p.account.shortcode,
+        paybill: p.paybill,
+        accountReference: p.accountReference,
+        amountKes: Number(p.amount / 100n),
+        remarks: p.remarks,
+        resultUrl: urls.result,
+        timeoutUrl: urls.timeout,
+      });
+      await this.db.payout.update({
+        where: { id: p.payoutId },
+        data: {
+          originatorConversationId: accepted.originatorConversationId,
+          conversationId: accepted.conversationId,
+        },
+      });
+    } catch (e) {
+      if (e instanceof AppError) {
+        await this.fail(p.payoutId, null, e.message);
+        if (p.throwOnDarajaRefusal) throw e;
+        return;
+      }
+      this.log.error({ err: e, payoutId: p.payoutId }, 'B2B request without a clear answer');
+      const { count } = await this.db.payout.updateMany({
+        where: { id: p.payoutId, state: 'PENDING' },
+        data: {
+          state: 'UNCERTAIN',
+          resultDesc:
+            'Lost contact with M-Pesa while sending. Check the M-Pesa statement before doing anything.',
+        },
+      });
+      if (count > 0) {
+        await this.notifyLenderPaymentIssue(
+          p.lenderNotice.orgId,
+          p.lenderNotice.lenderName,
+          p.lenderNotice.amountMinor,
+          'UNCERTAIN',
+          `Lost contact with M-Pesa while sending ${smsKes(p.lenderNotice.amountMinor)} to ${p.lenderNotice.lenderName}. Check the M-Pesa statement before trying again.`,
+        );
+      }
+    }
+  }
+
   private async notifyVendorBillPayoutIssue(
     orgId: string,
     billNumber: string,
@@ -826,6 +1365,22 @@ export class PayoutsService {
         for (const hook of this.vendorBillHooks) {
           await hook(tx, { payout: p, outcome: 'FAILED', code, desc, userId });
         }
+      } else if (p.lenderPaymentId) {
+        await tx.lenderPayment.updateMany({
+          where: { id: p.lenderPaymentId, status: 'SENDING' },
+          data: { status: 'DUE' },
+        });
+        await this.audit.record(
+          {
+            action: 'lender_payment.payout_failed',
+            entity: 'lender_payment',
+            entityId: p.lenderPaymentId,
+            orgId: p.orgId,
+            actorId: userId,
+            after: { payoutId: p.id, code, desc },
+          },
+          tx,
+        );
       }
     });
     if (transitioned && p.vendorBillId && notifyStaff) {
@@ -840,6 +1395,23 @@ export class PayoutsService {
         `M-Pesa payment for ${bill?.number ?? 'vendor bill'} failed: ${desc}`,
       );
     }
+    if (transitioned && p.lenderPaymentId && notifyStaff) {
+      const lp = await this.prisma.lenderPayment.findUnique({
+        where: { id: p.lenderPaymentId },
+        select: {
+          amountMinor: true,
+          partner: { select: { name: true, lenderName: true } },
+        },
+      });
+      const lenderName = lp ? lp.partner.lenderName || lp.partner.name : 'the lender';
+      await this.notifyLenderPaymentIssue(
+        p.orgId,
+        lenderName,
+        lp?.amountMinor ?? p.amount,
+        'FAILED',
+        `M-Pesa payment to ${lenderName} failed: ${desc}`,
+      );
+    }
   }
 
   private async succeed(payoutId: string, receipt: string, userId: string | null, note?: string) {
@@ -850,6 +1422,7 @@ export class PayoutsService {
         include: { landlord: true },
       });
       let paidLenderName: string | null = null;
+      let paidLenderPaymentId: string | null = null;
       await this.db.$transaction(async (tx) => {
         const { count } = await tx.payout.updateMany({
           where: { id: payoutId, state: { in: ['PENDING', 'UNCERTAIN'] } },
@@ -870,9 +1443,16 @@ export class PayoutsService {
           masked: r.landlord.payoutHint,
         });
         paidLenderName = paidMeta.lenderName;
+        paidLenderPaymentId = paidMeta.lenderPaymentId;
       });
-      if (paidLenderName && r.loanRepayment > 0n) {
-        await this.remittances.notifyLenderPaymentDue(r.orgId, r.loanRepayment, paidLenderName);
+      if (paidLenderPaymentId && paidLenderName && r.loanRepayment > 0n) {
+        await this.afterRemittancePaid({
+          orgId: r.orgId,
+          lenderPaymentId: paidLenderPaymentId,
+          lenderName: paidLenderName,
+          amountMinor: r.loanRepayment,
+          actorUserId: userId ?? p.requestedById,
+        });
       }
       return;
     }
@@ -945,6 +1525,80 @@ export class PayoutsService {
           });
         }
       });
+      return;
+    }
+
+    if (p.lenderPaymentId) {
+      const paidAtStr = todayInNairobi();
+      const paidById = userId ?? p.requestedById;
+      await this.db.$transaction(async (tx) => {
+        const { count } = await tx.payout.updateMany({
+          where: { id: payoutId, state: { in: ['PENDING', 'UNCERTAIN'] } },
+          data: {
+            state: 'SUCCESS',
+            receipt,
+            completedAt: new Date(),
+            ...(userId ? { resolvedById: userId, resolvedNote: note ?? null } : {}),
+          },
+        });
+        if (!count) return; // a retried callback
+
+        const lp = await tx.lenderPayment.findUniqueOrThrow({
+          where: { id: p.lenderPaymentId! },
+          include: {
+            partner: { select: { id: true, connection: true } },
+            repaymentPlan: { select: { referralId: true } },
+            remittance: { select: { number: true } },
+          },
+        });
+
+        await tx.lenderPayment.updateMany({
+          where: { id: lp.id, status: { in: ['SENDING', 'DUE'] } },
+          data: {
+            status: 'PAID',
+            method: 'MPESA',
+            reference: receipt,
+            paidAt: parseDateOnly(paidAtStr),
+            paidById,
+          },
+        });
+
+        await this.audit.record(
+          {
+            action: 'lender_payment.pay',
+            entity: 'lender_payment',
+            entityId: lp.id,
+            orgId: p.orgId,
+            actorId: paidById,
+            after: {
+              remittanceNumber: lp.remittance.number,
+              amountMinor: Number(lp.amountMinor),
+              method: 'MPESA',
+              reference: receipt,
+              paidAt: paidAtStr,
+              payoutId: p.id,
+            },
+          },
+          tx,
+        );
+
+        if (lp.partner.connection === 'API') {
+          await tx.partnerWebhookDelivery.create({
+            data: {
+              partnerId: lp.partner.id,
+              referralId: lp.repaymentPlan.referralId,
+              eventType: 'referral.repayment_paid',
+              payload: {
+                type: 'referral.repayment_paid',
+                id: lp.repaymentPlan.referralId,
+                amountMinor: Number(lp.amountMinor),
+                reference: receipt,
+                paidAt: paidAtStr,
+              },
+            },
+          });
+        }
+      });
     }
   }
 
@@ -989,6 +1643,22 @@ export class PayoutsService {
             'UNCERTAIN',
             `M-Pesa timed out before confirming payment for ${bill?.number ?? 'vendor bill'}. Check the M-Pesa statement.`,
           );
+        } else if (count > 0 && p.lenderPaymentId) {
+          const lp = await this.prisma.lenderPayment.findUnique({
+            where: { id: p.lenderPaymentId },
+            select: {
+              amountMinor: true,
+              partner: { select: { name: true, lenderName: true } },
+            },
+          });
+          const lenderName = lp ? lp.partner.lenderName || lp.partner.name : 'the lender';
+          await this.notifyLenderPaymentIssue(
+            p.orgId,
+            lenderName,
+            lp?.amountMinor ?? p.amount,
+            'UNCERTAIN',
+            `M-Pesa timed out before confirming payment to ${lenderName}. Check the M-Pesa statement.`,
+          );
         }
         return;
       }
@@ -1012,6 +1682,22 @@ export class PayoutsService {
               bill?.number ?? 'vendor bill',
               'UNCERTAIN',
               `M-Pesa reported a different amount for ${bill?.number ?? 'vendor bill'}. Check the M-Pesa statement.`,
+            );
+          } else if (count > 0 && p.lenderPaymentId) {
+            const lp = await this.prisma.lenderPayment.findUnique({
+              where: { id: p.lenderPaymentId },
+              select: {
+                amountMinor: true,
+                partner: { select: { name: true, lenderName: true } },
+              },
+            });
+            const lenderName = lp ? lp.partner.lenderName || lp.partner.name : 'the lender';
+            await this.notifyLenderPaymentIssue(
+              p.orgId,
+              lenderName,
+              lp?.amountMinor ?? p.amount,
+              'UNCERTAIN',
+              `M-Pesa reported a different amount for payment to ${lenderName}. Check the M-Pesa statement.`,
             );
           }
           return;
@@ -1138,7 +1824,7 @@ export class PayoutsService {
       after: {
         number: bill.number,
         payoutId: p.id,
-        to: bill.vendor.payoutHint ?? maskMpesaPhone(p.phone),
+        to: bill.vendor.payoutHint ?? (p.phone ? maskMpesaPhone(p.phone) : null),
         outcome: dto.outcome,
         receipt: dto.receipt?.toUpperCase() ?? null,
         note,
@@ -1149,15 +1835,31 @@ export class PayoutsService {
   /** Scheduled: PENDING payouts with no answer for 30 minutes become UNCERTAIN. Never resent. */
   async sweep(now = Date.now()) {
     const cutoff = new Date(now - PAYOUT_ANSWER_MS);
-    // Read stale vendor-bill payouts first so we can notify staff after the single updateMany.
-    const staleVendorPayouts = await this.prisma.payout.findMany({
-      where: { state: 'PENDING', createdAt: { lt: cutoff }, vendorBillId: { not: null } },
-      select: {
-        id: true,
-        orgId: true,
-        vendorBill: { select: { number: true } },
-      },
-    });
+    // Read stale vendor-bill and lender-payment payouts first so we can notify staff after the single updateMany.
+    const [staleVendorPayouts, staleLenderPayouts] = await Promise.all([
+      this.prisma.payout.findMany({
+        where: { state: 'PENDING', createdAt: { lt: cutoff }, vendorBillId: { not: null } },
+        select: {
+          id: true,
+          orgId: true,
+          vendorBill: { select: { number: true } },
+        },
+      }),
+      this.prisma.payout.findMany({
+        where: { state: 'PENDING', createdAt: { lt: cutoff }, lenderPaymentId: { not: null } },
+        select: {
+          id: true,
+          orgId: true,
+          amount: true,
+          lenderPayment: {
+            select: {
+              amountMinor: true,
+              partner: { select: { name: true, lenderName: true } },
+            },
+          },
+        },
+      }),
+    ]);
     const { count } = await this.prisma.payout.updateMany({
       where: { state: 'PENDING', createdAt: { lt: cutoff } },
       data: { state: 'UNCERTAIN', resultDesc: 'No answer from M-Pesa. Check the B2C statement.' },
@@ -1170,6 +1872,21 @@ export class PayoutsService {
           billNo,
           'UNCERTAIN',
           `No answer from M-Pesa for ${billNo} after 30 minutes. Check the M-Pesa statement.`,
+        );
+      }
+    }
+    if (count > 0 && staleLenderPayouts.length > 0) {
+      for (const lpRow of staleLenderPayouts) {
+        const lenderName = lpRow.lenderPayment
+          ? lpRow.lenderPayment.partner.lenderName || lpRow.lenderPayment.partner.name
+          : 'the lender';
+        const amountMinor = lpRow.lenderPayment?.amountMinor ?? lpRow.amount;
+        await this.notifyLenderPaymentIssue(
+          lpRow.orgId,
+          lenderName,
+          amountMinor,
+          'UNCERTAIN',
+          `No answer from M-Pesa for payment to ${lenderName} after 30 minutes. Check the M-Pesa statement.`,
         );
       }
     }

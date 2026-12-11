@@ -30,6 +30,7 @@ import {
   isRentGuaranteeAvailable,
   isValidCoverRange,
   isValidLandlordFinancingAmount,
+  lenderPaymentSendBlocker,
   normalizePolicyNumber,
   policyStatusOf,
   validateRepaymentPlan,
@@ -1230,5 +1231,54 @@ describe('partners.rules', () => {
 
     const direct = consentTextForLandlordFinancing('KodiAdvance Kenya', 'Kilimani Estates');
     expect(direct).not.toContain('take the repayments');
+  });
+
+  // Phase 23, slice 8 — Unit test 2: lenderPaymentSendBlocker (§2 conditions)
+  it('slice 8 (2). lenderPaymentSendBlocker checks each §2 condition with a clear reason', () => {
+    const valid = {
+      lenderPaymentsMode: 'MPESA' as const,
+      paybillShortcode: '522522',
+      paybillAccount: 'KODIADV-01',
+      amountMinor: 50_000_00n,
+      hasPayoutAccount: true,
+    };
+
+    expect(lenderPaymentSendBlocker(valid)).toBeNull();
+
+    // Setting off (automatic send only)
+    expect(lenderPaymentSendBlocker({ ...valid, lenderPaymentsMode: 'RECORDED' })).toMatchObject({
+      code: 'LENDER_PAYMENTS_OFF',
+    });
+
+    // Omitting lenderPaymentsMode (manual /send) skips the setting check
+    expect(
+      lenderPaymentSendBlocker({
+        paybillShortcode: '522522',
+        paybillAccount: 'KODIADV-01',
+        amountMinor: 50_000_00n,
+        hasPayoutAccount: true,
+      }),
+    ).toBeNull();
+
+    // Missing paybill shortcode or account
+    expect(lenderPaymentSendBlocker({ ...valid, paybillShortcode: null })).toMatchObject({
+      code: 'LENDER_PAYBILL_MISSING',
+    });
+    expect(lenderPaymentSendBlocker({ ...valid, paybillAccount: '   ' })).toMatchObject({
+      code: 'LENDER_PAYBILL_MISSING',
+    });
+
+    // Non-whole shillings or non-positive amount
+    expect(lenderPaymentSendBlocker({ ...valid, amountMinor: 50_000_50n })).toMatchObject({
+      code: 'WHOLE_SHILLINGS',
+    });
+    expect(lenderPaymentSendBlocker({ ...valid, amountMinor: 0n })).toMatchObject({
+      code: 'WHOLE_SHILLINGS',
+    });
+
+    // No M-Pesa payout account
+    expect(lenderPaymentSendBlocker({ ...valid, hasPayoutAccount: false })).toMatchObject({
+      code: 'NO_PAYOUT_ACCOUNT',
+    });
   });
 });

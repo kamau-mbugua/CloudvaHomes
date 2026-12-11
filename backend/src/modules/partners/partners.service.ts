@@ -141,6 +141,15 @@ export interface CommissionReport {
   };
 }
 
+/** Where agencies pay a lender's advance repayments: changing them needs step-up (slice 7). */
+const PAY_TO_FIELDS = [
+  'paybillShortcode',
+  'paybillAccount',
+  'bankName',
+  'bankAccountNumber',
+  'bankAccountName',
+] as const;
+
 @Injectable()
 export class PartnersService {
   constructor(
@@ -292,7 +301,11 @@ export class PartnersService {
         ? dto.withdrawalStopsDeductions
         : existing.withdrawalStopsDeductions;
 
+    const payToChanged = PAY_TO_FIELDS.some(
+      (f) => dto[f] !== undefined && (dto[f]?.trim() || null) !== existing[f],
+    );
     if (
+      payToChanged ||
       (dto.landlordRepayment !== undefined &&
         dto.landlordRepayment !== existing.landlordRepayment) ||
       (dto.withdrawalStopsDeductions !== undefined &&
@@ -385,6 +398,7 @@ export class PartnersService {
               endpointUrl: existing.endpointUrl,
               landlordRepayment: existing.landlordRepayment,
               withdrawalStopsDeductions: existing.withdrawalStopsDeductions,
+              ...Object.fromEntries(PAY_TO_FIELDS.map((f) => [f, existing[f]])),
             },
             after: {
               name: row.name,
@@ -393,6 +407,7 @@ export class PartnersService {
               endpointUrl: row.endpointUrl,
               landlordRepayment: row.landlordRepayment,
               withdrawalStopsDeductions: row.withdrawalStopsDeductions,
+              ...Object.fromEntries(PAY_TO_FIELDS.map((f) => [f, row[f]])),
             },
           },
           tx,
@@ -1212,30 +1227,50 @@ export class PartnersService {
             referral: { select: { partnerReference: true } },
           },
         },
+        payouts: {
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+        },
       },
       orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
     });
 
-    return rows.map((lp) => ({
-      id: lp.id,
-      status: lp.status,
-      amountMinor: Number(lp.amountMinor),
-      lenderName: lp.partner.lenderName || lp.partner.name,
-      partnerReference: lp.repaymentPlan.referral.partnerReference,
-      payTo: {
-        paybillShortcode: lp.partner.paybillShortcode,
-        paybillAccount: lp.partner.paybillAccount,
-        bankName: lp.partner.bankName,
-        bankAccountNumber: lp.partner.bankAccountNumber,
-        bankAccountName: lp.partner.bankAccountName,
-      },
-      landlord: lp.landlord,
-      remittance: lp.remittance,
-      method: lp.method,
-      reference: lp.reference,
-      paidAt: lp.paidAt ? formatDateOnly(lp.paidAt) : null,
-      createdAt: lp.createdAt.toISOString(),
-    }));
+    return rows.map((lp) => {
+      const latestPayout = lp.payouts[0];
+      return {
+        id: lp.id,
+        status: lp.status,
+        amountMinor: Number(lp.amountMinor),
+        lenderName: lp.partner.lenderName || lp.partner.name,
+        partnerReference: lp.repaymentPlan.referral.partnerReference,
+        payTo: {
+          paybillShortcode: lp.partner.paybillShortcode,
+          paybillAccount: lp.partner.paybillAccount,
+          bankName: lp.partner.bankName,
+          bankAccountNumber: lp.partner.bankAccountNumber,
+          bankAccountName: lp.partner.bankAccountName,
+        },
+        landlord: lp.landlord,
+        remittance: lp.remittance,
+        method: lp.method,
+        reference: lp.reference,
+        paidAt: lp.paidAt ? formatDateOnly(lp.paidAt) : null,
+        payout: latestPayout
+          ? {
+              id: latestPayout.id,
+              state: latestPayout.state,
+              paybill: latestPayout.paybill,
+              accountReference: latestPayout.accountReference,
+              receipt: latestPayout.receipt,
+              resultDesc: latestPayout.resultDesc,
+              resolvedNote: latestPayout.resolvedNote,
+              createdAt: latestPayout.createdAt.toISOString(),
+              completedAt: latestPayout.completedAt ? latestPayout.completedAt.toISOString() : null,
+            }
+          : null,
+        createdAt: lp.createdAt.toISOString(),
+      };
+    });
   }
 
   async payLenderPayment(id: string, dto: PayLenderPaymentDto) {
@@ -1256,6 +1291,12 @@ export class PartnersService {
       },
     });
     if (!lp) throw AppError.notFound('Lender payment');
+    if (lp.status === 'SENDING') {
+      throw AppError.conflict(
+        'An M-Pesa payment is already in progress for this lender payment.',
+        'LENDER_PAYMENT_SENDING',
+      );
+    }
 
     const reference = dto.reference.trim();
     const updated = await this.db.$transaction(async (tx) => {
@@ -1270,6 +1311,16 @@ export class PartnersService {
         },
       });
       if (changed.count === 0) {
+        const fresh = await tx.lenderPayment.findUnique({
+          where: { id },
+          select: { status: true },
+        });
+        if (fresh?.status === 'SENDING') {
+          throw AppError.conflict(
+            'An M-Pesa payment is already in progress for this lender payment.',
+            'LENDER_PAYMENT_SENDING',
+          );
+        }
         throw AppError.conflict(
           'This lender payment has already been recorded as paid.',
           'LENDER_PAYMENT_NOT_DUE',
@@ -2578,7 +2629,12 @@ export class PartnersService {
         select: { product: true, lenderName: true, name: true, landlordRepayment: true },
       }),
       this.db.orgFinancialProduct.findMany({
-        select: { product: true, enabledAt: true, remittanceDeductions: true },
+        select: {
+          product: true,
+          enabledAt: true,
+          remittanceDeductions: true,
+          lenderPayments: true,
+        },
       }),
     ]);
 
@@ -2596,6 +2652,7 @@ export class PartnersService {
             ? {
                 landlordRepayment: partner.landlordRepayment,
                 remittanceDeductions: row?.remittanceDeductions ?? false,
+                lenderPayments: row?.lenderPayments ?? 'RECORDED',
               }
             : {}),
         };
@@ -2610,6 +2667,12 @@ export class PartnersService {
       throw AppError.fieldInvalid(
         'remittanceDeductions',
         'Remittance deductions only apply to landlord financing.',
+      );
+    }
+    if (dto.lenderPayments !== undefined && dto.product !== 'LANDLORD_FINANCING') {
+      throw AppError.fieldInvalid(
+        'lenderPayments',
+        'Automatic M-Pesa lender payments only apply to landlord financing.',
       );
     }
 
@@ -2634,6 +2697,31 @@ export class PartnersService {
       if (!activePartner) {
         throw AppError.fieldInvalid('product', 'No partner is currently enabled for this product.');
       }
+
+      if (dto.product === 'LANDLORD_FINANCING' && dto.lenderPayments === 'MPESA') {
+        const existing = await this.db.orgFinancialProduct.findUnique({
+          where: { orgId_product: { orgId: ctx.orgId, product: 'LANDLORD_FINANCING' } },
+          select: { remittanceDeductions: true },
+        });
+        const deductionsOn = dto.remittanceDeductions ?? existing?.remittanceDeductions ?? false;
+        if (!deductionsOn) {
+          throw AppError.fieldInvalid(
+            'lenderPayments',
+            'Turn on "Repay advances from remittances" before turning on automatic M-Pesa lender payments.',
+          );
+        }
+        const payoutAccount = await this.db.payoutAccount.findFirst({
+          where: { kind: 'MPESA_B2C' },
+          select: { id: true },
+        });
+        if (!payoutAccount) {
+          throw new AppError(
+            422,
+            'NO_PAYOUT_ACCOUNT',
+            'Set up an M-Pesa payout account before turning on automatic M-Pesa lender payments.',
+          );
+        }
+      }
     }
 
     await this.db.$transaction(async (tx) => {
@@ -2646,11 +2734,19 @@ export class PartnersService {
             enabledById: ctx.userId,
             remittanceDeductions:
               dto.product === 'LANDLORD_FINANCING' ? (dto.remittanceDeductions ?? false) : false,
+            lenderPayments:
+              dto.product === 'LANDLORD_FINANCING'
+                ? (dto.lenderPayments ?? 'RECORDED')
+                : 'RECORDED',
           },
           update: {
             enabledById: ctx.userId,
             ...(dto.product === 'LANDLORD_FINANCING' && dto.remittanceDeductions !== undefined
               ? { remittanceDeductions: dto.remittanceDeductions }
+              : {}),
+            // Plan review change 1: never reset lenderPayments when remittanceDeductions is turned off.
+            ...(dto.product === 'LANDLORD_FINANCING' && dto.lenderPayments !== undefined
+              ? { lenderPayments: dto.lenderPayments }
               : {}),
           },
         });
@@ -2670,6 +2766,9 @@ export class PartnersService {
             enabled: dto.enabled,
             ...(dto.product === 'LANDLORD_FINANCING' && dto.remittanceDeductions !== undefined
               ? { remittanceDeductions: dto.remittanceDeductions }
+              : {}),
+            ...(dto.product === 'LANDLORD_FINANCING' && dto.lenderPayments !== undefined
+              ? { lenderPayments: dto.lenderPayments }
               : {}),
           },
         },

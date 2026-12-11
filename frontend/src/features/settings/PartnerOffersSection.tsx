@@ -18,6 +18,7 @@ export interface OrgFinancialProductRow {
   enabledAt: string | null;
   landlordRepayment?: 'DIRECT' | 'FROM_REMITTANCES';
   remittanceDeductions?: boolean;
+  lenderPayments?: 'RECORDED' | 'MPESA';
 }
 
 const ORG_FINANCIAL_PRODUCTS_KEY = ['organization', 'financial-products'] as const;
@@ -70,6 +71,7 @@ export function PartnerOffersSettingsView({
     product: FinancialProduct,
     enabled: boolean,
     remittanceDeductions?: boolean,
+    lenderPayments?: 'RECORDED' | 'MPESA',
   ) => void;
 }) {
   const visible = products.filter(
@@ -107,21 +109,48 @@ export function PartnerOffersSettingsView({
           {item.product === 'LANDLORD_FINANCING' &&
           item.enabled &&
           item.landlordRepayment === 'FROM_REMITTANCES' ? (
-            <label className="tm__toggle" style={{ marginLeft: '1.5rem' }}>
-              <input
-                type="checkbox"
-                checked={Boolean(item.remittanceDeductions)}
-                disabled={!isOwner || busy}
-                onChange={(e) => onToggle(item.product, true, e.target.checked)}
-              />
-              <span>
-                <strong>Repay advances from remittances</strong>
-                <span className="ad__muted">
-                  Deduct lender-reported instalments from the landlord&rsquo;s rent remittances.
-                  Turning this off stops new advances only; plans already running continue.
+            <>
+              <label className="tm__toggle" style={{ marginLeft: '1.5rem' }}>
+                <input
+                  type="checkbox"
+                  checked={Boolean(item.remittanceDeductions)}
+                  disabled={!isOwner || busy}
+                  onChange={(e) => onToggle(item.product, true, e.target.checked)}
+                />
+                <span>
+                  <strong>Repay advances from remittances</strong>
+                  <span className="ad__muted">
+                    Deduct lender-reported instalments from the landlord&rsquo;s rent remittances.
+                    Turning this off stops new advances only; plans already running continue.
+                  </span>
                 </span>
-              </span>
-            </label>
+              </label>
+              {Boolean(item.remittanceDeductions) || item.lenderPayments === 'MPESA' ? (
+                <label className="tm__toggle" style={{ marginLeft: '3rem' }}>
+                  <input
+                    type="checkbox"
+                    checked={item.lenderPayments === 'MPESA'}
+                    disabled={!isOwner || busy}
+                    onChange={(e) =>
+                      onToggle(
+                        item.product,
+                        true,
+                        item.remittanceDeductions,
+                        e.target.checked ? 'MPESA' : 'RECORDED',
+                      )
+                    }
+                  />
+                  <span>
+                    <strong>Pay lenders automatically by M-Pesa</strong>
+                    <span className="ad__muted">
+                      Sends each deduction straight to the lender&rsquo;s M-Pesa paybill after the
+                      remittance is paid. Your M-Pesa payout shortcode must be approved for B2B
+                      PayBill with Safaricom.
+                    </span>
+                  </span>
+                </label>
+              ) : null}
+            </>
           ) : null}
         </div>
       ))}
@@ -152,6 +181,7 @@ export function PartnerOffersSection({
       product: FinancialProduct;
       enabled: boolean;
       remittanceDeductions?: boolean;
+      lenderPayments?: 'RECORDED' | 'MPESA';
     }) =>
       api
         .put<DataEnvelope<OrgFinancialProductRow[]>>('/organization/financial-products', body, {
@@ -177,12 +207,15 @@ export function PartnerOffersSection({
       isOwner={isOwner}
       orgKind={orgKind}
       busy={toggle.isPending}
-      onToggle={(product, enabled, remittanceDeductions) =>
+      onToggle={(product, enabled, remittanceDeductions, lenderPayments) =>
         toggle.mutate({
           product,
           enabled,
           ...(product === 'LANDLORD_FINANCING' && remittanceDeductions !== undefined
             ? { remittanceDeductions }
+            : {}),
+          ...(product === 'LANDLORD_FINANCING' && lenderPayments !== undefined
+            ? { lenderPayments }
             : {}),
         })
       }

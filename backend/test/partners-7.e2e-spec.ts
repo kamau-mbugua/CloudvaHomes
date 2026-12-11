@@ -1324,4 +1324,20 @@ describe('Phase 23, slice 7 — Landlord financing repaid from remittances (e2e)
     );
     expect(partnerId).toBeTruthy();
   });
+
+  it('12. review: changing where agencies pay a lender needs step-up and is audited with the old and new account', async () => {
+    const { partnerId } = await createAndEnableLender();
+    const change = { paybillShortcode: '400200', paybillAccount: 'NEWACC' };
+    await patch(pa, `/platform/partners/${partnerId}`, change, 403);
+    await patch(pa, `/platform/partners/${partnerId}`, change, 200, await paStepUp());
+    const row = await t.prisma.auditLog.findFirst({
+      where: { action: 'platform.partner.update', entityId: partnerId },
+      orderBy: { createdAt: 'desc' },
+    });
+    expect(row?.before).toMatchObject({ paybillShortcode: '522522', paybillAccount: 'KODIADV' });
+    expect(row?.after).toMatchObject({ paybillShortcode: '400200', paybillAccount: 'NEWACC' });
+
+    // Re-sending the same account isn't a change, so it needs no step-up.
+    await patch(pa, `/platform/partners/${partnerId}`, change, 200);
+  });
 });

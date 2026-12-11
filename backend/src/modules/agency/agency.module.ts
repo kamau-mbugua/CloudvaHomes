@@ -65,11 +65,13 @@ export class AgencyModule implements OnModuleInit {
     private readonly daraja: DarajaClient,
     private readonly prisma: PrismaService,
     private readonly payouts: PayoutsService,
+    private readonly remittances: RemittancesService,
     private readonly lateFees: LateFeesService,
     private readonly agreements: AgreementsService,
   ) {}
 
   onModuleInit() {
+    this.remittances.onLenderPaymentCreated((e) => this.payouts.afterRemittancePaid(e));
     this.ledger.onAllocated((tx, e) => this.landlordLedger.onAllocated(tx, e));
     this.ledger.onDepositMoved((tx, e) => this.landlordLedger.onDepositMoved(tx, e));
     this.issuer.onIssued((tx, i) => this.landlordLedger.onIssued(tx, i.id, 1n, i.createdById));

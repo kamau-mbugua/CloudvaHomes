@@ -570,7 +570,9 @@ export class WorkOrdersService {
                 ? {
                     state: latestPayout.state,
                     amount: latestPayout.amount,
-                    maskedPhone: row.vendor.payoutHint ?? maskMpesaPhone(latestPayout.phone),
+                    maskedPhone:
+                      row.vendor.payoutHint ??
+                      (latestPayout.phone ? maskMpesaPhone(latestPayout.phone) : null),
                     receipt: latestPayout.receipt,
                     resultDesc: latestPayout.resultDesc,
                     createdAt: latestPayout.createdAt,

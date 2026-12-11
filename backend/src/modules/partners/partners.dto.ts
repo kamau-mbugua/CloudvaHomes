@@ -265,6 +265,10 @@ export class PutOrgFinancialProductDto {
   @IsOptional()
   @IsBoolean()
   remittanceDeductions?: boolean;
+
+  @IsOptional()
+  @IsIn(['RECORDED', 'MPESA'])
+  lenderPayments?: 'RECORDED' | 'MPESA';
 }
 
 export class CreateTenantReferralDto {
@@ -433,8 +437,8 @@ export class EndRepaymentPlanDto {
 
 export class ListLenderPaymentsQueryDto {
   @IsOptional()
-  @IsIn(['DUE', 'PAID'])
-  status?: 'DUE' | 'PAID';
+  @IsIn(['DUE', 'SENDING', 'PAID'])
+  status?: 'DUE' | 'SENDING' | 'PAID';
 
   @IsOptional()
   @IsUUID()

@@ -452,7 +452,7 @@ export class DepositSettlementService {
         ? {
             state: latestPayout.state,
             amount: latestPayout.amount,
-            phoneMasked: maskMpesaPhone(latestPayout.phone),
+            phoneMasked: latestPayout.phone ? maskMpesaPhone(latestPayout.phone) : null,
             receipt: latestPayout.receipt,
             resultDesc: latestPayout.resultDesc,
             createdAt: latestPayout.createdAt,

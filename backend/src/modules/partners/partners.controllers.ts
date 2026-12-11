@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
   HttpCode,
   Param,
   ParseUUIDPipe,
@@ -13,10 +14,13 @@ import {
   Res,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiExcludeController, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiExcludeController, ApiHeader, ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
+import { AppError } from '../../common/errors/app-error.js';
 import { sendCsv } from '../../common/http/csv.js';
 import { ok } from '../../common/http/response.js';
+import { ResolvePayoutDto } from '../agency/payouts.dto.js';
+import { PayoutsService } from '../agency/payouts.service.js';
 import {
   OwnerOnly,
   PlatformAdminOnly,
@@ -382,11 +386,22 @@ export class PartnerApiController {
   }
 }
 
+function idemKey(raw?: string) {
+  const k = raw?.trim();
+  if (k && k.length > 100) {
+    throw AppError.validation([{ field: 'Idempotency-Key', message: 'At most 100 characters' }]);
+  }
+  return k || undefined;
+}
+
 @ApiTags('Lender payments')
 @ApiBearerAuth()
 @Controller('lender-payments')
 export class LenderPaymentsController {
-  constructor(private readonly partners: PartnersService) {}
+  constructor(
+    private readonly partners: PartnersService,
+    private readonly payouts: PayoutsService,
+  ) {}
 
   @Get()
   @RequirePermission('remittances:view')
@@ -399,6 +414,21 @@ export class LenderPaymentsController {
   @RequirePermission('remittances:pay')
   async pay(@Param('id', new ParseUUIDPipe()) id: string, @Body() dto: PayLenderPaymentDto) {
     return ok(await this.partners.payLenderPayment(id, dto));
+  }
+
+  @Post(':id/send')
+  @HttpCode(200)
+  @RequirePermission('remittances:pay')
+  @ApiHeader({ name: 'Idempotency-Key', required: false })
+  async send(@Param('id', new ParseUUIDPipe()) id: string, @Headers('idempotency-key') k?: string) {
+    return ok(await this.payouts.sendLenderPayment(id, idemKey(k)));
+  }
+
+  @Post(':id/payout/resolve')
+  @HttpCode(200)
+  @RequirePermission('remittances:pay')
+  async resolve(@Param('id', new ParseUUIDPipe()) id: string, @Body() dto: ResolvePayoutDto) {
+    return ok(await this.payouts.resolveLenderPayment(id, dto));
   }
 }
 
