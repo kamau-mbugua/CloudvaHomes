@@ -19,6 +19,7 @@ import {
   bookingStatusBadge,
   todayIso,
 } from './calendar';
+import { BookingRegistrationCard } from './BookingRegistrationCard';
 import { CancelSheet } from './CancelSheet';
 import { PaymentSheet } from './PaymentSheet';
 import { RefundSheet } from './RefundSheet';
@@ -331,6 +332,14 @@ export function BookingDetailPage() {
           <Fact label="Guest note">{b.guestNote ?? '—'}</Fact>
         </dl>
       </section>
+
+      {b.registration !== undefined ? (
+        <BookingRegistrationCard
+          bookingId={b.id}
+          initialRegistration={b.registration}
+          canUpdateGuests={perms.has('guests:update')}
+        />
+      ) : null}
 
       {hasMoney && b.lines && b.lines.length > 0 && (
         <section className="fm__section">

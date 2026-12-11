@@ -189,6 +189,7 @@ export interface PublicBookingDetail {
   houseManual?: string | null;
   accessCode?: string | null;
   accessCodeNote?: string | null;
+  registration?: PublicRegistrationView | null;
   address: string | null;
   /** Google Maps link to the place, when the host pinned it. */
   mapUrl: string | null;
@@ -201,6 +202,33 @@ export interface PublicBookingDetail {
     checkInTime: string;
     checkOutTime: string;
   };
+}
+
+export type PublicGuestIdDocument = 'NATIONAL_ID' | 'PASSPORT' | 'OTHER';
+
+export interface PublicRegistrationPerson {
+  id: string;
+  position: number;
+  name: string;
+  document: PublicGuestIdDocument | null;
+  nationality: string | null;
+  idNumber: string | null;
+  hasPhoto: boolean;
+  photoUploadId?: string | null;
+}
+
+export interface PublicRegistrationView {
+  required: boolean;
+  editable: boolean;
+  completedAt: string | null;
+  guestIdPhotos: boolean;
+  houseRules: string | null;
+  privacyNotice: string;
+  leadGuestName: string;
+  arrivalTime: string | null;
+  carPlate: string | null;
+  rulesAcceptedAt: string | null;
+  people: PublicRegistrationPerson[];
 }
 
 export type PublicApplicationDocumentKind =
@@ -445,6 +473,39 @@ export const publicSiteApi = {
       method: 'POST',
       body: JSON.stringify({}),
     }),
+
+  saveBookingRegistration: (
+    token: string,
+    body: {
+      arrivalTime?: string | null;
+      carPlate?: string | null;
+      rulesAccepted?: boolean;
+      people: Array<{
+        name: string;
+        document?: PublicGuestIdDocument | null;
+        nationality?: string | null;
+        idNumber?: string | null;
+        keepIdNumber?: boolean;
+        photoUploadId?: string | null;
+      }>;
+    },
+  ) =>
+    req<PublicRegistrationView>(`/bookings/${encodeURIComponent(token)}/registration`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+
+  uploadBookingRegistrationPhoto: (token: string, file: File) => {
+    const form = new FormData();
+    form.append('file', file, file.name);
+    return req<{ id: string; contentType: string; size: number }>(
+      `/bookings/${encodeURIComponent(token)}/registration/photos`,
+      {
+        method: 'POST',
+        body: form,
+      },
+    );
+  },
 };
 
 /** A smaller WebP size of a public photo (the API makes 160, 480 and 1024 px). */

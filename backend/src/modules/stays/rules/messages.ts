@@ -29,6 +29,8 @@ export interface GuestSmsData {
   window?: string;
   /** A short Google Maps link to the place (check-in details only). */
   mapLink?: string;
+  /** Short link to the guest page for pre-arrival registration (CHECKIN_INFO only, while incomplete). */
+  arrivalLink?: string;
   /** PAYMENT: this payment confirmed the booking. */
   confirmed?: boolean;
 }
@@ -128,9 +130,10 @@ export function guestSms(event: GuestSmsEvent, d: GuestSmsData): string {
     }
     case 'CHECKIN_INFO': {
       const map = d.mapLink ? ` Map: ${d.mapLink}` : '';
+      const arrival = d.arrivalLink?.trim() ? ` Arrival details: ${d.arrivalLink.trim()}` : '';
       return `${biz}: welcome on ${checkIn}! Check-in from ${d.time ?? '14:00'}. ${d.instructions?.trim() ?? ''}`
         .trim()
-        .concat(map);
+        .concat(map, arrival);
     }
   }
 }

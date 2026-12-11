@@ -62,6 +62,8 @@ function SiteSettingsForm({ site }: { site: HostSite }) {
   const [checkInTime, setCheckInTime] = useState(site.checkInTime);
   const [checkOutTime, setCheckOutTime] = useState(site.checkOutTime);
   const [houseRules, setHouseRules] = useState(site.houseRules ?? '');
+  const [guestRegistration, setGuestRegistration] = useState(Boolean(site.guestRegistration));
+  const [guestIdPhotos, setGuestIdPhotos] = useState(Boolean(site.guestIdPhotos));
   const [rules, setRules] = useState<StayRules>(() => fromApiRules(site.rules));
   const [theme, setTheme] = useState({
     preset: site.theme?.preset ?? 'forest',
@@ -144,6 +146,8 @@ function SiteSettingsForm({ site }: { site: HostSite }) {
             checkInTime,
             checkOutTime,
             houseRules: houseRules.trim() || null,
+            guestRegistration,
+            guestIdPhotos: guestRegistration ? guestIdPhotos : false,
             rules: toApiRules(rules),
           }
         : {
@@ -609,6 +613,17 @@ function SiteSettingsForm({ site }: { site: HostSite }) {
                 onChange={(e) => setHouseRules(e.target.value)}
               />
             </div>
+
+            <GuestRegistrationSettingsFields
+              guestRegistration={guestRegistration}
+              guestIdPhotos={guestIdPhotos}
+              disabled={!canUpdate}
+              onChangeRegistration={(next) => {
+                setGuestRegistration(next);
+                if (!next) setGuestIdPhotos(false);
+              }}
+              onChangeIdPhotos={setGuestIdPhotos}
+            />
           </section>
           </div>
         ) : null}
@@ -650,6 +665,56 @@ function SiteSettingsForm({ site }: { site: HostSite }) {
           </div>
         ) : null}
       </form>
+    </div>
+  );
+}
+
+export function GuestRegistrationSettingsFields({
+  guestRegistration,
+  guestIdPhotos,
+  disabled,
+  onChangeRegistration,
+  onChangeIdPhotos,
+}: {
+  guestRegistration: boolean;
+  guestIdPhotos: boolean;
+  disabled: boolean;
+  onChangeRegistration: (next: boolean) => void;
+  onChangeIdPhotos: (next: boolean) => void;
+}) {
+  return (
+    <div style={{ display: 'grid', gap: 10, marginTop: 12 }}>
+      <label className="tm__toggle">
+        <input
+          type="checkbox"
+          checked={guestRegistration}
+          disabled={disabled}
+          onChange={(e) => onChangeRegistration(e.target.checked)}
+        />
+        <span>
+          <strong>Guests register before arrival</strong>
+          <span className="ad__muted">
+            Guests fill in who is staying, their IDs and when they&rsquo;ll arrive, on their
+            booking page. The door code shows only once it&rsquo;s done.
+          </span>
+        </span>
+      </label>
+      {guestRegistration ? (
+        <label className="tm__toggle" style={{ marginLeft: '1.5rem' }}>
+          <input
+            type="checkbox"
+            checked={guestIdPhotos}
+            disabled={disabled}
+            onChange={(e) => onChangeIdPhotos(e.target.checked)}
+          />
+          <span>
+            <strong>Ask for a photo of each ID</strong>
+            <span className="ad__muted">
+              Guests upload a photo of each ID number they enter.
+            </span>
+          </span>
+        </label>
+      ) : null}
     </div>
   );
 }

@@ -1546,8 +1546,9 @@ model Upload {
   signatureRequestFinal  SignatureRequest? @relation("SignatureRequestFinal")
   vacancyPhoto           VacancyPhoto?
   applicantDocument ApplicantDocument?
-  estateDocument    EstateDocument?
-  walkIn            WalkIn?
+  estateDocument         EstateDocument?
+  walkIn                 WalkIn?
+  guestRegistrationPerson GuestRegistrationPerson?
 
   @@index([attachedAt, createdAt])
   @@map("uploads")
@@ -1566,6 +1567,7 @@ enum UploadPurpose {
   APPLICANT_DOCUMENT
   ESTATE_DOCUMENT
   WALK_IN_PHOTO
+  GUEST_ID
 }
 
 enum ExpenseCategory {
@@ -2621,6 +2623,9 @@ model HostSite {
   privacyText       String?
   /// Phase 15 slice 4: websites allowed to frame `/embed` (landlord and agency sites, up to 5).
   embedOrigins      String[]  @default([])
+  /// Phase 22 slice 1: pre-arrival guest registration form on the guest booking page.
+  guestRegistration Boolean   @default(false)
+  guestIdPhotos     Boolean   @default(false)
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
@@ -2895,8 +2900,9 @@ model Booking {
   unit         Unit          @relation(fields: [unitId], references: [id], onDelete: Restrict)
   property     Property      @relation(fields: [propertyId], references: [id], onDelete: Restrict)
   listing      Listing       @relation(fields: [listingId], references: [id], onDelete: Restrict)
-  guest        Guest?        @relation(fields: [guestId], references: [id], onDelete: SetNull)
-  payments        StayPayment[]
+  guest             Guest?             @relation(fields: [guestId], references: [id], onDelete: SetNull)
+  payments          StayPayment[]
+  guestRegistration GuestRegistration?
   cleaningTask    CleaningTask?
   promoRedemption PromoRedemption?
 
@@ -4545,4 +4551,54 @@ model PartnerWebhookDelivery {
   @@index([status, nextAttemptAt, claimedUntil])
   @@index([referralId])
   @@map("partner_webhook_deliveries")
+}
+
+// ───────────────────────────── Stays pre-arrival registration (phase 22) ─────────────────────────────
+
+enum GuestIdDocument {
+  NATIONAL_ID
+  PASSPORT
+  OTHER
+}
+
+/// Pre-arrival registration filled in by the guest on their booking page (one per booking).
+model GuestRegistration {
+  id                       String    @id @default(uuid(7)) @db.Uuid
+  orgId                    String    @db.Uuid
+  bookingId                String    @unique @db.Uuid
+  arrivalTime              String?
+  carPlateEnc              Bytes?
+  rulesAcceptedAt          DateTime?
+  completedAt              DateTime?
+  firstCompletedNotifiedAt DateTime?
+  createdAt                DateTime  @default(now())
+  updatedAt                DateTime  @updatedAt
+
+  booking Booking                   @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  people  GuestRegistrationPerson[]
+
+  @@index([orgId, bookingId])
+  @@index([completedAt])
+  @@map("guest_registrations")
+}
+
+/// One guest row within a pre-arrival registration (position 1 = lead guest).
+model GuestRegistrationPerson {
+  id             String           @id @default(uuid(7)) @db.Uuid
+  orgId          String           @db.Uuid
+  registrationId String           @db.Uuid
+  position       Int
+  name           String
+  document       GuestIdDocument?
+  nationality    String?
+  idNumberEnc    Bytes?
+  idNumberHint   String?
+  photoUploadId  String?          @unique @db.Uuid
+
+  registration GuestRegistration @relation(fields: [registrationId], references: [id], onDelete: Cascade)
+  photoUpload  Upload?           @relation(fields: [photoUploadId], references: [id], onDelete: SetNull)
+
+  @@unique([registrationId, position])
+  @@index([orgId, registrationId])
+  @@map("guest_registration_people")
 }

@@ -125,6 +125,16 @@ export class UpdateHostSiteDto {
   @IsString({ each: true })
   @MaxLength(255, { each: true })
   embedOrigins?: string[];
+
+  @ApiPropertyOptional({ description: 'Phase 22: ask guests to register before arrival' })
+  @IsOptional()
+  @IsBoolean()
+  guestRegistration?: boolean;
+
+  @ApiPropertyOptional({ description: 'Phase 22: ask for a photo of each guest ID' })
+  @IsOptional()
+  @IsBoolean()
+  guestIdPhotos?: boolean;
 }
 
 export class SlugCheckQueryDto {

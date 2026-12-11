@@ -107,19 +107,36 @@ export class GuestNoticesService {
   ) {}
 
   /**
-   * The guest's booking-page link, for bookings made on the host's site (they carry a link
-   * token). Empty for host-made bookings, which have no guest page.
+   * The guest's booking-page link, when the host's site is published and the booking has a guest.
+   * For host-made bookings whose `accessTokenHash` is missing, stores it on first link build.
    */
   async guestLink(booking: { id: string; orgId: string }): Promise<string> {
-    const row = await withoutOrgScope(() =>
-      this.db.booking.findUnique({ where: { id: booking.id }, select: { accessTokenHash: true } }),
+    const [row, site] = await withoutOrgScope(() =>
+      Promise.all([
+        this.db.booking.findUnique({
+          where: { id: booking.id },
+          select: { accessTokenHash: true, guestId: true },
+        }),
+        this.db.hostSite.findUnique({
+          where: { orgId: booking.orgId },
+          select: { slug: true, published: true },
+        }),
+      ]),
     );
+    if (!site?.published || !site.slug || !row?.guestId) return '';
     const token = bookingLinkToken(this.cipher, booking.id);
-    if (!row?.accessTokenHash || row.accessTokenHash !== hashAccessToken(token)) return '';
-    const site = await withoutOrgScope(() =>
-      this.db.hostSite.findUnique({ where: { orgId: booking.orgId }, select: { slug: true } }),
-    );
-    return site?.slug ? bookingLinkUrl(site.slug, this.env.SITE_DOMAIN, token) : '';
+    const expectedHash = hashAccessToken(token);
+    if (!row.accessTokenHash) {
+      await withoutOrgScope(() =>
+        this.db.booking.updateMany({
+          where: { id: booking.id, accessTokenHash: null },
+          data: { accessTokenHash: expectedHash },
+        }),
+      );
+    } else if (row.accessTokenHash !== expectedHash) {
+      return '';
+    }
+    return bookingLinkUrl(site.slug, this.env.SITE_DOMAIN, token);
   }
 
   async tell(event: GuestSmsEvent, bookingId: string, extra: GuestNoticeExtra = {}): Promise<void> {
@@ -255,13 +272,19 @@ export class GuestNoticesService {
       }),
     );
     if (!b?.guest) return { sms: false, email: false };
-    const [site, org] = await withoutOrgScope(() =>
+    const [site, org, reg] = await withoutOrgScope(() =>
       Promise.all([
         this.db.hostSite.findUnique({ where: { orgId: b.orgId } }),
         this.db.organization.findUniqueOrThrow({
           where: { id: b.orgId },
           select: { name: true, phone: true, email: true, kraPin: true, settings: true },
         }),
+        event === 'CHECKIN_INFO'
+          ? this.db.guestRegistration.findUnique({
+              where: { bookingId: b.id },
+              select: { completedAt: true },
+            })
+          : Promise.resolve(null),
       ]),
     );
     const biz = site?.businessName || org.name;
@@ -281,13 +304,15 @@ export class GuestNoticesService {
       // the full ones.
       const short = (url: string, kind: 'booking' | 'map') =>
         this.shortLinks.shortenOrKeep(url, { kind, orgId: b.orgId });
+      const shortBookingLink = link ? await short(link, 'booking') : '';
+      const needsArrivalDetails = Boolean(site?.guestRegistration && !reg?.completedAt);
       const data: GuestSmsData = {
         biz,
         unit: b.listing.title,
         checkIn,
         checkOut,
         code: b.code,
-        link: link ? await short(link, 'booking') : '',
+        link: shortBookingLink,
         amount: extra.amount ?? b.dueNow,
         due: owed,
         refund: extra.refund ?? 0n,
@@ -295,6 +320,7 @@ export class GuestNoticesService {
         time: checkInTime,
         instructions,
         mapLink: location ? await short(shortMapLink(location), 'map') : '',
+        arrivalLink: event === 'CHECKIN_INFO' && needsArrivalDetails ? shortBookingLink : '',
         confirmed: extra.confirmed,
       };
       const receipt =

@@ -8,7 +8,10 @@ import {
   ParseUUIDPipe,
   Post,
   Query,
+  Res,
+  StreamableFile,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { RequirePermission } from '../../auth/decorators.js';
 import {
@@ -22,12 +25,16 @@ import {
   WriteOffBalanceDto,
 } from './bookings.dto.js';
 import { BookingsService } from './bookings.service.js';
+import { GuestRegistrationService } from './guest-registration.service.js';
 
 @ApiTags('host-bookings')
 @ApiBearerAuth()
 @Controller('host')
 export class BookingsController {
-  constructor(private readonly bookings: BookingsService) {}
+  constructor(
+    private readonly bookings: BookingsService,
+    private readonly registration: GuestRegistrationService,
+  ) {}
 
   @Get('bookings')
   @RequirePermission('bookings:view')
@@ -60,6 +67,29 @@ export class BookingsController {
   @RequirePermission('bookings:view')
   async get(@Param('id', ParseUUIDPipe) id: string) {
     return { data: await this.bookings.get(id) };
+  }
+
+  /** Pre-arrival registration: masked numbers need guests:view; full numbers need guests:update (audited). */
+  @Get('bookings/:id/registration')
+  @RequirePermission('guests:view')
+  async getRegistration(@Param('id', ParseUUIDPipe) id: string, @Query('ids') ids?: string) {
+    const mode = ids === 'full' ? 'full' : 'masked';
+    return { data: await this.registration.getForStaff(id, mode) };
+  }
+
+  /** Pre-arrival ID photo: needs guests:update (audited). */
+  @Get('bookings/:id/registration/photos/:personId')
+  @RequirePermission('guests:update')
+  async getRegistrationPhoto(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('personId', ParseUUIDPipe) personId: string,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const { upload, data } = await this.registration.getPhotoForStaff(id, personId);
+    res.setHeader('Content-Type', upload.contentType);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return new StreamableFile(data);
   }
 
   @Post('bookings/:id/accept')

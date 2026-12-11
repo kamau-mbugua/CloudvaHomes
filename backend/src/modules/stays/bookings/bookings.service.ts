@@ -12,6 +12,7 @@ import { paginated } from '../../../common/http/response.js';
 import { type BookingStatus, type Guest, Prisma } from '../../../generated/prisma/client.js';
 import { DB, type Db, type Tx } from '../../../prisma/prisma.module.js';
 import { AuditService } from '../../audit/audit.service.js';
+import { GuestRegistrationService } from './guest-registration.service.js';
 import { orgContext } from '../../auth/decorators.js';
 import { normalizePhone } from '../../auth/identifiers.js';
 import { GuestNoticesService } from '../notices/guest-notices.service.js';
@@ -95,6 +96,7 @@ export class BookingsService {
     private readonly audit: AuditService,
     private readonly notifications: NotificationsService,
     private readonly notices: GuestNoticesService,
+    private readonly registration: GuestRegistrationService,
     @Optional() private readonly outbox?: WebhookOutbox,
   ) {}
 
@@ -846,7 +848,7 @@ export class BookingsService {
       throw AppError.notFound('Booking');
     }
 
-    const [earlierStays, audits] = await Promise.all([
+    const [earlierStays, audits, regRow] = await Promise.all([
       row.guestId
         ? this.db.booking.count({
             where: {
@@ -864,6 +866,10 @@ export class BookingsService {
         select: { action: true, actorId: true, createdAt: true },
         orderBy: { createdAt: 'asc' },
       }),
+      this.db.guestRegistration.findUnique({
+        where: { bookingId: id },
+        include: { people: { orderBy: { position: 'asc' } } },
+      }),
     ]);
     const actorIds = [...new Set(audits.map((a) => a.actorId).filter((x): x is string => !!x))];
     const actors = actorIds.length
@@ -874,8 +880,21 @@ export class BookingsService {
       : [];
     const nameOf = new Map(actors.map((u) => [u.id, `${u.firstName} ${u.lastName}`.trim()]));
 
+    const perms = this.callerPermissions();
+    const today = nairobiToday();
+    const checkInIso = formatDateOnly(row.checkIn);
+    const checkOutIso = formatDateOnly(row.checkOut);
+    // Plan review change 1: registration follows viewBooking()'s showGuestContact.
+    const showGuestContact =
+      perms.has('guests:view') || (checkInIso <= today && today <= checkOutIso);
+
     return {
-      ...viewBooking(row, { permissions: this.callerPermissions() }, nairobiToday()),
+      ...viewBooking(row, { permissions: perms }, today),
+      ...(showGuestContact
+        ? {
+            registration: regRow ? this.registration.formatForStaff(regRow, false) : null,
+          }
+        : {}),
       /** 1 for the guest's first stay with this host, 2 for the second… Null with no guest. */
       guestStayNumber: row.guestId ? earlierStays + 1 : null,
       /** Who changed the booking and when (staff actions; guests and jobs have no actor). */
@@ -1061,6 +1080,7 @@ export class BookingsService {
     balanceDue: number;
     checkInInfo: number;
     expiringRequests: number;
+    purgedRegistrations: { registrations: number; people: number; photos: number };
   }> {
     const todayDate = parseDateOnly(today);
     const tomorrowDate = new Date(todayDate.getTime() + 86_400_000);
@@ -1137,10 +1157,13 @@ export class BookingsService {
       });
     }
 
+    const purgedRegistrations = await this.registration.purgeExpired(today);
+
     return {
       balanceDue: balanceDueCount,
       checkInInfo: checkInInfoCount,
       expiringRequests: expiringRequestsCount,
+      purgedRegistrations,
     };
   }
 }

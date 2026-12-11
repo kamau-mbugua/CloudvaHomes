@@ -6,6 +6,7 @@ import { MpesaModule } from '../mpesa/mpesa.module.js';
 import { IdNumbers } from '../portfolio/id-numbers.js';
 import { BookingsController } from './bookings/bookings.controller.js';
 import { BookingsService } from './bookings/bookings.service.js';
+import { GuestRegistrationService } from './bookings/guest-registration.service.js';
 import { CleaningController } from './cleaning/cleaning.controller.js';
 import { CleaningService } from './cleaning/cleaning.service.js';
 import { HostDashboardController } from './dashboard/host-dashboard.controller.js';
@@ -53,6 +54,7 @@ import { HostSiteService } from './site/host-site.service.js';
     ListingsService,
     PromoCodesService,
     BookingsService,
+    GuestRegistrationService,
     StayPaymentsService,
     PublicSiteService,
     HostReportsService,
@@ -68,6 +70,7 @@ import { HostSiteService } from './site/host-site.service.js';
     ListingsService,
     PromoCodesService,
     BookingsService,
+    GuestRegistrationService,
     StayPaymentsService,
     PublicSiteService,
   ],

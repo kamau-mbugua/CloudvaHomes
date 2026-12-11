@@ -27,6 +27,7 @@ import { WebhookOutbox } from '../../webhooks/webhook-outbox.service.js';
 import { nextCode } from '../../portfolio/codes.js';
 import { BOOKING_INCLUDE, BookingsService } from '../bookings/bookings.service.js';
 import { bookingLinkToken, bookingLinkUrl, hashAccessToken } from '../bookings/booking-link.js';
+import { GuestRegistrationService } from '../bookings/guest-registration.service.js';
 import { nairobiToday } from '../bookings/booking-view.js';
 import { GuestNoticesService } from '../notices/guest-notices.service.js';
 import { owedOn } from '../rules/balance.js';
@@ -58,8 +59,10 @@ import type {
   PublicCreateBookingDto,
   PublicQuoteDto,
   PublicRentQueryDto,
+  PublicSaveRegistrationDto,
   PublicVerifyPhoneDto,
 } from './public-site.dto.js';
+import { doorCodeState } from '../rules/registration.js';
 import { LEGAL_DOCS, legalTemplate } from '../rules/legal.js';
 import { injectMeta, isEmbedPath, siteSlugFromHost } from './site-html.js';
 import type { WrapperType } from '../../../common/di/wrapper-type.js';
@@ -104,6 +107,7 @@ export class PublicSiteService {
     private readonly darajaConfig: WrapperType<DarajaConfigService>,
     private readonly cipher: FieldCipher,
     private readonly notices: GuestNoticesService,
+    private readonly registration: GuestRegistrationService,
     @Optional() private readonly outbox?: WebhookOutbox,
   ) {}
 
@@ -1168,6 +1172,7 @@ export class PublicSiteService {
       const location = locationView(booking.listing);
       const addressText =
         location?.address ?? booking.property.location ?? booking.listing.area ?? null;
+      const registration = await this.registration.publicViewForBooking(booking, site);
 
       return {
         code: booking.code,
@@ -1194,7 +1199,16 @@ export class PublicSiteService {
         cancellationText: describeCancellation(rules),
         holdExpiresAt: booking.holdExpiresAt ? booking.holdExpiresAt.toISOString() : null,
         checkInInstructions: showArrivalInfo ? (booking.listing.checkInInstructions ?? null) : null,
-        ...this.arrivalExtras(booking, showArrivalInfo, checkIn, checkOut, owed),
+        ...this.arrivalExtras(
+          booking,
+          showArrivalInfo,
+          checkIn,
+          checkOut,
+          owed,
+          Boolean(site?.guestRegistration),
+          Boolean(registration?.completedAt),
+        ),
+        registration,
         address: showArrivalInfo ? addressText : null,
         // The pin is public on the listing page too, so the booking always carries the map link.
         mapUrl: location?.mapUrl ?? null,
@@ -1211,6 +1225,34 @@ export class PublicSiteService {
         },
       };
     });
+  }
+
+  async saveRegistrationByToken(token: string, dto: PublicSaveRegistrationDto, ip: string) {
+    await this.rateLimit.hit({ key: `pub:booking:ip:${ip}`, limit: 60, windowSeconds: 60 });
+    const booking = await this.findBookingByToken(token);
+    const site = await withoutOrgScope(() =>
+      this.prisma.hostSite.findUnique({
+        where: { orgId: booking.orgId },
+        include: { organization: { select: { name: true } } },
+      }),
+    );
+    return this.registration.saveByToken(booking, site, dto);
+  }
+
+  async uploadRegistrationPhotoByToken(
+    token: string,
+    file: { buffer: Buffer; size: number } | undefined,
+    ip: string,
+  ) {
+    await this.rateLimit.hit({ key: `pub:booking:ip:${ip}`, limit: 60, windowSeconds: 60 });
+    const booking = await this.findBookingByToken(token);
+    const site = await withoutOrgScope(() =>
+      this.prisma.hostSite.findUnique({
+        where: { orgId: booking.orgId },
+        select: { guestRegistration: true },
+      }),
+    );
+    return this.registration.uploadPhotoByToken(booking, site, file);
   }
 
   async payBookingByToken(token: string, dto: PublicBookingPayDto, ip: string) {
@@ -1351,30 +1393,26 @@ export class PublicSiteService {
     checkIn: string,
     checkOut: string,
     owed: bigint,
+    registrationRequired = false,
+    registrationComplete = false,
   ): { houseManual: string | null; accessCode: string | null; accessCodeNote: string | null } {
     const houseManual = confirmed ? booking.listing.houseManual : null;
-    if (!confirmed || !booking.listing.accessCodeEnc) {
-      return { houseManual, accessCode: null, accessCodeNote: null };
-    }
-    const today = todayInNairobi();
-    if (today > checkOut) return { houseManual, accessCode: null, accessCodeNote: null };
-    if (owed > 0n) {
-      return {
-        houseManual,
-        accessCode: null,
-        accessCodeNote: 'Pay the balance to see the door code.',
-      };
-    }
-    if (today < checkIn) {
-      return {
-        houseManual,
-        accessCode: null,
-        accessCodeNote: `The door code shows here from check-in day (${checkIn}).`,
-      };
+    const code = doorCodeState({
+      confirmed,
+      hasAccessCode: Boolean(booking.listing.accessCodeEnc),
+      today: todayInNairobi(),
+      checkIn,
+      checkOut,
+      owed,
+      registrationRequired,
+      registrationComplete,
+    });
+    if (!code.show) {
+      return { houseManual, accessCode: null, accessCodeNote: code.note };
     }
     return {
       houseManual,
-      accessCode: openAccessCode(this.cipher, booking.listing.accessCodeEnc, booking.orgId),
+      accessCode: openAccessCode(this.cipher, booking.listing.accessCodeEnc!, booking.orgId),
       accessCodeNote: null,
     };
   }

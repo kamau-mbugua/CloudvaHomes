@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { type PublicBookingDetail, publicSiteApi } from './api';
+import { PreArrivalSection } from './PreArrivalForm';
 import {
   amountDueNow,
   bookingErrorMessage,
@@ -240,7 +241,11 @@ export function BookingPage() {
             </section>
           )}
 
-          {(booking.address || booking.checkInInstructions || booking.mapUrl) && (
+          {(booking.address ||
+            booking.checkInInstructions ||
+            booking.mapUrl ||
+            booking.accessCode ||
+            booking.accessCodeNote) && (
             <section className="site-card-section">
               <h2>Arrival & check-in details</h2>
               {booking.address && (
@@ -273,6 +278,17 @@ export function BookingPage() {
               </p>
             </section>
           )}
+
+          {booking.registration ? (
+            <PreArrivalSection
+              token={token}
+              guestCount={booking.guests}
+              registration={booking.registration}
+              onSaved={() => {
+                void publicSiteApi.getBooking(token).then(setBooking).catch(() => {});
+              }}
+            />
+          ) : null}
 
           {booking.houseManual ? (
             <section className="site-card-section">

@@ -7,12 +7,16 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Put,
   Query,
   Req,
   Res,
   StreamableFile,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { ApiConsumes, ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { ok } from '../../../common/http/response.js';
 import { ENV } from '../../../config/config.module.js';
@@ -23,7 +27,7 @@ import { WaitlistService } from '../../applicants/waitlist.service.js';
 import { Public } from '../../auth/decorators.js';
 import { sendShortLink } from '../../notifications/short-links.controller.js';
 import { isShortLinkHost, ShortLinksService } from '../../notifications/short-links.service.js';
-import { UploadsService } from '../../files/uploads.service.js';
+import { MAX_PHOTO_UPLOAD_BYTES, UploadsService } from '../../files/uploads.service.js';
 import {
   PublicAvailabilityQueryDto,
   PublicAvailableUnitsQueryDto,
@@ -33,6 +37,7 @@ import {
   PublicCreateEnquiryDto,
   PublicQuoteDto,
   PublicRentQueryDto,
+  PublicSaveRegistrationDto,
   PublicVerifyPhoneDto,
 } from './public-site.dto.js';
 import { photoWidth } from '../../files/photo-variants.js';
@@ -194,6 +199,29 @@ export class PublicSiteController {
   @Get('bookings/:token')
   async getBooking(@Param('token') token: string, @Req() req: Request) {
     return ok(await this.publicSite.getBookingByToken(token, clientIp(req)));
+  }
+
+  @Put('bookings/:token/registration')
+  @HttpCode(200)
+  async saveRegistration(
+    @Param('token') token: string,
+    @Body() dto: PublicSaveRegistrationDto,
+    @Req() req: Request,
+  ) {
+    return ok(await this.publicSite.saveRegistrationByToken(token, dto, clientIp(req)));
+  }
+
+  @Post('bookings/:token/registration/photos')
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: MAX_PHOTO_UPLOAD_BYTES, files: 1 } }),
+  )
+  async uploadRegistrationPhoto(
+    @Param('token') token: string,
+    @UploadedFile() file: { buffer: Buffer; size: number } | undefined,
+    @Req() req: Request,
+  ) {
+    return ok(await this.publicSite.uploadRegistrationPhotoByToken(token, file, clientIp(req)));
   }
 
   @Post('bookings/:token/pay')

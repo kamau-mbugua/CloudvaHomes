@@ -18,6 +18,7 @@ const IMAGE_ONLY_PURPOSES = new Set<UploadPurpose>([
   'SITE_LOGO',
   'VACANCY_PHOTO',
   'WALK_IN_PHOTO',
+  'GUEST_ID',
 ]);
 
 /** Who may upload / read each kind of file (any one of the permissions). */
@@ -34,6 +35,7 @@ const UPLOAD_PERMS: Record<UploadPurpose, string[]> = {
   APPLICANT_DOCUMENT: ['applicants:update'],
   ESTATE_DOCUMENT: ['properties:update'],
   WALK_IN_PHOTO: ['gate:record'],
+  GUEST_ID: ['guests:update'],
 };
 
 export function toUpload(u: Upload) {
@@ -192,6 +194,50 @@ export class UploadsService {
       }),
     );
     return toUpload(row);
+  }
+
+  /** Unauthenticated ID photo upload for a guest holding a valid booking link token (phase 22). */
+  async createForGuestId(
+    orgId: string,
+    bookingId: string,
+    file: { buffer: Buffer; size: number } | undefined,
+  ) {
+    if (!file?.size) throw AppError.fieldInvalid('file', 'Choose a photo');
+    if (file.size > MAX_PHOTO_UPLOAD_BYTES) {
+      throw AppError.fieldInvalid('file', 'Photos must be 5 MB or smaller');
+    }
+    const contentType = sniffType(file.buffer);
+    if (!contentType || contentType === 'application/pdf') {
+      throw new AppError(415, 'UNSUPPORTED_FILE', 'Upload a photo (JPEG, PNG or WebP)');
+    }
+    const id = randomUUID();
+    const key = `org/${orgId}/guest_id/${id}`;
+    await this.storage.put(key, file.buffer, contentType);
+    const row = await withoutOrgScope(() =>
+      this.prisma.upload.create({
+        data: {
+          orgId,
+          purpose: 'GUEST_ID',
+          key,
+          contentType,
+          size: file.size,
+          sha256: createHash('sha256').update(file.buffer).digest('hex'),
+          uploadedById: bookingId,
+        },
+      }),
+    );
+    return toUpload(row);
+  }
+
+  /** Serves an attached guest ID photo belonging to `orgId` after the caller verified booking access. */
+  async guestIdPhotoContent(orgId: string, uploadId: string) {
+    return withoutOrgScope(async () => {
+      const u = await this.prisma.upload.findFirst({
+        where: { id: uploadId, orgId, purpose: 'GUEST_ID', attachedAt: { not: null } },
+      });
+      if (!u) throw AppError.notFound('Photo');
+      return { upload: u, data: await this.storage.get(u.key) };
+    });
   }
 
   /** Serves a photo attached to a specific maintenance request (either problem or vendor photo). */

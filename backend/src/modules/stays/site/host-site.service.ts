@@ -75,6 +75,8 @@ export class HostSiteService {
       houseRules: s.houseRules,
       checkInTime: s.checkInTime,
       checkOutTime: s.checkOutTime,
+      guestRegistration: s.guestRegistration,
+      guestIdPhotos: s.guestIdPhotos,
       address: s.slug ? `https://${s.slug}.${this.env.SITE_DOMAIN}` : null,
       theme: { preset: s.themePreset, brandColor: s.brandColor },
       legal: this.legalView(s, kind),
@@ -199,7 +201,15 @@ export class HostSiteService {
 
     if (kind !== 'HOST') {
       const hostOnlyField = (
-        ['checkInTime', 'checkOutTime', 'houseRules', 'rules', 'termsText'] as const
+        [
+          'checkInTime',
+          'checkOutTime',
+          'houseRules',
+          'rules',
+          'termsText',
+          'guestRegistration',
+          'guestIdPhotos',
+        ] as const
       ).find((k) => dto[k] !== undefined);
       if (hostOnlyField) {
         throw AppError.fieldInvalid(
@@ -207,6 +217,21 @@ export class HostSiteService {
           'Short-stay booking settings only apply to host organisations',
         );
       }
+    }
+
+    const nextGuestRegistration =
+      dto.guestRegistration !== undefined ? dto.guestRegistration : before.guestRegistration;
+    const nextGuestIdPhotos =
+      dto.guestIdPhotos !== undefined
+        ? dto.guestIdPhotos
+        : nextGuestRegistration
+          ? before.guestIdPhotos
+          : false;
+    if (nextGuestIdPhotos && !nextGuestRegistration) {
+      throw AppError.fieldInvalid(
+        'guestIdPhotos',
+        'Turn on guest registration before asking for ID photos',
+      );
     }
 
     const nextEmbedOrigins =
@@ -294,6 +319,8 @@ export class HostSiteService {
             ...(dto.houseRules !== undefined ? { houseRules: dto.houseRules?.trim() || null } : {}),
             ...(dto.checkInTime !== undefined ? { checkInTime: dto.checkInTime } : {}),
             ...(dto.checkOutTime !== undefined ? { checkOutTime: dto.checkOutTime } : {}),
+            guestRegistration: nextGuestRegistration,
+            guestIdPhotos: nextGuestIdPhotos,
             ...(dto.logoUploadId !== undefined ? { logoUploadId: dto.logoUploadId } : {}),
             ...(dto.themePreset !== undefined ? { themePreset: dto.themePreset } : {}),
             ...(dto.brandColor !== undefined

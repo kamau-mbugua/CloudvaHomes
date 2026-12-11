@@ -57,6 +57,8 @@ export interface HostSite {
   houseRules: string | null;
   checkInTime: string;
   checkOutTime: string;
+  guestRegistration?: boolean;
+  guestIdPhotos?: boolean;
   address: string | null;
   guestPayments?: GuestPayments;
   theme?: { preset: string; brandColor: string | null };
@@ -278,6 +280,27 @@ export interface Booking {
   writeOff?: { amount: string; at: string | null; reason: string | null } | null;
   lines?: QuoteLine[];
   payments?: StayPaymentItem[];
+  registration?: StaffRegistrationView | null;
+}
+
+export type GuestIdDocument = 'NATIONAL_ID' | 'PASSPORT' | 'OTHER';
+
+export interface StaffRegistrationPerson {
+  id: string;
+  position: number;
+  name: string;
+  document: GuestIdDocument | null;
+  nationality: string | null;
+  idNumber: string | null;
+  hasPhoto: boolean;
+}
+
+export interface StaffRegistrationView {
+  completedAt: string | null;
+  arrivalTime: string | null;
+  carPlate: string | null;
+  rulesAcceptedAt: string | null;
+  people: StaffRegistrationPerson[];
 }
 
 export interface CalendarUnit {

@@ -15,6 +15,7 @@ import type { GuestRegisterQueryDto, HostReportSummaryQueryDto } from './host-re
 import { IdNumbers } from '../../portfolio/id-numbers.js';
 import { AuditService } from '../../audit/audit.service.js';
 import { orgContext } from '../../auth/decorators.js';
+import { GuestRegistrationService } from '../bookings/guest-registration.service.js';
 
 function monthsBetween(fromIso: string, toIso: string): string[] {
   const startYm = fromIso.slice(0, 7);
@@ -42,6 +43,7 @@ export class HostReportsService {
     @Inject(DB) private readonly db: Db,
     private readonly ids: IdNumbers,
     private readonly audit: AuditService,
+    private readonly registration: GuestRegistrationService,
   ) {}
 
   /**
@@ -69,6 +71,7 @@ export class HostReportsService {
       },
       orderBy: [{ checkIn: 'asc' }, { code: 'asc' }],
       select: {
+        id: true,
         code: true,
         checkIn: true,
         checkOut: true,
@@ -79,6 +82,24 @@ export class HostReportsService {
         guest: {
           select: { name: true, phone: true, email: true, idNumberEnc: true, idNumberHint: true },
         },
+        guestRegistration: {
+          select: {
+            completedAt: true,
+            arrivalTime: true,
+            carPlateEnc: true,
+            people: {
+              orderBy: { position: 'asc' },
+              select: {
+                position: true,
+                name: true,
+                document: true,
+                nationality: true,
+                idNumberEnc: true,
+                idNumberHint: true,
+              },
+            },
+          },
+        },
       },
     });
     await this.audit.record({
@@ -88,6 +109,60 @@ export class HostReportsService {
       after: { from: q.from, to: q.to, stays: rows.length, fullIdNumbers: full },
     });
     const nights = (a: Date, b: Date) => Math.round((b.getTime() - a.getTime()) / 86_400_000);
+    const csvRows: (string | number | null)[][] = [];
+    for (const b of rows) {
+      const checkInStr = formatDateOnly(b.checkIn);
+      const checkOutStr = formatDateOnly(b.checkOut);
+      const n = nights(b.checkIn, b.checkOut);
+      const reg = b.guestRegistration;
+      if (reg?.completedAt && reg.people.length > 0) {
+        const carPlate = this.registration.decryptCarPlate(reg.carPlateEnc, ctx.orgId, b.id) ?? '';
+        for (const p of reg.people) {
+          const isLead = p.position === 1;
+          csvRows.push([
+            checkInStr,
+            checkOutStr,
+            n,
+            b.code,
+            b.property.name,
+            b.unit.number,
+            p.name,
+            isLead ? (b.guest?.phone ?? '') : '',
+            isLead ? (b.guest?.email ?? '') : '',
+            p.document ?? '',
+            p.nationality ?? '',
+            full
+              ? this.ids.reveal(p.idNumberEnc ?? null, ctx.orgId, 'guest')
+              : this.ids.masked(p.idNumberHint ?? null),
+            reg.arrivalTime ?? '',
+            carPlate,
+            b.guests,
+            b.status,
+          ]);
+        }
+      } else {
+        csvRows.push([
+          checkInStr,
+          checkOutStr,
+          n,
+          b.code,
+          b.property.name,
+          b.unit.number,
+          b.guest?.name ?? '',
+          b.guest?.phone ?? '',
+          b.guest?.email ?? '',
+          '',
+          '',
+          full
+            ? this.ids.reveal(b.guest?.idNumberEnc ?? null, ctx.orgId, 'guest')
+            : this.ids.masked(b.guest?.idNumberHint ?? null),
+          '',
+          '',
+          b.guests,
+          b.status,
+        ]);
+      }
+    }
     return toCsv(
       [
         'Check-in',
@@ -99,26 +174,15 @@ export class HostReportsService {
         'Guest name',
         'Phone',
         'Email',
+        'Document',
+        'Nationality',
         'ID / passport',
+        'Arrival time',
+        'Car plate',
         'Guests',
         'Status',
       ],
-      rows.map((b) => [
-        formatDateOnly(b.checkIn),
-        formatDateOnly(b.checkOut),
-        nights(b.checkIn, b.checkOut),
-        b.code,
-        b.property.name,
-        b.unit.number,
-        b.guest?.name ?? '',
-        b.guest?.phone ?? '',
-        b.guest?.email ?? '',
-        full
-          ? this.ids.reveal(b.guest?.idNumberEnc ?? null, ctx.orgId, 'guest')
-          : this.ids.masked(b.guest?.idNumberHint ?? null),
-        b.guests,
-        b.status,
-      ]),
+      csvRows,
     );
   }
 
