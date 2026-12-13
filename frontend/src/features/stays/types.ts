@@ -87,6 +87,23 @@ export interface ReviewCategoryAverages {
   value: number;
 }
 
+export type ReviewReportReason =
+  | 'NOT_A_GUEST'
+  | 'OFFENSIVE'
+  | 'PERSONAL_INFO'
+  | 'UNRELATED'
+  | 'OTHER';
+
+export const REVIEW_REPORT_REASON_LABELS: Record<ReviewReportReason, string> = {
+  NOT_A_GUEST: 'Not written by a real guest',
+  OFFENSIVE: 'Abusive, hateful or threatening',
+  PERSONAL_INFO: "Shares someone's private information",
+  UNRELATED: 'Not about the stay, or spam',
+  OTHER: 'Something else',
+};
+
+export type ReviewModerationState = 'NONE' | 'REPORTED' | 'KEPT' | 'REMOVED';
+
 export interface HostListingReview {
   id: string;
   bookingId: string;
@@ -101,6 +118,13 @@ export interface HostListingReview {
   comment: string | null;
   hostReply: string | null;
   hostRepliedAt: string | null;
+  moderationState: ReviewModerationState;
+  reportReason?: ReviewReportReason | null;
+  reportNote?: string | null;
+  reportedAt?: string | null;
+  decision?: 'KEPT' | 'REMOVED' | null;
+  decisionNote?: string | null;
+  decidedAt?: string | null;
   createdAt: string;
 }
 

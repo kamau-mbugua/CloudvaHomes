@@ -153,6 +153,8 @@ export interface PublicListingReviewItem {
   comment: string | null;
   hostReply: string | null;
   hostRepliedAt: string | null;
+  removed?: boolean;
+  removalReason?: string | null;
   createdAt: string;
 }
 
@@ -249,6 +251,8 @@ export interface PublicBookingReviewGiven {
   month: string;
   hostReply: string | null;
   hostRepliedAt: string | null;
+  removed?: boolean;
+  removalReason?: string | null;
   createdAt: string;
 }
 

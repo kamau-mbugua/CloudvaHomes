@@ -104,6 +104,7 @@ const AdminInvoicesPage = lazy(() => import('./features/admin/AdminInvoicesPage'
 const AdminPaymentsPage = lazy(() => import('./features/admin/AdminPaymentsPage').then((m) => ({ default: m.AdminPaymentsPage })));
 const AdminOperatorsPage = lazy(() => import('./features/admin/AdminOperatorsPage').then((m) => ({ default: m.AdminOperatorsPage })));
 const AdminPartnersPage = lazy(() => import('./features/admin/AdminPartnersPage').then((m) => ({ default: m.AdminPartnersPage })));
+const AdminReviewsPage = lazy(() => import('./features/admin/AdminReviewsPage').then((m) => ({ default: m.AdminReviewsPage })));
 const AdminEmailPage = lazy(() => import('./features/admin/AdminEmailPage').then((m) => ({ default: m.AdminEmailPage })));
 const AdminReportsPage = lazy(() => import('./features/admin/AdminReportsPage').then((m) => ({ default: m.AdminReportsPage })));
 const AdminSettingsPage = lazy(() => import('./features/admin/AdminSettingsPage').then((m) => ({ default: m.AdminSettingsPage })));
@@ -350,6 +351,7 @@ export default function App() {
                 <Route path="reports/:report" element={<RequireSuperAdmin><AdminReportsPage /></RequireSuperAdmin>} />
                 <Route path="admins" element={<RequireSuperAdmin><AdminOperatorsPage /></RequireSuperAdmin>} />
                 <Route path="partners" element={<RequireSuperAdmin><AdminPartnersPage /></RequireSuperAdmin>} />
+                <Route path="reviews" element={<RequireSuperAdmin><AdminReviewsPage /></RequireSuperAdmin>} />
                 <Route path="email" element={<RequireSuperAdmin><AdminEmailPage /></RequireSuperAdmin>} />
                 <Route path="settings" element={<RequireSuperAdmin><AdminSettingsPage /></RequireSuperAdmin>} />
                 <Route path="account" element={<AccountPage />} />

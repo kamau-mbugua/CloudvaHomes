@@ -20,6 +20,7 @@ import {
   todayIso,
 } from './calendar';
 import { BookingRegistrationCard } from './BookingRegistrationCard';
+import { GuestRatingCard } from './GuestRatingCard';
 import { CancelSheet } from './CancelSheet';
 import { PaymentSheet } from './PaymentSheet';
 import { RefundSheet } from './RefundSheet';
@@ -338,6 +339,15 @@ export function BookingDetailPage() {
           bookingId={b.id}
           initialRegistration={b.registration}
           canUpdateGuests={perms.has('guests:update')}
+        />
+      ) : null}
+
+      {perms.has('guests:view') && b.guest ? (
+        <GuestRatingCard
+          bookingId={b.id}
+          guestId={b.guest.id}
+          guestName={b.guest.name}
+          canUpdate={perms.has('guests:update')}
         />
       ) : null}
 

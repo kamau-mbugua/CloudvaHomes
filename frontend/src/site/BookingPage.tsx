@@ -592,6 +592,12 @@ export function GuestReviewSection({
     return (
       <section className="site-card-section">
         <h2>Your review</h2>
+        {g.removed ? (
+          <div className="site-alert site-alert--info" style={{ marginBottom: '0.5rem' }}>
+            KodiHQ removed this review from the site
+            {g.removalReason ? `: ${g.removalReason}` : '.'}
+          </div>
+        ) : null}
         <p style={{ margin: '0 0 0.5rem', fontWeight: 600 }}>★ {g.overall.toFixed(1)} / 5</p>
         <p className="site-muted" style={{ margin: '0 0 0.5rem', fontSize: '0.9rem' }}>
           Cleanliness {g.cleanliness}/5 · Accuracy {g.accuracy}/5 · Location {g.location}/5 · Value{' '}

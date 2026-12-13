@@ -120,6 +120,7 @@ export function GuestDetailPage() {
               {guest.doNotAccept ? 'Do not accept instant' : 'Good standing'}
             </span>
           </h1>
+          <GuestRatingSummaryLine rating={guest.rating ?? null} />
           <p>
             {guest.phone}
             {guest.email ? ` · ${guest.email}` : ''}
@@ -191,6 +192,7 @@ export function GuestDetailPage() {
                   <th>Listing</th>
                   <th>Dates</th>
                   <th>Status</th>
+                  <th>Rating</th>
                   {showStayPaidColumn && <th className="num">Paid</th>}
                 </tr>
               </thead>
@@ -218,6 +220,9 @@ export function GuestDetailPage() {
                       </td>
                       <td>
                         <span className={badge.className}>{badge.label}</span>
+                      </td>
+                      <td>
+                        <GuestStayRatingCell rating={s.rating ?? null} />
                       </td>
                       {showStayPaidColumn && (
                         <td className="num">
@@ -320,6 +325,34 @@ export function GuestDetailPage() {
           </form>
         </Sheet>
       )}
+    </div>
+  );
+}
+
+export function GuestRatingSummaryLine({
+  rating,
+}: {
+  rating: { average: number; count: number } | null;
+}) {
+  if (!rating) return null;
+  return (
+    <p style={{ margin: '0.2rem 0 0', fontWeight: 600 }}>
+      Your rating: ★ {rating.average.toFixed(1)} from {rating.count}{' '}
+      {rating.count === 1 ? 'stay' : 'stays'}
+    </p>
+  );
+}
+
+export function GuestStayRatingCell({
+  rating,
+}: {
+  rating: { stars: number; note: string | null } | null;
+}) {
+  if (!rating) return <span className="ad__muted">—</span>;
+  return (
+    <div>
+      <strong>★ {rating.stars}/5</strong>
+      {rating.note ? <div className="ad__sub">{rating.note}</div> : null}
     </div>
   );
 }

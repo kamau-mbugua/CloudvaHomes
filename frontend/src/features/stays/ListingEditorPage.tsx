@@ -17,6 +17,7 @@ import {
   validateStayRules,
 } from './api';
 import { formatKES } from '../../lib/money';
+import { formatDay, todayInNairobi } from '../../lib/dates';
 import { fromMinor, toMinorString } from './money';
 import { LocationPicker } from './LocationPicker';
 import type { StayLocation } from './location';
@@ -27,7 +28,13 @@ import { formatSeasonSummary } from './seasons';
 import { bookingTimeToDraft, parseBookingTimeForm } from './bookingTime';
 import { SeasonsSheet } from './SeasonsSheet';
 import { SpecialPricesSheet } from './SpecialPricesSheet';
-import type { HostListingReviewsResponse, Listing, StayRules } from './types';
+import {
+  REVIEW_REPORT_REASON_LABELS,
+  type HostListingReviewsResponse,
+  type Listing,
+  type ReviewReportReason,
+  type StayRules,
+} from './types';
 
 function ListingEditorForm({
   existing,
@@ -880,6 +887,23 @@ function HostListingReviewsPanel({
     onError: (err) => toast.failed(staysErrorMessage(err)),
   });
 
+  const reportReview = useMutation({
+    mutationFn: ({
+      reviewId,
+      reason,
+      note,
+    }: {
+      reviewId: string;
+      reason: ReviewReportReason;
+      note: string | null;
+    }) => api.post(`/host/reviews/${reviewId}/report`, { reason, note }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey });
+      toast.saved('Reported to KodiHQ.');
+    },
+    onError: (err) => toast.failed(staysErrorMessage(err)),
+  });
+
   if (reviewsQuery.isPending) {
     return (
       <section className="card" style={{ padding: '1rem' }}>
@@ -896,25 +920,41 @@ function HostListingReviewsPanel({
     <HostListingReviewsSection
       reviews={data}
       canUpdate={canUpdate}
-      saving={saveReply.isPending}
+      saving={saveReply.isPending || reportReview.isPending}
       onSaveReply={(reviewId, text) => saveReply.mutateAsync({ reviewId, text })}
+      onReportReview={(reviewId, reason, note) =>
+        reportReview.mutateAsync({ reviewId, reason, note })
+      }
     />
   );
 }
+
+const REPORT_REASONS = Object.entries(REVIEW_REPORT_REASON_LABELS) as Array<
+  [ReviewReportReason, string]
+>;
 
 export function HostListingReviewsSection({
   reviews,
   canUpdate,
   saving = false,
   onSaveReply,
+  onReportReview,
 }: {
   reviews: HostListingReviewsResponse;
   canUpdate: boolean;
   saving?: boolean;
   onSaveReply?: (reviewId: string, text: string) => Promise<unknown>;
+  onReportReview?: (
+    reviewId: string,
+    reason: ReviewReportReason,
+    note: string | null,
+  ) => Promise<unknown>;
 }) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
+  const [reportingId, setReportingId] = useState<string | null>(null);
+  const [reportReason, setReportReason] = useState<ReviewReportReason>('NOT_A_GUEST');
+  const [reportNote, setReportNote] = useState('');
 
   const countLabel = reviews.count === 1 ? '1 review' : `${reviews.count} reviews`;
   const summary =
@@ -930,6 +970,15 @@ export function HostListingReviewsSection({
     await onSaveReply(reviewId, draft.trim());
     setEditingId(null);
     setDraft('');
+  }
+
+  async function submitReport(reviewId: string, e: FormEvent) {
+    e.preventDefault();
+    if (!onReportReview) return;
+    if (reportReason === 'OTHER' && !reportNote.trim()) return;
+    await onReportReview(reviewId, reportReason, reportNote.trim() || null);
+    setReportingId(null);
+    setReportNote('');
   }
 
   return (
@@ -950,91 +999,180 @@ export function HostListingReviewsSection({
         </p>
       </div>
 
-      {reviews.items.map((r) => (
-        <div
-          key={r.id}
-          style={{
-            borderTop: '1px solid var(--border)',
-            paddingTop: '0.75rem',
-            display: 'grid',
-            gap: '0.35rem',
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
-            <div>
-              <strong>{r.guestFirstName}</strong> · {r.month} ·{' '}
-              <Link to={`/app/bookings/${r.bookingId}`}>{r.bookingCode}</Link>
-            </div>
-            <strong>★ {r.overall.toFixed(1)}</strong>
-          </div>
-          <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
-            Cleanliness {r.cleanliness}/5 · Accuracy {r.accuracy}/5 · Location {r.location}/5 · Value{' '}
-            {r.value}/5
-          </div>
-          {r.comment ? <p style={{ margin: 0, whiteSpace: 'pre-line' }}>{r.comment}</p> : null}
+      {reviews.items.map((r) => {
+        const modState = r.moderationState;
+        const isRemoved = modState === 'REMOVED';
 
-          {r.hostReply && editingId !== r.id ? (
-            <div
-              style={{
-                paddingLeft: '0.75rem',
-                borderLeft: '2px solid var(--border)',
-                marginTop: '0.25rem',
-              }}
-            >
-              <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600 }}>
-                Your reply
+        return (
+          <div
+            key={r.id}
+            style={{
+              borderTop: '1px solid var(--border)',
+              paddingTop: '0.75rem',
+              display: 'grid',
+              gap: '0.35rem',
+              opacity: isRemoved ? 0.6 : 1,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <div>
+                <strong>{r.guestFirstName}</strong> · {r.month} ·{' '}
+                <Link to={`/app/bookings/${r.bookingId}`}>{r.bookingCode}</Link>
               </div>
-              <p style={{ margin: '0.15rem 0 0', whiteSpace: 'pre-line' }}>{r.hostReply}</p>
+              <strong>★ {r.overall.toFixed(1)}</strong>
             </div>
-          ) : null}
+            <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+              Cleanliness {r.cleanliness}/5 · Accuracy {r.accuracy}/5 · Location {r.location}/5 · Value{' '}
+              {r.value}/5
+            </div>
+            {r.comment ? <p style={{ margin: 0, whiteSpace: 'pre-line' }}>{r.comment}</p> : null}
 
-          {canUpdate && editingId === r.id ? (
-            <form onSubmit={(e) => void submit(r.id, e)} style={{ display: 'grid', gap: '0.5rem' }}>
-              <textarea
-                className="au__input"
-                rows={3}
-                maxLength={1000}
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                placeholder="Write a public reply to this review…"
-              />
-              <div style={{ display: 'flex', gap: '0.5rem' }}>
-                <button
-                  type="submit"
-                  className="nx-btn nx-btn--primary nx-btn--sm"
-                  disabled={saving || !draft.trim()}
+            {modState === 'REPORTED' ? (
+              <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+                Reported to KodiHQ on {r.reportedAt ? formatDay(todayInNairobi(new Date(r.reportedAt))) : '—'}:{' '}
+                {r.reportReason ? REVIEW_REPORT_REASON_LABELS[r.reportReason] : '—'}
+              </p>
+            ) : modState === 'KEPT' ? (
+              <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+                KodiHQ kept this review{r.decisionNote ? `: ${r.decisionNote}` : '.'}
+              </p>
+            ) : isRemoved ? (
+              <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+                Removed by KodiHQ{r.decisionNote ? `: ${r.decisionNote}` : '.'}
+              </p>
+            ) : null}
+
+            {r.hostReply && editingId !== r.id ? (
+              <div
+                style={{
+                  paddingLeft: '0.75rem',
+                  borderLeft: '2px solid var(--border)',
+                  marginTop: '0.25rem',
+                }}
+              >
+                <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+                  Your reply
+                </div>
+                <p style={{ margin: '0.15rem 0 0', whiteSpace: 'pre-line' }}>{r.hostReply}</p>
+              </div>
+            ) : null}
+
+            {canUpdate && !isRemoved && editingId === r.id ? (
+              <form onSubmit={(e) => void submit(r.id, e)} style={{ display: 'grid', gap: '0.5rem' }}>
+                <textarea
+                  className="au__input"
+                  rows={3}
+                  maxLength={1000}
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  placeholder="Write a public reply to this review…"
+                />
+                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                  <button
+                    type="submit"
+                    className="nx-btn nx-btn--primary nx-btn--sm"
+                    disabled={saving || !draft.trim()}
+                  >
+                    {saving ? 'Saving…' : 'Save reply'}
+                  </button>
+                  <button
+                    type="button"
+                    className="nx-btn nx-btn--sm"
+                    disabled={saving}
+                    onClick={() => {
+                      setEditingId(null);
+                      setDraft('');
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            ) : canUpdate && reportingId === r.id ? (
+              <form
+                onSubmit={(e) => void submitReport(r.id, e)}
+                style={{ display: 'grid', gap: '0.5rem', marginTop: '0.25rem' }}
+              >
+                <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+                  KodiHQ will check it against the booking site rules. Reviews are only removed when
+                  they break them.
+                </p>
+                <select
+                  className="au__input"
+                  value={reportReason}
+                  onChange={(e) => setReportReason(e.target.value as ReviewReportReason)}
                 >
-                  {saving ? 'Saving…' : 'Save reply'}
-                </button>
+                  {REPORT_REASONS.map(([val, label]) => (
+                    <option key={val} value={val}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+                <textarea
+                  className="au__input"
+                  rows={2}
+                  maxLength={500}
+                  value={reportNote}
+                  onChange={(e) => setReportNote(e.target.value)}
+                  placeholder={
+                    reportReason === 'OTHER'
+                      ? 'Explain why you are reporting this review (required)…'
+                      : 'Optional note for KodiHQ…'
+                  }
+                />
+                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                  <button
+                    type="submit"
+                    className="nx-btn nx-btn--primary nx-btn--sm"
+                    disabled={saving || (reportReason === 'OTHER' && !reportNote.trim())}
+                  >
+                    {saving ? 'Sending…' : 'Send report'}
+                  </button>
+                  <button
+                    type="button"
+                    className="nx-btn nx-btn--sm"
+                    disabled={saving}
+                    onClick={() => {
+                      setReportingId(null);
+                      setReportNote('');
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            ) : canUpdate && !isRemoved ? (
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
                 <button
                   type="button"
                   className="nx-btn nx-btn--sm"
-                  disabled={saving}
                   onClick={() => {
-                    setEditingId(null);
-                    setDraft('');
+                    setReportingId(null);
+                    setEditingId(r.id);
+                    setDraft(r.hostReply ?? '');
                   }}
                 >
-                  Cancel
+                  {r.hostReply ? 'Edit reply' : 'Reply'}
                 </button>
+                {modState === 'NONE' ? (
+                  <button
+                    type="button"
+                    className="nx-btn nx-btn--sm"
+                    onClick={() => {
+                      setEditingId(null);
+                      setReportingId(r.id);
+                      setReportReason('NOT_A_GUEST');
+                      setReportNote('');
+                    }}
+                  >
+                    Report to KodiHQ
+                  </button>
+                ) : null}
               </div>
-            </form>
-          ) : canUpdate ? (
-            <div>
-              <button
-                type="button"
-                className="nx-btn nx-btn--sm"
-                onClick={() => {
-                  setEditingId(r.id);
-                  setDraft(r.hostReply ?? '');
-                }}
-              >
-                {r.hostReply ? 'Edit reply' : 'Reply'}
-              </button>
-            </div>
-          ) : null}
-        </div>
-      ))}
+            ) : null}
+          </div>
+        );
+      })}
     </section>
   );
 }

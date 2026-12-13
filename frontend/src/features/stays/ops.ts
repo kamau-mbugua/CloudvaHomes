@@ -79,6 +79,7 @@ export interface HostGuestStay {
   listing: { id: string; title: string };
   unit: { id: string; number: string };
   property: { id: string; code: string; name: string };
+  rating?: { stars: number; note: string | null } | null;
 }
 
 export interface HostGuestDetail {
@@ -89,6 +90,7 @@ export interface HostGuestDetail {
   notes: string | null;
   doNotAccept: boolean;
   idNumberHint: string | null;
+  rating?: { average: number; count: number } | null;
   totalPaid?: string;
   staysCount: number;
   stays: HostGuestStay[];

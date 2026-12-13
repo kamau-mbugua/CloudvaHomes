@@ -173,6 +173,7 @@ describe('Phase 22, slice 3 — web tests 9, 10, 11, 12', () => {
           comment: 'Very clean.',
           hostReply: null,
           hostRepliedAt: null,
+          moderationState: 'NONE' as const,
           createdAt: '2026-12-12T10:00:00.000Z',
         },
         {
@@ -189,6 +190,7 @@ describe('Phase 22, slice 3 — web tests 9, 10, 11, 12', () => {
           comment: 'Great location.',
           hostReply: 'Thanks Brian!',
           hostRepliedAt: '2026-12-13T08:00:00.000Z',
+          moderationState: 'NONE' as const,
           createdAt: '2026-12-11T10:00:00.000Z',
         },
       ],

@@ -10,6 +10,7 @@ import { optionalText } from '../../portfolio/fields.js';
 import { IdNumbers } from '../../portfolio/id-numbers.js';
 import { allowedPropertyIds, propertyScope } from '../../portfolio/property-scope.js';
 import { assertHostOrg } from '../host-org.js';
+import { guestRatingSummary } from '../rules/reviews.js';
 import type { ListGuestsQueryDto, UpdateGuestDto } from './guests.dto.js';
 
 const STAY_STATUSES = ['CONFIRMED', 'CHECKED_IN', 'COMPLETED'] as const;
@@ -121,6 +122,7 @@ export class GuestsService {
             listing: { select: { id: true, title: true } },
             unit: { select: { id: true, number: true } },
             property: { select: { id: true, code: true, name: true } },
+            guestRating: { select: { stars: true, note: true } },
           },
           orderBy: { checkIn: 'desc' },
         },
@@ -135,6 +137,11 @@ export class GuestsService {
       }
     }
 
+    // Plan review change 1: only count ratings on stays inside the caller's propertyScope().
+    const ratingStars = g.bookings
+      .map((b) => b.guestRating?.stars)
+      .filter((s): s is number => typeof s === 'number');
+
     return {
       id: g.id,
       name: g.name,
@@ -143,6 +150,7 @@ export class GuestsService {
       notes: g.notes,
       doNotAccept: g.doNotAccept,
       idNumberHint: this.idNumbers.masked(g.idNumberHint),
+      rating: guestRatingSummary(ratingStars),
       ...(money ? { totalPaid: totalPaid.toString() } : {}),
       staysCount: g.bookings.filter((b) => (STAY_STATUSES as readonly string[]).includes(b.status))
         .length,
@@ -163,6 +171,7 @@ export class GuestsService {
         listing: b.listing,
         unit: b.unit,
         property: b.property,
+        rating: b.guestRating ? { stars: b.guestRating.stars, note: b.guestRating.note } : null,
       })),
     };
   }

@@ -1,30 +1,47 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
+  currentContext,
   emptyContext,
   runWithContext,
   withoutOrgScope,
 } from '../../../common/context/request-context.js';
 import { formatDateOnly } from '../../../common/dates/date-only.js';
 import { AppError } from '../../../common/errors/app-error.js';
-import type { BookingStatus } from '../../../generated/prisma/client.js';
+import { toSkipTake } from '../../../common/http/pagination.js';
+import { paginated } from '../../../common/http/response.js';
+import type { BookingStatus, ReviewDecision } from '../../../generated/prisma/client.js';
 import { violatesUnique } from '../../../prisma/errors.js';
 import { DB, type Db } from '../../../prisma/prisma.module.js';
 import { PrismaService } from '../../../prisma/prisma.service.js';
 import { AuditService } from '../../audit/audit.service.js';
 import { orgContext } from '../../auth/decorators.js';
-import { propertyScope } from '../../portfolio/property-scope.js';
 import { NotificationsService } from '../../notifications/notifications.service.js';
+import { propertyScope } from '../../portfolio/property-scope.js';
 import { nairobiToday } from '../bookings/booking-view.js';
 import { assertHostOrg } from '../host-org.js';
 import {
   overallRating,
   reviewFirstName,
+  reviewModerationState,
   reviewWindow,
   summarizeReviews,
 } from '../rules/reviews.js';
-import type { ReplyReviewDto, SubmitReviewDto } from './reviews.dto.js';
+import type {
+  ListReviewReportsQueryDto,
+  ReplyReviewDto,
+  ReportReviewDto,
+  SubmitReviewDto,
+} from './reviews.dto.js';
 
 const PUBLIC_REVIEWS_LIMIT = 20;
+
+function userFullName(
+  u: { firstName: string; lastName: string } | null | undefined,
+): string | null {
+  if (!u) return null;
+  const n = `${u.firstName} ${u.lastName}`.trim();
+  return n || null;
+}
 
 @Injectable()
 export class ReviewsService {
@@ -53,6 +70,8 @@ export class ReviewsService {
       this.prisma.review.findUnique({ where: { bookingId: booking.id } }),
     );
     if (existing) {
+      const moderation = reviewModerationState(existing);
+      const removed = moderation === 'REMOVED';
       return {
         canReview: false as const,
         given: {
@@ -66,6 +85,8 @@ export class ReviewsService {
           month: existing.stayMonth,
           hostReply: existing.hostReply,
           hostRepliedAt: existing.hostRepliedAt ? existing.hostRepliedAt.toISOString() : null,
+          removed,
+          removalReason: removed ? existing.decisionNote : null,
           createdAt: existing.createdAt.toISOString(),
         },
       };
@@ -218,14 +239,22 @@ export class ReviewsService {
   async publicListingReviews(orgId: string, listingId: string, guestReviews: boolean) {
     if (!guestReviews) return null;
 
+    // Removed reviews are excluded from items, count, and averages (NULL decision is visible!).
+    // Report fields are never public.
+    const visibleWhere = {
+      orgId,
+      listingId,
+      OR: [{ decision: null }, { decision: { not: 'REMOVED' as const } }],
+    };
+
     return withoutOrgScope(async () => {
       const [allRatings, newest] = await Promise.all([
         this.prisma.review.findMany({
-          where: { orgId, listingId },
+          where: visibleWhere,
           select: { cleanliness: true, accuracy: true, location: true, value: true },
         }),
         this.prisma.review.findMany({
-          where: { orgId, listingId },
+          where: visibleWhere,
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           take: PUBLIC_REVIEWS_LIMIT,
           select: {
@@ -282,7 +311,8 @@ export class ReviewsService {
       },
     });
 
-    const summary = summarizeReviews(rows);
+    // Plan review change 3: removed reviews stay in items[], but are excluded from count & averages.
+    const summary = summarizeReviews(rows.filter((r) => r.decision !== 'REMOVED'));
     return {
       ...summary,
       items: rows.map((r) => ({
@@ -299,6 +329,13 @@ export class ReviewsService {
         comment: r.comment,
         hostReply: r.hostReply,
         hostRepliedAt: r.hostRepliedAt ? r.hostRepliedAt.toISOString() : null,
+        moderationState: reviewModerationState(r),
+        reportReason: r.reportReason,
+        reportNote: r.reportNote,
+        reportedAt: r.reportedAt ? r.reportedAt.toISOString() : null,
+        decision: r.decision,
+        decisionNote: r.decisionNote,
+        decidedAt: r.decidedAt ? r.decidedAt.toISOString() : null,
         createdAt: r.createdAt.toISOString(),
       })),
     };
@@ -319,10 +356,13 @@ export class ReviewsService {
 
     const existing = await this.db.review.findFirst({
       where: { id: reviewId, listing: { property: propertyScope() } },
-      select: { id: true, hostReply: true },
+      select: { id: true, hostReply: true, decision: true },
     });
     if (!existing) {
       throw AppError.notFound('Review');
+    }
+    if (existing.decision === 'REMOVED') {
+      throw AppError.conflict('Cannot reply to a review removed by KodiHQ.', 'REVIEW_REMOVED');
     }
 
     const updated = await this.db.$transaction(async (tx) => {
@@ -352,6 +392,242 @@ export class ReviewsService {
       id: updated.id,
       hostReply: updated.hostReply,
       hostRepliedAt: updated.hostRepliedAt ? updated.hostRepliedAt.toISOString() : null,
+    };
+  }
+
+  /** Host reports a review to KodiHQ (POST /host/reviews/:id/report). One report per review, ever. */
+  async report(reviewId: string, dto: ReportReviewDto) {
+    const ctx = orgContext();
+    await assertHostOrg(this.db, ctx.orgId);
+
+    const trimmedNote = dto.note?.trim() ? dto.note.trim() : null;
+    if (trimmedNote && trimmedNote.length > 500) {
+      throw AppError.fieldInvalid('note', 'Note must be at most 500 characters');
+    }
+    if (dto.reason === 'OTHER' && !trimmedNote) {
+      throw AppError.fieldInvalid('note', 'Please explain why you are reporting this review');
+    }
+
+    const existing = await this.db.review.findFirst({
+      where: { id: reviewId, listing: { property: propertyScope() } },
+      select: { id: true },
+    });
+    if (!existing) {
+      throw AppError.notFound('Review');
+    }
+
+    const now = new Date();
+    const result = await this.db.$transaction(async (tx) => {
+      const claimed = await tx.review.updateMany({
+        where: { id: existing.id, reportedAt: null },
+        data: {
+          reportReason: dto.reason,
+          reportNote: trimmedNote,
+          reportedAt: now,
+          reportedById: ctx.userId,
+        },
+      });
+      if (claimed.count === 0) {
+        throw AppError.conflict('This review has already been reported.', 'ALREADY_REPORTED');
+      }
+
+      await this.audit.record(
+        {
+          action: 'review.report',
+          entity: 'review',
+          entityId: existing.id,
+          after: { reason: dto.reason, noteLength: trimmedNote?.length ?? 0 },
+        },
+        tx,
+      );
+
+      return {
+        id: existing.id,
+        moderationState: 'REPORTED' as const,
+        reportReason: dto.reason,
+        reportNote: trimmedNote,
+        reportedAt: now.toISOString(),
+      };
+    });
+
+    return result;
+  }
+
+  /** Superadmin list of reported reviews (GET /platform/review-reports?status=OPEN|DECIDED). */
+  async listPlatformReports(q: ListReviewReportsQueryDto) {
+    const status = q.status ?? 'OPEN';
+    const where =
+      status === 'DECIDED'
+        ? { reportedAt: { not: null }, decision: { not: null } }
+        : { reportedAt: { not: null }, decision: null };
+    const orderBy =
+      status === 'DECIDED'
+        ? [{ decidedAt: 'desc' as const }, { id: 'desc' as const }]
+        : [{ reportedAt: 'asc' as const }, { id: 'asc' as const }];
+
+    return withoutOrgScope(async () => {
+      const [rows, total] = await Promise.all([
+        this.prisma.review.findMany({
+          where,
+          orderBy,
+          ...toSkipTake(q),
+          include: {
+            listing: { select: { id: true, title: true } },
+            reportedBy: { select: { firstName: true, lastName: true } },
+            decidedBy: { select: { firstName: true, lastName: true } },
+          },
+        }),
+        this.prisma.review.count({ where }),
+      ]);
+
+      const orgIds = [...new Set(rows.map((r) => r.orgId))];
+      const orgs = orgIds.length
+        ? await this.prisma.organization.findMany({
+            where: { id: { in: orgIds } },
+            select: { id: true, name: true },
+          })
+        : [];
+      const orgNames = new Map(orgs.map((o) => [o.id, o.name]));
+
+      const items = rows.map((r) => ({
+        id: r.id,
+        orgId: r.orgId,
+        organizationName: orgNames.get(r.orgId) ?? 'Unknown organisation',
+        listing: r.listing,
+        cleanliness: r.cleanliness,
+        accuracy: r.accuracy,
+        location: r.location,
+        value: r.value,
+        overall: overallRating(r),
+        comment: r.comment,
+        guestFirstName: r.guestFirstName,
+        month: r.stayMonth,
+        hostReply: r.hostReply,
+        hostRepliedAt: r.hostRepliedAt ? r.hostRepliedAt.toISOString() : null,
+        moderationState: reviewModerationState(r),
+        reportReason: r.reportReason,
+        reportNote: r.reportNote,
+        reportedAt: r.reportedAt ? r.reportedAt.toISOString() : null,
+        reporterName: userFullName(r.reportedBy),
+        decision: r.decision,
+        decisionNote: r.decisionNote,
+        decidedAt: r.decidedAt ? r.decidedAt.toISOString() : null,
+        deciderName: userFullName(r.decidedBy),
+        createdAt: r.createdAt.toISOString(),
+      }));
+
+      return paginated(items, total, q);
+    });
+  }
+
+  /** Superadmin removes a reported review (POST /platform/review-reports/:id/remove). */
+  async removeReportedReview(reviewId: string, rawReason: string) {
+    const reason = rawReason.trim();
+    if (reason.length < 3 || reason.length > 500) {
+      throw AppError.fieldInvalid('reason', 'Reason must be between 3 and 500 characters');
+    }
+    return this.decideReportedReview(reviewId, 'REMOVED', reason);
+  }
+
+  /** Superadmin keeps a reported review (POST /platform/review-reports/:id/keep). */
+  async keepReportedReview(reviewId: string, rawNote?: string | null) {
+    const note = rawNote?.trim() ? rawNote.trim() : null;
+    if (note && note.length > 500) {
+      throw AppError.fieldInvalid('note', 'Note must be at most 500 characters');
+    }
+    return this.decideReportedReview(reviewId, 'KEPT', note);
+  }
+
+  private async decideReportedReview(
+    reviewId: string,
+    decision: ReviewDecision,
+    decisionNote: string | null,
+  ) {
+    const userId = currentContext()?.userId ?? null;
+    const now = new Date();
+
+    // Plan review change 4: claim + audit inside withoutOrgScope() transaction, then notify in org context.
+    const decided = await withoutOrgScope(async () => {
+      const review = await this.prisma.review.findUnique({
+        where: { id: reviewId },
+        select: {
+          id: true,
+          orgId: true,
+          listingId: true,
+          reportedAt: true,
+          decision: true,
+          listing: { select: { title: true } },
+        },
+      });
+      if (!review) {
+        throw AppError.notFound('Review');
+      }
+      if (!review.reportedAt) {
+        throw AppError.conflict('This review has not been reported.', 'REVIEW_NOT_REPORTED');
+      }
+      if (review.decision !== null) {
+        throw AppError.conflict('This review has already been decided.', 'REVIEW_ALREADY_DECIDED');
+      }
+
+      await this.db.$transaction(async (tx) => {
+        const claimed = await tx.review.updateMany({
+          where: { id: review.id, reportedAt: { not: null }, decision: null },
+          data: {
+            decision,
+            decisionNote,
+            decidedAt: now,
+            decidedById: userId,
+          },
+        });
+        if (claimed.count === 0) {
+          throw AppError.conflict(
+            'This review has already been decided.',
+            'REVIEW_ALREADY_DECIDED',
+          );
+        }
+
+        await this.audit.record(
+          {
+            orgId: review.orgId,
+            action: decision === 'REMOVED' ? 'platform.review.remove' : 'platform.review.keep',
+            entity: 'review',
+            entityId: review.id,
+            after: { decision, note: decisionNote },
+          },
+          tx,
+        );
+      });
+
+      return review;
+    });
+
+    const title =
+      decision === 'REMOVED'
+        ? `KodiHQ removed a review on ${decided.listing.title}`
+        : `KodiHQ kept a review on ${decided.listing.title}`;
+    const body = decisionNote ?? 'No note.';
+
+    await runWithContext(emptyContext({ orgId: decided.orgId }), () =>
+      this.notifications
+        .notifyOrgStaff(decided.orgId, {
+          kind: 'STAY_REVIEW_DECISION',
+          title,
+          body,
+          actionUrl: `/app/listings/${decided.listingId}`,
+        })
+        .catch((err) =>
+          this.log.warn(
+            { err, reviewId: decided.id, orgId: decided.orgId, decision },
+            'Review decision staff notice failed',
+          ),
+        ),
+    );
+
+    return {
+      id: decided.id,
+      decision,
+      decisionNote,
+      decidedAt: now.toISOString(),
     };
   }
 }

@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  canRateBooking,
+  guestRatingSummary,
   overallRating,
   reviewFirstName,
+  reviewModerationState,
   reviewWindow,
   roundHalfUpTenths,
+  shouldSuggestDoNotAccept,
   summarizeReviews,
   type ReviewWindowInput,
 } from './reviews.js';
@@ -111,5 +115,49 @@ describe('Phase 22, slice 3 — reviews rules (unit tests 1 & 2)', () => {
     expect(reviewFirstName('  Kamau  ')).toBe('Kamau');
     expect(reviewFirstName('')).toBe('Guest');
     expect(reviewFirstName(null)).toBe('Guest');
+  });
+});
+
+describe('Phase 22, slice 4 — guest rating rules & reviewModerationState (unit tests 1 & 2)', () => {
+  // Unit test 1: rating rules
+  it('1. canRateBooking, guestRatingSummary, and shouldSuggestDoNotAccept', () => {
+    expect(canRateBooking('COMPLETED')).toBe(true);
+    expect(canRateBooking('NO_SHOW')).toBe(true);
+    for (const status of [
+      'REQUESTED',
+      'HELD',
+      'CONFIRMED',
+      'CHECKED_IN',
+      'CANCELLED',
+      'EXPIRED',
+    ] as const) {
+      expect(canRateBooking(status), status).toBe(false);
+    }
+
+    // Empty -> null; 1 rating -> shown from 1; exact .x5 -> half-up
+    expect(guestRatingSummary([])).toBeNull();
+    expect(guestRatingSummary([4])).toEqual({ average: 4, count: 1 });
+    expect(guestRatingSummary([2, 3])).toEqual({ average: 2.5, count: 2 });
+    // 4 ratings summing to 15 -> 3.75 -> 3.8
+    expect(guestRatingSummary([4, 4, 4, 3])).toEqual({ average: 3.8, count: 4 });
+    // 20 ratings summing to 89 -> 4.45 -> 4.5
+    expect(
+      guestRatingSummary([5, 5, 5, 5, 5, 5, 5, 5, 5, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]),
+    ).toEqual({ average: 4.5, count: 20 });
+
+    // suggestDoNotAccept
+    expect(shouldSuggestDoNotAccept(1, false)).toBe(true);
+    expect(shouldSuggestDoNotAccept(2, false)).toBe(true);
+    expect(shouldSuggestDoNotAccept(3, false)).toBe(false);
+    expect(shouldSuggestDoNotAccept(1, true)).toBe(false);
+    expect(shouldSuggestDoNotAccept(2, true)).toBe(false);
+  });
+
+  // Unit test 2: reviewModerationState
+  it('2. reviewModerationState returns NONE, REPORTED, KEPT, or REMOVED', () => {
+    expect(reviewModerationState({ reportedAt: null, decision: null })).toBe('NONE');
+    expect(reviewModerationState({ reportedAt: new Date(), decision: null })).toBe('REPORTED');
+    expect(reviewModerationState({ reportedAt: new Date(), decision: 'KEPT' })).toBe('KEPT');
+    expect(reviewModerationState({ reportedAt: new Date(), decision: 'REMOVED' })).toBe('REMOVED');
   });
 });

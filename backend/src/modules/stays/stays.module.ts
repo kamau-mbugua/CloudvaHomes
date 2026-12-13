@@ -28,7 +28,11 @@ import { PublicSiteController } from './public/public-site.controller.js';
 import { PublicSiteService } from './public/public-site.service.js';
 import { HostReportsController } from './reports/host-reports.controller.js';
 import { HostReportsService } from './reports/host-reports.service.js';
-import { HostReviewsController } from './reviews/reviews.controller.js';
+import { GuestRatingsService } from './reviews/guest-ratings.service.js';
+import {
+  HostReviewsController,
+  PlatformReviewReportsController,
+} from './reviews/reviews.controller.js';
 import { ReviewsService } from './reviews/reviews.service.js';
 import { HostSiteController } from './site/host-site.controller.js';
 import { HostSiteService } from './site/host-site.service.js';
@@ -49,6 +53,7 @@ import { HostSiteService } from './site/host-site.service.js';
     CleaningController,
     HostDashboardController,
     HostReviewsController,
+    PlatformReviewReportsController,
   ],
   providers: [
     IdNumbers,
@@ -65,6 +70,7 @@ import { HostSiteService } from './site/host-site.service.js';
     CleaningService,
     HostDashboardService,
     ReviewsService,
+    GuestRatingsService,
     JobTokenVerifier,
     JobsGuard,
   ],

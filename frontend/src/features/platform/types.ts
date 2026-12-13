@@ -123,6 +123,7 @@ export interface PlatformStats {
   lastMonthBilled: number;
   outstanding: number;
   collectedThisMonth: number;
+  openReviewReports?: number;
 }
 
 export interface Plan {

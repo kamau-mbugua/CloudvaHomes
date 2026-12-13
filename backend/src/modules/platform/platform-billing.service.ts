@@ -605,7 +605,7 @@ export class PlatformBillingService {
       });
       orgIdsFilter = { orgId: { in: myOrgs.map((o) => o.id) } };
     }
-    const [byStatus, billed, outstanding, collected, orgs] = await Promise.all([
+    const [byStatus, billed, outstanding, collected, orgs, openReviewReports] = await Promise.all([
       this.prisma.organization.groupBy({
         where: orgFilter,
         by: ['status'],
@@ -630,6 +630,11 @@ export class PlatformBillingService {
         where: { ...orgFilter, status: { not: 'CLOSED' } },
         select: { id: true },
       }),
+      sp
+        ? Promise.resolve(0)
+        : this.prisma.review.count({
+            where: { reportedAt: { not: null }, decision: null },
+          }),
     ]);
     let units = 0;
     for (const o of orgs)
@@ -647,6 +652,7 @@ export class PlatformBillingService {
       lastMonthBilled: billed._sum.total ?? 0n,
       outstanding: outstanding.reduce((s, i) => s + i.total - i.amountPaid, 0n),
       collectedThisMonth: collected._sum.amount ?? 0n,
+      openReviewReports,
     };
   }
 }

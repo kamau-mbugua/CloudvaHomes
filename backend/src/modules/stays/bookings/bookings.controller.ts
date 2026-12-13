@@ -7,6 +7,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Put,
   Query,
   Res,
   StreamableFile,
@@ -26,6 +27,8 @@ import {
 } from './bookings.dto.js';
 import { BookingsService } from './bookings.service.js';
 import { GuestRegistrationService } from './guest-registration.service.js';
+import { GuestRatingsService } from '../reviews/guest-ratings.service.js';
+import { RateGuestDto } from '../reviews/reviews.dto.js';
 
 @ApiTags('host-bookings')
 @ApiBearerAuth()
@@ -34,6 +37,7 @@ export class BookingsController {
   constructor(
     private readonly bookings: BookingsService,
     private readonly registration: GuestRegistrationService,
+    private readonly guestRatings: GuestRatingsService,
   ) {}
 
   @Get('bookings')
@@ -75,6 +79,19 @@ export class BookingsController {
   async getRegistration(@Param('id', ParseUUIDPipe) id: string, @Query('ids') ids?: string) {
     const mode = ids === 'full' ? 'full' : 'masked';
     return { data: await this.registration.getForStaff(id, mode) };
+  }
+
+  /** Private host rating of the guest on this booking (Phase 22, slice 4). */
+  @Get('bookings/:id/guest-rating')
+  @RequirePermission('guests:view')
+  async getGuestRating(@Param('id', ParseUUIDPipe) id: string) {
+    return { data: await this.guestRatings.getForBooking(id) };
+  }
+
+  @Put('bookings/:id/guest-rating')
+  @RequirePermission('guests:update')
+  async rateGuest(@Param('id', ParseUUIDPipe) id: string, @Body() dto: RateGuestDto) {
+    return { data: await this.guestRatings.rateBooking(id, dto) };
   }
 
   /** Pre-arrival ID photo: needs guests:update (audited). */

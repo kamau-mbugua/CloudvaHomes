@@ -89,6 +89,9 @@ model User {
   recordedWalkIns             WalkIn[]                @relation("RecordedWalkIns")
   decidedWalkIns              WalkIn[]                @relation("DecidedWalkIns")
   requestedPartnerConsents    PartnerConsentRequest[] @relation("PartnerConsentRequester")
+  guestRatings                GuestRating[]           @relation("GuestRatingAuthor")
+  reportedReviews             Review[]                @relation("ReviewReporter")
+  decidedReviews              Review[]                @relation("ReviewDecider")
 
   @@map("users")
 }
@@ -2856,6 +2859,7 @@ model Guest {
   updatedAt    DateTime @updatedAt
 
   bookings Booking[]
+  ratings  GuestRating[]
 
   @@unique([orgId, phone])
   @@map("guests")
@@ -2910,6 +2914,7 @@ model Booking {
   payments          StayPayment[]
   guestRegistration GuestRegistration?
   review            Review?
+  guestRating       GuestRating?
   cleaningTask    CleaningTask?
   promoRedemption PromoRedemption?
 
@@ -4610,12 +4615,25 @@ model GuestRegistrationPerson {
   @@map("guest_registration_people")
 }
 
-/// Phase 22 slice 3: guest review for a completed short-stay booking (one per booking).
+enum ReviewReportReason {
+  NOT_A_GUEST
+  OFFENSIVE
+  PERSONAL_INFO
+  UNRELATED
+  OTHER
+}
+
+enum ReviewDecision {
+  KEPT
+  REMOVED
+}
+
+/// Phase 22 slice 3 & 4: guest review for a completed short-stay booking (one per booking).
 model Review {
-  id             String    @id @default(uuid(7)) @db.Uuid
-  orgId          String    @db.Uuid
-  bookingId      String    @unique @db.Uuid
-  listingId      String    @db.Uuid
+  id             String              @id @default(uuid(7)) @db.Uuid
+  orgId          String              @db.Uuid
+  bookingId      String              @unique @db.Uuid
+  listingId      String              @db.Uuid
   cleanliness    Int
   accuracy       Int
   location       Int
@@ -4626,12 +4644,43 @@ model Review {
   stayMonth      String
   hostReply      String?
   hostRepliedAt  DateTime?
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  reportReason   ReviewReportReason?
+  reportNote     String?
+  reportedAt     DateTime?
+  reportedById   String?             @db.Uuid
+  decision       ReviewDecision?
+  decisionNote   String?
+  decidedAt      DateTime?
+  decidedById    String?             @db.Uuid
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
 
-  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
-  listing Listing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  booking    Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  listing    Listing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  reportedBy User?   @relation("ReviewReporter", fields: [reportedById], references: [id], onDelete: SetNull)
+  decidedBy  User?   @relation("ReviewDecider", fields: [decidedById], references: [id], onDelete: SetNull)
 
   @@index([orgId, listingId, createdAt])
+  @@index([reportedAt])
   @@map("reviews")
+}
+
+/// Phase 22 slice 4: private host rating of a guest after a completed stay or no-show (one per booking).
+model GuestRating {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  orgId     String   @db.Uuid
+  bookingId String   @unique @db.Uuid
+  guestId   String   @db.Uuid
+  stars     Int
+  note      String?
+  ratedById String?  @db.Uuid
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  guest   Guest   @relation(fields: [guestId], references: [id], onDelete: Cascade)
+  ratedBy User?   @relation("GuestRatingAuthor", fields: [ratedById], references: [id], onDelete: SetNull)
+
+  @@index([orgId, guestId])
+  @@map("guest_ratings")
 }

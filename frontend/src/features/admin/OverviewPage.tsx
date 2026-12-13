@@ -1,5 +1,7 @@
 import { Link, useSearchParams } from 'react-router-dom';
 import { CardSkeleton } from '../../components/Loading';
+import { isSuperAdmin } from '../../lib/auth/portals';
+import { useSession } from '../../lib/auth/useAuth';
 import { formatKES } from '../../lib/money';
 import { formatPeriod } from '../../lib/periods';
 import { platformErrorMessage, usePlatformStats } from '../platform/api';
@@ -18,6 +20,8 @@ type OverviewTab = 'money' | 'organizations' | 'sms';
 
 export function OverviewPage() {
   const stats = usePlatformStats();
+  const session = useSession();
+  const superAdmin = isSuperAdmin(session?.user);
   const [params, setParams] = useSearchParams();
   const rawTab = params.get('tab');
   const tab: OverviewTab = rawTab === 'organizations' || rawTab === 'sms' ? rawTab : 'money';
@@ -91,6 +95,12 @@ export function OverviewPage() {
               <span className="ad__stat__label">Units let now</span>
               <span className="ad__stat__value num">{s.occupiedUnits.toLocaleString('en-KE')}</span>
             </div>
+            {superAdmin ? (
+              <Link className="ad__stat ad__stat--link" to="/admin/reviews">
+                <span className="ad__stat__label">Reviews to check</span>
+                <span className="ad__stat__value num">{s.openReviewReports ?? 0}</span>
+              </Link>
+            ) : null}
           </div>
 
           <div className="ad__callout">
