@@ -517,6 +517,9 @@ describe('Phase 23, slice 8 — Paying lenders automatically through M-Pesa (e2e
   }
 
   beforeAll(async () => {
+    // CI has no .env: let the test app accept M-Pesa callbacks from localhost, as the other
+    // M-Pesa hook tests do.
+    process.env.MPESA_CALLBACK_IPS = '127.0.0.1,::1,::ffff:127.0.0.1';
     t = await createTestApp([], (b) =>
       b
         .overrideProvider(WEBHOOK_TRANSPORT)
@@ -529,6 +532,7 @@ describe('Phase 23, slice 8 — Paying lenders automatically through M-Pesa (e2e
   });
 
   afterAll(async () => {
+    delete process.env.MPESA_CALLBACK_IPS;
     await t.close();
   });
 
