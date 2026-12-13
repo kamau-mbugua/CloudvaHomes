@@ -583,8 +583,24 @@ status; iCal covers most hosts.
 ### Progress (2026-11-25)
 - [x] Export: a secret `.ics` link per listing (stays and blocks, dates only), with copy and
   new-link on the web listing page.
-- [ ] Import feeds every 15 minutes and "sync now", with the URL safeguards.
-- [ ] External blocks, updates and removals by `UID`.
+- [x] Import feeds every 15 minutes and "sync now", with the URL safeguards. *Done 2026-12-13
+  (slice 1):*
+  - **Feeds:** up to 5 per listing on the listing's page (Airbnb, Booking.com, Vrbo or other,
+    with an optional label; `listings:update`, audited). The link is encrypted and only its
+    domain is shown after saving.
+  - **Fetching:** HTTPS to a public address checked after DNS and pinned, up to 3 redirects
+    each checked again, 15 seconds and 2 MB in all, and `If-None-Match` (a 304 is a sync with
+    no changes).
+  - **Timing:** a job every 5 minutes syncs feeds waiting 15 minutes, 50 a run, each claimed
+    once. "Sync now" works once a minute per feed, and a new or changed feed syncs at once.
+- [x] External blocks, updates and removals by `UID`. *Done 2026-12-13 (slice 1):*
+  - **Each event** becomes a `CONFIRMED` block (`kind: EXTERNAL`, `source: CHANNEL`), so
+    direct bookings can't take those dates. Changed dates move it; a `UID` gone from the feed
+    cancels it, unless its nights are over. Removing a feed cancels its blocks still to come.
+  - **An event that overlaps** a stay or another block is kept without a block and retried on
+    every sync (conflict alerts are slice 2).
+  - **External blocks** show on the calendar with the channel's name, can't be changed in the
+    app, are in the export as "Not available", and count as blocked nights.
 - [ ] Conflict flags and host alerts.
 - [ ] Feed health and failure alerts.
 
