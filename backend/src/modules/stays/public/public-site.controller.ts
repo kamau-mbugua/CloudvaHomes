@@ -42,6 +42,7 @@ import {
 } from './public-site.dto.js';
 import { photoWidth } from '../../files/photo-variants.js';
 import { PublicSiteService } from './public-site.service.js';
+import { SubmitReviewDto } from '../reviews/reviews.dto.js';
 import { siteCsp } from './site-html.js';
 
 function clientIp(req: Request): string {
@@ -260,6 +261,16 @@ export class PublicSiteController {
   @HttpCode(200)
   async selfCheckOut(@Param('token') token: string, @Req() req: Request) {
     return ok(await this.publicSite.selfCheckOutByToken(token, clientIp(req)));
+  }
+
+  @Post('bookings/:token/review')
+  @HttpCode(201)
+  async submitReview(
+    @Param('token') token: string,
+    @Body() dto: SubmitReviewDto,
+    @Req() req: Request,
+  ) {
+    return ok(await this.publicSite.submitReviewByToken(token, dto, clientIp(req)));
   }
 
   /** A listing's calendar as iCal (phase 20): dates only, behind its secret token. */

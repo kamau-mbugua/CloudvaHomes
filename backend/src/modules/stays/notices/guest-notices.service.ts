@@ -53,7 +53,7 @@ export interface GuestNoticeResult {
   email: boolean;
 }
 
-const TEMPLATE: Record<GuestSmsEvent, GuestEmailTemplateKey> = {
+const TEMPLATE: Partial<Record<GuestSmsEvent, GuestEmailTemplateKey>> = {
   REQUESTED: 'guest_booking_requested',
   HELD: 'guest_booking_held',
   PAY_NOW: 'guest_booking_accepted',
@@ -352,7 +352,8 @@ export class GuestNoticesService {
         .catch(() => false);
     }
 
-    if (!b.guest.email) return { sms, email: false };
+    const emailTemplate = TEMPLATE[event];
+    if (!b.guest.email || !emailTemplate) return { sms, email: false };
 
     const nights = Math.max(1, Math.round((b.checkOut.getTime() - b.checkIn.getTime()) / DAY_MS));
     const phone = site?.contactPhone ?? org.phone;
@@ -459,7 +460,7 @@ export class GuestNoticesService {
     try {
       await this.notifications.sendGuestEmail({
         to: b.guest.email,
-        template: TEMPLATE[event],
+        template: emailTemplate,
         vars,
         hostName: biz,
         hostEmail: org.email,

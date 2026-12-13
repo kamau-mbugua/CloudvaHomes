@@ -5,6 +5,8 @@ import {
   withoutOrgScope,
 } from '../../../common/context/request-context.js';
 import { formatDateOnly, parseDateOnly } from '../../../common/dates/date-only.js';
+import { addDays } from '../../billing/billing-math.js';
+import { REVIEW_WINDOW_DAYS, reviewWindow } from '../rules/reviews.js';
 import { AppError } from '../../../common/errors/app-error.js';
 import { toSkipTake } from '../../../common/http/pagination.js';
 import { smsKes } from '../../../common/money/money.js';
@@ -1093,14 +1095,17 @@ export class BookingsService {
     balanceDue: number;
     checkInInfo: number;
     expiringRequests: number;
+    reviewRequests: number;
     purgedRegistrations: { registrations: number; people: number; photos: number };
   }> {
     const todayDate = parseDateOnly(today);
     const tomorrowDate = new Date(todayDate.getTime() + 86_400_000);
+    const yesterdayDate = addDays(todayDate, -1);
+    const reviewFromDate = addDays(todayDate, -REVIEW_WINDOW_DAYS);
     const now = new Date();
     const sixHoursFromNow = new Date(now.getTime() + 6 * 3600_000);
 
-    const [dueRows, tomorrowRows, expiringRows] = await withoutOrgScope(async () =>
+    const [dueRows, tomorrowRows, expiringRows, reviewRows] = await withoutOrgScope(async () =>
       Promise.all([
         this.db.booking.findMany({
           where: {
@@ -1126,6 +1131,22 @@ export class BookingsService {
             requestExpiresAt: { gt: now, lte: sixHoursFromNow },
           },
           include: BOOKING_INCLUDE,
+        }),
+        this.db.booking.findMany({
+          where: {
+            status: 'COMPLETED',
+            checkOut: { gte: reviewFromDate, lte: yesterdayDate },
+            reviewRequestedAt: null,
+            review: { is: null },
+            guest: { phone: { not: '' } },
+          },
+          select: {
+            id: true,
+            orgId: true,
+            status: true,
+            checkOut: true,
+            guest: { select: { phone: true } },
+          },
         }),
       ]),
     );
@@ -1170,12 +1191,54 @@ export class BookingsService {
       });
     }
 
+    let reviewRequestsCount = 0;
+    if (reviewRows.length > 0) {
+      const orgIds = [...new Set(reviewRows.map((b) => b.orgId))];
+      const sites = await withoutOrgScope(() =>
+        this.db.hostSite.findMany({
+          where: { orgId: { in: orgIds }, guestReviews: true },
+          select: { orgId: true },
+        }),
+      );
+      const enabledOrgs = new Set(sites.map((s) => s.orgId));
+
+      for (const b of reviewRows) {
+        if (!b.guest?.phone || !enabledOrgs.has(b.orgId)) continue;
+        if (
+          !reviewWindow({
+            guestReviews: true,
+            status: b.status,
+            today,
+            checkOut: formatDateOnly(b.checkOut),
+            hasReview: false,
+          })
+        ) {
+          continue;
+        }
+        await runWithContext(emptyContext({ orgId: b.orgId }), async () => {
+          // Unpublished site -> no guest link -> skip without claiming reviewRequestedAt.
+          const link = await this.notices.guestLink(b);
+          if (!link) return;
+
+          const claimed = await this.db.booking.updateMany({
+            where: { id: b.id, reviewRequestedAt: null },
+            data: { reviewRequestedAt: new Date() },
+          });
+          if (claimed.count === 0) return;
+
+          await this.notices.tell('REVIEW_REQUEST', b.id);
+          reviewRequestsCount++;
+        });
+      }
+    }
+
     const purgedRegistrations = await this.registration.purgeExpired(today);
 
     return {
       balanceDue: balanceDueCount,
       checkInInfo: checkInInfoCount,
       expiringRequests: expiringRequestsCount,
+      reviewRequests: reviewRequestsCount,
       purgedRegistrations,
     };
   }

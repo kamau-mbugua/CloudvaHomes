@@ -140,6 +140,13 @@ export class UpdateHostSiteDto {
   @IsOptional()
   @IsBoolean()
   selfCheckIn?: boolean;
+
+  @ApiPropertyOptional({
+    description: 'Phase 22: ask guests for reviews and show them on the site',
+  })
+  @IsOptional()
+  @IsBoolean()
+  guestReviews?: boolean;
 }
 
 export class SlugCheckQueryDto {

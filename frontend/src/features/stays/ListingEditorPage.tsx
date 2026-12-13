@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api/client';
 import type { DataEnvelope } from '../../lib/api/types';
@@ -27,7 +27,7 @@ import { formatSeasonSummary } from './seasons';
 import { bookingTimeToDraft, parseBookingTimeForm } from './bookingTime';
 import { SeasonsSheet } from './SeasonsSheet';
 import { SpecialPricesSheet } from './SpecialPricesSheet';
-import type { Listing, StayRules } from './types';
+import type { HostListingReviewsResponse, Listing, StayRules } from './types';
 
 function ListingEditorForm({
   existing,
@@ -802,6 +802,8 @@ function ListingEditorForm({
               </button>
             ) : null}
           </div>
+
+          <HostListingReviewsPanel listingId={existing.id} canUpdate={canUpdate} />
         </>
       ) : null}
 
@@ -849,5 +851,190 @@ export function ListingEditorPage() {
       existing={existing}
       defaultPropertyId={defaultPropertyId}
     />
+  );
+}
+
+function HostListingReviewsPanel({
+  listingId,
+  canUpdate,
+}: {
+  listingId: string;
+  canUpdate: boolean;
+}) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const queryKey = [...staysKeys.listing(listingId), 'reviews'] as const;
+
+  const reviewsQuery = useQuery({
+    queryKey,
+    queryFn: () => api.get<DataEnvelope<HostListingReviewsResponse>>(`/host/listings/${listingId}/reviews`),
+  });
+
+  const saveReply = useMutation({
+    mutationFn: ({ reviewId, text }: { reviewId: string; text: string }) =>
+      api.put(`/host/reviews/${reviewId}/reply`, { text }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey });
+      toast.saved('Reply saved.');
+    },
+    onError: (err) => toast.failed(staysErrorMessage(err)),
+  });
+
+  if (reviewsQuery.isPending) {
+    return (
+      <section className="card" style={{ padding: '1rem' }}>
+        <h2 style={{ margin: 0, fontSize: '1rem' }}>Reviews</h2>
+        <p style={{ margin: '0.5rem 0 0', color: 'var(--text-muted)' }}>Loading reviews…</p>
+      </section>
+    );
+  }
+
+  const data = reviewsQuery.data?.data;
+  if (!data) return null;
+
+  return (
+    <HostListingReviewsSection
+      reviews={data}
+      canUpdate={canUpdate}
+      saving={saveReply.isPending}
+      onSaveReply={(reviewId, text) => saveReply.mutateAsync({ reviewId, text })}
+    />
+  );
+}
+
+export function HostListingReviewsSection({
+  reviews,
+  canUpdate,
+  saving = false,
+  onSaveReply,
+}: {
+  reviews: HostListingReviewsResponse;
+  canUpdate: boolean;
+  saving?: boolean;
+  onSaveReply?: (reviewId: string, text: string) => Promise<unknown>;
+}) {
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draft, setDraft] = useState('');
+
+  const countLabel = reviews.count === 1 ? '1 review' : `${reviews.count} reviews`;
+  const summary =
+    reviews.count === 0
+      ? 'No reviews yet'
+      : reviews.average !== null
+        ? `★ ${reviews.average.toFixed(1)} · ${countLabel}`
+        : countLabel;
+
+  async function submit(reviewId: string, e: FormEvent) {
+    e.preventDefault();
+    if (!onSaveReply || !draft.trim()) return;
+    await onSaveReply(reviewId, draft.trim());
+    setEditingId(null);
+    setDraft('');
+  }
+
+  return (
+    <section
+      style={{
+        background: 'var(--card)',
+        border: '1px solid var(--border)',
+        borderRadius: '0.75rem',
+        padding: '1rem 1.25rem',
+        display: 'grid',
+        gap: '0.75rem',
+      }}
+    >
+      <div>
+        <h2 style={{ margin: 0, fontSize: '1rem' }}>Reviews</h2>
+        <p style={{ margin: '0.2rem 0 0', fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+          {summary}
+        </p>
+      </div>
+
+      {reviews.items.map((r) => (
+        <div
+          key={r.id}
+          style={{
+            borderTop: '1px solid var(--border)',
+            paddingTop: '0.75rem',
+            display: 'grid',
+            gap: '0.35rem',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <div>
+              <strong>{r.guestFirstName}</strong> · {r.month} ·{' '}
+              <Link to={`/app/bookings/${r.bookingId}`}>{r.bookingCode}</Link>
+            </div>
+            <strong>★ {r.overall.toFixed(1)}</strong>
+          </div>
+          <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+            Cleanliness {r.cleanliness}/5 · Accuracy {r.accuracy}/5 · Location {r.location}/5 · Value{' '}
+            {r.value}/5
+          </div>
+          {r.comment ? <p style={{ margin: 0, whiteSpace: 'pre-line' }}>{r.comment}</p> : null}
+
+          {r.hostReply && editingId !== r.id ? (
+            <div
+              style={{
+                paddingLeft: '0.75rem',
+                borderLeft: '2px solid var(--border)',
+                marginTop: '0.25rem',
+              }}
+            >
+              <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+                Your reply
+              </div>
+              <p style={{ margin: '0.15rem 0 0', whiteSpace: 'pre-line' }}>{r.hostReply}</p>
+            </div>
+          ) : null}
+
+          {canUpdate && editingId === r.id ? (
+            <form onSubmit={(e) => void submit(r.id, e)} style={{ display: 'grid', gap: '0.5rem' }}>
+              <textarea
+                className="au__input"
+                rows={3}
+                maxLength={1000}
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                placeholder="Write a public reply to this review…"
+              />
+              <div style={{ display: 'flex', gap: '0.5rem' }}>
+                <button
+                  type="submit"
+                  className="nx-btn nx-btn--primary nx-btn--sm"
+                  disabled={saving || !draft.trim()}
+                >
+                  {saving ? 'Saving…' : 'Save reply'}
+                </button>
+                <button
+                  type="button"
+                  className="nx-btn nx-btn--sm"
+                  disabled={saving}
+                  onClick={() => {
+                    setEditingId(null);
+                    setDraft('');
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          ) : canUpdate ? (
+            <div>
+              <button
+                type="button"
+                className="nx-btn nx-btn--sm"
+                onClick={() => {
+                  setEditingId(r.id);
+                  setDraft(r.hostReply ?? '');
+                }}
+              >
+                {r.hostReply ? 'Edit reply' : 'Reply'}
+              </button>
+            </div>
+          ) : null}
+        </div>
+      ))}
+    </section>
   );
 }

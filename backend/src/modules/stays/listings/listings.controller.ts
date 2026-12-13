@@ -27,12 +27,16 @@ import {
   UpdateListingDto,
 } from './listings.dto.js';
 import { ListingsService } from './listings.service.js';
+import { ReviewsService } from '../reviews/reviews.service.js';
 
 @ApiTags('Short Stays - Listings')
 @ApiBearerAuth()
 @Controller('host/listings')
 export class ListingsController {
-  constructor(private readonly listings: ListingsService) {}
+  constructor(
+    private readonly listings: ListingsService,
+    private readonly reviews: ReviewsService,
+  ) {}
 
   @Get()
   @RequirePermission('listings:view')
@@ -57,6 +61,13 @@ export class ListingsController {
   @RequirePermission('listings:view')
   async get(@Param('id', ParseUUIDPipe) id: string) {
     return ok(await this.listings.get(id));
+  }
+
+  /** Phase 22, slice 3: all reviews for this listing, newest first. */
+  @Get(':id/reviews')
+  @RequirePermission('listings:view')
+  async getReviews(@Param('id', ParseUUIDPipe) id: string) {
+    return ok(await this.reviews.listForListing(id));
   }
 
   /** Phase 22: the door or lockbox code, shown to the host on request (audited). */

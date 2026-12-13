@@ -135,6 +135,32 @@ export interface PublicListingDetail {
   cancellationText: string;
   payWhenText: string;
   bookingMode: 'INSTANT' | 'REQUEST';
+  reviews?: PublicListingReviews | null;
+}
+
+export interface PublicReviewCategories {
+  cleanliness: number;
+  accuracy: number;
+  location: number;
+  value: number;
+}
+
+export interface PublicListingReviewItem {
+  id: string;
+  guestFirstName: string;
+  month: string;
+  overall: number;
+  comment: string | null;
+  hostReply: string | null;
+  hostRepliedAt: string | null;
+  createdAt: string;
+}
+
+export interface PublicListingReviews {
+  count: number;
+  average: number | null;
+  categories: PublicReviewCategories | null;
+  items: PublicListingReviewItem[];
 }
 
 export interface PublicQuoteLine {
@@ -191,6 +217,7 @@ export interface PublicBookingDetail {
   accessCodeNote?: string | null;
   registration?: PublicRegistrationView | null;
   selfCheck?: PublicSelfCheckState | null;
+  review?: PublicBookingReviewState | null;
   address: string | null;
   /** Google Maps link to the place, when the host pinned it. */
   mapUrl: string | null;
@@ -210,6 +237,24 @@ export interface PublicSelfCheckState {
   canLeave: boolean;
   note: string | null;
 }
+
+export interface PublicBookingReviewGiven {
+  cleanliness: number;
+  accuracy: number;
+  location: number;
+  value: number;
+  overall: number;
+  comment: string | null;
+  guestFirstName: string;
+  month: string;
+  hostReply: string | null;
+  hostRepliedAt: string | null;
+  createdAt: string;
+}
+
+export type PublicBookingReviewState =
+  | { canReview: true }
+  | { canReview: false; given: PublicBookingReviewGiven };
 
 export type PublicGuestIdDocument = 'NATIONAL_ID' | 'PASSPORT' | 'OTHER';
 
@@ -360,6 +405,21 @@ export const publicSiteApi = {
     req<{ status: string }>(`/bookings/${encodeURIComponent(token)}/check-out`, {
       method: 'POST',
       body: JSON.stringify({}),
+    }),
+
+  submitReview: (
+    token: string,
+    body: {
+      cleanliness: number;
+      accuracy: number;
+      location: number;
+      value: number;
+      comment?: string | null;
+    },
+  ) =>
+    req<PublicBookingReviewGiven>(`/bookings/${encodeURIComponent(token)}/review`, {
+      method: 'POST',
+      body: JSON.stringify(body),
     }),
 
   listRent: (

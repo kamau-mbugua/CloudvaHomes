@@ -2628,6 +2628,8 @@ model HostSite {
   guestIdPhotos     Boolean   @default(false)
   /// Phase 22 slice 2: guests can tap "I've arrived" and "I've left" on their booking page.
   selfCheckIn       Boolean   @default(false)
+  /// Phase 22 slice 3: ask guests for reviews after check-out and show them on the site.
+  guestReviews      Boolean   @default(false)
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
@@ -2697,6 +2699,7 @@ model Listing {
   seasons       SeasonRule[]
   promoCodes    PromoCode[]
   bookings      Booking[]
+  reviews       Review[]
 
   @@index([orgId, propertyId])
   @@map("listings")
@@ -2894,8 +2897,9 @@ model Booking {
   cancelReason     String?
   checkedInAt      DateTime?
   checkedOutAt     DateTime?
-  infoSentAt       DateTime?
-  createdById      String?       @db.Uuid
+  infoSentAt        DateTime?
+  reviewRequestedAt DateTime?
+  createdById       String?       @db.Uuid
   createdAt        DateTime      @default(now())
   updatedAt        DateTime      @updatedAt
 
@@ -2905,6 +2909,7 @@ model Booking {
   guest             Guest?             @relation(fields: [guestId], references: [id], onDelete: SetNull)
   payments          StayPayment[]
   guestRegistration GuestRegistration?
+  review            Review?
   cleaningTask    CleaningTask?
   promoRedemption PromoRedemption?
 
@@ -4603,4 +4608,30 @@ model GuestRegistrationPerson {
   @@unique([registrationId, position])
   @@index([orgId, registrationId])
   @@map("guest_registration_people")
+}
+
+/// Phase 22 slice 3: guest review for a completed short-stay booking (one per booking).
+model Review {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  orgId          String    @db.Uuid
+  bookingId      String    @unique @db.Uuid
+  listingId      String    @db.Uuid
+  cleanliness    Int
+  accuracy       Int
+  location       Int
+  value          Int
+  comment        String?
+  guestFirstName String
+  /// Check-out month copied onto the review as YYYY-MM.
+  stayMonth      String
+  hostReply      String?
+  hostRepliedAt  DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  listing Listing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  @@index([orgId, listingId, createdAt])
+  @@map("reviews")
 }

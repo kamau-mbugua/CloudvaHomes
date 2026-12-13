@@ -177,6 +177,41 @@ describe('stays/rules/messages — guestSms', () => {
     expect(withNeither).not.toContain('Arrival details:');
     expect(withNeither).not.toContain('Check in here:');
   });
+
+  it('formats REVIEW_REQUEST and fits one SMS with the link whole for long names (Phase 22, slice 3 — unit test 3)', () => {
+    const link = 'https://go.kodihq.co.ke/Rev123456789';
+    const normal = guestSms('REVIEW_REQUEST', {
+      ...base,
+      link,
+    });
+    expect(normal).toBe(
+      `Diani Stays: thanks for staying at Coral Reef Villa! How was it? Leave a review: ${link}`,
+    );
+    expect(isGsm7(normal)).toBe(true);
+    expect(smsSegments(normal)).toBe(1);
+
+    // Long business name and long listing title still fit 1 SMS with the link intact.
+    const longText = guestSms('REVIEW_REQUEST', {
+      ...base,
+      biz: 'Diani Beachfront Luxury Holiday Villas and Apartments Management Ltd',
+      unit: 'Oceanview Penthouse Suite with Private Rooftop Infinity Pool and Garden',
+      link,
+    });
+    expect(longText).toContain(`Leave a review: ${link}`);
+    expect(longText.length).toBeLessThanOrEqual(160);
+    expect(isGsm7(longText)).toBe(true);
+    expect(smsSegments(longText)).toBe(1);
+
+    // A long business name alone: only the name is shortened; the listing title stays whole.
+    const longBiz = guestSms('REVIEW_REQUEST', {
+      ...base,
+      biz: 'Diani Beachfront Luxury Holiday Villas and Apartments Management Ltd',
+      link,
+    });
+    expect(longBiz.length).toBeLessThanOrEqual(160);
+    expect(longBiz).toMatch(/^Diani Beachfront [^:]*\.: thanks for staying at Coral Reef Villa! /);
+    expect(longBiz.endsWith(`Leave a review: ${link}`)).toBe(true);
+  });
 });
 
 describe('stayReceiptSms', () => {

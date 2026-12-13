@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   type PublicBookingDetail,
+  type PublicBookingReviewState,
   type PublicSelfCheckState,
   publicSiteApi,
 } from './api';
@@ -291,6 +292,15 @@ export function BookingPage() {
             }}
           />
 
+          <GuestReviewSection
+            token={token}
+            businessName={booking.contact.businessName}
+            review={booking.review ?? null}
+            onSubmitted={() => {
+              void publicSiteApi.getBooking(token).then(setBooking).catch(() => {});
+            }}
+          />
+
           {booking.registration ? (
             <PreArrivalSection
               token={token}
@@ -545,6 +555,144 @@ export function SelfCheckSection({
           {selfCheck.note}
         </p>
       ) : null}
+    </section>
+  );
+}
+
+const REVIEW_ROWS = [
+  { key: 'cleanliness', label: 'Cleanliness' },
+  { key: 'accuracy', label: 'Accuracy' },
+  { key: 'location', label: 'Location' },
+  { key: 'value', label: 'Value' },
+] as const;
+
+export function GuestReviewSection({
+  token,
+  businessName,
+  review,
+  onSubmitted,
+}: {
+  token: string;
+  businessName: string;
+  review: PublicBookingReviewState | null;
+  onSubmitted?: () => void;
+}) {
+  // 0 = not rated yet: a review is only sent once the guest has picked all four.
+  const [ratings, setRatings] = useState({ cleanliness: 0, accuracy: 0, location: 0, value: 0 });
+  const [comment, setComment] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  const allRated = Object.values(ratings).every((r) => r >= 1);
+
+  if (!review) return null;
+
+  if (!review.canReview) {
+    const g = review.given;
+    return (
+      <section className="site-card-section">
+        <h2>Your review</h2>
+        <p style={{ margin: '0 0 0.5rem', fontWeight: 600 }}>★ {g.overall.toFixed(1)} / 5</p>
+        <p className="site-muted" style={{ margin: '0 0 0.5rem', fontSize: '0.9rem' }}>
+          Cleanliness {g.cleanliness}/5 · Accuracy {g.accuracy}/5 · Location {g.location}/5 · Value{' '}
+          {g.value}/5
+        </p>
+        {g.comment ? <p style={{ whiteSpace: 'pre-line', margin: '0 0 0.5rem' }}>{g.comment}</p> : null}
+        {g.hostReply ? (
+          <div
+            style={{
+              marginTop: '0.5rem',
+              paddingLeft: '0.75rem',
+              borderLeft: '2px solid var(--border, #d1d5db)',
+            }}
+          >
+            <div className="site-muted" style={{ fontSize: '0.85rem', fontWeight: 600 }}>
+              Host reply
+            </div>
+            <p style={{ margin: '0.15rem 0 0', whiteSpace: 'pre-line' }}>{g.hostReply}</p>
+          </div>
+        ) : null}
+      </section>
+    );
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    setErr(null);
+    try {
+      await publicSiteApi.submitReview(token, {
+        ...ratings,
+        comment: comment.trim() || null,
+      });
+      onSubmitted?.();
+    } catch (e) {
+      setErr(bookingErrorMessage(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section className="site-card-section">
+      <h2>Leave a review</h2>
+      {err ? (
+        <div className="site-alert site-alert--error" role="alert">
+          {err}
+        </div>
+      ) : null}
+      <form onSubmit={(e) => void handleSubmit(e)} style={{ display: 'grid', gap: '0.75rem' }}>
+        {REVIEW_ROWS.map((row) => (
+          <div
+            key={row.key}
+            style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}
+          >
+            <span>{row.label}</span>
+            <div style={{ display: 'flex', gap: '0.25rem' }} role="radiogroup" aria-label={row.label}>
+              {[1, 2, 3, 4, 5].map((star) => (
+                <button
+                  key={star}
+                  type="button"
+                  aria-label={`${row.label} ${star} of 5`}
+                  aria-pressed={ratings[row.key] === star}
+                  className={
+                    ratings[row.key] >= star ? 'site-btn site-btn--primary' : 'site-btn site-btn--ghost'
+                  }
+                  style={{ padding: '0.25rem 0.5rem', minWidth: '2rem' }}
+                  onClick={() => setRatings((prev) => ({ ...prev, [row.key]: star }))}
+                >
+                  ★
+                </button>
+              ))}
+            </div>
+          </div>
+        ))}
+
+        <label className="site-field">
+          <span>Comment (optional)</span>
+          <textarea
+            rows={4}
+            maxLength={2000}
+            value={comment}
+            onChange={(e) => setComment(e.target.value)}
+            placeholder="Share what stood out about your stay…"
+          />
+        </label>
+
+        <button type="submit" className="site-btn site-btn--primary" disabled={saving || !allRated}>
+          {saving ? 'Sending…' : 'Send review'}
+        </button>
+
+        {!allRated ? (
+          <p className="site-muted" style={{ margin: 0, fontSize: '0.85rem' }}>
+            Rate all four to send your review.
+          </p>
+        ) : null}
+
+        <p className="site-muted" style={{ margin: 0, fontSize: '0.85rem' }}>
+          Your review is shown on {businessName}&apos;s website with your first name.
+        </p>
+      </form>
     </section>
   );
 }

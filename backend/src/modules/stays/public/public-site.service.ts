@@ -28,6 +28,8 @@ import { nextCode } from '../../portfolio/codes.js';
 import { BOOKING_INCLUDE, BookingsService } from '../bookings/bookings.service.js';
 import { bookingLinkToken, bookingLinkUrl, hashAccessToken } from '../bookings/booking-link.js';
 import { GuestRegistrationService } from '../bookings/guest-registration.service.js';
+import { ReviewsService } from '../reviews/reviews.service.js';
+import type { SubmitReviewDto } from '../reviews/reviews.dto.js';
 import { nairobiToday } from '../bookings/booking-view.js';
 import { GuestNoticesService } from '../notices/guest-notices.service.js';
 import { owedOn } from '../rules/balance.js';
@@ -111,6 +113,7 @@ export class PublicSiteService {
     private readonly cipher: FieldCipher,
     private readonly notices: GuestNoticesService,
     private readonly registration: GuestRegistrationService,
+    private readonly reviews: ReviewsService,
     @Optional() private readonly outbox?: WebhookOutbox,
   ) {}
 
@@ -405,6 +408,11 @@ export class PublicSiteService {
         siteRules,
         (listing.rulesOverride as unknown as Partial<StayRules> | null) ?? null,
       );
+      const reviews = await this.reviews.publicListingReviews(
+        site.orgId,
+        listing.id,
+        site.guestReviews,
+      );
 
       return {
         id: listing.id,
@@ -436,6 +444,7 @@ export class PublicSiteService {
         cancellationText: describeCancellation(rules),
         payWhenText: describePayWhen(rules),
         bookingMode: rules.bookingMode,
+        reviews,
       };
     });
   }
@@ -1176,6 +1185,7 @@ export class PublicSiteService {
       const addressText =
         location?.address ?? booking.property.location ?? booking.listing.area ?? null;
       const registration = await this.registration.publicViewForBooking(booking, site);
+      const review = await this.reviews.publicBookingReview(booking, Boolean(site?.guestReviews));
       const selfCheckRaw = selfCheckState({
         selfCheckIn: Boolean(site?.selfCheckIn),
         status: booking.status,
@@ -1230,6 +1240,7 @@ export class PublicSiteService {
         ),
         registration,
         selfCheck,
+        review,
         address: showArrivalInfo ? addressText : null,
         // The pin is public on the listing page too, so the booking always carries the map link.
         mapUrl: location?.mapUrl ?? null,
@@ -1392,6 +1403,13 @@ export class PublicSiteService {
   /** Phase 22, slice 2: guest taps "I've left" on their booking page. */
   async selfCheckOutByToken(token: string, ip: string): Promise<{ status: BookingStatus }> {
     return this.runGuestSelfCheck(token, ip, 'out');
+  }
+
+  /** Phase 22, slice 3: guest submits a review from their booking page. */
+  async submitReviewByToken(token: string, dto: SubmitReviewDto, ip: string) {
+    await this.rateLimit.hit({ key: `pub:booking:ip:${ip}`, limit: 60, windowSeconds: 60 });
+    const booking = await this.findBookingByToken(token);
+    return this.reviews.submitForBooking(booking, dto);
   }
 
   private async runGuestSelfCheck(

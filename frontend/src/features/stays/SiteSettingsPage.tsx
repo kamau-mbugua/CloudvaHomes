@@ -65,6 +65,7 @@ function SiteSettingsForm({ site }: { site: HostSite }) {
   const [guestRegistration, setGuestRegistration] = useState(Boolean(site.guestRegistration));
   const [guestIdPhotos, setGuestIdPhotos] = useState(Boolean(site.guestIdPhotos));
   const [selfCheckIn, setSelfCheckIn] = useState(Boolean(site.selfCheckIn));
+  const [guestReviews, setGuestReviews] = useState(Boolean(site.guestReviews));
   const [rules, setRules] = useState<StayRules>(() => fromApiRules(site.rules));
   const [theme, setTheme] = useState({
     preset: site.theme?.preset ?? 'forest',
@@ -150,6 +151,7 @@ function SiteSettingsForm({ site }: { site: HostSite }) {
             guestRegistration,
             guestIdPhotos: guestRegistration ? guestIdPhotos : false,
             selfCheckIn,
+            guestReviews,
             rules: toApiRules(rules),
           }
         : {
@@ -632,6 +634,12 @@ function SiteSettingsForm({ site }: { site: HostSite }) {
               disabled={!canUpdate}
               onChange={setSelfCheckIn}
             />
+
+            <GuestReviewsSettingField
+              guestReviews={guestReviews}
+              disabled={!canUpdate}
+              onChange={setGuestReviews}
+            />
           </section>
           </div>
         ) : null}
@@ -750,6 +758,36 @@ export function SelfCheckInSettingField({
           <span className="ad__muted">
             Guests tap &ldquo;I&apos;ve arrived&rdquo; and &ldquo;I&apos;ve left&rdquo; on their
             booking page. You can still check them in and out yourself.
+          </span>
+        </span>
+      </label>
+    </div>
+  );
+}
+
+export function GuestReviewsSettingField({
+  guestReviews,
+  disabled,
+  onChange,
+}: {
+  guestReviews: boolean;
+  disabled: boolean;
+  onChange: (next: boolean) => void;
+}) {
+  return (
+    <div style={{ display: 'grid', gap: 10, marginTop: 4 }}>
+      <label className="tm__toggle">
+        <input
+          type="checkbox"
+          checked={guestReviews}
+          disabled={disabled}
+          onChange={(e) => onChange(e.target.checked)}
+        />
+        <span>
+          <strong>Ask guests for reviews and show them on the site</strong>
+          <span className="ad__muted">
+            The day after check-out, guests get a text asking how their stay was. Reviews show on
+            your listings at once. You can reply, but not hide them.
           </span>
         </span>
       </label>

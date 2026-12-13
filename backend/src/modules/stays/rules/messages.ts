@@ -11,7 +11,8 @@ export type GuestSmsEvent =
   | 'EXPIRED'
   | 'CANCELLED'
   | 'BALANCE_DUE'
-  | 'CHECKIN_INFO';
+  | 'CHECKIN_INFO'
+  | 'REVIEW_REQUEST';
 
 export interface GuestSmsData {
   biz: string;
@@ -141,7 +142,47 @@ export function guestSms(event: GuestSmsEvent, d: GuestSmsData): string {
         .trim()
         .concat(map, arrival);
     }
+    case 'REVIEW_REQUEST': {
+      return formatReviewRequestSms(biz, unit, link);
+    }
   }
+}
+
+function trimWithDot(text: string, maxLen: number): string {
+  if (text.length <= maxLen) return text;
+  if (maxLen <= 1) return text.slice(0, Math.max(0, maxLen));
+  return `${text.slice(0, maxLen - 1).trimEnd()}.`;
+}
+
+/**
+ * Fits "{biz}: thanks for staying at {unit}! How was it? Leave a review: {link}" into one
+ * 160-char SMS with the link kept whole, shortening the business name first and then the listing
+ * title when needed.
+ */
+function formatReviewRequestSms(biz: string, unit: string, link: string): string {
+  const mid = ': thanks for staying at ';
+  const tail = link ? `! How was it? Leave a review: ${link}` : '! How was it?';
+  const build = (b: string, u: string) => `${b}${mid}${u}${tail}`;
+  if (build(biz, unit).length <= 160) return build(biz, unit);
+
+  const fixedLen = mid.length + tail.length;
+  const budget = Math.max(0, 160 - fixedLen);
+  // Keep at least 12 chars for unit (or unit.length if shorter) when shortening biz first.
+  const minUnit = Math.min(unit.length, 12);
+  const maxBiz = Math.max(4, budget - unit.length);
+  let nextBiz = biz;
+  let nextUnit = unit;
+  if (biz.length + unit.length > budget) {
+    if (budget - unit.length >= 4) {
+      nextBiz = trimWithDot(biz, maxBiz);
+    } else {
+      const bizCap = Math.max(1, Math.min(biz.length, Math.max(4, budget - minUnit)));
+      nextBiz = trimWithDot(biz, bizCap);
+      const unitCap = Math.max(1, budget - nextBiz.length);
+      nextUnit = trimWithDot(unit, unitCap);
+    }
+  }
+  return build(nextBiz, nextUnit);
 }
 
 /**

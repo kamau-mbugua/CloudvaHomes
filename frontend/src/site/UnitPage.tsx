@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   type PublicListingDetail,
+  type PublicListingReviews,
   type PublicQuoteResponse,
   type PublicSiteData,
   publicSiteApi,
@@ -225,6 +226,8 @@ export function UnitPage({ site }: UnitPageProps) {
             <p>{listing.payWhenText}</p>
             <p>{listing.cancellationText}</p>
           </section>
+
+          <PublicReviewsSection reviews={listing.reviews ?? null} />
         </div>
 
         <aside className="site-unit__sidebar">
@@ -317,5 +320,102 @@ export function UnitPage({ site }: UnitPageProps) {
         </button>
       </div>
     </div>
+  );
+}
+
+const MONTH_NAMES = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+function formatReviewMonth(ym: string): string {
+  const m = /^(\d{4})-(\d{2})$/.exec(ym);
+  if (!m) return ym;
+  const idx = Number(m[2]) - 1;
+  return idx >= 0 && idx < 12 ? `${MONTH_NAMES[idx]} ${m[1]}` : ym;
+}
+
+export function PublicReviewsSection({ reviews }: { reviews: PublicListingReviews | null }) {
+  if (!reviews) return null;
+
+  const countLabel = reviews.count === 1 ? '1 review' : `${reviews.count} reviews`;
+  const headingSummary =
+    reviews.count === 0
+      ? 'No reviews yet'
+      : reviews.average !== null
+        ? `★ ${reviews.average.toFixed(1)} · ${countLabel}`
+        : countLabel;
+
+  return (
+    <section className="site-unit__block">
+      <h2>Reviews</h2>
+      <p style={{ fontWeight: 600, marginTop: 0 }}>{headingSummary}</p>
+
+      {reviews.categories ? (
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))',
+            gap: '0.5rem 1rem',
+            marginBottom: '1rem',
+          }}
+        >
+          <div>Cleanliness: {reviews.categories.cleanliness.toFixed(1)}</div>
+          <div>Accuracy: {reviews.categories.accuracy.toFixed(1)}</div>
+          <div>Location: {reviews.categories.location.toFixed(1)}</div>
+          <div>Value: {reviews.categories.value.toFixed(1)}</div>
+        </div>
+      ) : null}
+
+      {reviews.items.length > 0 ? (
+        <div style={{ display: 'grid', gap: '1rem' }}>
+          {reviews.items.map((item) => (
+            <article
+              key={item.id}
+              style={{
+                borderTop: '1px solid var(--border, #e5e7eb)',
+                paddingTop: '0.75rem',
+                display: 'grid',
+                gap: '0.35rem',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem' }}>
+                <strong>
+                  {item.guestFirstName} · {formatReviewMonth(item.month)}
+                </strong>
+                <span>★ {item.overall.toFixed(1)}</span>
+              </div>
+              {item.comment ? (
+                <p style={{ margin: 0, whiteSpace: 'pre-line' }}>{item.comment}</p>
+              ) : null}
+              {item.hostReply ? (
+                <div
+                  style={{
+                    marginTop: '0.25rem',
+                    paddingLeft: '0.75rem',
+                    borderLeft: '2px solid var(--border, #d1d5db)',
+                  }}
+                >
+                  <div className="site-muted" style={{ fontSize: '0.85rem', fontWeight: 600 }}>
+                    Host reply
+                  </div>
+                  <p style={{ margin: '0.15rem 0 0', whiteSpace: 'pre-line' }}>{item.hostReply}</p>
+                </div>
+              ) : null}
+            </article>
+          ))}
+        </div>
+      ) : null}
+    </section>
   );
 }

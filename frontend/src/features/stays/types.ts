@@ -60,6 +60,7 @@ export interface HostSite {
   guestRegistration?: boolean;
   guestIdPhotos?: boolean;
   selfCheckIn?: boolean;
+  guestReviews?: boolean;
   address: string | null;
   guestPayments?: GuestPayments;
   theme?: { preset: string; brandColor: string | null };
@@ -77,6 +78,37 @@ export interface HostLegalPage {
 export interface SlugCheckResult {
   available: boolean;
   problem: string | null;
+}
+
+export interface ReviewCategoryAverages {
+  cleanliness: number;
+  accuracy: number;
+  location: number;
+  value: number;
+}
+
+export interface HostListingReview {
+  id: string;
+  bookingId: string;
+  bookingCode: string;
+  guestFirstName: string;
+  month: string;
+  cleanliness: number;
+  accuracy: number;
+  location: number;
+  value: number;
+  overall: number;
+  comment: string | null;
+  hostReply: string | null;
+  hostRepliedAt: string | null;
+  createdAt: string;
+}
+
+export interface HostListingReviewsResponse {
+  count: number;
+  average: number | null;
+  categories: ReviewCategoryAverages | null;
+  items: HostListingReview[];
 }
 
 export interface ListingPhoto {
