@@ -763,7 +763,19 @@ Smart lock integrations (Nuki, TTLock). The code is typed in by the host for now
     page shows the count, the 20 newest, and the averages from 3 reviews.
   - **The host** replies once and can edit the reply (`listings:update`, audited), from the
     listing's page in the app. Staff get a notice for each review. Nobody can hide one yet.
-- [ ] The host rates the guest.
+- [x] The host rates the guest. *Done 2026-12-13 (slice 4):*
+  - **Rating:** after a completed stay or a no-show, 1–5 stars and a note on the booking
+    page (`guests:update`; shown with `guests:view`), changeable and audited. Private to the
+    organisation and never shown to the guest. The guest's profile shows the average and each
+    stay's rating, counting only properties the user can open.
+  - **A rating of 1 or 2** offers to mark the guest "Do not accept"; it never does it alone.
+  - **Reporting a review:** the host reports a review to KodiHQ once, with a reason
+    (`listings:update`). It stays up while it waits.
+  - **KodiHQ decides** on a superadmin-only "Reported reviews" admin page: remove (with a
+    reason the host and guest see) or keep. Final, audited under the host's organisation, and
+    the host's staff get a notice. The admin overview shows "Reviews to check".
+  - **A removed review** leaves the listing page and its averages; the guest still sees it
+    with KodiHQ's note, and the host can't reply to it.
 - [x] Guest register CSV (IDs masked unless asked for in full; audited).
 
 ---
