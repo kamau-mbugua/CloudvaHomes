@@ -64,6 +64,7 @@ function SiteSettingsForm({ site }: { site: HostSite }) {
   const [houseRules, setHouseRules] = useState(site.houseRules ?? '');
   const [guestRegistration, setGuestRegistration] = useState(Boolean(site.guestRegistration));
   const [guestIdPhotos, setGuestIdPhotos] = useState(Boolean(site.guestIdPhotos));
+  const [selfCheckIn, setSelfCheckIn] = useState(Boolean(site.selfCheckIn));
   const [rules, setRules] = useState<StayRules>(() => fromApiRules(site.rules));
   const [theme, setTheme] = useState({
     preset: site.theme?.preset ?? 'forest',
@@ -148,6 +149,7 @@ function SiteSettingsForm({ site }: { site: HostSite }) {
             houseRules: houseRules.trim() || null,
             guestRegistration,
             guestIdPhotos: guestRegistration ? guestIdPhotos : false,
+            selfCheckIn,
             rules: toApiRules(rules),
           }
         : {
@@ -624,6 +626,12 @@ function SiteSettingsForm({ site }: { site: HostSite }) {
               }}
               onChangeIdPhotos={setGuestIdPhotos}
             />
+
+            <SelfCheckInSettingField
+              selfCheckIn={selfCheckIn}
+              disabled={!canUpdate}
+              onChange={setSelfCheckIn}
+            />
           </section>
           </div>
         ) : null}
@@ -715,6 +723,36 @@ export function GuestRegistrationSettingsFields({
           </span>
         </label>
       ) : null}
+    </div>
+  );
+}
+
+export function SelfCheckInSettingField({
+  selfCheckIn,
+  disabled,
+  onChange,
+}: {
+  selfCheckIn: boolean;
+  disabled: boolean;
+  onChange: (next: boolean) => void;
+}) {
+  return (
+    <div style={{ display: 'grid', gap: 10, marginTop: 4 }}>
+      <label className="tm__toggle">
+        <input
+          type="checkbox"
+          checked={selfCheckIn}
+          disabled={disabled}
+          onChange={(e) => onChange(e.target.checked)}
+        />
+        <span>
+          <strong>Guests can check themselves in and out</strong>
+          <span className="ad__muted">
+            Guests tap &ldquo;I&apos;ve arrived&rdquo; and &ldquo;I&apos;ve left&rdquo; on their
+            booking page. You can still check them in and out yourself.
+          </span>
+        </span>
+      </label>
     </div>
   );
 }

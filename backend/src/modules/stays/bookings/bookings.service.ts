@@ -678,24 +678,37 @@ export class BookingsService {
       }
     }
 
-    const updated = await this.db.$transaction(async (tx) => {
-      const moved = await this.move(id, 'COMPLETED', { userId: ctx.userId, actor: 'HOST' }, tx);
-
-      await tx.cleaningTask.upsert({
-        where: { bookingId: moved.id },
-        create: {
-          orgId: ctx.orgId,
-          unitId: moved.unitId,
-          bookingId: moved.id,
-          status: 'OPEN',
-        },
-        update: {},
-      });
-
-      return moved;
-    });
+    const updated = await this.db.$transaction((tx) =>
+      this.completeStayWithCleaning(id, ctx.orgId, { userId: ctx.userId, actor: 'HOST' }, tx),
+    );
 
     return viewBooking(updated, { permissions: this.callerPermissions() }, nairobiToday());
+  }
+
+  /**
+   * Moves a stay to COMPLETED and ensures its OPEN cleaning task exists.
+   * Shared between host check-out and guest self check-out (Phase 22, slice 2).
+   */
+  async completeStayWithCleaning(
+    id: string,
+    orgId: string,
+    by: { userId: string | null; actor: 'HOST' | 'GUEST' },
+    tx: Tx,
+  ): Promise<RawBookingForView> {
+    const moved = await this.move(id, 'COMPLETED', by, tx);
+
+    await tx.cleaningTask.upsert({
+      where: { bookingId: moved.id },
+      create: {
+        orgId,
+        unitId: moved.unitId,
+        bookingId: moved.id,
+        status: 'OPEN',
+      },
+      update: {},
+    });
+
+    return moved;
   }
 
   /**

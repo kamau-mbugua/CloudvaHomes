@@ -135,6 +135,11 @@ export class UpdateHostSiteDto {
   @IsOptional()
   @IsBoolean()
   guestIdPhotos?: boolean;
+
+  @ApiPropertyOptional({ description: 'Phase 22: guests can check themselves in and out' })
+  @IsOptional()
+  @IsBoolean()
+  selfCheckIn?: boolean;
 }
 
 export class SlugCheckQueryDto {

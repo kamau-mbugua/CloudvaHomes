@@ -77,6 +77,7 @@ export class HostSiteService {
       checkOutTime: s.checkOutTime,
       guestRegistration: s.guestRegistration,
       guestIdPhotos: s.guestIdPhotos,
+      selfCheckIn: s.selfCheckIn,
       address: s.slug ? `https://${s.slug}.${this.env.SITE_DOMAIN}` : null,
       theme: { preset: s.themePreset, brandColor: s.brandColor },
       legal: this.legalView(s, kind),
@@ -209,6 +210,7 @@ export class HostSiteService {
           'termsText',
           'guestRegistration',
           'guestIdPhotos',
+          'selfCheckIn',
         ] as const
       ).find((k) => dto[k] !== undefined);
       if (hostOnlyField) {
@@ -321,6 +323,7 @@ export class HostSiteService {
             ...(dto.checkOutTime !== undefined ? { checkOutTime: dto.checkOutTime } : {}),
             guestRegistration: nextGuestRegistration,
             guestIdPhotos: nextGuestIdPhotos,
+            ...(dto.selfCheckIn !== undefined ? { selfCheckIn: dto.selfCheckIn } : {}),
             ...(dto.logoUploadId !== undefined ? { logoUploadId: dto.logoUploadId } : {}),
             ...(dto.themePreset !== undefined ? { themePreset: dto.themePreset } : {}),
             ...(dto.brandColor !== undefined

@@ -144,6 +144,39 @@ describe('stays/rules/messages — guestSms', () => {
     );
     expect(smsSegments(text)).toBe(1);
   });
+
+  it('adds Check in here link on CHECKIN_INFO only when arrivalLink is absent (Phase 22, slice 2 — unit test 2)', () => {
+    const withCheckIn = guestSms('CHECKIN_INFO', {
+      ...base,
+      time: '14:00',
+      instructions: 'Ask for Joseph.',
+      checkInLink: 'https://go.kodihq.co.ke/chk1',
+    });
+    expect(withCheckIn).toBe(
+      'Diani Stays: welcome on 12 Dec! Check-in from 14:00. Ask for Joseph. Check in here: https://go.kodihq.co.ke/chk1',
+    );
+    expect(isGsm7(withCheckIn)).toBe(true);
+
+    // When both are passed, Arrival details wins and Check in here is omitted (never both).
+    const withBoth = guestSms('CHECKIN_INFO', {
+      ...base,
+      time: '14:00',
+      instructions: 'Ask for Joseph.',
+      arrivalLink: 'https://go.kodihq.co.ke/arr1',
+      checkInLink: 'https://go.kodihq.co.ke/chk1',
+    });
+    expect(withBoth).toContain('Arrival details: https://go.kodihq.co.ke/arr1');
+    expect(withBoth).not.toContain('Check in here:');
+
+    // With neither, no booking link is appended.
+    const withNeither = guestSms('CHECKIN_INFO', {
+      ...base,
+      time: '14:00',
+      instructions: 'Ask for Joseph.',
+    });
+    expect(withNeither).not.toContain('Arrival details:');
+    expect(withNeither).not.toContain('Check in here:');
+  });
 });
 
 describe('stayReceiptSms', () => {

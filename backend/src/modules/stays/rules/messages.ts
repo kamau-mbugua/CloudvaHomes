@@ -31,6 +31,8 @@ export interface GuestSmsData {
   mapLink?: string;
   /** Short link to the guest page for pre-arrival registration (CHECKIN_INFO only, while incomplete). */
   arrivalLink?: string;
+  /** Short link to the guest page for self check-in (CHECKIN_INFO only, when selfCheckIn is on and arrivalLink is absent). */
+  checkInLink?: string;
   /** PAYMENT: this payment confirmed the booking. */
   confirmed?: boolean;
 }
@@ -130,7 +132,11 @@ export function guestSms(event: GuestSmsEvent, d: GuestSmsData): string {
     }
     case 'CHECKIN_INFO': {
       const map = d.mapLink ? ` Map: ${d.mapLink}` : '';
-      const arrival = d.arrivalLink?.trim() ? ` Arrival details: ${d.arrivalLink.trim()}` : '';
+      const arrival = d.arrivalLink?.trim()
+        ? ` Arrival details: ${d.arrivalLink.trim()}`
+        : d.checkInLink?.trim()
+          ? ` Check in here: ${d.checkInLink.trim()}`
+          : '';
       return `${biz}: welcome on ${checkIn}! Check-in from ${d.time ?? '14:00'}. ${d.instructions?.trim() ?? ''}`
         .trim()
         .concat(map, arrival);

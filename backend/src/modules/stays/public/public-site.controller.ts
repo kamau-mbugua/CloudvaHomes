@@ -250,6 +250,18 @@ export class PublicSiteController {
     return ok(await this.publicSite.cancelBookingByToken(token, dto, clientIp(req)));
   }
 
+  @Post('bookings/:token/check-in')
+  @HttpCode(200)
+  async selfCheckIn(@Param('token') token: string, @Req() req: Request) {
+    return ok(await this.publicSite.selfCheckInByToken(token, clientIp(req)));
+  }
+
+  @Post('bookings/:token/check-out')
+  @HttpCode(200)
+  async selfCheckOut(@Param('token') token: string, @Req() req: Request) {
+    return ok(await this.publicSite.selfCheckOutByToken(token, clientIp(req)));
+  }
+
   /** A listing's calendar as iCal (phase 20): dates only, behind its secret token. */
   @Get('ical/:listingId/:file')
   async ical(

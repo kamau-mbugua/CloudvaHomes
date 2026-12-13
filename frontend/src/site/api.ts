@@ -190,6 +190,7 @@ export interface PublicBookingDetail {
   accessCode?: string | null;
   accessCodeNote?: string | null;
   registration?: PublicRegistrationView | null;
+  selfCheck?: PublicSelfCheckState | null;
   address: string | null;
   /** Google Maps link to the place, when the host pinned it. */
   mapUrl: string | null;
@@ -202,6 +203,12 @@ export interface PublicBookingDetail {
     checkInTime: string;
     checkOutTime: string;
   };
+}
+
+export interface PublicSelfCheckState {
+  canArrive: boolean;
+  canLeave: boolean;
+  note: string | null;
 }
 
 export type PublicGuestIdDocument = 'NATIONAL_ID' | 'PASSPORT' | 'OTHER';
@@ -341,6 +348,18 @@ export const publicSiteApi = {
     req<{ refund: string }>(`/bookings/${encodeURIComponent(token)}/cancel`, {
       method: 'POST',
       body: JSON.stringify({ code }),
+    }),
+
+  selfCheckIn: (token: string) =>
+    req<{ status: string }>(`/bookings/${encodeURIComponent(token)}/check-in`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+
+  selfCheckOut: (token: string) =>
+    req<{ status: string }>(`/bookings/${encodeURIComponent(token)}/check-out`, {
+      method: 'POST',
+      body: JSON.stringify({}),
     }),
 
   listRent: (

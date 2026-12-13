@@ -1,4 +1,4 @@
-import { forwardRef, Inject, Injectable, Optional } from '@nestjs/common';
+import { forwardRef, Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import {
   emptyContext,
   runWithContext,
@@ -63,6 +63,7 @@ import type {
   PublicVerifyPhoneDto,
 } from './public-site.dto.js';
 import { doorCodeState } from '../rules/registration.js';
+import { selfCheckRefusalMessage, selfCheckState } from '../rules/self-check.js';
 import { LEGAL_DOCS, legalTemplate } from '../rules/legal.js';
 import { injectMeta, isEmbedPath, siteSlugFromHost } from './site-html.js';
 import type { WrapperType } from '../../../common/di/wrapper-type.js';
@@ -92,6 +93,8 @@ export function describePayWhen(r: StayRules): string {
 
 @Injectable()
 export class PublicSiteService {
+  private readonly log = new Logger(PublicSiteService.name);
+
   constructor(
     @Inject(DB) private readonly db: Db,
     private readonly prisma: PrismaService,
@@ -1173,6 +1176,23 @@ export class PublicSiteService {
       const addressText =
         location?.address ?? booking.property.location ?? booking.listing.area ?? null;
       const registration = await this.registration.publicViewForBooking(booking, site);
+      const selfCheckRaw = selfCheckState({
+        selfCheckIn: Boolean(site?.selfCheckIn),
+        status: booking.status,
+        today: nairobiToday(),
+        checkIn,
+        checkOut,
+        owed,
+        registrationRequired: Boolean(site?.guestRegistration),
+        registrationComplete: Boolean(registration?.completedAt),
+      });
+      const selfCheck = selfCheckRaw
+        ? {
+            canArrive: selfCheckRaw.canArrive,
+            canLeave: selfCheckRaw.canLeave,
+            note: selfCheckRaw.note,
+          }
+        : null;
 
       return {
         code: booking.code,
@@ -1209,6 +1229,7 @@ export class PublicSiteService {
           Boolean(registration?.completedAt),
         ),
         registration,
+        selfCheck,
         address: showArrivalInfo ? addressText : null,
         // The pin is public on the listing page too, so the booking always carries the map link.
         mapUrl: location?.mapUrl ?? null,
@@ -1360,6 +1381,133 @@ export class PublicSiteService {
         .catch(() => undefined);
 
       return { refund: refund.toString() };
+    });
+  }
+
+  /** Phase 22, slice 2: guest taps "I've arrived" on their booking page. */
+  async selfCheckInByToken(token: string, ip: string): Promise<{ status: BookingStatus }> {
+    return this.runGuestSelfCheck(token, ip, 'in');
+  }
+
+  /** Phase 22, slice 2: guest taps "I've left" on their booking page. */
+  async selfCheckOutByToken(token: string, ip: string): Promise<{ status: BookingStatus }> {
+    return this.runGuestSelfCheck(token, ip, 'out');
+  }
+
+  private async runGuestSelfCheck(
+    token: string,
+    ip: string,
+    direction: 'in' | 'out',
+  ): Promise<{ status: BookingStatus }> {
+    await this.rateLimit.hit({ key: `pub:booking:ip:${ip}`, limit: 60, windowSeconds: 60 });
+    const booking = await this.findBookingByToken(token);
+
+    return runWithContext(emptyContext({ orgId: booking.orgId }), async () => {
+      const outcome = await this.db.$transaction(async (tx) => {
+        // Lock the booking row so concurrent taps serialize and only one transitions/audits/notifies.
+        await tx.$queryRaw`SELECT id FROM bookings WHERE id = ${booking.id}::uuid FOR UPDATE`;
+
+        const fresh = await tx.booking.findFirst({ where: { id: booking.id } });
+        const site = await tx.hostSite.findUnique({
+          where: { orgId: booking.orgId },
+          select: { selfCheckIn: true, guestRegistration: true },
+        });
+        const reg =
+          direction === 'in'
+            ? await tx.guestRegistration.findUnique({
+                where: { bookingId: booking.id },
+                select: { completedAt: true },
+              })
+            : null;
+
+        if (!fresh) {
+          throw AppError.notFound('Booking');
+        }
+
+        if (!site?.selfCheckIn) {
+          throw AppError.conflict(
+            direction === 'in'
+              ? 'Ask your host to check you in.'
+              : 'Ask your host to check you out.',
+            'SELF_CHECK_IN_OFF',
+          );
+        }
+
+        if (direction === 'in' && fresh.status === 'CHECKED_IN') {
+          return { moved: null, status: 'CHECKED_IN' as BookingStatus };
+        }
+        if (direction === 'out' && fresh.status === 'COMPLETED') {
+          return { moved: null, status: 'COMPLETED' as BookingStatus };
+        }
+
+        const checkInIso = formatDateOnly(fresh.checkIn);
+        const checkOutIso = formatDateOnly(fresh.checkOut);
+        const state = selfCheckState({
+          selfCheckIn: true,
+          status: fresh.status,
+          today: nairobiToday(),
+          checkIn: checkInIso,
+          checkOut: checkOutIso,
+          owed: owedOn(fresh),
+          registrationRequired: Boolean(site.guestRegistration),
+          registrationComplete: Boolean(reg?.completedAt),
+        })!;
+
+        if (direction === 'in') {
+          if (!state.canArrive) {
+            const code = state.arriveRefusal!;
+            throw AppError.conflict(selfCheckRefusalMessage(code, checkInIso), code);
+          }
+          const moved = await this.bookings.move(
+            fresh.id,
+            'CHECKED_IN',
+            { userId: null, actor: 'GUEST' },
+            tx,
+          );
+          return { moved, status: moved.status };
+        }
+
+        if (!state.canLeave) {
+          const code = state.leaveRefusal!;
+          throw AppError.conflict(selfCheckRefusalMessage(code, checkInIso), code);
+        }
+        const moved = await this.bookings.completeStayWithCleaning(
+          fresh.id,
+          booking.orgId,
+          { userId: null, actor: 'GUEST' },
+          tx,
+        );
+        return { moved, status: moved.status };
+      });
+
+      if (outcome.moved) {
+        const guestName = outcome.moved.guest?.name ?? 'Guest';
+        const listingTitle = outcome.moved.listing.title;
+        const notice =
+          direction === 'in'
+            ? {
+                kind: 'STAY_SELF_CHECK_IN',
+                title: `Guest checked in: ${outcome.moved.code}`,
+                body: `${guestName} checked in to ${listingTitle}.`,
+                actionUrl: `/app/bookings/${outcome.moved.id}`,
+              }
+            : {
+                kind: 'STAY_SELF_CHECK_OUT',
+                title: `Guest checked out: ${outcome.moved.code}`,
+                body: `${guestName} checked out of ${listingTitle}. The cleaning task is open.`,
+                actionUrl: `/app/bookings/${outcome.moved.id}`,
+              };
+        await this.notifications
+          .notifyOrgStaff(booking.orgId, notice)
+          .catch((err) =>
+            this.log.warn(
+              { err, bookingId: outcome.moved!.id, direction },
+              'Self check-in/out staff notice failed',
+            ),
+          );
+      }
+
+      return { status: outcome.status };
     });
   }
 

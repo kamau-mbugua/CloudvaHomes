@@ -321,6 +321,10 @@ export class GuestNoticesService {
         instructions,
         mapLink: location ? await short(shortMapLink(location), 'map') : '',
         arrivalLink: event === 'CHECKIN_INFO' && needsArrivalDetails ? shortBookingLink : '',
+        checkInLink:
+          event === 'CHECKIN_INFO' && !needsArrivalDetails && site?.selfCheckIn
+            ? shortBookingLink
+            : '',
         confirmed: extra.confirmed,
       };
       const receipt =

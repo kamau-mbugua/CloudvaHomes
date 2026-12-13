@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { type PublicBookingDetail, publicSiteApi } from './api';
+import {
+  type PublicBookingDetail,
+  type PublicSelfCheckState,
+  publicSiteApi,
+} from './api';
 import { PreArrivalSection } from './PreArrivalForm';
 import {
   amountDueNow,
@@ -279,6 +283,14 @@ export function BookingPage() {
             </section>
           )}
 
+          <SelfCheckSection
+            token={token}
+            selfCheck={booking.selfCheck ?? null}
+            onUpdated={() => {
+              void publicSiteApi.getBooking(token).then(setBooking).catch(() => {});
+            }}
+          />
+
           {booking.registration ? (
             <PreArrivalSection
               token={token}
@@ -417,5 +429,122 @@ export function BookingPage() {
         </aside>
       </div>
     </div>
+  );
+}
+
+export function SelfCheckSection({
+  token,
+  selfCheck,
+  onUpdated,
+  initialConfirming = false,
+  initialError = null,
+}: {
+  token: string;
+  selfCheck: PublicSelfCheckState | null;
+  onUpdated?: () => void;
+  initialConfirming?: boolean;
+  initialError?: string | null;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [confirmingLeave, setConfirmingLeave] = useState(initialConfirming);
+  const [err, setErr] = useState<string | null>(initialError);
+
+  if (!selfCheck || (!selfCheck.canArrive && !selfCheck.canLeave && !selfCheck.note)) {
+    return null;
+  }
+
+  async function handleArrive() {
+    setBusy(true);
+    setErr(null);
+    try {
+      await publicSiteApi.selfCheckIn(token);
+      onUpdated?.();
+    } catch (e) {
+      setErr(bookingErrorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleLeave() {
+    setBusy(true);
+    setErr(null);
+    try {
+      await publicSiteApi.selfCheckOut(token);
+      setConfirmingLeave(false);
+      onUpdated?.();
+    } catch (e) {
+      setErr(bookingErrorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="site-card-section">
+      <h2>Your stay</h2>
+      {err ? (
+        <div className="site-alert site-alert--error" role="alert">
+          {err}
+        </div>
+      ) : null}
+
+      {selfCheck.canArrive ? (
+        <button
+          type="button"
+          className="site-btn site-btn--primary"
+          disabled={busy}
+          onClick={() => void handleArrive()}
+        >
+          {busy ? 'Checking in…' : "I've arrived"}
+        </button>
+      ) : null}
+
+      {selfCheck.canLeave ? (
+        confirmingLeave ? (
+          <div style={{ display: 'grid', gap: '0.75rem' }}>
+            <p style={{ margin: 0 }}>
+              Have you left and handed back the keys? You can&apos;t undo this.
+            </p>
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="site-btn site-btn--primary"
+                disabled={busy}
+                onClick={() => void handleLeave()}
+              >
+                {busy ? 'Checking out…' : "Yes, I've left"}
+              </button>
+              <button
+                type="button"
+                className="site-btn site-btn--ghost"
+                disabled={busy}
+                onClick={() => setConfirmingLeave(false)}
+              >
+                Not yet
+              </button>
+            </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="site-btn site-btn--primary"
+            disabled={busy}
+            onClick={() => {
+              setErr(null);
+              setConfirmingLeave(true);
+            }}
+          >
+            I&apos;ve left
+          </button>
+        )
+      ) : null}
+
+      {!selfCheck.canArrive && !selfCheck.canLeave && selfCheck.note ? (
+        <p className="site-muted" style={{ margin: 0 }}>
+          {selfCheck.note}
+        </p>
+      ) : null}
+    </section>
   );
 }

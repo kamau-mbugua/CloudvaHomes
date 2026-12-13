@@ -2626,6 +2626,8 @@ model HostSite {
   /// Phase 22 slice 1: pre-arrival guest registration form on the guest booking page.
   guestRegistration Boolean   @default(false)
   guestIdPhotos     Boolean   @default(false)
+  /// Phase 22 slice 2: guests can tap "I've arrived" and "I've left" on their booking page.
+  selfCheckIn       Boolean   @default(false)
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 

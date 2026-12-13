@@ -59,6 +59,7 @@ export interface HostSite {
   checkOutTime: string;
   guestRegistration?: boolean;
   guestIdPhotos?: boolean;
+  selfCheckIn?: boolean;
   address: string | null;
   guestPayments?: GuestPayments;
   theme?: { preset: string; brandColor: string | null };
