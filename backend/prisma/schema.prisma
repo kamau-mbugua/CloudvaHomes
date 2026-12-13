@@ -2572,6 +2572,7 @@ model TaskPush {
 enum BookingKind {
   STAY
   BLOCK
+  EXTERNAL
 }
 
 enum BookingStatus {
@@ -2589,6 +2590,14 @@ enum BookingStatus {
 enum BookingSource {
   SITE
   HOST
+  CHANNEL
+}
+
+enum CalendarChannel {
+  AIRBNB
+  BOOKING_COM
+  VRBO
+  OTHER
 }
 
 enum StayPaymentKind {
@@ -2703,6 +2712,7 @@ model Listing {
   promoCodes    PromoCode[]
   bookings      Booking[]
   reviews       Review[]
+  calendarFeeds CalendarFeed[]
 
   @@index([orgId, propertyId])
   @@map("listings")
@@ -2915,6 +2925,7 @@ model Booking {
   guestRegistration GuestRegistration?
   review            Review?
   guestRating       GuestRating?
+  externalEvent     ExternalEvent?
   cleaningTask    CleaningTask?
   promoRedemption PromoRedemption?
 
@@ -4683,4 +4694,53 @@ model GuestRating {
 
   @@index([orgId, guestId])
   @@map("guest_ratings")
+}
+
+/// Phase 20, slice 1: external iCal feed imported onto a listing (Airbnb, Booking.com, etc.).
+model CalendarFeed {
+  id            String          @id @default(uuid(7)) @db.Uuid
+  orgId         String          @db.Uuid
+  listingId     String          @db.Uuid
+  channel       CalendarChannel
+  label         String?
+  urlEnc        Bytes
+  urlHost       String
+  etag          String?
+  lastSyncAt    DateTime?
+  lastAttemptAt DateTime?
+  lastError     String?
+  failingSince  DateTime?
+  eventCount    Int             @default(0)
+  skippedCount  Int             @default(0)
+  nextSyncAt    DateTime
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  listing Listing         @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  events  ExternalEvent[]
+
+  @@index([orgId, listingId])
+  @@index([nextSyncAt])
+  @@map("calendar_feeds")
+}
+
+/// Phase 20, slice 1: one VEVENT imported from a CalendarFeed, optionally linked to an EXTERNAL block.
+model ExternalEvent {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  orgId     String   @db.Uuid
+  feedId    String   @db.Uuid
+  uid       String
+  checkIn   DateTime @db.Date
+  checkOut  DateTime @db.Date
+  summary   String?
+  bookingId String?  @unique @db.Uuid
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  feed    CalendarFeed @relation(fields: [feedId], references: [id], onDelete: Cascade)
+  booking Booking?     @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+
+  @@unique([feedId, uid])
+  @@index([orgId, feedId])
+  @@map("external_events")
 }

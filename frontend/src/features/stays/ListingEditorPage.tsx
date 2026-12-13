@@ -22,6 +22,7 @@ import { fromMinor, toMinorString } from './money';
 import { LocationPicker } from './LocationPicker';
 import type { StayLocation } from './location';
 import { CalendarExport } from './CalendarExport';
+import { CalendarFeeds } from './CalendarFeeds';
 import { PhotoManager } from './PhotoManager';
 import { RulesFields } from './RulesFields';
 import { formatSeasonSummary } from './seasons';
@@ -756,6 +757,9 @@ function ListingEditorForm({
 
           <hr style={{ border: 0, borderTop: '1px solid var(--border)', margin: 0 }} />
           <CalendarExport listingId={existing.id} canEdit={canEdit} />
+
+          <hr style={{ border: 0, borderTop: '1px solid var(--border)', margin: 0 }} />
+          <CalendarFeeds listingId={existing.id} canEdit={canUpdate} />
 
           <hr style={{ border: 0, borderTop: '1px solid var(--border)', margin: 0 }} />
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>

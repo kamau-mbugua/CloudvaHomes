@@ -74,6 +74,8 @@ export const ORG_SCOPED_MODELS = new Set<string>([
   'GuestRegistrationPerson',
   'Review',
   'GuestRating',
+  'CalendarFeed',
+  'ExternalEvent',
   'StayPayment',
   'CleaningTask',
   'TaskPush',

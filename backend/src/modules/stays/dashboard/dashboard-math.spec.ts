@@ -150,6 +150,26 @@ describe('buildDashboard', () => {
     expect(d.units.counts.BLOCKED).toBe(1);
   });
 
+  it('treats a block from another site’s calendar like a host block', () => {
+    const d = buildDashboard(
+      base({
+        bookings: [
+          stay({
+            unitId: 'u401',
+            kind: 'EXTERNAL',
+            checkIn: TODAY,
+            checkOut: '2026-11-26',
+            status: 'CONFIRMED',
+          }),
+        ],
+      }),
+    );
+    expect(d.summary.occupiedTonight).toBe(0);
+    // No booked nights over 5 units × 30 days less 5 blocked nights.
+    expect(d.summary.occupancyMonth).toBe(0);
+    expect(d.units.counts.BLOCKED).toBe(1);
+  });
+
   it('totals money collected this month and last, and lists balances already due', () => {
     const d = buildDashboard(
       base({

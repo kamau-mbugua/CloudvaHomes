@@ -1,4 +1,8 @@
 import { forwardRef, Module } from '@nestjs/common';
+import {
+  CALENDAR_FETCH_TRANSPORT,
+  DefaultCalendarFetchTransport,
+} from '../../common/http/safe-fetch.js';
 import { ApplicantsModule } from '../applicants/applicants.module.js';
 import { FilesModule } from '../files/files.module.js';
 import { JobsGuard, JobTokenVerifier } from '../jobs/job-auth.js';
@@ -13,6 +17,8 @@ import { HostDashboardController } from './dashboard/host-dashboard.controller.j
 import { HostDashboardService } from './dashboard/host-dashboard.service.js';
 import { GuestsController } from './guests/guests.controller.js';
 import { GuestsService } from './guests/guests.service.js';
+import { CalendarFeedsController } from './ical/calendar-feeds.controller.js';
+import { CalendarFeedsService } from './ical/calendar-feeds.service.js';
 import { StaysJobsController } from './jobs/stays-jobs.controller.js';
 import { ListingsController } from './listings/listings.controller.js';
 import { ListingsService } from './listings/listings.service.js';
@@ -54,6 +60,7 @@ import { HostSiteService } from './site/host-site.service.js';
     HostDashboardController,
     HostReviewsController,
     PlatformReviewReportsController,
+    CalendarFeedsController,
   ],
   providers: [
     IdNumbers,
@@ -71,6 +78,8 @@ import { HostSiteService } from './site/host-site.service.js';
     HostDashboardService,
     ReviewsService,
     GuestRatingsService,
+    CalendarFeedsService,
+    { provide: CALENDAR_FETCH_TRANSPORT, useClass: DefaultCalendarFetchTransport },
     JobTokenVerifier,
     JobsGuard,
   ],

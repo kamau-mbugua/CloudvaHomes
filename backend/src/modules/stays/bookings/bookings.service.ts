@@ -1007,6 +1007,12 @@ export class BookingsService {
       },
       include: {
         guest: { select: { name: true } },
+        externalEvent: {
+          select: {
+            summary: true,
+            feed: { select: { channel: true, label: true } },
+          },
+        },
       },
       orderBy: { checkIn: 'asc' },
     });
@@ -1039,6 +1045,7 @@ export class BookingsService {
         checkOut: formatDateOnly(b.checkOut),
         guestName: b.guest?.name ?? null,
         hostNote: b.hostNote,
+        channel: b.externalEvent?.feed.channel ?? null,
         code: b.code,
       })),
     };

@@ -28,6 +28,8 @@ import {
 } from './listings.dto.js';
 import { ListingsService } from './listings.service.js';
 import { ReviewsService } from '../reviews/reviews.service.js';
+import { CreateCalendarFeedDto } from '../ical/calendar-feeds.dto.js';
+import { CalendarFeedsService } from '../ical/calendar-feeds.service.js';
 
 @ApiTags('Short Stays - Listings')
 @ApiBearerAuth()
@@ -36,6 +38,7 @@ export class ListingsController {
   constructor(
     private readonly listings: ListingsService,
     private readonly reviews: ReviewsService,
+    private readonly calendarFeeds: CalendarFeedsService,
   ) {}
 
   @Get()
@@ -68,6 +71,22 @@ export class ListingsController {
   @RequirePermission('listings:view')
   async getReviews(@Param('id', ParseUUIDPipe) id: string) {
     return ok(await this.reviews.listForListing(id));
+  }
+
+  /** Phase 20, slice 1: external iCal feeds imported onto this listing. */
+  @Get(':id/calendar-feeds')
+  @RequirePermission('listings:view')
+  async listCalendarFeeds(@Param('id', ParseUUIDPipe) id: string) {
+    return ok(await this.calendarFeeds.listForListing(id));
+  }
+
+  @Post(':id/calendar-feeds')
+  @RequirePermission('listings:update')
+  async createCalendarFeed(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CreateCalendarFeedDto,
+  ) {
+    return ok(await this.calendarFeeds.create(id, dto));
   }
 
   /** Phase 22: the door or lockbox code, shown to the host on request (audited). */

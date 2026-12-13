@@ -373,6 +373,21 @@ gcloud scheduler jobs create http hodi-accounting-sync --location "$REGION" \
   --attempt-deadline 5m
 ```
 
+## 14c-3. Calendar sync (phase 20, slice 1)
+
+Every 5 minutes (`*/5 * * * * /usr/local/bin/job.sh calendar-sync` on the VM), claims up to 50
+due external iCal feeds (`nextSyncAt <= now`, 15-minute interval) and imports events as
+external blocks:
+
+```bash
+gcloud scheduler jobs create http hodi-calendar-sync --location "$REGION" \
+  --schedule "*/5 * * * *" --time-zone "Africa/Nairobi" \
+  --uri "$API_URL/api/v1/internal/jobs/calendar-sync" --http-method POST \
+  --headers "Content-Type=application/json" --message-body '{}' \
+  --oidc-service-account-email "$SCHED_SA" --oidc-token-audience "$API_URL" \
+  --attempt-deadline 5m
+```
+
 ## 14c-3. Partner referrals (phase 23, slice 1)
 
 Every minute (`* * * * * /usr/local/bin/job.sh partner-referrals` on the VM), claims due financial

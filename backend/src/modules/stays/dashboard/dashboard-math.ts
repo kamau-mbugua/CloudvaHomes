@@ -28,7 +28,7 @@ export interface DashUnit {
 export interface DashBooking {
   id: string;
   code: string;
-  kind: 'STAY' | 'BLOCK';
+  kind: 'STAY' | 'BLOCK' | 'EXTERNAL';
   unitId: string;
   status: DashStatus;
   checkIn: string;
@@ -161,7 +161,9 @@ export function buildDashboard(input: DashInput) {
   // Only bookings on units the caller can see (the listing set is already property-scoped).
   const bookings = input.bookings.filter((b) => unitById.has(b.unitId));
   const stays = bookings.filter((b) => b.kind === 'STAY');
-  const blocks = bookings.filter((b) => b.kind === 'BLOCK' && BLOCK_STATUSES.has(b.status));
+  const blocks = bookings.filter(
+    (b) => (b.kind === 'BLOCK' || b.kind === 'EXTERNAL') && BLOCK_STATUSES.has(b.status),
+  );
 
   const arrivalUnitIds = new Set(
     stays

@@ -13,7 +13,13 @@ import { staysErrorMessage, staysKeys } from './api';
 import { BlockSheet } from './BlockSheet';
 import { BookingSheet } from './BookingSheet';
 import { addDays, barFor, bookingStatusBadge, dayColumns, todayIso } from './calendar';
-import type { CalendarItem, CalendarResponse, CalendarUnit, Listing } from './types';
+import {
+  CALENDAR_CHANNEL_LABELS,
+  type CalendarItem,
+  type CalendarResponse,
+  type CalendarUnit,
+  type Listing,
+} from './types';
 
 const WINDOW_DAYS = 14;
 
@@ -79,6 +85,9 @@ export function CalendarPage() {
   const items = calQuery.data?.items ?? [];
 
   const handleBarClick = (item: CalendarItem) => {
+    if (item.kind === 'EXTERNAL') {
+      return;
+    }
     if (item.kind === 'BLOCK') {
       if (canUpdate && window.confirm('Unblock these dates?')) {
         unblockMutation.mutate(item.id);
@@ -195,25 +204,14 @@ export function CalendarPage() {
                     {unitItems.map((item) => {
                       const bar = barFor(item, from, WINDOW_DAYS);
                       if (!bar) return null;
-                      const badge = bookingStatusBadge(item.status);
-                      const isBlock = item.kind === 'BLOCK';
                       return (
-                        <button
+                        <CalendarBar
                           key={item.id}
-                          type="button"
+                          item={item}
+                          start={bar.start}
+                          span={bar.span}
                           onClick={() => handleBarClick(item)}
-                          style={{
-                            gridColumnStart: bar.start + 1,
-                            gridColumnEnd: `span ${bar.span}`,
-                          }}
-                          className={`st__cal__bar ${
-                            isBlock ? 'st__cal__bar--block' : badge.barClassName
-                          }`}
-                        >
-                          {isBlock
-                            ? `Blocked${item.hostNote ? `: ${item.hostNote}` : ''}`
-                            : `${item.guestName ?? item.code} (${item.code})`}
-                        </button>
+                        />
                       );
                     })}
                   </div>
@@ -286,5 +284,51 @@ export function CalendarPage() {
         />
       )}
     </div>
+  );
+}
+
+export function CalendarBar({
+  item,
+  start,
+  span,
+  onClick,
+}: {
+  item: CalendarItem;
+  start: number;
+  span: number;
+  onClick?: () => void;
+}) {
+  const style = {
+    gridColumnStart: start + 1,
+    gridColumnEnd: `span ${span}`,
+  };
+
+  if (item.kind === 'EXTERNAL') {
+    const channelLabel = item.channel ? CALENDAR_CHANNEL_LABELS[item.channel] : 'External';
+    const label = item.hostNote || channelLabel;
+    return (
+      <div
+        style={style}
+        className="st__cal__bar st__cal__bar--block"
+        title={`${label} (managed on external calendar)`}
+      >
+        {label}
+      </div>
+    );
+  }
+
+  const badge = bookingStatusBadge(item.status);
+  const isBlock = item.kind === 'BLOCK';
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      style={style}
+      className={`st__cal__bar ${isBlock ? 'st__cal__bar--block' : badge.barClassName}`}
+    >
+      {isBlock
+        ? `Blocked${item.hostNote ? `: ${item.hostNote}` : ''}`
+        : `${item.guestName ?? item.code} (${item.code})`}
+    </button>
   );
 }

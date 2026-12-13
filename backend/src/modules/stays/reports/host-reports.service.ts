@@ -313,7 +313,7 @@ export class HostReportsService {
     for (const b of bookings) {
       const checkInIso = formatDateOnly(b.checkIn);
       const checkOutIso = formatDateOnly(b.checkOut);
-      if (b.kind === 'BLOCK') {
+      if (b.kind === 'BLOCK' || b.kind === 'EXTERNAL') {
         const totalDays = isoDaysBetween(checkInIso, checkOutIso);
         let blocked = 0;
         for (let i = 0; i < totalDays; i++) {

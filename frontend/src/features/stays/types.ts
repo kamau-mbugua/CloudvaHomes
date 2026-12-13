@@ -226,7 +226,32 @@ export type BookingStatus =
   | 'EXPIRED'
   | 'NO_SHOW';
 
-export type BookingKind = 'STAY' | 'BLOCK';
+export type BookingKind = 'STAY' | 'BLOCK' | 'EXTERNAL';
+
+export type CalendarChannel = 'AIRBNB' | 'BOOKING_COM' | 'VRBO' | 'OTHER';
+
+export const CALENDAR_CHANNEL_LABELS: Record<CalendarChannel, string> = {
+  AIRBNB: 'Airbnb',
+  BOOKING_COM: 'Booking.com',
+  VRBO: 'Vrbo',
+  OTHER: 'Other',
+};
+
+export interface CalendarFeed {
+  id: string;
+  listingId: string;
+  channel: CalendarChannel;
+  label: string | null;
+  urlHost: string;
+  lastSyncAt: string | null;
+  lastAttemptAt: string | null;
+  lastError: string | null;
+  failingSince: string | null;
+  eventCount: number;
+  skippedCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
 export type BookingSource = 'GUEST' | 'HOST';
 
 export type StayPaymentMethod = 'CASH' | 'BANK_ACCOUNT' | 'MPESA_PAYBILL' | 'MPESA_TILL';
@@ -378,6 +403,7 @@ export interface CalendarItem {
   checkOut: string;
   guestName: string | null;
   hostNote: string | null;
+  channel?: CalendarChannel | null;
   code: string;
 }
 

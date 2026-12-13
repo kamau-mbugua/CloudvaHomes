@@ -665,7 +665,7 @@ export class PublicBookingDto {
     | 'NO_SHOW';
 
   @ApiProperty({ enum: ['SITE', 'HOST'] })
-  source!: 'SITE' | 'HOST';
+  source!: 'SITE' | 'HOST' | 'CHANNEL';
 
   @ApiProperty({ example: '2026-12-10', description: 'YYYY-MM-DD' })
   checkIn!: string;

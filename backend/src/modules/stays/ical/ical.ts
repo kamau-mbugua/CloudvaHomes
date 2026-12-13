@@ -5,7 +5,7 @@ export interface BusyRange {
   id: string;
   from: Date;
   to: Date;
-  kind: 'STAY' | 'BLOCK';
+  kind: 'STAY' | 'BLOCK' | 'EXTERNAL';
 }
 
 const day = (d: Date) => formatDateOnly(d).replaceAll('-', '');
@@ -53,7 +53,7 @@ export function buildIcs(p: { calendarName: string; ranges: BusyRange[]; now: Da
       `DTSTAMP:${stamp}`,
       `DTSTART;VALUE=DATE:${day(r.from)}`,
       `DTEND;VALUE=DATE:${day(r.to)}`,
-      `SUMMARY:${r.kind === 'BLOCK' ? 'Not available' : 'Reserved'}`,
+      `SUMMARY:${r.kind !== 'STAY' ? 'Not available' : 'Reserved'}`,
       'TRANSP:OPAQUE',
       'END:VEVENT',
     );
