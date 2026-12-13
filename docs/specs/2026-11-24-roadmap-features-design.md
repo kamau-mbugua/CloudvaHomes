@@ -752,7 +752,17 @@ Smart lock integrations (Nuki, TTLock). The code is typed in by the host for now
     The host can still check guests in and out.
   - **The day-before text** adds "Check in here: {link}" unless it already asks for the
     arrival details.
-- [ ] Reviews and host replies on the public listing.
+- [x] Reviews and host replies on the public listing. *Done 2026-12-13 (slice 3):*
+  - **Off by default:** the host turns on "Ask guests for reviews and show them on the site".
+  - **The request:** the 07:00 job texts each completed stay 1 to 14 days after check-out,
+    once, linking to the guest page (text only; no text without a published site).
+  - **The review:** completed stays only, until 14 days after check-out, one per booking:
+    1–5 stars for cleanliness, accuracy, location and value, an optional comment, and no
+    changes after sending. Nothing starts rated.
+  - **On the site:** published at once with the guest's first name and the month; the listing
+    page shows the count, the 20 newest, and the averages from 3 reviews.
+  - **The host** replies once and can edit the reply (`listings:update`, audited), from the
+    listing's page in the app. Staff get a notice for each review. Nobody can hide one yet.
 - [ ] The host rates the guest.
 - [x] Guest register CSV (IDs masked unless asked for in full; audited).
 
