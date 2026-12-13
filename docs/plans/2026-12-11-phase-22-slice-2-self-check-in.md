@@ -228,4 +228,49 @@ the status; the host's own "Check in" and "Check out" buttons stay as they are.
 
 ## Progress
 
-_(Antigravity fills this in.)_
+**Built (2026-12-11):**
+- **Schema & migration:** added `HostSite.selfCheckIn` (`BOOLEAN NOT NULL DEFAULT false`, camelCase column `"selfCheckIn"` with no `@map`) in `backend/prisma/schema.prisma` and `backend/prisma/migrations/20270211090000_stays_self_check_in/migration.sql`, applied to both `hodi_dev` and `hodi_test`.
+- **Host site settings:** wired `selfCheckIn` through `UpdateHostSiteDto` and `HostSiteService` (host-only guard, persisted, returned, and audited via `toView()`/`auditView()`).
+- **Pure rule:** added `backend/src/modules/stays/rules/self-check.ts` with `selfCheckState()` returning `{ canArrive, canLeave, note, arriveRefusal, leaveRefusal } | null` and `selfCheckRefusalMessage()`, shared by `GET /public/bookings/:token` and both public POST routes so they cannot disagree.
+- **Public routes & concurrency:** added `@Public()` `POST /public/bookings/:token/check-in` and `POST /public/bookings/:token/check-out` (rate limit `pub:booking:ip:{ip}`, 60/min, no OTP, no published-site check). Inside `runWithContext(emptyContext({ orgId }))` and `this.db.$transaction`, takes `SELECT id FROM bookings WHERE id = $1::uuid FOR UPDATE`, re-reads booking, `HostSite`, and `GuestRegistration`, checks `SELF_CHECK_IN_OFF`, handles 200 idempotent repeats (`CHECKED_IN` / `COMPLETED`), validates via `selfCheckState()`, transitions via `BookingsService.move()` / `completeStayWithCleaning()` with `{ userId: null, actor: 'GUEST' }`, and sends `STAY_SELF_CHECK_IN` / `STAY_SELF_CHECK_OUT` staff in-app notices after commit (failures logged and ignored; no guest SMS).
+- **Shared check-out helper:** extracted `BookingsService.completeStayWithCleaning(id, orgId, by, tx)` (`move` + `cleaningTask.upsert`) used by both `BookingsService.checkOut()` (which keeps its balance check and transaction) and guest self check-out.
+- **Pre-arrival `CHECKIN_INFO` SMS:** added `checkInLink?: string` to `GuestSmsData` in `backend/src/modules/stays/rules/messages.ts` and populated it in `GuestNoticesService` when `site.selfCheckIn` is on and `arrivalLink` is absent (never both links).
+- **Web:** added `selfCheckIn` to `HostSite` and `SiteSettingsPage.tsx` (`SelfCheckInSettingField` with label *"Guests can check themselves in and out"* and brief help text); added `selfCheck`, `selfCheckIn()`, and `selfCheckOut()` to `frontend/src/site/api.ts`; added `SelfCheckSection` ("Your stay") to `frontend/src/site/BookingPage.tsx` with inline leave confirmation and `initialConfirming` prop for SSR testing.
+- **Tests:**
+  - Unit 1: `backend/src/modules/stays/rules/self-check.spec.ts`
+  - Unit 2: added cases to `backend/src/modules/stays/rules/messages.spec.ts`
+  - E2E 3–8: `backend/test/stays-self-check-in.e2e-spec.ts`
+  - Web 9–10: `frontend/src/features/stays/selfCheckIn.test.ts` (using `renderToStaticMarkup`)
+
+**Not built / done differently:**
+- Nothing omitted. `completeStayWithCleaning()` takes `orgId` explicitly rather than reading `orgContext()` so guest self check-out (where `userId` is `null`) does not trigger an unauthenticated error.
+
+**Checks run:**
+- `backend`: `npx prisma generate` + `npx prisma migrate deploy` on `hodi_dev` and `hodi_test` — passed
+- `backend`: `npx prettier --check "src/**/*.ts" "test/**/*.ts"` — passed
+- `backend`: `npm run typecheck` — passed
+- `backend`: `npm run lint` — passed (0 warnings, 0 errors)
+- `backend`: `npm test` — passed (114 files, 695 tests)
+- `backend`: `npm run build` — passed
+- `backend`: `npm run test:e2e` — passed (103 files, 797 tests)
+- `frontend`: `npm run typecheck` — passed
+- `frontend`: `npm run lint` — passed (0 warnings, 0 errors)
+- `frontend`: `npm test` — passed (105 files)
+- `frontend`: `npm run build` — passed
+
+### Fixed after review (Claude)
+
+The build matched the brief and the eight plan review changes. No behaviour bugs were found.
+Mutation testing (25 mutants across `selfCheckState()`, the guest routes and the guest page
+view, the shared check-out helper, the check-in text, the site setting and both web
+components) killed all 25, including removing the row lock, which the two-taps-at-once tests
+catch.
+
+- **Removed an unused read:** the guest route loaded the booking's guest and listing after
+  taking the lock, but only the staff notice needs them, and it uses the booking `move()`
+  returns.
+- **Checks:** a full run late at night failed in unrelated suites. The machine was overloaded
+  (database resets timing out), and between midnight and 03:00 Nairobi time the Nairobi date
+  is a day ahead of UTC, which older tests mixing the two don't allow for. The final run in the
+  day passed: 695 unit, 797 e2e (103 files) and 954 web tests, with Prettier, typecheck and lint
+  clean.

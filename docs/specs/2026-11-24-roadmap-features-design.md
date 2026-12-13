@@ -740,7 +740,18 @@ Smart lock integrations (Nuki, TTLock). The code is typed in by the host for now
     `guests:update` and are audited. The guest register lists one row per registered guest.
   - **ID numbers, photos and car plates are deleted** 90 days after check-out by the daily job
     (names and arrival time kept; Legal to confirm the period).
-- [ ] Self check-in and check-out.
+- [x] Self check-in and check-out. *Done 2026-12-13 (slice 2):*
+  - **Off by default:** the host turns on "Guests can check themselves in and out" in Site
+    settings.
+  - **"I've arrived"** on the guest page from the check-in day while the stay isn't over,
+    once the pre-arrival form is done when the host asks for it; a balance doesn't stop it
+    (the door code still waits for payment).
+  - **"I've left"** once checked in with nothing owed, after a confirmation on the page. It
+    completes the stay and opens the cleaning task, as the host's check-out does.
+  - **Audited as the guest,** staff get an in-app notice, and a second tap changes nothing.
+    The host can still check guests in and out.
+  - **The day-before text** adds "Check in here: {link}" unless it already asks for the
+    arrival details.
 - [ ] Reviews and host replies on the public listing.
 - [ ] The host rates the guest.
 - [x] Guest register CSV (IDs masked unless asked for in full; audited).
