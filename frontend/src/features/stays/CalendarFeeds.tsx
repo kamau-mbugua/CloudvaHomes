@@ -256,6 +256,14 @@ export function CalendarFeedsView({
                 {f.lastError ? (
                   <p className="ad__error" role="alert" style={{ margin: 0, fontSize: '0.85rem' }}>
                     {f.lastError}
+                    {f.failingSince ? ` · Failing since ${formatDateTime(f.failingSince)}` : ''}
+                  </p>
+                ) : null}
+
+                {f.pausedAt ? (
+                  <p className="ad__error" role="alert" style={{ margin: 0, fontSize: '0.85rem' }}>
+                    KodiHQ stopped checking this calendar after 7 days of errors. Fix the link with
+                    Edit, or tap Sync now to try again.
                   </p>
                 ) : null}
 

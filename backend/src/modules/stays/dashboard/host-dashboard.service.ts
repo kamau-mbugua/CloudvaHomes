@@ -16,7 +16,11 @@ const OWED_LOOKBACK_DAYS = 90;
 export class HostDashboardService {
   constructor(@Inject(DB) private readonly db: Db) {}
 
-  async get(q: HostDashboardQueryDto, today: string = nairobiToday()): Promise<HostDashboard> {
+  async get(
+    q: HostDashboardQueryDto,
+    today: string = nairobiToday(),
+    now: Date = new Date(),
+  ): Promise<HostDashboard> {
     const ctx = orgContext();
     await assertHostOrg(this.db, ctx.orgId);
     const canSeeMoney = ctx.permissions.has('stay-payments:view');
@@ -34,6 +38,7 @@ export class HostDashboardService {
       orderBy: [{ property: { name: 'asc' } }, { unit: { number: 'asc' } }],
     });
     const unitIds = listings.map((l) => l.unitId);
+    const listingIds = listings.map((l) => l.id);
     const propertyIds = [...new Set(listings.map((l) => l.propertyId))];
 
     const monthStart = `${today.slice(0, 7)}-01`;
@@ -41,7 +46,7 @@ export class HostDashboardService {
     const owedFrom = addIsoDays(today, -OWED_LOOKBACK_DAYS);
     const pastCutoff = parseDateOnly(owedFrom < monthStart ? owedFrom : monthStart);
 
-    const [rows, cleaning, payments, conflicts] = unitIds.length
+    const [rows, cleaning, payments, conflicts, failingFeeds] = unitIds.length
       ? await Promise.all([
           this.db.booking.findMany({
             where: {
@@ -85,8 +90,23 @@ export class HostDashboardService {
               feed: { select: { channel: true } },
             },
           }),
+          this.db.calendarFeed.findMany({
+            where: {
+              listingId: { in: listingIds },
+              failingSince: { not: null },
+            },
+            select: {
+              id: true,
+              listingId: true,
+              channel: true,
+              label: true,
+              failingSince: true,
+              lastError: true,
+              pausedAt: true,
+            },
+          }),
         ])
-      : [[], [], [], []];
+      : [[], [], [], [], []];
 
     const bookings: DashBooking[] = rows.map((b) => ({
       id: b.id,
@@ -108,6 +128,7 @@ export class HostDashboardService {
 
     return buildDashboard({
       today,
+      now,
       units: listings.map((l) => ({
         unitId: l.unitId,
         number: l.unit.number,
@@ -126,6 +147,15 @@ export class HostDashboardService {
           checkIn: formatDateOnly(c.checkIn),
           checkOut: formatDateOnly(c.checkOut),
         })),
+      feeds: failingFeeds.map((f) => ({
+        feedId: f.id,
+        listingId: f.listingId,
+        channel: f.channel,
+        label: f.label,
+        failingSince: f.failingSince,
+        lastError: f.lastError,
+        pausedAt: f.pausedAt,
+      })),
       // Bucketed by the UTC calendar day, the same way the Reports page buckets them.
       payments: payments.map((p) => ({
         day: formatDateOnly(p.receivedAt),

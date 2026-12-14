@@ -4710,9 +4710,11 @@ model CalendarFeed {
   etag          String?
   lastSyncAt    DateTime?
   lastAttemptAt DateTime?
-  lastError     String?
-  failingSince  DateTime?
-  eventCount    Int             @default(0)
+  lastError        String?
+  failingSince     DateTime?
+  failureAlertedAt DateTime?
+  pausedAt         DateTime?
+  eventCount       Int             @default(0)
   skippedCount  Int             @default(0)
   nextSyncAt    DateTime
   createdAt     DateTime        @default(now())

@@ -7,6 +7,7 @@ import {
 } from './dashboard-math.js';
 
 const TODAY = '2026-11-21';
+const NOW = new Date('2026-11-21T12:00:00.000Z');
 const KES = (n: number) => BigInt(n * 100);
 
 const unit = (n: string, prop = 'p1', name = 'Makini Court'): DashUnit => ({
@@ -37,6 +38,7 @@ const stay = (
 
 const base = (over: Partial<DashInput> = {}): DashInput => ({
   today: TODAY,
+  now: NOW,
   units: [unit('101'), unit('102'), unit('103'), unit('104'), unit('401', 'p2', 'Kileleshwa')],
   bookings: [],
   openCleaningUnitIds: new Set(),
@@ -324,5 +326,78 @@ describe('buildDashboard', () => {
       base({ bookings: [done, held], conflicts: [conflict(done.id), conflict(held.id)] }),
     );
     expect(d.needs.filter((n) => n.kind === 'DOUBLE_BOOKING')).toEqual([]);
+  });
+
+  it('lists failingFeeds failing for at least 6 hours, oldest first, with paused flag, and skips hidden listings', () => {
+    const hour = 60 * 60 * 1000;
+    const d = buildDashboard(
+      base({
+        feeds: [
+          // Under 6h -> excluded.
+          {
+            feedId: 'f-recent',
+            listingId: 'l101',
+            channel: 'AIRBNB',
+            label: null,
+            failingSince: new Date(NOW.getTime() - 5 * hour),
+            lastError: 'Temporary error',
+            pausedAt: null,
+          },
+          // Exactly 6h -> included (newer of the two).
+          {
+            feedId: 'f-6h',
+            listingId: 'l102',
+            channel: 'BOOKING_COM',
+            label: 'Main Booking',
+            failingSince: new Date(NOW.getTime() - 6 * hour),
+            lastError: 'The calendar link answered 404',
+            pausedAt: null,
+          },
+          // 8 days and paused -> included first (oldest).
+          {
+            feedId: 'f-paused',
+            listingId: 'l101',
+            channel: 'AIRBNB',
+            label: null,
+            failingSince: new Date(NOW.getTime() - 8 * 24 * hour),
+            lastError: 'The calendar link answered 500',
+            pausedAt: new Date(NOW.getTime() - 24 * hour),
+          },
+          // Outside caller's units -> excluded.
+          {
+            feedId: 'f-hidden',
+            listingId: 'l999',
+            channel: 'VRBO',
+            label: null,
+            failingSince: new Date(NOW.getTime() - 10 * hour),
+            lastError: 'Hidden error',
+            pausedAt: null,
+          },
+        ],
+      }),
+    );
+
+    expect(d.failingFeeds).toEqual([
+      {
+        feedId: 'f-paused',
+        listingId: 'l101',
+        listingTitle: 'Unit 101',
+        channel: 'AIRBNB',
+        label: null,
+        failingSince: new Date(NOW.getTime() - 8 * 24 * hour).toISOString(),
+        lastError: 'The calendar link answered 500',
+        paused: true,
+      },
+      {
+        feedId: 'f-6h',
+        listingId: 'l102',
+        listingTitle: 'Unit 102',
+        channel: 'BOOKING_COM',
+        label: 'Main Booking',
+        failingSince: new Date(NOW.getTime() - 6 * hour).toISOString(),
+        lastError: 'The calendar link answered 404',
+        paused: false,
+      },
+    ]);
   });
 });

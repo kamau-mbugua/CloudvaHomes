@@ -1,3 +1,4 @@
+import { formatDateTime } from '../../lib/dates';
 import { formatKES } from '../../lib/money';
 import { CALENDAR_CHANNEL_LABELS, type BookingStatus, type CalendarChannel } from './types';
 
@@ -52,6 +53,17 @@ export interface DashNeed {
   conflict?: DashNeedConflict;
 }
 
+export interface DashFailingFeed {
+  feedId: string;
+  listingId: string;
+  listingTitle: string;
+  channel: CalendarChannel;
+  label: string | null;
+  failingSince: string;
+  lastError: string;
+  paused: boolean;
+}
+
 export interface HostDashboard {
   today: string;
   summary: {
@@ -73,6 +85,7 @@ export interface HostDashboard {
   };
   stays: { arriving: DashRow[]; leaving: DashRow[]; staying: DashRow[] };
   needs: DashNeed[];
+  failingFeeds?: DashFailingFeed[];
   nights: { date: string; booked: number }[];
   units: {
     counts: Record<UnitNow, number>;
@@ -259,6 +272,23 @@ export function needView(n: DashNeed): NeedView {
       };
     }
   }
+}
+
+export interface FailingFeedView {
+  tone: 'red' | 'amber';
+  title: string;
+  detail: string;
+  action: { label: string; to: string };
+}
+
+export function failingFeedView(f: DashFailingFeed): FailingFeedView {
+  const channel = CALENDAR_CHANNEL_LABELS[f.channel];
+  return {
+    tone: f.paused ? 'red' : 'amber',
+    title: f.paused ? 'Calendar paused' : 'Calendar not syncing',
+    detail: `${channel} calendar for ${f.listingTitle} has failed since ${formatDateTime(f.failingSince)}: ${f.lastError}`,
+    action: { label: 'Open listing', to: `/app/listings/${f.listingId}` },
+  };
 }
 
 /** "Up 27% on October (KES 54,200.00)" — null when last month had nothing to compare with. */

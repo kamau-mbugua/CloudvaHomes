@@ -34,6 +34,7 @@ import {
   formatConflictSms,
   isEchoConflict,
 } from '../rules/calendar-conflicts.js';
+import { feedHealthStep } from '../rules/calendar-feed-health.js';
 import {
   CALENDAR_CHANNEL_LABELS,
   formatExternalHostNote,
@@ -58,6 +59,7 @@ export interface CalendarFeedView {
   lastAttemptAt: string | null;
   lastError: string | null;
   failingSince: string | null;
+  pausedAt: string | null;
   eventCount: number;
   skippedCount: number;
   createdAt: string;
@@ -106,6 +108,7 @@ function toView(f: CalendarFeed): CalendarFeedView {
     lastAttemptAt: f.lastAttemptAt ? f.lastAttemptAt.toISOString() : null,
     lastError: f.lastError,
     failingSince: f.failingSince ? f.failingSince.toISOString() : null,
+    pausedAt: f.pausedAt ? f.pausedAt.toISOString() : null,
     eventCount: f.eventCount,
     skippedCount: f.skippedCount,
     createdAt: f.createdAt.toISOString(),
@@ -276,12 +279,17 @@ export class CalendarFeedsService {
       urlChanged = true;
     }
 
+    const now = new Date();
     const updated = await this.db.$transaction(async (tx) => {
       const row = await tx.calendarFeed.update({
         where: { id: before.id },
         data: {
           channel: nextChannel,
           label: nextLabel,
+          pausedAt: null,
+          failingSince: null,
+          failureAlertedAt: null,
+          nextSyncAt: now,
           ...(urlChanged
             ? {
                 urlEnc: nextUrlEnc,
@@ -445,7 +453,7 @@ export class CalendarFeedsService {
   async syncDue(now: Date = new Date()): Promise<{ synced: number; failed: number }> {
     const due = await withoutOrgScope(() =>
       this.db.calendarFeed.findMany({
-        where: { nextSyncAt: { lte: now } },
+        where: { nextSyncAt: { lte: now }, pausedAt: null },
         orderBy: [{ nextSyncAt: 'asc' }, { id: 'asc' }],
         take: JOB_BATCH_LIMIT,
         select: { id: true, orgId: true, nextSyncAt: true },
@@ -459,7 +467,7 @@ export class CalendarFeedsService {
     for (const row of due) {
       await runWithContext(emptyContext({ orgId: row.orgId }), async () => {
         const claimed = await this.db.calendarFeed.updateMany({
-          where: { id: row.id, nextSyncAt: row.nextSyncAt },
+          where: { id: row.id, nextSyncAt: row.nextSyncAt, pausedAt: null },
           data: { nextSyncAt: nextClaimAt },
         });
         if (claimed.count === 0) return;
@@ -537,6 +545,8 @@ export class CalendarFeedsService {
           lastAttemptAt: now,
           lastError: null,
           failingSince: null,
+          failureAlertedAt: null,
+          pausedAt: null,
           etag: fetched.etag ?? snapshot.etag,
           nextSyncAt,
         },
@@ -811,6 +821,8 @@ export class CalendarFeedsService {
             etag: fetched.etag,
             lastError: null,
             failingSince: null,
+            failureAlertedAt: null,
+            pausedAt: null,
             eventCount: parsed.events.length,
             skippedCount: parsed.skipped,
             nextSyncAt,
@@ -950,28 +962,89 @@ export class CalendarFeedsService {
     message: string,
   ): Promise<{ feed: CalendarFeed; sync: CalendarSyncOutcome }> {
     const clean = message.slice(0, 500);
-    const updated = await this.db.$transaction(async (tx) => {
+    const result = await this.db.$transaction(async (tx) => {
       const cur = await tx.calendarFeed.findUniqueOrThrow({
         where: { id: feedId },
-        select: { failingSince: true },
+        select: {
+          orgId: true,
+          listingId: true,
+          channel: true,
+          failingSince: true,
+          failureAlertedAt: true,
+          pausedAt: true,
+          listing: { select: { propertyId: true, title: true } },
+        },
       });
-      return tx.calendarFeed.update({
+      const nextFailingSince = cur.failingSince ?? now;
+      const step = feedHealthStep({
+        failingSince: nextFailingSince,
+        failureAlertedAt: cur.failureAlertedAt,
+        pausedAt: cur.pausedAt,
+        now,
+      });
+
+      const updated = await tx.calendarFeed.update({
         where: { id: feedId },
         data: {
           lastAttemptAt: now,
           lastError: clean,
-          failingSince: cur.failingSince ?? now,
+          failingSince: nextFailingSince,
           nextSyncAt,
+          ...(step.pause ? { pausedAt: now } : {}),
         },
       });
+
+      let claimedAlert = false;
+      if (step.alert) {
+        const claim = await tx.calendarFeed.updateMany({
+          where: { id: feedId, failureAlertedAt: null },
+          data: { failureAlertedAt: now },
+        });
+        claimedAlert = claim.count === 1;
+      }
+
+      return {
+        feed: claimedAlert ? { ...updated, failureAlertedAt: now } : updated,
+        claimedAlert,
+        orgId: cur.orgId,
+        listingId: cur.listingId,
+        propertyId: cur.listing.propertyId,
+        listingTitle: cur.listing.title,
+        channel: cur.channel,
+      };
     });
+
+    if (result.claimedAlert) {
+      try {
+        const staffIds = await this.notifications.findStaffWithPermission(result.orgId, {
+          permission: 'listings:update',
+          propertyId: result.propertyId,
+        });
+        if (staffIds.length > 0) {
+          const channelLabel = CALENDAR_CHANNEL_LABELS[result.channel];
+          await this.notifications.notifyUsers(staffIds, {
+            orgId: result.orgId,
+            kind: 'CALENDAR_FEED_FAILING',
+            title: `Calendar not syncing · ${result.listingTitle}`,
+            body: `KodiHQ couldn't read the ${channelLabel} calendar for 6 hours: ${clean}. New bookings there aren't blocking dates here.`,
+            actionUrl: `/app/listings/${result.listingId}`,
+          });
+        }
+      } catch (err) {
+        this.log.warn(
+          { err, orgId: result.orgId, feedId },
+          'Could not send CALENDAR_FEED_FAILING notice',
+        );
+      }
+    }
+
     return {
-      feed: updated,
+      feed: result.feed,
       sync: {
         ok: false,
         notModified: false,
-        eventCount: updated.eventCount,
-        skippedCount: updated.skippedCount,
+        eventCount: result.feed.eventCount,
+        skippedCount: result.feed.skippedCount,
         error: clean,
       },
     };

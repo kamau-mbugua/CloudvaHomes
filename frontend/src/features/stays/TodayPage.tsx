@@ -13,6 +13,7 @@ import { staysErrorMessage, staysKeys } from './api';
 import { addDays } from './calendar';
 import {
   dayMonth,
+  failingFeedView,
   greeting,
   longDate,
   monthName,
@@ -29,6 +30,7 @@ import {
   UNIT_NOW,
   UNIT_NOW_ORDER,
   versusLastMonth,
+  type DashFailingFeed,
   type DashNeed,
   type DashRow,
   type HostDashboard,
@@ -272,38 +274,27 @@ export function TodayPage() {
               </div>
             </section>
 
-            <section className="hd__card hd__side" aria-labelledby="hd-needs">
-              <div className="hd__cardhead">
-                <h2 id="hd-needs">Needs you</h2>
-                {d.needs.length > 0 && <span className="hd__pill hd__pill--bad">{d.needs.length}</span>}
-              </div>
-              {d.needs.length === 0 ? (
-                <p className="hd__muted">Nothing needs you right now.</p>
-              ) : (
-                d.needs.map((n) => (
-                  <TodayNeedItem
-                    key={`${n.kind}-${n.booking.id}-${n.conflict?.eventId ?? ''}`}
-                    need={n}
-                    canUpdate={canUpdate}
-                    busy={
-                      (action.isPending && action.variables?.id === n.booking.id) ||
-                      (dismissConflict.isPending && dismissConflict.variables === n.conflict?.eventId)
-                    }
-                    onAction={(kind) => {
-                      if (kind === 'check-out' || kind === 'no-show') {
-                        if (canUpdate) action.mutate({ id: n.booking.id, act: kind });
-                        else navigate(`/app/bookings/${n.booking.id}`);
-                      } else if (kind === 'open-cleaning') {
-                        navigate('/app/cleaning');
-                      } else {
-                        navigate(`/app/bookings/${n.booking.id}`);
-                      }
-                    }}
-                    onDismiss={(eventId) => dismissConflict.mutate(eventId)}
-                  />
-                ))
-              )}
-            </section>
+            <TodayNeedsCard
+              needs={d.needs}
+              failingFeeds={d.failingFeeds ?? []}
+              canUpdate={canUpdate}
+              busyBookingId={action.isPending ? (action.variables?.id ?? null) : null}
+              busyDismissEventId={
+                dismissConflict.isPending ? (dismissConflict.variables ?? null) : null
+              }
+              onAction={(need, kind) => {
+                if (kind === 'check-out' || kind === 'no-show') {
+                  if (canUpdate) action.mutate({ id: need.booking.id, act: kind });
+                  else navigate(`/app/bookings/${need.booking.id}`);
+                } else if (kind === 'open-cleaning') {
+                  navigate('/app/cleaning');
+                } else {
+                  navigate(`/app/bookings/${need.booking.id}`);
+                }
+              }}
+              onDismiss={(eventId) => dismissConflict.mutate(eventId)}
+              onOpenListing={(to) => navigate(to)}
+            />
           </div>
 
           <div className="hd__row">
@@ -620,5 +611,81 @@ export function TodayNeedItem({
         </div>
       </div>
     </div>
+  );
+}
+
+export function TodayNeedsCard({
+  needs,
+  failingFeeds,
+  canUpdate,
+  busyBookingId = null,
+  busyDismissEventId = null,
+  onAction,
+  onDismiss,
+  onOpenListing,
+}: {
+  needs: readonly DashNeed[];
+  failingFeeds: readonly DashFailingFeed[];
+  canUpdate: boolean;
+  busyBookingId?: string | null;
+  busyDismissEventId?: string | null;
+  onAction?: (need: DashNeed, kind: NeedView['action']['kind']) => void;
+  onDismiss?: (eventId: string) => void;
+  onOpenListing?: (to: string) => void;
+}) {
+  const total = needs.length + failingFeeds.length;
+  const doubleBookings = needs.filter((n) => n.kind === 'DOUBLE_BOOKING');
+  const otherNeeds = needs.filter((n) => n.kind !== 'DOUBLE_BOOKING');
+
+  const renderNeed = (n: DashNeed) => (
+    <TodayNeedItem
+      key={`${n.kind}-${n.booking.id}-${n.conflict?.eventId ?? ''}`}
+      need={n}
+      canUpdate={canUpdate}
+      busy={
+        busyBookingId === n.booking.id ||
+        (n.conflict?.eventId !== undefined && busyDismissEventId === n.conflict.eventId)
+      }
+      onAction={(kind) => onAction?.(n, kind)}
+      onDismiss={onDismiss}
+    />
+  );
+
+  return (
+    <section className="hd__card hd__side" aria-labelledby="hd-needs">
+      <div className="hd__cardhead">
+        <h2 id="hd-needs">Needs you</h2>
+        {total > 0 && <span className="hd__pill hd__pill--bad">{total}</span>}
+      </div>
+      {total === 0 ? (
+        <p className="hd__muted">Nothing needs you right now.</p>
+      ) : (
+        <>
+          {doubleBookings.map(renderNeed)}
+          {failingFeeds.map((f) => {
+            const v = failingFeedView(f);
+            return (
+              <div key={`feed-${f.feedId}`} className={`hd__need hd__need--${v.tone}`}>
+                <span className="hd__needdot" aria-hidden="true" />
+                <div className="hd__needbody">
+                  <strong>{v.title}</strong>
+                  <span>{v.detail}</span>
+                  <div className="hd__needactions">
+                    <button
+                      type="button"
+                      className="nx-btn nx-btn--primary nx-btn--sm"
+                      onClick={() => onOpenListing?.(v.action.to)}
+                    >
+                      {v.action.label}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+          {otherNeeds.map(renderNeed)}
+        </>
+      )}
+    </section>
   );
 }

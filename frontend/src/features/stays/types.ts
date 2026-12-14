@@ -247,6 +247,7 @@ export interface CalendarFeed {
   lastAttemptAt: string | null;
   lastError: string | null;
   failingSince: string | null;
+  pausedAt: string | null;
   eventCount: number;
   skippedCount: number;
   createdAt: string;

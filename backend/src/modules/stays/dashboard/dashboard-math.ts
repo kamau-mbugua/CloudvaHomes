@@ -1,5 +1,6 @@
 import type { CalendarChannel } from '../../../generated/prisma/client.js';
 import { owedOn } from '../rules/balance.js';
+import { isFeedFailingForAlert } from '../rules/calendar-feed-health.js';
 import { CONFLICT_STAY_STATUSES } from '../rules/calendar-conflicts.js';
 import { addIsoDays, isoDaysBetween, occupancy } from '../rules/report-math.js';
 
@@ -60,14 +61,38 @@ export interface DashConflict {
   checkOut: string;
 }
 
+export interface DashFeed {
+  feedId: string;
+  listingId: string;
+  channel: CalendarChannel;
+  label: string | null;
+  failingSince: Date | null;
+  lastError: string | null;
+  pausedAt: Date | null;
+}
+
+export interface FailingFeedRow {
+  feedId: string;
+  listingId: string;
+  listingTitle: string;
+  channel: CalendarChannel;
+  label: string | null;
+  failingSince: string;
+  lastError: string;
+  paused: boolean;
+}
+
 export interface DashInput {
   today: string;
+  now: Date;
   units: DashUnit[];
   bookings: DashBooking[];
   /** Units with an open cleaning task. */
   openCleaningUnitIds: ReadonlySet<string>;
   /** Open double-booking conflicts from external calendar feeds. */
   conflicts?: DashConflict[];
+  /** External calendar feeds on these listings that are currently failing. */
+  feeds?: DashFeed[];
   payments: DashPayment[];
   canSeeMoney: boolean;
   canSeeCleaning: boolean;
@@ -396,6 +421,27 @@ export function buildDashboard(input: DashInput) {
     };
   }
 
+  const unitByListingId = new Map(units.map((u) => [u.listingId, u]));
+  const failingFeeds: FailingFeedRow[] = (input.feeds ?? [])
+    .filter(
+      (f): f is DashFeed & { failingSince: Date } =>
+        unitByListingId.has(f.listingId) && isFeedFailingForAlert(f.failingSince, input.now),
+    )
+    .sort(
+      (a, b) =>
+        a.failingSince.getTime() - b.failingSince.getTime() || a.feedId.localeCompare(b.feedId),
+    )
+    .map((f) => ({
+      feedId: f.feedId,
+      listingId: f.listingId,
+      listingTitle: unitByListingId.get(f.listingId)!.title,
+      channel: f.channel,
+      label: f.label,
+      failingSince: f.failingSince.toISOString(),
+      lastError: f.lastError ?? 'Calendar sync failed',
+      paused: f.pausedAt !== null,
+    }));
+
   const properties = [...groupMap.values()].map((g) => g.property);
 
   return {
@@ -418,6 +464,7 @@ export function buildDashboard(input: DashInput) {
     },
     stays: { arriving, leaving, staying },
     needs,
+    failingFeeds,
     nights,
     units: { counts, groups: [...groupMap.values()] },
     balances,

@@ -37,6 +37,7 @@ function makeFeed(over: Partial<CalendarFeed> = {}): CalendarFeed {
     lastAttemptAt: '2026-12-13T10:00:00.000Z',
     lastError: null,
     failingSince: null,
+    pausedAt: null,
     eventCount: 2,
     skippedCount: 0,
     createdAt: '2026-12-13T09:00:00.000Z',
