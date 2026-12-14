@@ -22,6 +22,7 @@ import { NotificationsService } from '../../notifications/notifications.service.
 import { nextCode } from '../../portfolio/codes.js';
 import { propertyScope } from '../../portfolio/property-scope.js';
 import { assertHostOrg } from '../host-org.js';
+import { CONFLICT_STAY_STATUSES } from '../rules/calendar-conflicts.js';
 import { parseWholeShillings } from '../listings/listings.service.js';
 import { shouldSendCheckInInfoNow } from '../rules/messages.js';
 import {
@@ -66,6 +67,7 @@ const BOOKING_ACTIVITY = [
   'booking.cancelled',
   'booking.no_show',
   'booking.balance_written_off',
+  'calendar_conflict.dismiss',
 ] as const;
 
 export const BOOKING_INCLUDE = {
@@ -863,7 +865,10 @@ export class BookingsService {
       throw AppError.notFound('Booking');
     }
 
-    const [earlierStays, audits, regRow] = await Promise.all([
+    const isLiveStay =
+      row.kind === 'STAY' && (CONFLICT_STAY_STATUSES as readonly string[]).includes(row.status);
+
+    const [earlierStays, audits, regRow, conflictRows] = await Promise.all([
       row.guestId
         ? this.db.booking.count({
             where: {
@@ -885,6 +890,18 @@ export class BookingsService {
         where: { bookingId: id },
         include: { people: { orderBy: { position: 'asc' } } },
       }),
+      isLiveStay
+        ? this.db.externalEvent.findMany({
+            where: { conflictBookingId: id, conflictDismissedAt: null },
+            select: {
+              id: true,
+              checkIn: true,
+              checkOut: true,
+              feed: { select: { channel: true } },
+            },
+            orderBy: [{ checkIn: 'asc' }, { id: 'asc' }],
+          })
+        : Promise.resolve([]),
     ]);
     const actorIds = [...new Set(audits.map((a) => a.actorId).filter((x): x is string => !!x))];
     const actors = actorIds.length
@@ -912,6 +929,12 @@ export class BookingsService {
         : {}),
       /** 1 for the guest's first stay with this host, 2 for the second… Null with no guest. */
       guestStayNumber: row.guestId ? earlierStays + 1 : null,
+      calendarConflicts: conflictRows.map((c) => ({
+        id: c.id,
+        channel: c.feed.channel,
+        checkIn: formatDateOnly(c.checkIn),
+        checkOut: formatDateOnly(c.checkOut),
+      })),
       /** Who changed the booking and when (staff actions; guests and jobs have no actor). */
       activity: audits.map((a) => ({
         action: a.action.replace(/^booking\./, ''),

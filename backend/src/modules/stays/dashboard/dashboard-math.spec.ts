@@ -252,4 +252,77 @@ describe('buildDashboard', () => {
     );
     expect(d.stays.arriving).toEqual([]);
   });
+
+  it('lists DOUBLE_BOOKING before OVERDUE_CHECKOUT and carries channel and dates', () => {
+    const overdue = stay({
+      id: 'b-overdue',
+      unitId: 'u101',
+      status: 'CHECKED_IN',
+      checkIn: '2026-11-15',
+      checkOut: '2026-11-19',
+    });
+    const conflicted = stay({
+      id: 'b-conflict',
+      unitId: 'u102',
+      status: 'CONFIRMED',
+      checkIn: '2026-11-25',
+      checkOut: '2026-11-28',
+    });
+    const d = buildDashboard(
+      base({
+        bookings: [overdue, conflicted],
+        conflicts: [
+          {
+            eventId: 'ev-1',
+            bookingId: conflicted.id,
+            channel: 'AIRBNB',
+            checkIn: '2026-11-26',
+            checkOut: '2026-11-29',
+          },
+          // Hidden booking (not in visible stays) is ignored.
+          {
+            eventId: 'ev-hidden',
+            bookingId: 'b-other-unit',
+            channel: 'VRBO',
+            checkIn: '2026-11-26',
+            checkOut: '2026-11-29',
+          },
+        ],
+      }),
+    );
+    expect(d.needs.map((n) => n.kind)).toEqual(['DOUBLE_BOOKING', 'OVERDUE_CHECKOUT']);
+    expect(d.needs[0]!.conflict).toEqual({
+      eventId: 'ev-1',
+      channel: 'AIRBNB',
+      checkIn: '2026-11-26',
+      checkOut: '2026-11-29',
+    });
+    expect(d.needs[0]!.booking.id).toBe(conflicted.id);
+  });
+
+  it('leaves out a conflict whose stay has finished or is waiting for payment', () => {
+    const done = stay({
+      unitId: 'u101',
+      status: 'COMPLETED',
+      checkIn: '2026-11-15',
+      checkOut: '2026-11-19',
+    });
+    const held = stay({
+      unitId: 'u102',
+      status: 'HELD',
+      checkIn: '2026-11-25',
+      checkOut: '2026-11-28',
+    });
+    const conflict = (bookingId: string) => ({
+      eventId: `ev-${bookingId}`,
+      bookingId,
+      channel: 'AIRBNB' as const,
+      checkIn: '2026-11-25',
+      checkOut: '2026-11-29',
+    });
+    const d = buildDashboard(
+      base({ bookings: [done, held], conflicts: [conflict(done.id), conflict(held.id)] }),
+    );
+    expect(d.needs.filter((n) => n.kind === 'DOUBLE_BOOKING')).toEqual([]);
+  });
 });

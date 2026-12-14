@@ -1,5 +1,5 @@
 import { formatKES } from '../../lib/money';
-import type { BookingStatus } from './types';
+import { CALENDAR_CHANNEL_LABELS, type BookingStatus, type CalendarChannel } from './types';
 
 /** `GET /host/dashboard` — what the host Dashboard shows. Money is minor units as strings. */
 export type StayStage =
@@ -31,8 +31,26 @@ export interface DashRow {
   dueSince?: string;
 }
 
-export type NeedKind = 'OVERDUE_CHECKOUT' | 'UNIT_NOT_READY' | 'REQUEST' | 'NEVER_ARRIVED';
+export type NeedKind =
+  | 'DOUBLE_BOOKING'
+  | 'OVERDUE_CHECKOUT'
+  | 'UNIT_NOT_READY'
+  | 'REQUEST'
+  | 'NEVER_ARRIVED';
 export type UnitNow = 'OCCUPIED' | 'LATE' | 'ARRIVING' | 'TO_CLEAN' | 'READY' | 'BLOCKED';
+
+export interface DashNeedConflict {
+  eventId: string;
+  channel: CalendarChannel;
+  checkIn: string;
+  checkOut: string;
+}
+
+export interface DashNeed {
+  kind: NeedKind;
+  booking: DashRow;
+  conflict?: DashNeedConflict;
+}
 
 export interface HostDashboard {
   today: string;
@@ -54,7 +72,7 @@ export interface HostDashboard {
     } | null;
   };
   stays: { arriving: DashRow[]; leaving: DashRow[]; staying: DashRow[] };
-  needs: { kind: NeedKind; booking: DashRow }[];
+  needs: DashNeed[];
   nights: { date: string; booked: number }[];
   units: {
     counts: Record<UnitNow, number>;
@@ -193,10 +211,21 @@ function where(r: DashRow): string {
   return `${r.unit.title}, ${r.unit.propertyName} ${r.unit.number}`;
 }
 
-export function needView(n: { kind: NeedKind; booking: DashRow }): NeedView {
+export function needView(n: DashNeed): NeedView {
   const r = n.booking;
   const guest = r.guestName ?? 'The guest';
   switch (n.kind) {
+    case 'DOUBLE_BOOKING': {
+      const c = n.conflict;
+      const channel = c ? CALENDAR_CHANNEL_LABELS[c.channel] : 'Another site';
+      const range = c ? stayRange(c.checkIn, c.checkOut) : stayRange(r.checkIn, r.checkOut);
+      return {
+        tone: 'red',
+        title: 'Possible double booking',
+        detail: `${channel} has ${r.unit.title} booked ${range}, overlapping ${guest}'s stay (${r.code}, ${stayRange(r.checkIn, r.checkOut)}).`,
+        action: { kind: 'open-booking', label: 'Open booking' },
+      };
+    }
     case 'OVERDUE_CHECKOUT':
       return {
         tone: 'red',

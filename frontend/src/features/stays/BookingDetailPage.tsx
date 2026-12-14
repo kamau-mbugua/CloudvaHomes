@@ -24,8 +24,64 @@ import { GuestRatingCard } from './GuestRatingCard';
 import { CancelSheet } from './CancelSheet';
 import { PaymentSheet } from './PaymentSheet';
 import { RefundSheet } from './RefundSheet';
-import type { Booking } from './types';
+import { stayRange } from './dashboard';
+import {
+  CALENDAR_CHANNEL_LABELS,
+  type Booking,
+  type CalendarConflict,
+} from './types';
 import { WriteOffSheet } from './WriteOffSheet';
+
+export function BookingConflictsBanner({
+  conflicts,
+  canUpdate,
+  busyId = null,
+  onDismiss,
+}: {
+  conflicts: readonly CalendarConflict[];
+  canUpdate: boolean;
+  busyId?: string | null;
+  onDismiss?: (eventId: string) => void;
+}) {
+  if (conflicts.length === 0) return null;
+  return (
+    <>
+      {conflicts.map((c) => {
+        const channel = CALENDAR_CHANNEL_LABELS[c.channel];
+        const range = stayRange(c.checkIn, c.checkOut);
+        return (
+          <div
+            key={c.id}
+            className="ad__callout"
+            role="alert"
+            style={{
+              borderColor: 'var(--danger, #dc2626)',
+              background: 'var(--danger-soft, #fef2f2)',
+            }}
+          >
+            <p style={{ margin: 0 }}>
+              Possible double booking: {channel} has this unit booked {range}. Check both
+              bookings and cancel one where it was made. If it&apos;s this same stay, tap Not a
+              double booking.
+            </p>
+            {canUpdate && (
+              <div style={{ marginTop: 8 }}>
+                <button
+                  type="button"
+                  className="nx-btn nx-btn--sm"
+                  disabled={busyId === c.id}
+                  onClick={() => onDismiss?.(c.id)}
+                >
+                  {busyId === c.id ? 'Saving…' : 'Not a double booking'}
+                </button>
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
+}
 
 export function BookingDetailPage() {
   const { bookingId } = useParams<{ bookingId: string }>();
@@ -68,6 +124,21 @@ export function BookingDetailPage() {
       await queryClient.invalidateQueries({ queryKey: staysKeys.bookings });
       await queryClient.invalidateQueries({ queryKey: staysKeys.calendar });
     },
+  });
+
+  const dismissConflictMutation = useMutation({
+    mutationFn: (eventId: string) =>
+      api.post(`/host/calendar-conflicts/${eventId}/dismiss`, {}),
+    onSuccess: async () => {
+      toast.saved('Marked as not a double booking.');
+      if (bookingId) {
+        await queryClient.invalidateQueries({
+          queryKey: staysKeys.booking(bookingId),
+        });
+      }
+      await queryClient.invalidateQueries({ queryKey: staysKeys.bookings });
+    },
+    onError: (err) => toast.failed(staysErrorMessage(err)),
   });
 
   if (bookingQuery.isLoading) {
@@ -234,6 +305,13 @@ export function BookingDetailPage() {
           )}
         </div>
       </div>
+
+      <BookingConflictsBanner
+        conflicts={b.calendarConflicts ?? []}
+        canUpdate={canUpdate}
+        busyId={dismissConflictMutation.isPending ? (dismissConflictMutation.variables ?? null) : null}
+        onDismiss={(eventId) => dismissConflictMutation.mutate(eventId)}
+      />
 
       {warnAtCheckIn && (
         <div className="ad__callout ad__callout--warn" role="note">

@@ -40,3 +40,17 @@ export class CalendarFeedsController {
     return ok(await this.feeds.syncNow(id));
   }
 }
+
+@ApiTags('Short Stays - Calendar Feeds')
+@ApiBearerAuth()
+@Controller('host/calendar-conflicts')
+export class CalendarConflictsController {
+  constructor(private readonly feeds: CalendarFeedsService) {}
+
+  @Post(':id/dismiss')
+  @HttpCode(200)
+  @RequirePermission('bookings:update')
+  async dismiss(@Param('id', ParseUUIDPipe) id: string) {
+    return ok(await this.feeds.dismissConflict(id));
+  }
+}

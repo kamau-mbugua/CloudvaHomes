@@ -3,9 +3,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ConfirmDialog } from '../../components/ConfirmDelete';
 import { api } from '../../lib/api/client';
 import type { DataEnvelope } from '../../lib/api/types';
+import { copyText } from '../../lib/clipboard';
 import { formatDateTime } from '../../lib/dates';
 import { useToast } from '../../lib/useToast';
+import { unwrap } from '../payments/rules';
 import { staysErrorMessage, staysKeys } from './api';
+import { channelExportUrl } from './calendar';
 import {
   CALENDAR_CHANNEL_LABELS,
   type CalendarChannel,
@@ -17,14 +20,17 @@ const CHANNELS = Object.entries(CALENDAR_CHANNEL_LABELS) as Array<[CalendarChann
 export function CalendarFeedsView({
   feeds,
   canEdit,
+  exportUrl,
   busy = false,
   onCreate,
   onUpdate,
   onRemove,
   onSyncNow,
+  onCopyChannelLink,
 }: {
   feeds: CalendarFeed[];
   canEdit: boolean;
+  exportUrl?: string | null;
   busy?: boolean;
   onCreate?: (payload: {
     channel: CalendarChannel;
@@ -37,6 +43,7 @@ export function CalendarFeedsView({
   ) => Promise<unknown>;
   onRemove?: (id: string) => Promise<unknown>;
   onSyncNow?: (id: string) => Promise<unknown>;
+  onCopyChannelLink?: (feed: CalendarFeed, url: string) => void;
 }) {
   const [adding, setAdding] = useState(false);
   const [channel, setChannel] = useState<CalendarChannel>('AIRBNB');
@@ -229,6 +236,23 @@ export function CalendarFeedsView({
                   {f.eventCount} dates blocked
                 </div>
 
+                {canEdit && exportUrl ? (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="nx-btn nx-btn--sm"
+                      disabled={busy}
+                      onClick={() => onCopyChannelLink?.(f, channelExportUrl(exportUrl, f.id))}
+                    >
+                      Copy link for {channelName}
+                    </button>
+                    <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                      Paste this into {channelName} instead of the plain link, so {channelName}{' '}
+                      doesn&apos;t get its own bookings back.
+                    </span>
+                  </div>
+                ) : null}
+
                 {f.lastError ? (
                   <p className="ad__error" role="alert" style={{ margin: 0, fontSize: '0.85rem' }}>
                     {f.lastError}
@@ -317,6 +341,15 @@ export function CalendarFeeds({ listingId, canEdit }: { listingId: string; canEd
     queryFn: () => api.get<DataEnvelope<CalendarFeed[]>>(`/host/listings/${listingId}/calendar-feeds`),
   });
 
+  const exportLinkQuery = useQuery({
+    queryKey: ['stays', 'listing-ical', listingId],
+    queryFn: () =>
+      api
+        .get<unknown>(`/host/listings/${encodeURIComponent(listingId)}/ical`)
+        .then((b) => unwrap<{ url: string }>(b).url),
+    enabled: canEdit,
+  });
+
   const invalidate = async () => {
     await queryClient.invalidateQueries({ queryKey });
     await queryClient.invalidateQueries({ queryKey: staysKeys.calendar });
@@ -378,6 +411,7 @@ export function CalendarFeeds({ listingId, canEdit }: { listingId: string; canEd
     <CalendarFeedsView
       feeds={feedsQuery.data?.data ?? []}
       canEdit={canEdit}
+      exportUrl={exportLinkQuery.data ?? null}
       busy={
         createMutation.isPending ||
         updateMutation.isPending ||
@@ -388,6 +422,15 @@ export function CalendarFeeds({ listingId, canEdit }: { listingId: string; canEd
       onUpdate={(id, payload) => updateMutation.mutateAsync({ id, payload })}
       onRemove={(id) => removeMutation.mutateAsync(id)}
       onSyncNow={(id) => syncMutation.mutateAsync(id)}
+      onCopyChannelLink={(feed, url) => {
+        void copyText(url)
+          .then(() =>
+            toast.saved(`Calendar link for ${CALENDAR_CHANNEL_LABELS[feed.channel]} copied.`),
+          )
+          .catch(() =>
+            toast.failed('Couldn’t copy. Select the link and copy it yourself.'),
+          );
+      }}
     />
   );
 }

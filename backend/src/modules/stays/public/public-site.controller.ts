@@ -278,10 +278,11 @@ export class PublicSiteController {
   async ical(
     @Param('listingId', ParseUUIDPipe) listingId: string,
     @Param('file') file: string,
+    @Query('skip') skip: string | undefined,
     @Res() res: Response,
   ) {
     const token = file.endsWith('.ics') ? file.slice(0, -4) : '';
-    const ics = await this.publicSite.icalFeed(listingId, token);
+    const ics = await this.publicSite.icalFeed(listingId, token, skip);
     res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
     res.setHeader('Cache-Control', 'private, max-age=300');
     res.status(200).send(ics);

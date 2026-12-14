@@ -1594,11 +1594,11 @@ export class PublicSiteService {
    * (the same statuses as the no-overlap rule), from 30 days ago on. The token is compared in
    * constant time; a wrong one is "not found", like a missing listing.
    */
-  async icalFeed(listingId: string, token: string): Promise<string> {
+  async icalFeed(listingId: string, token: string, skip?: string): Promise<string> {
     return withoutOrgScope(async () => {
       const listing = await this.prisma.listing.findUnique({
         where: { id: listingId },
-        select: { icalToken: true, title: true, unitId: true },
+        select: { id: true, orgId: true, icalToken: true, title: true, unitId: true },
       });
       const expected = Buffer.from(listing?.icalToken ?? '');
       const given = Buffer.from(token);
@@ -1609,12 +1609,31 @@ export class PublicSiteService {
       ) {
         throw AppError.notFound('Calendar');
       }
+
+      const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      let skipFeedId: string | null = null;
+      if (skip && uuidRe.test(skip)) {
+        const feed = await this.prisma.calendarFeed.findFirst({
+          where: { id: skip, orgId: listing.orgId, listingId: listing.id },
+          select: { id: true },
+        });
+        skipFeedId = feed?.id ?? null;
+      }
+
       const since = parseDateOnly(formatDateOnly(addDays(parseDateOnly(todayInNairobi()), -30)));
       const rows = await this.prisma.booking.findMany({
         where: {
           unitId: listing.unitId,
           status: { in: ['HELD', 'REQUESTED', 'CONFIRMED', 'CHECKED_IN'] },
           checkOut: { gte: since },
+          ...(skipFeedId
+            ? {
+                NOT: {
+                  kind: 'EXTERNAL',
+                  externalEvent: { is: { feedId: skipFeedId } },
+                },
+              }
+            : {}),
         },
         orderBy: { checkIn: 'asc' },
         select: { id: true, checkIn: true, checkOut: true, kind: true },

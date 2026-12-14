@@ -63,7 +63,8 @@ export type OrgSmsType =
   | 'lease_signing_cancelled'
   | 'renewal_offer'
   | 'renewal_reminder'
-  | 'renewal_talk';
+  | 'renewal_talk'
+  | 'calendar_conflict';
 
 export type OrgSmsSpec = { kind: 'org'; orgId: string; type: OrgSmsType };
 export type SmsSpec = { kind: 'platform'; type: PlatformSmsType } | OrgSmsSpec;

@@ -1,4 +1,6 @@
+import type { CalendarChannel } from '../../../generated/prisma/client.js';
 import { owedOn } from '../rules/balance.js';
+import { CONFLICT_STAY_STATUSES } from '../rules/calendar-conflicts.js';
 import { addIsoDays, isoDaysBetween, occupancy } from '../rules/report-math.js';
 
 /**
@@ -50,12 +52,22 @@ export interface DashPayment {
   amount: bigint;
 }
 
+export interface DashConflict {
+  eventId: string;
+  bookingId: string;
+  channel: CalendarChannel;
+  checkIn: string;
+  checkOut: string;
+}
+
 export interface DashInput {
   today: string;
   units: DashUnit[];
   bookings: DashBooking[];
   /** Units with an open cleaning task. */
   openCleaningUnitIds: ReadonlySet<string>;
+  /** Open double-booking conflicts from external calendar feeds. */
+  conflicts?: DashConflict[];
   payments: DashPayment[];
   canSeeMoney: boolean;
   canSeeCleaning: boolean;
@@ -94,11 +106,18 @@ export interface StayRow {
   dueSince?: string;
 }
 
-export type NeedKind = 'OVERDUE_CHECKOUT' | 'UNIT_NOT_READY' | 'REQUEST' | 'NEVER_ARRIVED';
+export type NeedKind =
+  'DOUBLE_BOOKING' | 'OVERDUE_CHECKOUT' | 'UNIT_NOT_READY' | 'REQUEST' | 'NEVER_ARRIVED';
 
 export interface Need {
   kind: NeedKind;
   booking: StayRow;
+  conflict?: {
+    eventId: string;
+    channel: CalendarChannel;
+    checkIn: string;
+    checkOut: string;
+  };
 }
 
 export type UnitNow = 'OCCUPIED' | 'LATE' | 'ARRIVING' | 'TO_CLEAN' | 'READY' | 'BLOCKED';
@@ -222,6 +241,33 @@ export function buildDashboard(input: DashInput) {
 
   // ── Needs you ──────────────────────────────────────────────────────────────
   const needs: Need[] = [];
+  // A stay that finished or went back to waiting for payment keeps its conflict until the next sync.
+  const live = new Set<string>(CONFLICT_STAY_STATUSES);
+  const stayById = new Map(stays.filter((b) => live.has(b.status)).map((b) => [b.id, b]));
+  const visibleConflicts = (input.conflicts ?? [])
+    .filter((c) => stayById.has(c.bookingId))
+    .sort((a, b) => {
+      const ba = stayById.get(a.bookingId)!;
+      const bb = stayById.get(b.bookingId)!;
+      return (
+        ba.checkIn.localeCompare(bb.checkIn) ||
+        a.checkIn.localeCompare(b.checkIn) ||
+        a.eventId.localeCompare(b.eventId)
+      );
+    });
+  for (const c of visibleConflicts) {
+    const b = stayById.get(c.bookingId)!;
+    needs.push({
+      kind: 'DOUBLE_BOOKING',
+      booking: row(b),
+      conflict: {
+        eventId: c.eventId,
+        channel: c.channel,
+        checkIn: c.checkIn,
+        checkOut: c.checkOut,
+      },
+    });
+  }
   for (const b of [...stays].sort(byCheckOut)) {
     if (b.status === 'CHECKED_IN' && b.checkOut < today) {
       needs.push({ kind: 'OVERDUE_CHECKOUT', booking: row(b) });

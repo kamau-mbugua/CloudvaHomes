@@ -90,6 +90,7 @@ model User {
   decidedWalkIns              WalkIn[]                @relation("DecidedWalkIns")
   requestedPartnerConsents    PartnerConsentRequest[] @relation("PartnerConsentRequester")
   guestRatings                GuestRating[]           @relation("GuestRatingAuthor")
+  dismissedCalendarConflicts  ExternalEvent[]         @relation("ExternalEventConflictDismisser")
   reportedReviews             Review[]                @relation("ReviewReporter")
   decidedReviews              Review[]                @relation("ReviewDecider")
 
@@ -2925,7 +2926,8 @@ model Booking {
   guestRegistration GuestRegistration?
   review            Review?
   guestRating       GuestRating?
-  externalEvent     ExternalEvent?
+  externalEvent     ExternalEvent?     @relation("ExternalEventBlock")
+  calendarConflicts ExternalEvent[]    @relation("ExternalEventConflict")
   cleaningTask    CleaningTask?
   promoRedemption PromoRedemption?
 
@@ -4733,14 +4735,21 @@ model ExternalEvent {
   checkIn   DateTime @db.Date
   checkOut  DateTime @db.Date
   summary   String?
-  bookingId String?  @unique @db.Uuid
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  bookingId             String?   @unique @db.Uuid
+  conflictBookingId     String?   @db.Uuid
+  conflictSince         DateTime?
+  conflictDismissedAt   DateTime?
+  conflictDismissedById String?   @db.Uuid
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
 
-  feed    CalendarFeed @relation(fields: [feedId], references: [id], onDelete: Cascade)
-  booking Booking?     @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+  feed                CalendarFeed @relation(fields: [feedId], references: [id], onDelete: Cascade)
+  booking             Booking?     @relation("ExternalEventBlock", fields: [bookingId], references: [id], onDelete: SetNull)
+  conflictBooking     Booking?     @relation("ExternalEventConflict", fields: [conflictBookingId], references: [id], onDelete: SetNull)
+  conflictDismissedBy User?        @relation("ExternalEventConflictDismisser", fields: [conflictDismissedById], references: [id], onDelete: SetNull)
 
   @@unique([feedId, uid])
   @@index([orgId, feedId])
+  @@index([conflictBookingId])
   @@map("external_events")
 }

@@ -46,6 +46,7 @@ export const SMS_TYPE_LABEL: Record<string, string> = {
   renewal_offer: 'Renewal offer',
   renewal_reminder: 'Renewal reminder',
   renewal_talk: 'Renewal: tenant asks to talk',
+  calendar_conflict: 'Possible double booking',
 };
 
 /** Types KodiHQ sends about people's accounts, then organisations' own (filter order). */
@@ -91,6 +92,7 @@ export const ORG_TYPES = [
   'renewal_offer',
   'renewal_reminder',
   'renewal_talk',
+  'calendar_conflict',
 ];
 
 export function smsTypeLabel(type: string): string {

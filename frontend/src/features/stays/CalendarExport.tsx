@@ -49,7 +49,8 @@ export function CalendarExport({ listingId, canEdit }: { listingId: string; canE
         <h3 style={{ margin: 0, fontSize: '0.95rem' }}>Calendar link (Airbnb, Booking.com)</h3>
         <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-muted)' }}>
           Paste this link where those sites ask to import a calendar. Nights booked or blocked here are then blocked
-          there too. It shares dates only, never guest details.
+          there too. It shares dates only, never guest details. If you also import that site&apos;s calendar below, use
+          the link next to it instead.
         </p>
       </div>
       {link.isError ? <p className="ad__error" role="alert">{staysErrorMessage(link.error)}</p> : null}

@@ -252,6 +252,13 @@ export interface CalendarFeed {
   createdAt: string;
   updatedAt: string;
 }
+export interface CalendarConflict {
+  id: string;
+  channel: CalendarChannel;
+  checkIn: string;
+  checkOut: string;
+}
+
 export type BookingSource = 'GUEST' | 'HOST';
 
 export type StayPaymentMethod = 'CASH' | 'BANK_ACCOUNT' | 'MPESA_PAYBILL' | 'MPESA_TILL';
@@ -363,6 +370,7 @@ export interface Booking {
   lines?: QuoteLine[];
   payments?: StayPaymentItem[];
   registration?: StaffRegistrationView | null;
+  calendarConflicts?: CalendarConflict[];
 }
 
 export type GuestIdDocument = 'NATIONAL_ID' | 'PASSPORT' | 'OTHER';

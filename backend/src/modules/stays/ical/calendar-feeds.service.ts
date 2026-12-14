@@ -21,11 +21,19 @@ import {
 import { DB, type Db, type Tx } from '../../../prisma/prisma.module.js';
 import { AuditService } from '../../audit/audit.service.js';
 import { orgContext } from '../../auth/decorators.js';
+import { NotificationsService } from '../../notifications/notifications.service.js';
 import { nextCode } from '../../portfolio/codes.js';
 import { propertyScope } from '../../portfolio/property-scope.js';
 import { nairobiToday } from '../bookings/booking-view.js';
 import { isOverlapConstraintError } from '../bookings/bookings.service.js';
 import { assertHostOrg } from '../host-org.js';
+import {
+  CONFLICT_STAY_STATUSES,
+  conflictStep,
+  formatConflictRange,
+  formatConflictSms,
+  isEchoConflict,
+} from '../rules/calendar-conflicts.js';
 import {
   CALENDAR_CHANNEL_LABELS,
   formatExternalHostNote,
@@ -64,6 +72,20 @@ export interface CalendarSyncOutcome {
   error: string | null;
 }
 
+interface PendingConflictAlert {
+  orgId: string;
+  propertyId: string;
+  listingTitle: string;
+  channel: CalendarChannel;
+  eventCheckIn: string;
+  eventCheckOut: string;
+  stayId: string;
+  stayCode: string;
+  stayCheckIn: string;
+  stayCheckOut: string;
+  guestName: string | null;
+}
+
 function feedUrlAad(orgId: string, listingId: string): string {
   return `calendar_feed:${orgId}:${listingId}`;
 }
@@ -100,6 +122,7 @@ export class CalendarFeedsService {
     private readonly cipher: FieldCipher,
     private readonly audit: AuditService,
     private readonly rateLimit: RateLimitService,
+    private readonly notifications: NotificationsService,
     @Inject(CALENDAR_FETCH_TRANSPORT) private readonly transport: CalendarFetchTransport,
   ) {}
 
@@ -371,6 +394,50 @@ export class CalendarFeedsService {
     return { feed: toView(after), sync };
   }
 
+  /** POST /host/calendar-conflicts/:id/dismiss (bookings:update). */
+  async dismissConflict(eventId: string): Promise<{ ok: true }> {
+    const { orgId, userId } = orgContext();
+    await assertHostOrg(this.db, orgId);
+
+    const event = await this.db.externalEvent.findFirst({
+      where: { id: eventId, feed: { listing: { property: propertyScope() } } },
+      include: { feed: { select: { channel: true } } },
+    });
+    if (!event) {
+      throw AppError.notFound('Calendar conflict');
+    }
+    if (!event.conflictBookingId || event.conflictDismissedAt) {
+      throw AppError.conflict('This event has no open double-booking conflict.', 'NO_CONFLICT');
+    }
+
+    const now = new Date();
+    await this.db.$transaction(async (tx) => {
+      await tx.externalEvent.update({
+        where: { id: event.id },
+        data: {
+          conflictDismissedAt: now,
+          conflictDismissedById: userId,
+        },
+      });
+      await this.audit.record(
+        {
+          action: 'calendar_conflict.dismiss',
+          entity: 'booking',
+          entityId: event.conflictBookingId!,
+          after: {
+            eventId: event.id,
+            channel: event.feed.channel,
+            checkIn: formatDateOnly(event.checkIn),
+            checkOut: formatDateOnly(event.checkOut),
+          },
+        },
+        tx,
+      );
+    });
+
+    return { ok: true };
+  }
+
   /**
    * Every 5 min (`POST /internal/jobs/calendar-sync`): takes up to 50 due feeds (`nextSyncAt <= now`),
    * oldest first, claims each atomically with `updateMany`, and syncs one at a time.
@@ -495,13 +562,16 @@ export class CalendarFeedsService {
     }
 
     // 3. Apply inside one locked transaction with 60s timeout (plan review changes 1, 2, 3, 4).
+    const pendingAlerts: PendingConflictAlert[] = [];
     const updatedFeed = await this.db.$transaction(
       async (tx) => {
         await tx.$queryRaw`SELECT id FROM calendar_feeds WHERE id = ${snapshot.id}::uuid FOR UPDATE`;
 
         const feed = await tx.calendarFeed.findUnique({
           where: { id: snapshot.id },
-          include: { listing: { select: { id: true, unitId: true, propertyId: true } } },
+          include: {
+            listing: { select: { id: true, unitId: true, propertyId: true, title: true } },
+          },
         });
         if (!feed) {
           throw AppError.notFound('Calendar feed');
@@ -581,7 +651,7 @@ export class CalendarFeedsService {
                   status: 'CANCELLED',
                   cancelledAt: now,
                   cancelledBy: 'SYSTEM',
-                  cancelReason: `Removed from the ${channelLabel} calendar`,
+                  cancelReason: `Moved on the ${channelLabel} calendar`,
                 },
               });
               nextBookingId = null;
@@ -604,7 +674,62 @@ export class CalendarFeedsService {
             nextBookingId = createdBlock?.id ?? null;
           }
 
-          if (datesChanged || ev.summary !== incoming.summary || ev.bookingId !== nextBookingId) {
+          let nextConflictBookingId: string | null = null;
+          let nextConflictSince: Date | null = null;
+          let nextConflictDismissedAt: Date | null = null;
+          let nextConflictDismissedById: string | null = null;
+
+          if (nextBookingId === null) {
+            const stay = await this.findConflictingStay(
+              tx,
+              feed.listing.unitId,
+              nextCheckIn,
+              nextCheckOut,
+            );
+            const step = conflictStep({
+              previousBookingId: ev.conflictBookingId,
+              datesChanged,
+              foundBookingId: stay?.id ?? null,
+            });
+            if (step === 'keep') {
+              nextConflictBookingId = ev.conflictBookingId;
+              nextConflictSince = ev.conflictSince;
+              nextConflictDismissedAt = ev.conflictDismissedAt;
+              nextConflictDismissedById = ev.conflictDismissedById;
+            } else if (step === 'flag' && stay) {
+              nextConflictBookingId = stay.id;
+              nextConflictSince = now;
+              nextConflictDismissedAt = null;
+              nextConflictDismissedById = null;
+              pendingAlerts.push({
+                orgId: feed.orgId,
+                propertyId: feed.listing.propertyId,
+                listingTitle: feed.listing.title,
+                channel: feed.channel,
+                eventCheckIn: incoming.checkIn,
+                eventCheckOut: incoming.checkOut,
+                stayId: stay.id,
+                stayCode: stay.code,
+                stayCheckIn: formatDateOnly(stay.checkIn),
+                stayCheckOut: formatDateOnly(stay.checkOut),
+                guestName: stay.guest?.name ?? null,
+              });
+            }
+          }
+
+          const conflictChanged =
+            ev.conflictBookingId !== nextConflictBookingId ||
+            (ev.conflictSince?.getTime() ?? null) !== (nextConflictSince?.getTime() ?? null) ||
+            (ev.conflictDismissedAt?.getTime() ?? null) !==
+              (nextConflictDismissedAt?.getTime() ?? null) ||
+            ev.conflictDismissedById !== nextConflictDismissedById;
+
+          if (
+            datesChanged ||
+            ev.summary !== incoming.summary ||
+            ev.bookingId !== nextBookingId ||
+            conflictChanged
+          ) {
             await tx.externalEvent.update({
               where: { id: ev.id },
               data: {
@@ -612,6 +737,10 @@ export class CalendarFeedsService {
                 checkOut: nextCheckOut,
                 summary: incoming.summary,
                 bookingId: nextBookingId,
+                conflictBookingId: nextConflictBookingId,
+                conflictSince: nextConflictSince,
+                conflictDismissedAt: nextConflictDismissedAt,
+                conflictDismissedById: nextConflictDismissedById,
               },
             });
           }
@@ -635,6 +764,30 @@ export class CalendarFeedsService {
             hostNote,
           });
 
+          let conflictBookingId: string | null = null;
+          let conflictSince: Date | null = null;
+
+          if (!createdBlock) {
+            const stay = await this.findConflictingStay(tx, feed.listing.unitId, checkIn, checkOut);
+            if (stay) {
+              conflictBookingId = stay.id;
+              conflictSince = now;
+              pendingAlerts.push({
+                orgId: feed.orgId,
+                propertyId: feed.listing.propertyId,
+                listingTitle: feed.listing.title,
+                channel: feed.channel,
+                eventCheckIn: incoming.checkIn,
+                eventCheckOut: incoming.checkOut,
+                stayId: stay.id,
+                stayCode: stay.code,
+                stayCheckIn: formatDateOnly(stay.checkIn),
+                stayCheckOut: formatDateOnly(stay.checkOut),
+                guestName: stay.guest?.name ?? null,
+              });
+            }
+          }
+
           await tx.externalEvent.create({
             data: {
               orgId: feed.orgId,
@@ -644,6 +797,8 @@ export class CalendarFeedsService {
               checkOut,
               summary: incoming.summary,
               bookingId: createdBlock?.id ?? null,
+              conflictBookingId,
+              conflictSince,
             },
           });
         }
@@ -665,6 +820,10 @@ export class CalendarFeedsService {
       { timeout: APPLY_TX_TIMEOUT_MS, maxWait: APPLY_TX_TIMEOUT_MS },
     );
 
+    if (pendingAlerts.length > 0) {
+      await this.sendConflictAlerts(pendingAlerts);
+    }
+
     return {
       feed: updatedFeed,
       sync: {
@@ -675,6 +834,113 @@ export class CalendarFeedsService {
         error: null,
       },
     };
+  }
+
+  private async findConflictingStay(tx: Tx, unitId: string, checkIn: Date, checkOut: Date) {
+    return tx.booking.findFirst({
+      where: {
+        unitId,
+        kind: 'STAY',
+        status: { in: [...CONFLICT_STAY_STATUSES] },
+        checkIn: { lt: checkOut },
+        checkOut: { gt: checkIn },
+      },
+      orderBy: [{ checkIn: 'asc' }, { id: 'asc' }],
+      select: {
+        id: true,
+        code: true,
+        checkIn: true,
+        checkOut: true,
+        guest: { select: { name: true } },
+      },
+    });
+  }
+
+  private async sendConflictAlerts(alerts: readonly PendingConflictAlert[]): Promise<void> {
+    if (alerts.length === 0) return;
+    const first = alerts[0]!;
+    try {
+      const [org, staffIds] = await Promise.all([
+        withoutOrgScope(() =>
+          this.db.organization.findUnique({
+            where: { id: first.orgId },
+            select: { name: true },
+          }),
+        ),
+        this.notifications.findStaffWithPermission(first.orgId, {
+          permission: 'bookings:update',
+          propertyId: first.propertyId,
+        }),
+      ]);
+      if (staffIds.length === 0) return;
+
+      const orgName = org?.name ?? 'KodiHQ';
+      const needsSms = alerts.some(
+        (a) =>
+          !isEchoConflict(
+            { checkIn: a.eventCheckIn, checkOut: a.eventCheckOut },
+            { checkIn: a.stayCheckIn, checkOut: a.stayCheckOut },
+          ),
+      );
+      const staffPhones = needsSms
+        ? (
+            await withoutOrgScope(() =>
+              this.db.user.findMany({
+                where: { id: { in: staffIds }, phone: { not: null } },
+                select: { phone: true },
+              }),
+            )
+          )
+            .map((u) => u.phone)
+            .filter((p): p is string => Boolean(p))
+        : [];
+
+      for (const a of alerts) {
+        const channelLabel = CALENDAR_CHANNEL_LABELS[a.channel];
+        const range = formatConflictRange(a.eventCheckIn, a.eventCheckOut);
+        const guestSuffix = a.guestName ? ` (${a.guestName})` : '';
+
+        await this.notifications.notifyUsers(staffIds, {
+          orgId: a.orgId,
+          kind: 'CALENDAR_CONFLICT',
+          title: `Possible double booking · ${a.listingTitle}`,
+          body: `${channelLabel} has ${range}, overlapping ${a.stayCode}${guestSuffix}`,
+          actionUrl: `/app/bookings/${a.stayId}`,
+        });
+
+        if (
+          !isEchoConflict(
+            { checkIn: a.eventCheckIn, checkOut: a.eventCheckOut },
+            { checkIn: a.stayCheckIn, checkOut: a.stayCheckOut },
+          )
+        ) {
+          const smsText = formatConflictSms({
+            orgName,
+            listingTitle: a.listingTitle,
+            channel: a.channel,
+            checkIn: a.eventCheckIn,
+            checkOut: a.eventCheckOut,
+            bookingCode: a.stayCode,
+          });
+          for (const phone of staffPhones) {
+            try {
+              await this.notifications.sendSms(
+                { kind: 'org', orgId: a.orgId, type: 'calendar_conflict' },
+                phone,
+                smsText,
+              );
+            } catch (err) {
+              this.log.warn(
+                { err, orgId: a.orgId, stayId: a.stayId },
+                'Could not send calendar_conflict SMS',
+              );
+            }
+          }
+        }
+      }
+    } catch (err) {
+      this.log.warn({ err, orgId: first.orgId }, 'Could not send calendar conflict alerts');
+    }
   }
 
   private async recordFailure(

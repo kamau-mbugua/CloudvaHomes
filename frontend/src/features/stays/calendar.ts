@@ -217,3 +217,8 @@ export function bookingStatusBadge(status: BookingStatus): {
       };
   }
 }
+
+export function channelExportUrl(baseUrl: string, feedId: string): string {
+  const sep = baseUrl.includes('?') ? '&' : '?';
+  return `${baseUrl}${sep}skip=${encodeURIComponent(feedId)}`;
+}

@@ -17,7 +17,10 @@ import { HostDashboardController } from './dashboard/host-dashboard.controller.j
 import { HostDashboardService } from './dashboard/host-dashboard.service.js';
 import { GuestsController } from './guests/guests.controller.js';
 import { GuestsService } from './guests/guests.service.js';
-import { CalendarFeedsController } from './ical/calendar-feeds.controller.js';
+import {
+  CalendarConflictsController,
+  CalendarFeedsController,
+} from './ical/calendar-feeds.controller.js';
 import { CalendarFeedsService } from './ical/calendar-feeds.service.js';
 import { StaysJobsController } from './jobs/stays-jobs.controller.js';
 import { ListingsController } from './listings/listings.controller.js';
@@ -61,6 +64,7 @@ import { HostSiteService } from './site/host-site.service.js';
     HostReviewsController,
     PlatformReviewReportsController,
     CalendarFeedsController,
+    CalendarConflictsController,
   ],
   providers: [
     IdNumbers,

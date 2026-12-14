@@ -41,7 +41,7 @@ export class HostDashboardService {
     const owedFrom = addIsoDays(today, -OWED_LOOKBACK_DAYS);
     const pastCutoff = parseDateOnly(owedFrom < monthStart ? owedFrom : monthStart);
 
-    const [rows, cleaning, payments] = unitIds.length
+    const [rows, cleaning, payments, conflicts] = unitIds.length
       ? await Promise.all([
           this.db.booking.findMany({
             where: {
@@ -71,8 +71,22 @@ export class HostDashboardService {
                 select: { kind: true, amount: true, receivedAt: true },
               })
             : [],
+          this.db.externalEvent.findMany({
+            where: {
+              conflictBookingId: { not: null },
+              conflictDismissedAt: null,
+              feed: { listing: { unitId: { in: unitIds } } },
+            },
+            select: {
+              id: true,
+              conflictBookingId: true,
+              checkIn: true,
+              checkOut: true,
+              feed: { select: { channel: true } },
+            },
+          }),
         ])
-      : [[], [], []];
+      : [[], [], [], []];
 
     const bookings: DashBooking[] = rows.map((b) => ({
       id: b.id,
@@ -103,6 +117,15 @@ export class HostDashboardService {
       })),
       bookings,
       openCleaningUnitIds: new Set(cleaning.map((c) => c.unitId)),
+      conflicts: conflicts
+        .filter((c): c is typeof c & { conflictBookingId: string } => c.conflictBookingId !== null)
+        .map((c) => ({
+          eventId: c.id,
+          bookingId: c.conflictBookingId,
+          channel: c.feed.channel,
+          checkIn: formatDateOnly(c.checkIn),
+          checkOut: formatDateOnly(c.checkOut),
+        })),
       // Bucketed by the UTC calendar day, the same way the Reports page buckets them.
       payments: payments.map((p) => ({
         day: formatDateOnly(p.receivedAt),

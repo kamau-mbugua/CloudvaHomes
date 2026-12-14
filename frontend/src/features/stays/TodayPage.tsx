@@ -29,8 +29,10 @@ import {
   UNIT_NOW,
   UNIT_NOW_ORDER,
   versusLastMonth,
+  type DashNeed,
   type DashRow,
   type HostDashboard,
+  type NeedView,
 } from './dashboard';
 import type { CalendarUnit, Listing } from './types';
 
@@ -83,10 +85,20 @@ export function TodayPage() {
   });
 
   const refresh = async () => {
+    await queryClient.invalidateQueries({ queryKey: dashboardKey(propertyId) });
     await queryClient.invalidateQueries({ queryKey: staysKeys.bookings });
     await queryClient.invalidateQueries({ queryKey: staysKeys.calendar });
     await queryClient.invalidateQueries({ queryKey: staysKeys.cleaning });
   };
+
+  const dismissConflict = useMutation({
+    mutationFn: (eventId: string) => api.post(`/host/calendar-conflicts/${eventId}/dismiss`, {}),
+    onSuccess: async () => {
+      toast.saved('Marked as not a double booking.');
+      await refresh();
+    },
+    onError: (err) => toast.failed(staysErrorMessage(err)),
+  });
 
   const action = useMutation({
     mutationFn: ({ id, act }: { id: string; act: 'check-in' | 'check-out' | 'no-show' }) =>
@@ -268,44 +280,28 @@ export function TodayPage() {
               {d.needs.length === 0 ? (
                 <p className="hd__muted">Nothing needs you right now.</p>
               ) : (
-                d.needs.map((n) => {
-                  const v = needView(n);
-                  const busy = action.isPending && action.variables?.id === n.booking.id;
-                  const go = () => {
-                    switch (v.action.kind) {
-                      case 'check-out':
-                      case 'no-show':
-                        if (canUpdate) action.mutate({ id: n.booking.id, act: v.action.kind });
-                        else navigate(`/app/bookings/${n.booking.id}`);
-                        break;
-                      case 'open-cleaning':
-                        navigate('/app/cleaning');
-                        break;
-                      default:
-                        navigate(`/app/bookings/${n.booking.id}`);
+                d.needs.map((n) => (
+                  <TodayNeedItem
+                    key={`${n.kind}-${n.booking.id}-${n.conflict?.eventId ?? ''}`}
+                    need={n}
+                    canUpdate={canUpdate}
+                    busy={
+                      (action.isPending && action.variables?.id === n.booking.id) ||
+                      (dismissConflict.isPending && dismissConflict.variables === n.conflict?.eventId)
                     }
-                  };
-                  const needsUpdate = v.action.kind === 'check-out' || v.action.kind === 'no-show';
-                  return (
-                    <div key={`${n.kind}-${n.booking.id}`} className={`hd__need hd__need--${v.tone}`}>
-                      <span className="hd__needdot" aria-hidden="true" />
-                      <div className="hd__needbody">
-                        <strong>{v.title}</strong>
-                        <span>{v.detail}</span>
-                        <div className="hd__needactions">
-                          <button type="button" className="nx-btn nx-btn--primary nx-btn--sm" disabled={busy} onClick={go}>
-                            {needsUpdate && !canUpdate ? 'Open' : v.action.label}
-                          </button>
-                          {needsUpdate && canUpdate && (
-                            <Link to={`/app/bookings/${n.booking.id}`} className="nx-btn nx-btn--sm">
-                              Open
-                            </Link>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })
+                    onAction={(kind) => {
+                      if (kind === 'check-out' || kind === 'no-show') {
+                        if (canUpdate) action.mutate({ id: n.booking.id, act: kind });
+                        else navigate(`/app/bookings/${n.booking.id}`);
+                      } else if (kind === 'open-cleaning') {
+                        navigate('/app/cleaning');
+                      } else {
+                        navigate(`/app/bookings/${n.booking.id}`);
+                      }
+                    }}
+                    onDismiss={(eventId) => dismissConflict.mutate(eventId)}
+                  />
+                ))
               )}
             </section>
           </div>
@@ -572,5 +568,57 @@ function UnitsNow({ d }: { d: HostDashboard }) {
         </div>
       ))}
     </section>
+  );
+}
+
+export function TodayNeedItem({
+  need,
+  canUpdate,
+  busy = false,
+  onAction,
+  onDismiss,
+}: {
+  need: DashNeed;
+  canUpdate: boolean;
+  busy?: boolean;
+  onAction?: (kind: NeedView['action']['kind']) => void;
+  onDismiss?: (eventId: string) => void;
+}) {
+  const v = needView(need);
+  const needsUpdate = v.action.kind === 'check-out' || v.action.kind === 'no-show';
+  const conflictEventId = need.kind === 'DOUBLE_BOOKING' ? need.conflict?.eventId : undefined;
+  return (
+    <div className={`hd__need hd__need--${v.tone}`}>
+      <span className="hd__needdot" aria-hidden="true" />
+      <div className="hd__needbody">
+        <strong>{v.title}</strong>
+        <span>{v.detail}</span>
+        <div className="hd__needactions">
+          <button
+            type="button"
+            className="nx-btn nx-btn--primary nx-btn--sm"
+            disabled={busy}
+            onClick={() => onAction?.(v.action.kind)}
+          >
+            {needsUpdate && !canUpdate ? 'Open' : v.action.label}
+          </button>
+          {conflictEventId && canUpdate && (
+            <button
+              type="button"
+              className="nx-btn nx-btn--sm"
+              disabled={busy}
+              onClick={() => onDismiss?.(conflictEventId)}
+            >
+              Not a double booking
+            </button>
+          )}
+          {needsUpdate && canUpdate && (
+            <Link to={`/app/bookings/${need.booking.id}`} className="nx-btn nx-btn--sm">
+              Open
+            </Link>
+          )}
+        </div>
+      </div>
+    </div>
   );
 }
