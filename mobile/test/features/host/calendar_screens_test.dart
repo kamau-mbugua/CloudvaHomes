@@ -218,4 +218,47 @@ void main() {
     expect(find.text('Check in'), findsNothing);
     expect(find.text('Send M-Pesa prompt'), findsNothing);
   });
+
+  testWidgets(
+    '7. unit month screen shows no action buttons on an imported night',
+    (tester) async {
+      final cal = {
+        'data': {
+          'units': [_unit('u1', '401', 'Quiet 1BR retreat', 'p1')],
+          'items': [
+            {
+              'id': 'ext-1',
+              'unitId': 'u1',
+              'listingId': 'l-u1',
+              'kind': 'EXTERNAL',
+              'status': 'CONFIRMED',
+              'checkIn': today,
+              'checkOut': addDays(today, 3),
+              'channel': 'AIRBNB',
+              'hostNote': 'Airbnb',
+            },
+          ],
+        },
+      };
+      final adapter = FakeAdapter({'GET /host/bookings/calendar': (_) => cal});
+      await pumpScreen(
+        tester,
+        const UnitMonthScreen(unitId: 'u1'),
+        adapter: adapter,
+        permissions: _owner,
+        orgKind: 'HOST',
+      );
+
+      await _scrollTo(tester, find.text('Booked on Airbnb'));
+      expect(
+        find.textContaining('Change or cancel it on Airbnb'),
+        findsOneWidget,
+      );
+      expect(find.text('Check in'), findsNothing);
+      expect(find.text('Check out'), findsNothing);
+      expect(find.text('Open booking'), findsNothing);
+      expect(find.text('Unblock'), findsNothing);
+      expect(find.text('Send M-Pesa prompt'), findsNothing);
+    },
+  );
 }

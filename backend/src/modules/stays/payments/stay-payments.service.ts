@@ -17,7 +17,11 @@ import { StkService } from '../../mpesa/stk.service.js';
 import { NotificationsService } from '../../notifications/notifications.service.js';
 import { nextCode } from '../../portfolio/codes.js';
 import { propertyScope } from '../../portfolio/property-scope.js';
-import { BookingsService, isOverlapConstraintError } from '../bookings/bookings.service.js';
+import {
+  assertStay,
+  BookingsService,
+  isOverlapConstraintError,
+} from '../bookings/bookings.service.js';
 import { GuestNoticesService } from '../notices/guest-notices.service.js';
 import { assertHostOrg } from '../host-org.js';
 import { parseWholeShillings } from '../listings/listings.service.js';
@@ -272,6 +276,7 @@ export class StayPaymentsService {
     if (!booking) {
       throw AppError.notFound('Booking');
     }
+    assertStay(booking);
 
     const amount = parseWholeShillings(dto.amount, 'amount');
     const receivedAt = parseReceivedAt(dto.receivedAt);
@@ -405,6 +410,7 @@ export class StayPaymentsService {
     if (!booking) {
       throw AppError.notFound('Booking');
     }
+    assertStay(booking);
 
     const amount = parseWholeShillings(dto.amount, 'amount');
     const receivedAt = parseReceivedAt(dto.receivedAt);
@@ -534,6 +540,7 @@ export class StayPaymentsService {
     if (!booking) {
       throw AppError.notFound('Booking');
     }
+    assertStay(booking);
 
     const netPaid = booking.amountPaid - booking.amountRefunded;
     const defaultAmount =

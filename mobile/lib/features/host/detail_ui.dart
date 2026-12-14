@@ -705,3 +705,33 @@ class _NavySearchFieldState extends State<NavySearchField> {
     );
   }
 }
+
+/// Asks the host to confirm before marking a stay as a no-show (shared by Today and booking detail).
+Future<bool> confirmNoShow(
+  BuildContext context, {
+  required String code,
+  String? guestName,
+}) async {
+  final trimmed = guestName?.trim() ?? '';
+  final guest = trimmed.isNotEmpty ? trimmed : 'this guest';
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text('Mark $guest as a no-show?'),
+      content: Text(
+        "$code closes and its nights become free to book. This can't be undone.",
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(ctx).pop(true),
+          child: const Text('Mark no-show'),
+        ),
+      ],
+    ),
+  );
+  return ok == true;
+}

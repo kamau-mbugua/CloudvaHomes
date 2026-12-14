@@ -13,6 +13,7 @@ import '../../core/widgets/common.dart';
 import 'booking_view.dart';
 import 'detail_ui.dart';
 import 'host_api.dart';
+import 'host_dashboard.dart' show channelLabel, stayRange;
 import 'host_models.dart';
 import 'payment_sheet.dart';
 
@@ -33,9 +34,23 @@ class BookingDetailScreen extends ConsumerStatefulWidget {
 
 class _BookingDetailScreenState extends ConsumerState<BookingDetailScreen> {
   bool _busy = false;
+  String? _dismissingConflictId;
   bool _priceOpen = true;
 
   void _reload() => ref.invalidate(hostBookingDetailProvider(widget.bookingId));
+
+  Future<void> _dismissConflict(String eventId) async {
+    setState(() => _dismissingConflictId = eventId);
+    try {
+      await ref.read(hostApiProvider).dismissConflict(eventId);
+      ref.invalidate(hostBookingDetailProvider(widget.bookingId));
+      if (mounted) showMessage(context, 'Marked as not a double booking.');
+    } catch (e) {
+      if (mounted) showMessage(context, messageOf(e));
+    } finally {
+      if (mounted) setState(() => _dismissingConflictId = null);
+    }
+  }
 
   Future<void> _runAction(String action, {Map<String, Object?>? body}) async {
     setState(() => _busy = true);
@@ -217,7 +232,12 @@ class _BookingDetailScreenState extends ConsumerState<BookingDetailScreen> {
       case BookingAct.checkOut:
         await _runAction('check-out');
       case BookingAct.noShow:
-        await _runAction('no-show');
+        final ok = await confirmNoShow(
+          context,
+          code: b.code,
+          guestName: b.guestName,
+        );
+        if (ok && mounted) await _runAction('no-show');
       case BookingAct.mpesa:
         await showHostMpesaPromptSheet(
           context,
@@ -321,6 +341,8 @@ class _BookingDetailScreenState extends ConsumerState<BookingDetailScreen> {
               ],
             ),
       children: [
+        for (final c in b.calendarConflicts)
+          _conflictBanner(c, canUpdate: can('bookings:update')),
         if (b.hasMoney) _moneyCard(b, acts, run),
         _guestCard(b, can),
         if ((b.guestNote?.trim().isNotEmpty ?? false) ||
@@ -338,6 +360,48 @@ class _BookingDetailScreenState extends ConsumerState<BookingDetailScreen> {
         if (b.hasMoney && b.lines.isNotEmpty) _priceCard(b),
         _historyCard(b, canSend),
       ],
+    );
+  }
+
+  Widget _conflictBanner(HostCalendarConflict c, {required bool canUpdate}) {
+    final ch = channelLabel(c.channel);
+    final range = c.checkIn.isNotEmpty && c.checkOut.isNotEmpty
+        ? stayRange(c.checkIn, c.checkOut)
+        : '';
+    final saving = _dismissingConflictId == c.id;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFDECEA),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFF5B5B0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            "Possible double booking: $ch has this unit booked $range. "
+            "Check both bookings and cancel one where it was made. "
+            "If it's this same stay, tap Not a double booking.",
+            style: const TextStyle(
+              color: Color(0xFFB42318),
+              fontSize: 13.5,
+              height: 1.35,
+            ),
+          ),
+          if (canUpdate) ...[
+            const SizedBox(height: 10),
+            OutlinedButton(
+              onPressed: saving || _busy ? null : () => _dismissConflict(c.id),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFFB42318),
+                side: const BorderSide(color: Color(0xFFB42318)),
+              ),
+              child: Text(saving ? 'Saving…' : 'Not a double booking'),
+            ),
+          ],
+        ],
+      ),
     );
   }
 

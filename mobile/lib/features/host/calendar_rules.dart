@@ -1,5 +1,5 @@
 import '../../core/money.dart';
-import 'host_dashboard.dart' show longDate, plural, shortDay;
+import 'host_dashboard.dart' show channelLabel, longDate, plural, shortDay;
 
 /// A unit on the host calendar (`GET /host/bookings/calendar` → `units`).
 class CalUnit {
@@ -50,13 +50,14 @@ class CalItem {
     this.guestName,
     this.code,
     this.reason,
+    this.channel,
     this.listingId,
     this.totalCents,
     this.paidCents,
     this.owedCents,
   });
 
-  final String kind; // BOOKING | BLOCK
+  final String kind; // BOOKING | BLOCK | EXTERNAL
   final String id;
   final String unitId;
 
@@ -69,6 +70,7 @@ class CalItem {
   final String? guestName;
   final String? code;
   final String? reason;
+  final String? channel;
   final String? listingId;
 
   /// Money is only sent to callers who can see it.
@@ -77,11 +79,16 @@ class CalItem {
   final int? owedCents;
 
   /// Parses an item from `GET /host/bookings/calendar`. The API sends `kind` as
-  /// `STAY | BLOCK`, dates as `checkIn`/`checkOut` and the block note as `hostNote`.
+  /// `STAY | BLOCK | EXTERNAL`, dates as `checkIn`/`checkOut` and the block note as `hostNote`.
   factory CalItem.fromJson(Map<String, dynamic> j) {
     int? cents(Object? v) => v is String ? int.tryParse(v) : null;
+    final rawKind = j['kind'] as String?;
     return CalItem(
-      kind: j['kind'] == 'BLOCK' ? 'BLOCK' : 'BOOKING',
+      kind: rawKind == 'BLOCK'
+          ? 'BLOCK'
+          : rawKind == 'EXTERNAL'
+          ? 'EXTERNAL'
+          : 'BOOKING',
       id: (j['id'] as String?) ?? '',
       unitId: (j['unitId'] as String?) ?? '',
       from: (j['checkIn'] as String?) ?? '',
@@ -90,6 +97,7 @@ class CalItem {
       guestName: j['guestName'] as String?,
       code: j['code'] as String?,
       reason: j['hostNote'] as String?,
+      channel: j['channel'] as String?,
       listingId: j['listingId'] as String?,
       totalCents: cents(j['total']),
       paidCents: cents(j['paid']),
@@ -170,7 +178,7 @@ bool takesNight(CalItem it, String date, String today) =>
 enum SpanKind { checkedIn, confirmed, request, blocked, overdue, past }
 
 SpanKind spanKind(CalItem it, String today) {
-  if (it.kind == 'BLOCK') return SpanKind.blocked;
+  if (it.kind == 'BLOCK' || it.kind == 'EXTERNAL') return SpanKind.blocked;
   if (isOverdue(it, today)) return SpanKind.overdue;
   return switch (it.status) {
     'CHECKED_IN' => SpanKind.checkedIn,
@@ -233,7 +241,11 @@ List<CalSpan> rowSpans(List<String> days, List<CalItem> items, String today) {
     final guest = it.guestName ?? 'Guest';
     final label = switch (kind) {
       SpanKind.blocked =>
-        (it.reason?.trim().isNotEmpty ?? false) ? it.reason!.trim() : 'Blocked',
+        (it.reason?.trim().isNotEmpty ?? false)
+            ? it.reason!.trim()
+            : it.kind == 'EXTERNAL'
+            ? channelLabel(it.channel)
+            : 'Blocked',
       SpanKind.overdue => 'Late',
       SpanKind.request when it.status == 'REQUESTED' => 'Request',
       _ => endCol - startCol < 2 ? shortName(guest) : guest,
@@ -294,6 +306,12 @@ bool arrivingToday(List<CalItem> items, String today) => items.any(
     if (it.kind == 'BLOCK') {
       return (text: 'Blocked until ${_dayMonth(it.to)}', tone: 'block');
     }
+    if (it.kind == 'EXTERNAL') {
+      return (
+        text: 'Booked on ${channelLabel(it.channel)} until ${_dayMonth(it.to)}',
+        tone: 'block',
+      );
+    }
     if (it.status == 'REQUESTED') continue;
     return (
       text: '${it.guestName ?? 'A guest'} until ${_dayMonth(it.to)}',
@@ -308,6 +326,13 @@ bool arrivingToday(List<CalItem> items, String today) => items.any(
     return (text: 'Free tonight · nothing booked', tone: 'free');
   }
   final n = next.first;
+  if (n.kind == 'EXTERNAL') {
+    return (
+      text:
+          'Free tonight · ${channelLabel(n.channel)} booking from ${_dayMonth(n.from)}',
+      tone: 'free',
+    );
+  }
   final what = n.kind == 'BLOCK'
       ? 'blocked from'
       : n.status == 'REQUESTED'
@@ -370,7 +395,7 @@ List<List<String>> monthWeeks(String month) {
       if (!(it.from.compareTo(night) <= 0 && night.compareTo(it.to) < 0)) {
         continue;
       }
-      if (it.kind == 'BLOCK') {
+      if (it.kind == 'BLOCK' || it.kind == 'EXTERNAL') {
         blocked++;
         break;
       }
@@ -455,6 +480,19 @@ DayInfo dayInfo(String date, List<CalItem> items, CalUnit unit, String today) {
           'Blocked by you${why != null && why.isNotEmpty ? ': $why' : ''}, '
           '${_dayMonth(it.from)} to ${_dayMonth(it.to)}. Guests cannot book these nights.',
       actions: const [DayAction.unblock],
+      item: it,
+    );
+  }
+  if (it.kind == 'EXTERNAL') {
+    final ch = channelLabel(it.channel);
+    return DayInfo(
+      title: title,
+      pill: 'Booked on $ch',
+      tone: 'grey',
+      text:
+          'Booked on $ch, ${_dayMonth(it.from)} to ${_dayMonth(it.to)}. '
+          'Change or cancel it on $ch. KodiHQ updates at the next sync.',
+      actions: const [],
       item: it,
     );
   }

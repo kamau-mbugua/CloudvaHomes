@@ -584,6 +584,28 @@ class HostStayReceipt {
   }
 }
 
+class HostCalendarConflict {
+  const HostCalendarConflict({
+    required this.id,
+    required this.channel,
+    required this.checkIn,
+    required this.checkOut,
+  });
+
+  final String id;
+  final String channel;
+  final String checkIn;
+  final String checkOut;
+
+  factory HostCalendarConflict.fromJson(Map<String, dynamic> j) =>
+      HostCalendarConflict(
+        id: (j['id'] as String?) ?? '',
+        channel: (j['channel'] as String?) ?? '',
+        checkIn: (j['checkIn'] as String?) ?? '',
+        checkOut: (j['checkOut'] as String?) ?? '',
+      );
+}
+
 class HostBooking {
   const HostBooking({
     required this.id,
@@ -633,6 +655,7 @@ class HostBooking {
     this.requestExpiresAt,
     this.guestStayNumber,
     this.activity = const [],
+    this.calendarConflicts = const [],
   });
 
   final String id;
@@ -693,6 +716,9 @@ class HostBooking {
   /// Staff changes to the booking (detail only): action is create | confirmed | declined |
   /// checked_in | completed | cancelled | no_show | balance_written_off.
   final List<({String action, String at, String? by})> activity;
+
+  /// Open external-calendar double-booking conflicts on this stay (detail only).
+  final List<HostCalendarConflict> calendarConflicts;
 
   bool get hasMoney => totalCents != null;
 
@@ -773,6 +799,10 @@ class HostBooking {
               at: (a['at'] as String?) ?? '',
               by: a['by'] as String?,
             ),
+      ],
+      calendarConflicts: [
+        for (final c in (j['calendarConflicts'] as List? ?? const []))
+          if (c is Map<String, dynamic>) HostCalendarConflict.fromJson(c),
       ],
     );
   }

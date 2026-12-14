@@ -9,6 +9,7 @@ import '../../core/auth/session_controller.dart';
 import '../../core/money.dart';
 import '../../core/theme.dart';
 import '../../core/widgets/common.dart';
+import 'detail_ui.dart';
 import 'host_api.dart';
 import 'host_dashboard.dart';
 import 'host_shell.dart';
@@ -65,16 +66,22 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
     }
   }
 
-  Future<void> _needAction(String bookingId, String action) async {
+  Future<void> _needAction(DashRow booking, String action) async {
     switch (action) {
       case 'check-out':
+        await _act(booking.id, action);
       case 'no-show':
-        await _act(bookingId, action);
+        final ok = await confirmNoShow(
+          context,
+          code: booking.code,
+          guestName: booking.guestName,
+        );
+        if (ok && mounted) await _act(booking.id, action);
       case 'open-cleaning':
         await context.push('/host/cleaning');
         if (mounted) _refresh();
       default:
-        await _openBooking(bookingId);
+        await _openBooking(booking.id);
     }
   }
 
@@ -245,7 +252,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                             busy: _busyId == n.booking.id,
                             canUpdate: can('bookings:update'),
                             onAction: (action) =>
-                                _needAction(n.booking.id, action),
+                                _needAction(n.booking, action),
                           ),
                       const SizedBox(height: 24),
                       const _SectionTitle('Today'),
@@ -614,10 +621,12 @@ class _NeedCard extends StatelessWidget {
     final action = needsUpdate && !canUpdate ? 'open-booking' : v.action;
     final label = needsUpdate && !canUpdate ? 'Open' : v.label;
     final icon = switch (need.kind) {
+      'DOUBLE_BOOKING' => Icons.report_outlined,
       'OVERDUE_CHECKOUT' => Icons.warning_amber_rounded,
       'UNIT_NOT_READY' => Icons.schedule,
       'REQUEST' => Icons.chat_bubble_outline,
-      _ => Icons.person_off_outlined,
+      'NEVER_ARRIVED' => Icons.person_off_outlined,
+      _ => Icons.info_outline,
     };
     return Card(
       margin: const EdgeInsets.only(bottom: 10),

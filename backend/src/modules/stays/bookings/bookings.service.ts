@@ -78,6 +78,15 @@ export const BOOKING_INCLUDE = {
   payments: { orderBy: { createdAt: 'asc' as const } },
 } satisfies Prisma.BookingInclude;
 
+export function assertStay(booking: { kind: string }): void {
+  if (booking.kind !== 'STAY') {
+    throw AppError.conflict(
+      "This isn't a guest stay. Blocks from other calendars change on that calendar's site, and your own blocks are removed with Unblock.",
+      'NOT_A_STAY',
+    );
+  }
+}
+
 export function isOverlapConstraintError(e: unknown): boolean {
   if (!e) return false;
   const msg = e instanceof Error ? e.message : typeof e === 'string' ? e : '';
@@ -577,6 +586,7 @@ export class BookingsService {
     if (!existing) {
       throw AppError.notFound('Booking');
     }
+    assertStay(existing);
 
     const nextStatus: BookingStatus = existing.dueNow > 0n ? 'HELD' : 'CONFIRMED';
     const holdExpiresAt = nextStatus === 'HELD' ? new Date(Date.now() + HOLD_TTL_MS) : null;
@@ -606,6 +616,7 @@ export class BookingsService {
     if (!existing) {
       throw AppError.notFound('Booking');
     }
+    assertStay(existing);
 
     const updated = await this.move(id, 'DECLINED', {
       userId: ctx.userId,
@@ -631,6 +642,7 @@ export class BookingsService {
     if (!existing) {
       throw AppError.notFound('Booking');
     }
+    assertStay(existing);
     // A guest arrives on a night of their stay: not before the check-in day, not once it is over.
     if (existing.status === 'CONFIRMED') {
       const checkIn = formatDateOnly(existing.checkIn);
@@ -668,6 +680,7 @@ export class BookingsService {
     if (!existing) {
       throw AppError.notFound('Booking');
     }
+    assertStay(existing);
     // A guest leaves only once the stay is paid in full (check-in with a balance is allowed).
     if (existing.status === 'CHECKED_IN') {
       const owed = owedOn(existing);
@@ -734,6 +747,7 @@ export class BookingsService {
       if (!existing) {
         throw AppError.notFound('Booking');
       }
+      assertStay(existing);
       if (existing.status !== 'CHECKED_IN') {
         throw AppError.conflict(
           'Only a checked-in stay can have its balance written off.',
@@ -781,6 +795,7 @@ export class BookingsService {
     if (!existing) {
       throw AppError.notFound('Booking');
     }
+    assertStay(existing);
     // A guest can only fail to arrive once their stay has started.
     const checkIn = formatDateOnly(existing.checkIn);
     if (existing.status === 'CONFIRMED' && checkIn > nairobiToday()) {
@@ -809,6 +824,7 @@ export class BookingsService {
     if (!existing) {
       throw AppError.notFound('Booking');
     }
+    assertStay(existing);
 
     const today = nairobiToday();
     const netPaid =

@@ -233,4 +233,207 @@ void main() {
     expect(find.text('Record payment'), findsNothing);
     expect(find.text('New booking'), findsNothing);
   });
+
+  group(
+    'Phase 20 slice 4: double bookings, unknown needs, and no-show confirmation',
+    () {
+      test(
+        '4 & 5. needView and dashboard parser handle DOUBLE_BOOKING, NEVER_ARRIVED and unknown kinds',
+        () {
+          final raw = _dashboard(money: true);
+          final stayRow = _row(
+            id: 'b-db',
+            code: 'BK26120009',
+            stage: 'UPCOMING',
+            status: 'CONFIRMED',
+            guest: 'Amina Hassan',
+            checkIn: '2026-11-24',
+            checkOut: '2026-11-28',
+          );
+          raw['needs'] = [
+            {
+              'kind': 'DOUBLE_BOOKING',
+              'booking': stayRow,
+              'conflict': {
+                'eventId': 'ev-1',
+                'channel': 'AIRBNB',
+                'checkIn': '2026-11-26',
+                'checkOut': '2026-11-30',
+              },
+            },
+            {'kind': 'DOUBLE_BOOKING', 'booking': stayRow},
+            {'kind': 'NEVER_ARRIVED', 'booking': stayRow},
+            {'kind': 'FUTURE_KIND', 'booking': stayRow},
+          ];
+
+          final parsed = HostDashboard.fromJson(raw);
+          expect(parsed.needs, hasLength(4));
+          expect(parsed.needs[0].conflict?.eventId, 'ev-1');
+          expect(parsed.needs[0].conflict?.channel, 'AIRBNB');
+          expect(parsed.needs[0].conflict?.checkIn, '2026-11-26');
+          expect(parsed.needs[0].conflict?.checkOut, '2026-11-30');
+          expect(parsed.needs[1].conflict, isNull);
+
+          final withConflict = needView(parsed.needs[0]);
+          expect(withConflict.tone, 'red');
+          expect(withConflict.title, 'Possible double booking');
+          expect(
+            withConflict.detail,
+            "Airbnb has Sea Breeze Studio booked 26 → 30 Nov, overlapping Amina Hassan's stay (BK26120009, 24 → 28 Nov).",
+          );
+          expect(withConflict.action, 'open-booking');
+          expect(withConflict.label, 'Open booking');
+
+          final withoutConflict = needView(parsed.needs[1]);
+          expect(withoutConflict.tone, 'red');
+          expect(
+            withoutConflict.detail,
+            contains('Another site has Sea Breeze Studio booked 24 → 28 Nov'),
+          );
+          expect(withoutConflict.action, 'open-booking');
+
+          final neverArrived = needView(parsed.needs[2]);
+          expect(neverArrived.tone, 'amber');
+          expect(neverArrived.title, 'Guest never arrived');
+          expect(neverArrived.action, 'no-show');
+          expect(neverArrived.label, 'Mark no-show');
+
+          final unknown = needView(parsed.needs[3]);
+          expect(unknown.tone, 'amber');
+          expect(unknown.title, 'Check this booking');
+          expect(unknown.detail, 'BK26120009, Sea Breeze Studio, 24 → 28 Nov.');
+          expect(unknown.action, 'open-booking');
+          expect(unknown.label, 'Open booking');
+        },
+      );
+
+      testWidgets(
+        '7. Today card for DOUBLE_BOOKING shows Open booking and no Mark no-show',
+        (tester) async {
+          phoneSize(tester);
+          final dash = _dashboard(money: true);
+          final stayRow = _row(
+            id: 'b-db',
+            code: 'BK26120009',
+            stage: 'UPCOMING',
+            status: 'CONFIRMED',
+            guest: 'Amina Hassan',
+            checkIn: '2026-11-24',
+            checkOut: '2026-11-28',
+          );
+          dash['needs'] = [
+            {
+              'kind': 'DOUBLE_BOOKING',
+              'booking': stayRow,
+              'conflict': {
+                'eventId': 'ev-1',
+                'channel': 'AIRBNB',
+                'checkIn': '2026-11-26',
+                'checkOut': '2026-11-30',
+              },
+            },
+          ];
+          final adapter = FakeAdapter({
+            'GET /host/dashboard': (_) => {'data': dash},
+          });
+          await tester.pumpWidget(
+            ProviderScope(
+              overrides: [
+                apiClientProvider.overrideWithValue(fakeApi(adapter)),
+                sessionProvider.overrideWith(
+                  () => FakeSession(
+                    _session(
+                      permissions: const {'bookings:view', 'bookings:update'},
+                    ),
+                  ),
+                ),
+              ],
+              child: const MaterialApp(home: TodayScreen()),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(find.text('Possible double booking'), findsOneWidget);
+          expect(find.text('Open booking'), findsOneWidget);
+          expect(find.text('Mark no-show'), findsNothing);
+        },
+      );
+
+      testWidgets(
+        '8. Today no-show dialog: Cancel sends nothing, Mark no-show sends once, fallback for no guest name',
+        (tester) async {
+          phoneSize(tester);
+          final dash = _dashboard(money: true);
+          final noShowRow = _row(
+            id: 'b-ns',
+            code: 'BK26120010',
+            stage: 'NEVER_ARRIVED',
+            status: 'CONFIRMED',
+            guest: 'Jane Guest',
+            checkIn: '2026-11-20',
+            checkOut: '2026-11-23',
+          );
+          noShowRow['guestName'] = null;
+          dash['needs'] = [
+            {'kind': 'NEVER_ARRIVED', 'booking': noShowRow},
+          ];
+          final adapter = FakeAdapter({
+            'GET /host/dashboard': (_) => {'data': dash},
+            'POST /host/bookings/b-ns/no-show': (_) => {
+              'data': <String, Object?>{},
+            },
+          });
+          await tester.pumpWidget(
+            ProviderScope(
+              overrides: [
+                apiClientProvider.overrideWithValue(fakeApi(adapter)),
+                sessionProvider.overrideWith(
+                  () => FakeSession(
+                    _session(
+                      permissions: const {'bookings:view', 'bookings:update'},
+                    ),
+                  ),
+                ),
+              ],
+              child: const MaterialApp(home: TodayScreen()),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          await tester.ensureVisible(find.text('Mark no-show'));
+          await tester.tap(find.text('Mark no-show'));
+          await tester.pumpAndSettle();
+
+          // Fallback name when guestName is null.
+          expect(find.text('Mark this guest as a no-show?'), findsOneWidget);
+          expect(
+            find.text(
+              "BK26120010 closes and its nights become free to book. This can't be undone.",
+            ),
+            findsOneWidget,
+          );
+
+          // Cancel sends nothing.
+          await tester.tap(find.text('Cancel'));
+          await tester.pumpAndSettle();
+          expect(adapter.sent('POST', '/host/bookings/b-ns/no-show'), isEmpty);
+
+          // Confirm sends no-show once.
+          await tester.tap(find.text('Mark no-show'));
+          await tester.pumpAndSettle();
+          await tester.tap(
+            find.descendant(
+              of: find.byType(AlertDialog),
+              matching: find.text('Mark no-show'),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(
+            adapter.sent('POST', '/host/bookings/b-ns/no-show'),
+            hasLength(1),
+          );
+        },
+      );
+    },
+  );
 }

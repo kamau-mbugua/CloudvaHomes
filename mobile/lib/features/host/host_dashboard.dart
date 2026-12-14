@@ -1,5 +1,17 @@
 import '../../core/money.dart';
 
+/// Channel names shared between the Today dashboard, the calendar, and the booking screen.
+const calendarChannelLabels = <String, String>{
+  'AIRBNB': 'Airbnb',
+  'BOOKING_COM': 'Booking.com',
+  'VRBO': 'Vrbo',
+  'OTHER': 'Other',
+};
+
+/// Human-readable channel name, or "Another site" when missing or unknown.
+String channelLabel(String? channel) =>
+    (channel != null ? calendarChannelLabels[channel] : null) ?? 'Another site';
+
 /// `GET /host/dashboard`: everything on the host's Today tab. Money comes as minor-unit strings
 /// and is only present when the caller holds `stay-payments:view`.
 class DashRow {
@@ -65,12 +77,34 @@ class DashRow {
   }
 }
 
-class DashNeed {
-  const DashNeed({required this.kind, required this.booking});
+class DashNeedConflict {
+  const DashNeedConflict({
+    required this.eventId,
+    required this.channel,
+    required this.checkIn,
+    required this.checkOut,
+  });
 
-  /// OVERDUE_CHECKOUT | UNIT_NOT_READY | REQUEST | NEVER_ARRIVED
+  final String eventId;
+  final String channel;
+  final String checkIn;
+  final String checkOut;
+
+  factory DashNeedConflict.fromJson(Map<String, dynamic> j) => DashNeedConflict(
+    eventId: j['eventId'] as String? ?? '',
+    channel: j['channel'] as String? ?? '',
+    checkIn: j['checkIn'] as String? ?? '',
+    checkOut: j['checkOut'] as String? ?? '',
+  );
+}
+
+class DashNeed {
+  const DashNeed({required this.kind, required this.booking, this.conflict});
+
+  /// DOUBLE_BOOKING | OVERDUE_CHECKOUT | UNIT_NOT_READY | REQUEST | NEVER_ARRIVED
   final String kind;
   final DashRow booking;
+  final DashNeedConflict? conflict;
 }
 
 class DashMoney {
@@ -160,6 +194,11 @@ class HostDashboard {
             DashNeed(
               kind: n['kind'] as String? ?? '',
               booking: DashRow.fromJson(n['booking'] as Map<String, dynamic>),
+              conflict: n['conflict'] is Map<String, dynamic>
+                  ? DashNeedConflict.fromJson(
+                      n['conflict'] as Map<String, dynamic>,
+                    )
+                  : null,
             ),
       ],
       nights: [
@@ -281,6 +320,22 @@ needView(DashNeed n) {
   final r = n.booking;
   final guest = r.guestName ?? 'The guest';
   switch (n.kind) {
+    case 'DOUBLE_BOOKING':
+      final c = n.conflict;
+      final channel = channelLabel(c?.channel);
+      final conflictRange =
+          c != null && c.checkIn.isNotEmpty && c.checkOut.isNotEmpty
+          ? stayRange(c.checkIn, c.checkOut)
+          : stayRange(r.checkIn, r.checkOut);
+      return (
+        tone: 'red',
+        title: 'Possible double booking',
+        detail:
+            "$channel has ${r.unitTitle} booked $conflictRange, "
+            "overlapping $guest's stay (${r.code}, ${stayRange(r.checkIn, r.checkOut)}).",
+        action: 'open-booking',
+        label: 'Open booking',
+      );
     case 'OVERDUE_CHECKOUT':
       return (
         tone: 'red',
@@ -309,7 +364,7 @@ needView(DashNeed n) {
         action: 'open-booking',
         label: 'Review',
       );
-    default:
+    case 'NEVER_ARRIVED':
       return (
         tone: 'amber',
         title: 'Guest never arrived',
@@ -317,6 +372,15 @@ needView(DashNeed n) {
             '${r.code}, ${r.unitTitle}, ${stayRange(r.checkIn, r.checkOut)}. Still marked confirmed.',
         action: 'no-show',
         label: 'Mark no-show',
+      );
+    default:
+      return (
+        tone: 'amber',
+        title: 'Check this booking',
+        detail:
+            '${r.code}, ${r.unitTitle}, ${stayRange(r.checkIn, r.checkOut)}.',
+        action: 'open-booking',
+        label: 'Open booking',
       );
   }
 }

@@ -384,4 +384,72 @@ void main() {
       );
     });
   });
+
+  group('6. imported blocks (EXTERNAL)', () {
+    test(
+      'CalItem.fromJson keeps EXTERNAL and channel, spanKind is blocked, tallies and unitLine/dayInfo treat it as an imported block',
+      () {
+        final airbnb = CalItem.fromJson({
+          'id': 'ext-1',
+          'unitId': 'u1',
+          'kind': 'EXTERNAL',
+          'status': 'CONFIRMED',
+          'checkIn': today,
+          'checkOut': '2026-11-24',
+          'channel': 'AIRBNB',
+          'hostNote': 'Airbnb — Reserved',
+        });
+        expect(airbnb.kind, 'EXTERNAL');
+        expect(airbnb.channel, 'AIRBNB');
+        expect(spanKind(airbnb, today), SpanKind.blocked);
+
+        final info = dayInfo(today, [airbnb], unit, today);
+        expect(info.pill, 'Booked on Airbnb');
+        expect(info.tone, 'grey');
+        expect(
+          info.text,
+          'Booked on Airbnb, 21 Nov to 24 Nov. Change or cancel it on Airbnb. KodiHQ updates at the next sync.',
+        );
+        expect(info.actions, isEmpty);
+        expect(info.item, same(airbnb));
+
+        // freeTonight false while taking tonight; arrivingToday false; bookedNights ignores it.
+        expect(freeTonight([airbnb], today), isFalse);
+        expect(arrivingToday([airbnb], today), isFalse);
+        expect(bookedNights([airbnb], today, 7, today), 0);
+
+        final stats = monthStats('2026-11', [airbnb], today);
+        expect(stats.booked, 0);
+
+        // unitLine: taking tonight and upcoming next item.
+        final bcomTonight = CalItem.fromJson({
+          'id': 'ext-2',
+          'unitId': 'u1',
+          'kind': 'EXTERNAL',
+          'status': 'CONFIRMED',
+          'checkIn': today,
+          'checkOut': '2026-11-25',
+          'channel': 'BOOKING_COM',
+        });
+        expect(unitLine([bcomTonight], today), (
+          text: 'Booked on Booking.com until 25 Nov',
+          tone: 'block',
+        ));
+
+        final bcomLater = CalItem.fromJson({
+          'id': 'ext-3',
+          'unitId': 'u1',
+          'kind': 'EXTERNAL',
+          'status': 'CONFIRMED',
+          'checkIn': '2026-11-26',
+          'checkOut': '2026-11-29',
+          'channel': 'BOOKING_COM',
+        });
+        expect(unitLine([bcomLater], today), (
+          text: 'Free tonight · Booking.com booking from 26 Nov',
+          tone: 'free',
+        ));
+      },
+    );
+  });
 }

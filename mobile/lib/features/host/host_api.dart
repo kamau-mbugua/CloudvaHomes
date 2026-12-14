@@ -328,6 +328,13 @@ class HostApi {
     return HostBooking.fromJson(res['data'] as Map<String, dynamic>);
   }
 
+  Future<void> dismissConflict(String eventId) async {
+    await _api.post(
+      '/host/calendar-conflicts/$eventId/dismiss',
+      body: const {},
+    );
+  }
+
   Future<({int suggestedRefundCents, HostBooking? booking})> cancelBooking(
     String id, {
     required bool dryRun,
