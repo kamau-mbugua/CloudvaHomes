@@ -612,7 +612,13 @@ status; iCal covers most hosts.
   - **Open conflicts** show first under "Needs you" and on the booking's page.
   - **A link per channel:** the export takes `?skip=<feedId>`, so each channel can be given a
     link without its own bookings.
-- [ ] Feed health and failure alerts.
+- [x] Feed health and failure alerts. *Done 2026-12-14 (slice 3):*
+  - **Each feed** shows its last sync, its last error, "Failing since …", and how many events
+    it has.
+  - **After 6 hours of failures**, staff with `listings:update` on the property get one in-app
+    notice and push, and the feed shows under "Needs you" until it syncs again.
+  - **After 7 days** the job stops checking it (paused). "Sync now" unpauses it if it works,
+    and saving the feed starts it over.
 
 ---
 
