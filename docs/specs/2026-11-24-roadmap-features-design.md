@@ -601,7 +601,17 @@ status; iCal covers most hosts.
     every sync (conflict alerts are slice 2).
   - **External blocks** show on the calendar with the channel's name, can't be changed in the
     app, are in the export as "Not available", and count as blocked nights.
-- [ ] Conflict flags and host alerts.
+- [x] Conflict flags and host alerts. *Done 2026-12-14 (slice 2):*
+  - **A conflict:** an imported event that overlaps a requested, confirmed or checked-in stay
+    is kept without a block and flagged with that stay. KodiHQ never cancels the stay.
+  - **Alerts, once per conflict:** staff with `bookings:update` on the property get an in-app
+    notice and push, and an SMS unless the event is inside the stay's dates (most likely
+    KodiHQ's own booking echoed back).
+  - **"Not a double booking"** (audited) closes it until the event's dates change. Once the
+    stay is cancelled, the next sync blocks the dates and the conflict closes.
+  - **Open conflicts** show first under "Needs you" and on the booking's page.
+  - **A link per channel:** the export takes `?skip=<feedId>`, so each channel can be given a
+    link without its own bookings.
 - [ ] Feed health and failure alerts.
 
 ---
