@@ -619,6 +619,15 @@ status; iCal covers most hosts.
     notice and push, and the feed shows under "Needs you" until it syncs again.
   - **After 7 days** the job stops checking it (paused). "Sync now" unpauses it if it works,
     and saving the feed starts it over.
+- [x] Mobile fixes for imported blocks and double bookings. *Done 2026-12-14 (slice 4):*
+  - **Blocks aren't stays:** check-in, check-out, no-show, cancel, accept, decline, write-off,
+    payments, refunds and M-Pesa prompts on a block (imported or the host's own) get 409
+    `NOT_A_STAY`. This also protects app builds already installed.
+  - **The app:** a double booking shows as "Possible double booking" with "Open booking", and
+    any unknown "Needs you" kind opens the booking rather than offering a no-show. Imported
+    blocks show as "Booked on {Channel}" with no actions. The booking screen shows the
+    conflict banner with "Not a double booking", and a no-show asks for confirmation first.
+    These reach hosts with the next app release.
 
 ---
 
