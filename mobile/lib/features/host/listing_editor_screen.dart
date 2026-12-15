@@ -12,6 +12,7 @@ import '../staff/staff_widgets.dart';
 import 'detail_ui.dart' show DetailCard;
 import 'host_api.dart';
 import 'host_models.dart';
+import 'host_setup.dart';
 import 'listing_photo.dart';
 import 'listing_reviews_card.dart';
 import 'listing_view.dart';
@@ -585,6 +586,23 @@ class _ListingEditorScreenState extends ConsumerState<ListingEditorScreen> {
                 const SizedBox(height: 14),
                 _liveCard(canEdit),
                 if (!_isNew) ...[
+                  if (can(ref, 'listings:update')) ...[
+                    const SizedBox(height: 14),
+                    CalendarLinkCard(listingId: widget.listingId!),
+                  ],
+                  if (can(ref, 'listings:view')) ...[
+                    const SizedBox(height: 14),
+                    CalendarFeedsCard(
+                      listingId: widget.listingId!,
+                      canUpdate: can(ref, 'listings:update'),
+                    ),
+                    const SizedBox(height: 14),
+                    SpecialPricesCard(
+                      specialPrices: _loaded?.specialPrices ?? const [],
+                    ),
+                    const SizedBox(height: 14),
+                    SeasonsCard(seasons: _loaded?.seasons ?? const []),
+                  ],
                   const SizedBox(height: 14),
                   ListingReviewsCard(listingId: widget.listingId!),
                 ],

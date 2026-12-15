@@ -360,6 +360,47 @@ class SpecialPrice {
   );
 }
 
+class SeasonRule {
+  const SeasonRule({
+    required this.id,
+    required this.name,
+    required this.fromDay,
+    required this.toDay,
+    this.nightlyPrice,
+    this.adjustBps,
+    this.minNights,
+    this.maxNights,
+    this.checkInDays = const [],
+  });
+
+  final String id;
+  final String name;
+  final String fromDay;
+  final String toDay;
+  final int? nightlyPrice;
+  final int? adjustBps;
+  final int? minNights;
+  final int? maxNights;
+  final List<int> checkInDays;
+
+  factory SeasonRule.fromJson(Map<String, dynamic> j) => SeasonRule(
+    id: (j['id'] as String?) ?? '',
+    name: (j['name'] as String?) ?? '',
+    fromDay: (j['fromDay'] as String?) ?? '',
+    toDay: (j['toDay'] as String?) ?? '',
+    nightlyPrice: j['nightlyPrice'] == null
+        ? null
+        : hostMinorToInt(j['nightlyPrice']),
+    adjustBps: (j['adjustBps'] as num?)?.toInt(),
+    minNights: (j['minNights'] as num?)?.toInt(),
+    maxNights: (j['maxNights'] as num?)?.toInt(),
+    checkInDays: [
+      for (final d in (j['checkInDays'] as List? ?? const []))
+        if (d is num) d.toInt(),
+    ],
+  );
+}
+
 class HostListing {
   const HostListing({
     required this.id,
@@ -391,6 +432,7 @@ class HostListing {
     this.coverUploadId,
     required this.photos,
     required this.specialPrices,
+    this.seasons = const [],
   });
 
   final String id;
@@ -426,6 +468,7 @@ class HostListing {
   final String? coverUploadId;
   final List<ListingPhoto> photos;
   final List<SpecialPrice> specialPrices;
+  final List<SeasonRule> seasons;
 
   int get nightlyPriceCents => hostMinorToInt(nightlyPrice);
 
@@ -471,6 +514,10 @@ class HostListing {
       specialPrices: [
         for (final sp in (j['specialPrices'] as List? ?? const []))
           if (sp is Map<String, dynamic>) SpecialPrice.fromJson(sp),
+      ],
+      seasons: [
+        for (final s in (j['seasons'] as List? ?? const []))
+          if (s is Map<String, dynamic>) SeasonRule.fromJson(s),
       ],
     );
   }

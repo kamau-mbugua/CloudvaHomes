@@ -73,6 +73,13 @@ class HostMoreScreen extends ConsumerWidget {
               subtitle: 'Web address, booking rules and contact details',
               onTap: () => context.push('/host/site'),
             ),
+          if (can(ref, 'listings:view'))
+            (
+              icon: Icons.local_offer_outlined,
+              title: 'Promo codes',
+              subtitle: 'Discount codes guests enter on your booking site',
+              onTap: () => context.push('/host/promo-codes'),
+            ),
           if (can(ref, 'settings:view'))
             (
               icon: Icons.workspace_premium_outlined,

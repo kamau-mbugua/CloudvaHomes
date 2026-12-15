@@ -14,6 +14,7 @@ import 'guests_screen.dart';
 import 'host_more_screen.dart';
 import 'host_receipts_screen.dart';
 import 'host_reports_screen.dart';
+import 'host_setup.dart';
 import 'host_shell.dart';
 import 'listing_editor_screen.dart';
 import 'listings_screen.dart';
@@ -106,6 +107,10 @@ List<RouteBase> hostRoutes() => [
   GoRoute(path: '/host/sms', builder: (_, _) => const SmsScreen()),
   GoRoute(path: '/host/cleaning', builder: (_, _) => const CleaningScreen()),
   GoRoute(path: '/host/guests', builder: (_, _) => const GuestsScreen()),
+  GoRoute(
+    path: '/host/promo-codes',
+    builder: (_, _) => const PromoCodesScreen(),
+  ),
   GoRoute(
     path: '/host/guests/:guestId',
     builder: (_, state) =>
