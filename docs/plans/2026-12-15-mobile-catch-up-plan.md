@@ -60,7 +60,8 @@ too.
    *Split on 2026-12-15:* the staff side alone is too big for one brief.
    - **3a, staff work orders** and the "Assign vendor" fix:
      `docs/plans/2026-12-15-mobile-catch-up-slice-3a-staff-work-orders.md`.
-   - **3b, tenants and owners:** repair progress and ratings, and owner approvals.
+   - **3b, tenants and owners:** repair progress and ratings, and owner approvals:
+     `docs/plans/2026-12-15-mobile-catch-up-slice-3b-tenant-repairs-owner-approvals.md`.
 4. **Guest reviews for hosts.** Read reviews, reply, rate guests, and see the pre-arrival form
    and its ID photos.
 5. **Leases.** Lease signing and renewal links (`/l/…`, `/o/…`) open from the app, and staff
