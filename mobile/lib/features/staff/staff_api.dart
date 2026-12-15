@@ -14,6 +14,7 @@ import '../../core/providers.dart';
 import '../../core/widgets/stk_sheet.dart';
 import 'staff_models.dart';
 import 'inspections.dart';
+import 'tenants/lease_status.dart' show StaffRenewalOffer, StaffSigningRequest;
 
 /// Every staff-mode call, with the exact paths the web app uses. Unpaged endpoints never
 /// get `pageSize` (the server answers 422).
@@ -676,6 +677,29 @@ class StaffApi {
 
   Future<Json> markViewingNoShow(String id) async =>
       _data(await _api.post('/viewings/$id/no-show', body: const {}));
+
+  // ── lease signing & renewal offers (phase 17)
+  Future<List<StaffSigningRequest>> signingRequests(String tenancyId) async => [
+    for (final r in _rows(
+      await _api.get('/tenancies/$tenancyId/signature-requests'),
+    ))
+      StaffSigningRequest.fromJson(r),
+  ];
+
+  Future<List<StaffRenewalOffer>> renewalOffers(String tenancyId) async => [
+    for (final r in _rows(
+      await _api.get('/tenancies/$tenancyId/renewal-offers'),
+    ))
+      StaffRenewalOffer.fromJson(r),
+  ];
+
+  Future<bool> resendSigning(String tenancyId, String requestId) async {
+    final res = await _api.post(
+      '/tenancies/$tenancyId/signature-requests/$requestId/resend',
+      body: const <String, Object?>{},
+    );
+    return _data(res)['smsSent'] == true;
+  }
 }
 
 final staffApiProvider = Provider(

@@ -9,6 +9,7 @@ import '../../core/money.dart';
 import '../../core/providers.dart';
 import '../../core/widgets/stk_sheet.dart';
 import 'home_scope.dart';
+import 'lease_links.dart' show TenantRenewalOffer, TenantSigningItem;
 import 'repair_rules.dart';
 
 export '../../core/auth/session_controller.dart' show sessionProvider;
@@ -1025,6 +1026,30 @@ class TenantApi {
   Future<Uint8List> walkInPhoto(String id, String walkInId) => _api.bytes(
     '${_base(id)}/walk-ins/${Uri.encodeComponent(walkInId)}/photo',
   );
+
+  Future<List<TenantSigningItem>> signatureRequests(String id) async {
+    final res = await _api.get('${_base(id)}/signature-requests');
+    final out = <TenantSigningItem>[];
+    for (final raw in (res['data'] as List? ?? const [])) {
+      if (raw is Map<String, dynamic>) {
+        final item = TenantSigningItem.tryFromJson(raw);
+        if (item != null) out.add(item);
+      }
+    }
+    return out;
+  }
+
+  Future<List<TenantRenewalOffer>> renewalOffers(String id) async {
+    final res = await _api.get('${_base(id)}/renewal-offers');
+    final out = <TenantRenewalOffer>[];
+    for (final raw in (res['data'] as List? ?? const [])) {
+      if (raw is Map<String, dynamic>) {
+        final item = TenantRenewalOffer.tryFromJson(raw);
+        if (item != null) out.add(item);
+      }
+    }
+    return out;
+  }
 }
 
 class RepeatScheduleView {

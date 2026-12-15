@@ -8,6 +8,7 @@ import '../dates.dart';
 import '../notifications/push_service.dart';
 import '../providers.dart';
 import '../theme.dart';
+import '../web_pages.dart';
 import 'common.dart';
 
 class AppNotification {
@@ -242,6 +243,19 @@ class _NotificationsSheetState extends ConsumerState<NotificationsSheet> {
       }
     }
     if (!mounted) return;
+    final webPath = webPathForActionUrl(n.actionUrl);
+    if (webPath != null) {
+      final open = ref.read(openWebPageProvider);
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      Navigator.of(context).pop();
+      final ok = await open(Uri.parse(webPageUrl(webPath)));
+      if (!ok) {
+        messenger?.showSnackBar(
+          const SnackBar(content: Text('Couldn’t open the page. Try again.')),
+        );
+      }
+      return;
+    }
     final target = mobileRouteForActionUrl(n.actionUrl);
     if (target != null) {
       final router = GoRouter.maybeOf(context);

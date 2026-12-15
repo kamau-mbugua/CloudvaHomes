@@ -10,6 +10,7 @@ import '../../core/widgets/common.dart';
 import 'dashboard_rules.dart';
 import 'deposit_statement_card.dart';
 import 'home_scope.dart';
+import 'lease_links.dart';
 import 'repair_rules.dart';
 import 'tenant_api.dart';
 import 'tenant_home_screen.dart' show PayWayView, showTenantPaySheet;
@@ -101,6 +102,7 @@ class TenantDashboardScreen extends ConsumerWidget {
         ];
         final rows = toPayByLandlord(o, scope);
         final extras = ref.watch(_extrasProvider).valueOrNull;
+        final leaseLinks = ref.watch(leaseLinksProvider).valueOrNull;
         final statements =
             ref.watch(depositStatementsProvider).valueOrNull ??
             const <HomeStatement>[];
@@ -122,10 +124,23 @@ class TenantDashboardScreen extends ConsumerWidget {
             ref.invalidate(allHomesProvider);
             ref.invalidate(_extrasProvider);
             ref.invalidate(depositStatementsProvider);
+            ref.invalidate(leaseLinksProvider);
           },
           child: ListView(
             padding: const EdgeInsets.all(16),
             children: [
+              if (leaseLinks != null) ...[
+                for (final offer in leaseLinks.offers)
+                  TenantRenewalOfferCard(
+                    key: ValueKey('renewal-offer-${offer.id}'),
+                    offer: offer,
+                  ),
+                for (final req in leaseLinks.signing)
+                  TenantSigningCard(
+                    key: ValueKey('signing-request-${req.id}'),
+                    item: req,
+                  ),
+              ],
               _Hero(o: o, rows: rows, homes: homes),
               if (scope is AllHomes && homes.length > 1) ...[
                 const SizedBox(height: 16),

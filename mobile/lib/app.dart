@@ -9,6 +9,7 @@ import 'core/notifications/push_service.dart';
 import 'core/router.dart';
 import 'core/theme.dart';
 import 'core/theme_mode.dart';
+import 'core/web_pages.dart';
 import 'core/widgets/notifications_sheet.dart';
 
 class HodiApp extends ConsumerStatefulWidget {
@@ -30,6 +31,11 @@ class _HodiAppState extends ConsumerState<HodiApp> {
         FirebasePushMessaging(FirebaseMessaging.instance),
         onForeground: () => ref.invalidate(notificationsProvider),
         onOpen: (actionUrl) {
+          final webPath = webPathForActionUrl(actionUrl);
+          if (webPath != null) {
+            ref.read(openWebPageProvider)(Uri.parse(webPageUrl(webPath)));
+            return;
+          }
           final target = mobileRouteForActionUrl(actionUrl);
           if (target == null) return;
           if (target.mode != null) {

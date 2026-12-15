@@ -45,4 +45,28 @@ void main() {
       expect(r?.mode, AppMode.staff, reason: e.key);
     }
   });
+
+  test(
+    '1. webPathForActionUrl accepts /l/{token} and /o/{token} and rejects everything else',
+    () {
+      expect(webPathForActionUrl('/l/abc'), '/l/abc');
+      expect(webPathForActionUrl('/o/abc'), '/o/abc');
+      expect(webPathForActionUrl(' /l/abc '), '/l/abc');
+      for (final bad in const [
+        '/l/',
+        '/l',
+        '/lx/abc',
+        '/l/abc/def',
+        '/o/abc?x=1',
+        '/o/abc#frag',
+        '',
+        '   ',
+        null,
+      ]) {
+        expect(webPathForActionUrl(bad), isNull, reason: 'bad=$bad');
+      }
+      expect(mobileRouteForActionUrl('/l/abc'), isNull);
+      expect(mobileRouteForActionUrl('/o/abc'), isNull);
+    },
+  );
 }

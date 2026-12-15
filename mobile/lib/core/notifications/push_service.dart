@@ -50,6 +50,17 @@ final pushTokenSourceProvider = Provider<PushTokenSource>(
       : MethodChannelPushTokenSource(),
 );
 
+final _webActionPathRe = RegExp(r'^/[lo]/[^/?#]+$');
+
+/// Returns the trimmed path when [actionUrl] is a public web signing (`/l/{token}`) or renewal
+/// offer (`/o/{token}`) link; otherwise null.
+String? webPathForActionUrl(String? actionUrl) {
+  if (actionUrl == null) return null;
+  final raw = actionUrl.trim();
+  if (!_webActionPathRe.hasMatch(raw)) return null;
+  return raw;
+}
+
 /// Maps a backend notification `actionUrl` to the corresponding mobile route and [AppMode].
 ({String route, AppMode? mode})? mobileRouteForActionUrl(String? actionUrl) {
   if (actionUrl == null || actionUrl.trim().isEmpty) return null;

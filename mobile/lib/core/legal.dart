@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
+
+import 'web_pages.dart';
 
 /// KodiHQ is a Cloudva Solutions product: its terms and privacy policy are Cloudva's
 /// (cloudvalabs.com), which cover our mobile apps and name KodiHub.
@@ -13,13 +14,7 @@ const privacyEmail = 'privacy@cloudvalabs.com';
 Future<void> openLink(BuildContext context, String url) async {
   final uri = Uri.parse(url);
   final messenger = ScaffoldMessenger.maybeOf(context);
-  var ok = false;
-  try {
-    ok = await launchUrl(uri, mode: LaunchMode.inAppBrowserView);
-    if (!ok) ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
-  } catch (_) {
-    ok = false;
-  }
+  final ok = await launchInAppBrowser(uri);
   if (!ok) {
     messenger?.showSnackBar(SnackBar(content: Text('Couldn’t open $url')));
   }

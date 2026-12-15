@@ -14,6 +14,7 @@ import '../../../core/widgets/stk_sheet.dart';
 import '../staff_api.dart';
 import '../staff_models.dart';
 import '../staff_widgets.dart';
+import 'lease_status.dart';
 import 'record_payment_sheet.dart';
 import '../../../core/widgets/phone_field.dart';
 
@@ -167,6 +168,13 @@ class _TenantDetailScreenState extends ConsumerState<TenantDetailScreen> {
           ref.invalidate(openInvoicesProvider(tenantId));
           ref.invalidate(statementProvider(tenantId));
           ref.invalidate(tenantPaymentsProvider(tenantId));
+          if (tVal != null) {
+            for (final u in tVal.units) {
+              if (u.tenancyId.isNotEmpty) {
+                ref.invalidate(leaseStatusProvider(u.tenancyId));
+              }
+            }
+          }
           try {
             await ref.read(tenantProvider(tenantId).future);
           } catch (_) {
@@ -194,14 +202,32 @@ class _TenantDetailScreenState extends ConsumerState<TenantDetailScreen> {
                   0 => _StatementCard(t),
                   1 => _OpenInvoices(t.id),
                   2 => _RecentPayments(t.id),
-                  _ => _Contacts(t),
+                  _ => _leaseTab(t),
                 },
               ] else
-                _Contacts(t),
+                _leaseTab(t),
             ],
           ),
         ),
       ),
+    );
+  }
+
+  Widget _leaseTab(Tenant t) {
+    final canTenancies = can(ref, 'tenancies:view');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _Contacts(t),
+        if (canTenancies)
+          for (final u in t.units)
+            if (u.tenancyId.isNotEmpty)
+              LeaseStatusCard(
+                key: ValueKey('lease-status-${u.tenancyId}'),
+                tenancyId: u.tenancyId,
+                unitLabel: 'Unit ${u.unitNumber}, ${u.propertyName}',
+              ),
+      ],
     );
   }
 }
