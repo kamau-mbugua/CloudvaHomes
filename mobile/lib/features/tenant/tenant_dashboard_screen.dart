@@ -10,6 +10,7 @@ import '../../core/widgets/common.dart';
 import 'dashboard_rules.dart';
 import 'deposit_statement_card.dart';
 import 'home_scope.dart';
+import 'repair_rules.dart';
 import 'tenant_api.dart';
 import 'tenant_home_screen.dart' show PayWayView, showTenantPaySheet;
 
@@ -164,9 +165,7 @@ class TenantDashboardScreen extends ConsumerWidget {
                     ListTile(
                       contentPadding: EdgeInsets.zero,
                       title: Text(r.title),
-                      subtitle: Text(
-                        r.status == 'IN_PROGRESS' ? 'In progress' : 'Open',
-                      ),
+                      subtitle: Text(tenantStageLabel(r.stage)),
                     ),
                 ],
               ),

@@ -128,4 +128,58 @@ void main() {
       expect(find.text(label), findsOneWidget);
     }
   });
+
+  testWidgets('12. Dashboard Maintenance card subtitle shows stage label', (
+    tester,
+  ) async {
+    final adapter = FakeAdapter(
+      (c) => switch (c.path) {
+        '/tenant/accounts/overview' => (
+          200,
+          {
+            'data': {
+              'balance': 0,
+              'credit': 0,
+              'depositHeld': 0,
+              'homes': 1,
+              'tenancies': [tenancy('ty1', 't1', 'G1', 'Ivory Breeze')],
+              'openInvoices': [],
+              'accounts': [account('t1', 'Ivory Breeze', 0)],
+            },
+          },
+        ),
+        '/tenant/accounts/overview/monthly' => (200, {'data': []}),
+        '/tenant/accounts/overview/activity' => (200, {'data': []}),
+        _ when c.path.endsWith('/requests') => (
+          200,
+          {
+            'data': [
+              {
+                'id': 'req-1',
+                'number': 'MR-001',
+                'title': 'Broken lock',
+                'description': 'Front door lock jammed',
+                'category': 'REPAIRS',
+                'priority': 'HIGH',
+                'status': 'IN_PROGRESS',
+                'stage': 'CHECKING',
+                'createdAt': '2026-12-15T08:00:00.000Z',
+              },
+            ],
+            'meta': {'page': 1, 'totalPages': 1},
+          },
+        ),
+        _ when c.path.endsWith('/inspections') => (200, {'data': []}),
+        _ => (404, errorBody('NOT_FOUND', 'nope')),
+      },
+    );
+    await pumpWithApi(
+      tester,
+      const TenantDashboardScreen(),
+      adapter: adapter,
+      session: session(),
+    );
+    expect(find.text('Broken lock'), findsOneWidget);
+    expect(find.text('Being checked'), findsOneWidget);
+  });
 }

@@ -9,6 +9,7 @@ import '../../core/money.dart';
 import '../../core/providers.dart';
 import '../../core/widgets/stk_sheet.dart';
 import 'home_scope.dart';
+import 'repair_rules.dart';
 
 export '../../core/auth/session_controller.dart' show sessionProvider;
 
@@ -412,6 +413,25 @@ class StatementEntry {
   );
 }
 
+class TenantRepairRating {
+  const TenantRepairRating({
+    required this.stars,
+    this.comment,
+    required this.ratedAt,
+  });
+
+  final int stars;
+  final String? comment;
+  final String ratedAt;
+
+  factory TenantRepairRating.fromJson(Map<String, dynamic> j) =>
+      TenantRepairRating(
+        stars: (j['stars'] as num?)?.toInt() ?? 0,
+        comment: j['comment'] as String?,
+        ratedAt: j['ratedAt'] as String? ?? '',
+      );
+}
+
 class TenantMaintenanceRequest {
   TenantMaintenanceRequest({
     required this.id,
@@ -426,6 +446,12 @@ class TenantMaintenanceRequest {
     this.propertyName,
     this.resolutionNote,
     this.resolvedAt,
+    this.stage = 'REPORTED',
+    this.vendorName,
+    this.targetAt,
+    this.late = false,
+    this.rating,
+    this.canRate = false,
   });
 
   final String id;
@@ -440,6 +466,12 @@ class TenantMaintenanceRequest {
   final String? propertyName;
   final String? resolutionNote;
   final String? resolvedAt;
+  final String stage;
+  final String? vendorName;
+  final String? targetAt;
+  final bool late;
+  final TenantRepairRating? rating;
+  final bool canRate;
 
   factory TenantMaintenanceRequest.fromJson(Map<String, dynamic> j) =>
       TenantMaintenanceRequest(
@@ -455,6 +487,14 @@ class TenantMaintenanceRequest {
         propertyName: (j['property'] as Map?)?['name'] as String?,
         resolutionNote: j['resolutionNote'] as String?,
         resolvedAt: j['resolvedAt'] as String?,
+        stage: j['stage'] as String? ?? 'REPORTED',
+        vendorName: j['vendorName'] as String?,
+        targetAt: j['targetAt'] as String?,
+        late: j['late'] == true,
+        rating: j['rating'] is Map<String, dynamic>
+            ? TenantRepairRating.fromJson(j['rating'] as Map<String, dynamic>)
+            : null,
+        canRate: j['canRate'] == true,
       );
 }
 
@@ -897,6 +937,18 @@ class TenantApi {
     (await _api.post('${_base(id)}/requests', body: body))['data']
         as Map<String, dynamic>,
   );
+
+  Future<void> rateRequest(
+    String tenantId,
+    String requestId, {
+    required int stars,
+    String? comment,
+  }) async {
+    await _api.post(
+      '${_base(tenantId)}/requests/${Uri.encodeComponent(requestId)}/rating',
+      body: tenantRatingBody(stars: stars, comment: comment),
+    );
+  }
 
   Future<String> uploadPhoto(String id, Uint8List jpeg) async {
     final res = await _api.upload(

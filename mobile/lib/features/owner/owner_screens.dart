@@ -13,6 +13,7 @@ import '../../core/widgets/common.dart';
 import '../../core/widgets/notifications_sheet.dart';
 import '../../core/widgets/side_drawer.dart';
 import '../staff/staff_api.dart';
+import 'owner_repairs.dart';
 
 final chosenOwnerProvider = StateProvider<String?>((ref) => null);
 
@@ -214,7 +215,10 @@ class OwnerOverviewScreen extends ConsumerWidget {
     final dark = Theme.of(context).brightness == Brightness.dark;
 
     return RefreshIndicator(
-      onRefresh: () async => ref.invalidate(ownerOverviewProvider),
+      onRefresh: () async {
+        ref.invalidate(ownerOverviewProvider);
+        ref.invalidate(ownerRepairsProvider);
+      },
       child: AsyncBody(
         value: data,
         onRetry: () => ref.invalidate(ownerOverviewProvider),
@@ -487,6 +491,7 @@ class OwnerOverviewScreen extends ConsumerWidget {
                   ),
                 ],
               ),
+              const OwnerRepairsCard(),
               if (propRows.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 SectionCard(
