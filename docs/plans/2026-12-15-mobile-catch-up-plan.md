@@ -57,6 +57,10 @@ too.
    progress on site. This also fixes a break: in the app, "Assign vendor" fails with "This job
    has an open work order" once a work order exists. Tenants: repair progress and rating a
    finished repair. Owners: approving or declining repairs over the agency's limit.
+   *Split on 2026-12-15:* the staff side alone is too big for one brief.
+   - **3a, staff work orders** and the "Assign vendor" fix:
+     `docs/plans/2026-12-15-mobile-catch-up-slice-3a-staff-work-orders.md`.
+   - **3b, tenants and owners:** repair progress and ratings, and owner approvals.
 4. **Guest reviews for hosts.** Read reviews, reply, rate guests, and see the pre-arrival form
    and its ID photos.
 5. **Leases.** Lease signing and renewal links (`/l/…`, `/o/…`) open from the app, and staff

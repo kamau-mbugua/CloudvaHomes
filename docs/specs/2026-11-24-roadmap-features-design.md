@@ -1326,6 +1326,22 @@ Phases 17 to 27 were built for the web only, and the Flutter app has had no new 
     app release.
 - [ ] Work orders and repairs: staff work orders, tenant repair progress and ratings, owner
   approvals.
+  *Staff half done 2026-12-15 (slice 3a); tenants and owners follow in 3b:*
+  - **The "Assign vendor" fix:** on a job with unfinished work orders, the vendor picker is
+    replaced by "This job has work orders", so "Send job" no longer fails.
+  - **Work orders on a job:** the list and a "New work order" form (vendor, instructions,
+    quote or fixed price, send now or save a draft).
+  - **A work order:**
+    - the quote, updates and photos;
+    - send it, ask the landlord, or approve the quote;
+    - record the landlord's answer;
+    - reject the quote, send it back, or cancel;
+    - copy the vendor link or make a new one;
+    - rate the vendor.
+
+    Each button follows the server's permissions and approval limits.
+  - **Verify in the app** bills the owner for the full approved amount; other billing stays
+    on the web.
 - [ ] Guest reviews, guest ratings and the pre-arrival form for hosts.
 - [ ] Lease signing and renewal links in the app.
 - [ ] Host setup: calendar feeds, seasons and promo codes.
