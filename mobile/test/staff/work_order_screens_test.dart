@@ -1522,4 +1522,49 @@ void main() {
       expect(listGetsAfterCreate, 3);
     },
   );
+
+  testWidgets(
+    'Cancelling "Approve quote?" sends nothing; a verified order reloads',
+    (tester) async {
+      var currentWo = _woJson(
+        status: 'QUOTED',
+        quoteTotal: 350000,
+        canApproveQuote: true,
+      );
+      final adapter = _WoAdapter((call) => (200, {'data': currentWo}));
+
+      await _pumpWidget(
+        tester,
+        const WorkOrderScreen(workOrderId: 'wo1'),
+        adapter: adapter,
+      );
+      await _tapAndFlush(tester, find.text('Approve quote'));
+      await _tapAndFlush(
+        tester,
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('Cancel'),
+        ),
+      );
+      expect(
+        adapter.calls.where((c) => c.path == '/work-orders/wo1/approve-quote'),
+        isEmpty,
+      );
+
+      currentWo = _woJson(status: 'DONE', canVerify: true);
+      await _pumpWidget(
+        tester,
+        const WorkOrderScreen(workOrderId: 'wo1'),
+        adapter: adapter,
+      );
+      int loads() => adapter.calls
+          .where((c) => c.method == 'GET' && c.path == '/work-orders/wo1')
+          .length;
+      final before = loads();
+      await _tapAndFlush(tester, find.text('Verify work'));
+      await _tapAndFlush(tester, find.byKey(const Key('verify-submit')));
+      expect(find.text('Verified WO-2026-0001.'), findsOneWidget);
+      expect(loads(), before + 1);
+    },
+  );
 }

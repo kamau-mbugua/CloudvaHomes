@@ -104,4 +104,8 @@ void main() {
     });
     expect(guestRatingBody(2, '   '), {'stars': 2, 'note': null});
   });
+
+  test('An unknown report reason is shown as sent', () {
+    expect(reviewReportReasonLabel('SOMETHING_NEW'), 'SOMETHING_NEW');
+  });
 }

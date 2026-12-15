@@ -174,6 +174,21 @@ void main() {
     );
 
     test(
+      'quoted order waiting for landlord offers no action, even to an approver',
+      () {
+        final ui = workOrderLimitUi(
+          status: 'QUOTED',
+          quoteRequired: true,
+          quoteTotal: 4000000,
+          canSend: false,
+          canApproveQuote: true,
+          landlordApprovalStatus: 'PENDING',
+        );
+        expect(ui.primaryAction, WorkOrderPrimaryAction.none);
+      },
+    );
+
+    test(
       'quoted order declined by landlord -> APPROVE_QUOTE + DECLINED badge with note',
       () {
         final ui = workOrderLimitUi(
