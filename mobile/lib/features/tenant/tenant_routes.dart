@@ -7,6 +7,7 @@ import 'tenant_more_pages.dart';
 import 'tenant_more_screen.dart';
 import 'tenant_requests_screen.dart';
 import 'tenant_shell.dart';
+import 'tenant_visitors_screen.dart';
 
 /// Tenant mode (`/tenant/...`, tenant portal redesign): 5 bottom tabs, plus Documents,
 /// Notices and My profile as full-screen pages — Home, Bills,
@@ -72,6 +73,10 @@ List<RouteBase> tenantRoutes() => [
     ],
   ),
   // Full-screen pages opened from More: above the tabs, so outside the tab shell.
+  GoRoute(
+    path: '/tenant/visitors',
+    builder: (_, _) => const TenantVisitorsScreen(),
+  ),
   GoRoute(
     path: '/tenant/documents',
     builder: (_, _) => const TenantDocumentsScreen(),

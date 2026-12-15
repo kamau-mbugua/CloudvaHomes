@@ -5,6 +5,7 @@ import 'package:hodi/core/notifications/push_service.dart';
 void main() {
   test('tenant notifications open the matching tenant screen', () {
     final cases = {
+      '/tenant/visitors': '/tenant/visitors',
       '/tenant/notices': '/tenant/notices',
       '/tenant/documents': '/tenant/documents',
       '/tenant/statement': '/tenant/statement',

@@ -358,4 +358,35 @@ void main() {
       ));
     });
   });
+
+  group('TenantUnitRef', () {
+    test(
+      'reads unitId, propertyId, kind and visitorPassesEnabled, defaulting missing fields',
+      () {
+        final full = TenantUnitRef.fromJson({
+          'tenancyId': 'tc-1',
+          'unitId': 'u-1',
+          'propertyId': 'p-1',
+          'kind': 'RENTAL',
+          'unitNumber': 'A1',
+          'propertyName': 'Acacia Heights',
+          'visitorPassesEnabled': true,
+        });
+        expect(full.unitId, 'u-1');
+        expect(full.propertyId, 'p-1');
+        expect(full.kind, 'RENTAL');
+        expect(full.visitorPassesEnabled, isTrue);
+
+        final minimal = TenantUnitRef.fromJson({
+          'tenancyId': 'tc-2',
+          'unitNumber': 'B2',
+          'propertyName': 'Oak Court',
+        });
+        expect(minimal.unitId, isNull);
+        expect(minimal.propertyId, isNull);
+        expect(minimal.kind, isNull);
+        expect(minimal.visitorPassesEnabled, isFalse);
+      },
+    );
+  });
 }

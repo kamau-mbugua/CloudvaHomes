@@ -268,10 +268,18 @@ class TenantUnitRef {
     required this.tenancyId,
     required this.unitNumber,
     required this.propertyName,
+    this.unitId,
+    this.propertyId,
+    this.kind,
+    this.visitorPassesEnabled = false,
   });
   final String tenancyId;
   final String unitNumber;
   final String propertyName;
+  final String? unitId;
+  final String? propertyId;
+  final String? kind;
+  final bool visitorPassesEnabled;
 
   String get label =>
       [unitNumber, propertyName].where((s) => s.isNotEmpty).join(', ');
@@ -280,6 +288,10 @@ class TenantUnitRef {
     tenancyId: j['tenancyId'] as String,
     unitNumber: j['unitNumber'] as String? ?? '',
     propertyName: j['propertyName'] as String? ?? '',
+    unitId: j['unitId'] as String?,
+    propertyId: j['propertyId'] as String?,
+    kind: j['kind'] as String?,
+    visitorPassesEnabled: j['visitorPassesEnabled'] == true,
   );
 }
 

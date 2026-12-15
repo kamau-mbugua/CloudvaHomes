@@ -17,6 +17,7 @@ void main() {
       '/tenant/requests',
       '/tenant/more',
       '/tenant/statement',
+      '/tenant/visitors',
       '/tenant/documents',
       '/tenant/notices',
       '/tenant/profile',

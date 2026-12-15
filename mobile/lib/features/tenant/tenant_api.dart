@@ -911,6 +911,248 @@ class TenantApi {
     );
     return (res['data'] as Map<String, dynamic>)['id'] as String;
   }
+
+  Future<Page<ResidentVisitorPass>> visitorPasses(
+    String id, {
+    int page = 1,
+    int pageSize = 50,
+  }) => _page('${_base(id)}/visitor-passes', {
+    'page': page,
+    'pageSize': pageSize,
+  }, ResidentVisitorPass.fromJson);
+
+  Future<ResidentVisitorPass> createVisitorPass(
+    String id,
+    Map<String, Object?> body,
+  ) async => ResidentVisitorPass.fromJson(
+    (await _api.post('${_base(id)}/visitor-passes', body: body))['data']
+        as Map<String, dynamic>,
+  );
+
+  Future<void> cancelVisitorPass(String id, String passId) async {
+    await _api.post(
+      '${_base(id)}/visitor-passes/${Uri.encodeComponent(passId)}/cancel',
+      body: const <String, Object?>{},
+    );
+  }
+
+  Future<ResidentVisitorPass> resendVisitorPass(
+    String id,
+    String passId,
+  ) async => ResidentVisitorPass.fromJson(
+    (await _api.post(
+          '${_base(id)}/visitor-passes/${Uri.encodeComponent(passId)}/resend',
+          body: const <String, Object?>{},
+        ))['data']
+        as Map<String, dynamic>,
+  );
+
+  Future<Page<ResidentWalkIn>> walkIns(
+    String id, {
+    int page = 1,
+    int pageSize = 20,
+  }) => _page('${_base(id)}/walk-ins', {
+    'page': page,
+    'pageSize': pageSize,
+  }, ResidentWalkIn.fromJson);
+
+  Future<void> approveWalkIn(String id, String walkInId) async {
+    await _api.post(
+      '${_base(id)}/walk-ins/${Uri.encodeComponent(walkInId)}/approve',
+      body: const <String, Object?>{},
+    );
+  }
+
+  Future<void> rejectWalkIn(String id, String walkInId) async {
+    await _api.post(
+      '${_base(id)}/walk-ins/${Uri.encodeComponent(walkInId)}/reject',
+      body: const <String, Object?>{},
+    );
+  }
+
+  Future<Uint8List> walkInPhoto(String id, String walkInId) => _api.bytes(
+    '${_base(id)}/walk-ins/${Uri.encodeComponent(walkInId)}/photo',
+  );
+}
+
+class RepeatScheduleView {
+  const RepeatScheduleView({
+    required this.days,
+    required this.from,
+    required this.to,
+    required this.label,
+  });
+
+  final List<int> days;
+  final String from;
+  final String to;
+  final String label;
+
+  factory RepeatScheduleView.fromJson(Map<String, dynamic> j) =>
+      RepeatScheduleView(
+        days: [
+          for (final d in (j['days'] as List? ?? const []))
+            if (d is num) d.toInt(),
+        ],
+        from: j['from'] as String? ?? '',
+        to: j['to'] as String? ?? '',
+        label: j['label'] as String? ?? '',
+      );
+}
+
+class ResidentVisitorPass {
+  const ResidentVisitorPass({
+    required this.id,
+    required this.kind,
+    this.repeat,
+    required this.propertyId,
+    required this.propertyName,
+    required this.unitId,
+    required this.unitNumber,
+    required this.visitorName,
+    required this.visitorPhone,
+    required this.validFrom,
+    required this.validTo,
+    required this.maxEntries,
+    required this.entriesUsed,
+    this.entriesUsedToday,
+    required this.entriesLeft,
+    required this.resendCount,
+    required this.status,
+    required this.state,
+    required this.code,
+    required this.passUrl,
+    required this.canCancel,
+    required this.canResend,
+    this.cancelledAt,
+    required this.createdAt,
+    this.smsSent,
+  });
+
+  final String id;
+  final String kind;
+  final RepeatScheduleView? repeat;
+  final String propertyId;
+  final String propertyName;
+  final String unitId;
+  final String unitNumber;
+  final String visitorName;
+  final String visitorPhone;
+  final String validFrom;
+  final String validTo;
+  final int maxEntries;
+  final int entriesUsed;
+  final int? entriesUsedToday;
+  final int entriesLeft;
+  final int resendCount;
+  final String status;
+  final String state;
+  final String code;
+  final String passUrl;
+  final bool canCancel;
+  final bool canResend;
+  final String? cancelledAt;
+  final String createdAt;
+  final bool? smsSent;
+
+  factory ResidentVisitorPass.fromJson(Map<String, dynamic> j) {
+    final prop = j['property'] as Map<String, dynamic>? ?? const {};
+    final unit = j['unit'] as Map<String, dynamic>? ?? const {};
+    final rep = j['repeat'];
+    return ResidentVisitorPass(
+      id: j['id'] as String? ?? '',
+      kind: j['kind'] as String? ?? 'ONE_OFF',
+      repeat: rep is Map<String, dynamic>
+          ? RepeatScheduleView.fromJson(rep)
+          : null,
+      propertyId: prop['id'] as String? ?? '',
+      propertyName: prop['name'] as String? ?? '',
+      unitId: unit['id'] as String? ?? '',
+      unitNumber: unit['number'] as String? ?? '',
+      visitorName: j['visitorName'] as String? ?? '',
+      visitorPhone: j['visitorPhone'] as String? ?? '',
+      validFrom: j['validFrom'] as String? ?? '',
+      validTo: j['validTo'] as String? ?? '',
+      maxEntries: (j['maxEntries'] as num?)?.toInt() ?? 1,
+      entriesUsed: (j['entriesUsed'] as num?)?.toInt() ?? 0,
+      entriesUsedToday: (j['entriesUsedToday'] as num?)?.toInt(),
+      entriesLeft: (j['entriesLeft'] as num?)?.toInt() ?? 0,
+      resendCount: (j['resendCount'] as num?)?.toInt() ?? 0,
+      status: j['status'] as String? ?? 'ACTIVE',
+      state: j['state'] as String? ?? 'VALID',
+      code: j['code'] as String? ?? '',
+      passUrl: j['passUrl'] as String? ?? '',
+      canCancel: j['canCancel'] == true,
+      canResend: j['canResend'] == true,
+      cancelledAt: j['cancelledAt'] as String?,
+      createdAt: j['createdAt'] as String? ?? '',
+      smsSent: j['smsSent'] is bool ? j['smsSent'] as bool : null,
+    );
+  }
+}
+
+class ResidentWalkIn {
+  const ResidentWalkIn({
+    required this.id,
+    required this.propertyId,
+    required this.propertyName,
+    required this.unitId,
+    required this.unitNumber,
+    required this.visitorName,
+    this.visitorPhone,
+    this.plate,
+    this.reason,
+    required this.status,
+    required this.closed,
+    required this.canAnswer,
+    required this.hasPhoto,
+    required this.statusLabel,
+    this.decidedAt,
+    required this.askedAt,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String propertyId;
+  final String propertyName;
+  final String unitId;
+  final String unitNumber;
+  final String visitorName;
+  final String? visitorPhone;
+  final String? plate;
+  final String? reason;
+  final String status;
+  final bool closed;
+  final bool canAnswer;
+  final bool hasPhoto;
+  final String statusLabel;
+  final String? decidedAt;
+  final String askedAt;
+  final String createdAt;
+
+  factory ResidentWalkIn.fromJson(Map<String, dynamic> j) {
+    final prop = j['property'] as Map<String, dynamic>? ?? const {};
+    final unit = j['unit'] as Map<String, dynamic>? ?? const {};
+    return ResidentWalkIn(
+      id: j['id'] as String? ?? '',
+      propertyId: prop['id'] as String? ?? '',
+      propertyName: prop['name'] as String? ?? '',
+      unitId: unit['id'] as String? ?? '',
+      unitNumber: unit['number'] as String? ?? '',
+      visitorName: j['visitorName'] as String? ?? '',
+      visitorPhone: j['visitorPhone'] as String?,
+      plate: j['plate'] as String?,
+      reason: j['reason'] as String?,
+      status: j['status'] as String? ?? 'PENDING',
+      closed: j['closed'] == true,
+      canAnswer: j['canAnswer'] == true,
+      hasPhoto: j['hasPhoto'] == true,
+      statusLabel: j['statusLabel'] as String? ?? '',
+      decidedAt: j['decidedAt'] as String?,
+      askedAt: j['askedAt'] as String? ?? '',
+      createdAt: j['createdAt'] as String? ?? '',
+    );
+  }
 }
 
 final tenantApiProvider = Provider(

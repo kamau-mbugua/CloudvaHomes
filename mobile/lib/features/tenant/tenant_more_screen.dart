@@ -28,8 +28,21 @@ class TenantMoreScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final dark = ref.watch(themeModeProvider) == ThemeMode.dark;
+    final session = ref.watch(sessionProvider).valueOrNull;
+    final hasVisitors =
+        session?.tenantOf.any(
+          (a) => a.units.any((u) => u.visitorPassesEnabled),
+        ) ??
+        false;
     return ListView(
       children: [
+        if (hasVisitors)
+          ListTile(
+            leading: const Icon(Icons.badge_outlined),
+            title: const Text('Visitors'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => context.push('/tenant/visitors'),
+          ),
         for (final p in pages)
           ListTile(
             leading: Icon(p.icon),

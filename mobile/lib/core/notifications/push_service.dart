@@ -64,7 +64,13 @@ final pushTokenSourceProvider = Provider<PushTokenSource>(
       raw.startsWith('/tenant/requests')) {
     return (route: '/tenant/requests', mode: AppMode.tenant);
   }
-  for (final page in const ['notices', 'documents', 'statement', 'profile']) {
+  for (final page in const [
+    'visitors',
+    'notices',
+    'documents',
+    'statement',
+    'profile',
+  ]) {
     if (raw.startsWith('/tenant/$page')) {
       return (route: '/tenant/$page', mode: AppMode.tenant);
     }
