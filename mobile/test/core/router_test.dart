@@ -136,6 +136,68 @@ void main() {
     },
   );
 
+  test(
+    'redirectFor sends guard-only staff sessions to /staff/gate and lets caretakers use both',
+    () {
+      final guardJson = _hostSessionJson(
+        activeOrgId: 'org-land-1',
+        activeOrgName: 'Acacia Estates',
+        activeOrgKind: 'LANDLORD',
+      )..['permissions'] = ['gate:record', 'gate:view', 'properties:view'];
+      final guardSession = Session.fromJson(guardJson);
+
+      for (final loc in ['/', '/staff', '/staff/units', '/staff/more']) {
+        expect(
+          redirectFor(
+            session: AsyncData<Session?>(guardSession),
+            mode: AppMode.staff,
+            location: loc,
+          ),
+          '/staff/gate',
+          reason: loc,
+        );
+      }
+      expect(
+        redirectFor(
+          session: AsyncData<Session?>(guardSession),
+          mode: AppMode.staff,
+          location: '/staff/gate',
+        ),
+        isNull,
+      );
+
+      final caretakerJson =
+          _hostSessionJson(
+              activeOrgId: 'org-land-1',
+              activeOrgName: 'Acacia Estates',
+              activeOrgKind: 'LANDLORD',
+            )
+            ..['permissions'] = [
+              'gate:record',
+              'gate:view',
+              'properties:view',
+              'units:view',
+            ];
+      final caretakerSession = Session.fromJson(caretakerJson);
+      expect(
+        redirectFor(
+          session: AsyncData<Session?>(caretakerSession),
+          mode: AppMode.staff,
+          location: '/staff',
+        ),
+        isNull,
+      );
+      expect(
+        redirectFor(
+          session: AsyncData<Session?>(caretakerSession),
+          mode: AppMode.staff,
+          location: '/staff/gate',
+        ),
+        isNull,
+      );
+    },
+  );
+
   testWidgets(
     'a session with a HOST membership and a tenant account can switch between host and tenant mode',
     (tester) async {

@@ -82,7 +82,7 @@ void main() {
     final router = GoRouter(
       navigatorKey: rootNavigatorKey,
       initialLocation: '/staff/units',
-      routes: [staffRoutes()],
+      routes: staffRoutes(),
     );
     addTearDown(router.dispose);
     await tester.pumpWidget(

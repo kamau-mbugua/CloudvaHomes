@@ -32,7 +32,7 @@
 		<true/>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>Take photos of meter readings and expense receipts.</string>
+	<string>Take photos of meter readings, expense receipts and visitors at the gate, and scan visitor passes.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Attach photos of meter readings and expense receipts.</string>
 	<key>UIApplicationSceneManifest</key>

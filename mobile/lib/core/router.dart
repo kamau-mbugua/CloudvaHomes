@@ -13,6 +13,7 @@ import '../features/auth/sign_in_screen.dart';
 import '../features/host/host_routes.dart';
 import '../features/owner/owner_screens.dart';
 import '../features/platform/platform_screens.dart';
+import '../features/staff/gate/gate_rules.dart';
 import '../features/staff/staff_routes.dart';
 import '../features/tenant/tenant_routes.dart';
 import 'api/api_error.dart';
@@ -52,8 +53,10 @@ String? redirectFor({
   if (s.user.mustChangePassword) {
     return location == '/change-password' ? null : '/change-password';
   }
+  final guardOnly =
+      mode == AppMode.staff && isGuardOnlyPermissions(s.permissions);
   final home = switch (mode) {
-    AppMode.staff => '/staff',
+    AppMode.staff => guardOnly ? '/staff/gate' : '/staff',
     AppMode.host => '/host',
     AppMode.tenant => '/tenant',
     AppMode.owner => '/owner',
@@ -67,6 +70,9 @@ String? redirectFor({
     return home;
   }
   if (location.startsWith('/staff') && mode != AppMode.staff) return home;
+  if (guardOnly && location.startsWith('/staff') && location != '/staff/gate') {
+    return '/staff/gate';
+  }
   if (location.startsWith('/host') && mode != AppMode.host) return home;
   if (location.startsWith('/tenant') && mode != AppMode.tenant) return home;
   if (location.startsWith('/owner') && mode != AppMode.owner) return home;
@@ -133,7 +139,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       ...tenantRoutes(),
       ...hostRoutes(),
       ownerRoutes(),
-      staffRoutes(),
+      ...staffRoutes(),
       platformRoutes(),
     ],
   );

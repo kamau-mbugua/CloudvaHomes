@@ -23,6 +23,14 @@ class MoreScreen extends ConsumerWidget {
     final scheme = Theme.of(context).colorScheme;
 
     final dayToDay = <_MoreItem>[
+      if (can(ref, 'gate:record'))
+        _MoreItem(
+          icon: Icons.qr_code_scanner,
+          title: 'Gate',
+          subtitle: 'Check visitor passes, scan QR codes and record walk-ins',
+          onTap: () => context.push('/staff/gate'),
+          limeIcon: true,
+        ),
       if (can(ref, 'applicants:view'))
         _MoreItem(
           icon: Icons.event_available_outlined,
