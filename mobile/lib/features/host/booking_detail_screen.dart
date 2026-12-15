@@ -10,11 +10,13 @@ import '../../core/money.dart';
 import '../../core/receipts.dart';
 import '../../core/theme.dart';
 import '../../core/widgets/common.dart';
+import 'booking_review_cards.dart';
 import 'booking_view.dart';
 import 'detail_ui.dart';
 import 'host_api.dart';
 import 'host_dashboard.dart' show channelLabel, stayRange;
 import 'host_models.dart';
+import 'host_reviews_api.dart' show StaffRegistration;
 import 'payment_sheet.dart';
 
 final hostBookingDetailProvider = FutureProvider.autoDispose
@@ -36,6 +38,7 @@ class _BookingDetailScreenState extends ConsumerState<BookingDetailScreen> {
   bool _busy = false;
   String? _dismissingConflictId;
   bool _priceOpen = true;
+  StaffRegistration? _fullRegistration;
 
   void _reload() => ref.invalidate(hostBookingDetailProvider(widget.bookingId));
 
@@ -345,6 +348,23 @@ class _BookingDetailScreenState extends ConsumerState<BookingDetailScreen> {
           _conflictBanner(c, canUpdate: can('bookings:update')),
         if (b.hasMoney) _moneyCard(b, acts, run),
         _guestCard(b, can),
+        if (b.hasRegistration)
+          ArrivalDetailsCard(
+            bookingId: b.id,
+            registration: b.registration,
+            fullRegistration: _fullRegistration,
+            canUpdateGuests: can('guests:update'),
+            onFullRegistrationLoaded: (full) =>
+                setState(() => _fullRegistration = full),
+          ),
+        if (can('guests:view') && b.guestId.isNotEmpty)
+          RateGuestCard(
+            bookingId: b.id,
+            guestId: b.guestId,
+            guestName: b.guestName,
+            canUpdate: can('guests:update'),
+            onReloadBooking: _reload,
+          ),
         if ((b.guestNote?.trim().isNotEmpty ?? false) ||
             (b.hostNote?.trim().isNotEmpty ?? false))
           DetailCard(

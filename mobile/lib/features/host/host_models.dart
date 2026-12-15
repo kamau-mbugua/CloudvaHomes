@@ -1,3 +1,5 @@
+import 'host_reviews_api.dart' show StaffRegistration;
+
 /// Converts a minor-units string (e.g. `"200000"`) to whole shillings text (`"2000"`).
 String fromHostMinor(String minor) {
   final parsed = int.tryParse(minor.trim()) ?? 0;
@@ -656,6 +658,8 @@ class HostBooking {
     this.guestStayNumber,
     this.activity = const [],
     this.calendarConflicts = const [],
+    this.hasRegistration = false,
+    this.registration,
   });
 
   final String id;
@@ -719,6 +723,12 @@ class HostBooking {
 
   /// Open external-calendar double-booking conflicts on this stay (detail only).
   final List<HostCalendarConflict> calendarConflicts;
+
+  /// True when the server included the `registration` key (even if null).
+  final bool hasRegistration;
+
+  /// Pre-arrival registration, or null when not yet filled in or omitted.
+  final StaffRegistration? registration;
 
   bool get hasMoney => totalCents != null;
 
@@ -804,6 +814,12 @@ class HostBooking {
         for (final c in (j['calendarConflicts'] as List? ?? const []))
           if (c is Map<String, dynamic>) HostCalendarConflict.fromJson(c),
       ],
+      hasRegistration: j.containsKey('registration'),
+      registration: j['registration'] is Map<String, dynamic>
+          ? StaffRegistration.fromJson(
+              j['registration'] as Map<String, dynamic>,
+            )
+          : null,
     );
   }
 }

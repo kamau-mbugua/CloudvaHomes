@@ -13,6 +13,7 @@ import 'detail_ui.dart' show DetailCard;
 import 'host_api.dart';
 import 'host_models.dart';
 import 'listing_photo.dart';
+import 'listing_reviews_card.dart';
 import 'listing_view.dart';
 
 const _maxPhotos = 20;
@@ -583,6 +584,10 @@ class _ListingEditorScreenState extends ConsumerState<ListingEditorScreen> {
                 _rulesCard(canEdit),
                 const SizedBox(height: 14),
                 _liveCard(canEdit),
+                if (!_isNew) ...[
+                  const SizedBox(height: 14),
+                  ListingReviewsCard(listingId: widget.listingId!),
+                ],
               ],
             ),
     );
