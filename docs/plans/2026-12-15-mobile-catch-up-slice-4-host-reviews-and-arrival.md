@@ -451,3 +451,8 @@ container and the messenger before sending. No code changes were needed.
   note's 1,000-character limit.
 - **Checks:** `dart format`, `flutter analyze --fatal-infos --fatal-warnings` and
   `flutter test` (471) pass.
+
+**Correction (Claude, at slice 5 review).** The mutation harness inserted a replacement's line
+break as a literal `\n`, so 5 of these mutants didn't compile and were counted as caught.
+Rerun fairly: 4 are caught, and R2 had survived. It now has a test: an unknown report reason is
+shown as sent. See slice 5's "Fixed after review".

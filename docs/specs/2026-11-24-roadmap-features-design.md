@@ -1359,5 +1359,12 @@ Phases 17 to 27 were built for the web only, and the Flutter app has had no new 
     "Review before booking".
   - **Reviews on a listing:** stars, categories, comment, KodiHQ's moderation status, and
     replying and reporting.
-- [ ] Lease signing and renewal links in the app.
+- [x] Lease signing and renewal links in the app.
+  *Done 2026-12-15 (slice 5):*
+  - **Notification taps:** `/l/…` and `/o/…` links open the signing or offer page in the
+    in-app browser.
+  - **Tenant home:** "Your lease renewal offer" and "You have a lease to sign" cards.
+  - **Staff tenant screen:** a Lease card per current unit with each signing request and
+    renewal offer, and "Resend SMS" for open requests. Sending, counter-signing and the
+    PDFs stay on the web.
 - [ ] Host setup: calendar feeds, seasons and promo codes.

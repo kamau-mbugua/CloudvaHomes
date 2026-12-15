@@ -65,8 +65,11 @@ too.
 4. **Guest reviews for hosts.** Read reviews, reply, rate guests, and see the pre-arrival form
    and its ID photos.
    Brief: `docs/plans/2026-12-15-mobile-catch-up-slice-4-host-reviews-and-arrival.md`.
-5. **Leases.** Lease signing and renewal links (`/l/…`, `/o/…`) open from the app, and staff
-   see a lease's signing status. *Scope to be set when slice 4 is done.*
+5. **Leases.** Lease signing and renewal links (`/l/…`, `/o/…`) open in the in-app browser
+   from a notification tap and from new cards on the tenant home. Staff see each tenancy's
+   signing requests and renewal offers on the tenant screen, and can resend a signing SMS.
+   Signing itself stays on the web page.
+   `docs/plans/2026-12-15-mobile-catch-up-slice-5-leases.md`.
 6. **Host setup.** Calendar feeds (status, "Sync now", copy the export link), seasons and promo
    codes. *Suggested:* read-only in the app, with changes on the web. Decided when this slice
    is reached.

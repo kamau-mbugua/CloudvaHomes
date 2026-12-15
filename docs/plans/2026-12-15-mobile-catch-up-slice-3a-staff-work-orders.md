@@ -462,3 +462,10 @@ DTOs, the vendor-picker rule matches the web, and the round-trip test (plan revi
     With only `canSendBack` set, "Send back" shows and no other action does.
 - **Checks:** `dart format`, `flutter analyze --fatal-infos --fatal-warnings` and
   `flutter test` (420) pass.
+
+**Correction (Claude, at slice 5 review).** The mutation harness inserted a replacement's line
+break as a literal `\n`, so 10 of these mutants didn't compile and were counted as caught.
+Rerun fairly: 6 are caught, A11 is equivalent (the note sheet already trims), and R13, W3 and
+W17 had survived. They now have tests: a quote waiting for the landlord offers no action even to
+an approver, cancelling "Approve quote?" sends nothing, and verifying reloads the order.
+See slice 5's "Fixed after review".
