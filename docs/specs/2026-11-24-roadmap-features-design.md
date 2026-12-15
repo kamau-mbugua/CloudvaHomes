@@ -1312,7 +1312,18 @@ Phases 17 to 27 were built for the web only, and the Flutter app has had no new 
   - **Notification taps:** the four visitor notifications open the screen.
   - **What changes:** the app only, with no backend change. It reaches residents with the
     next app release.
-- [ ] The gate screen for guards and caretakers in the app.
+- [x] The gate screen for guards and caretakers in the app.
+  *Done 2026-12-15 (slice 2):*
+  - **Who lands where:** a guard-only account opens straight on the gate screen, with the
+    account menu. Caretakers and managers open it from "Gate" under More.
+  - **Passes:** type the 6-digit code or scan the QR code (`mobile_scanner`), see the web's
+    result card with the phone masked, and "Let in" with an optional plate.
+  - **Walk-ins:** the form with an optional camera-only photo, uploaded only on save; cards
+    with the countdown, the guard's decision and "Let in". They reload every 5 seconds while
+    one is waiting.
+  - **Inside now,** with "Left" for each visitor.
+  - **What changes:** the app only, with no backend change. It reaches guards with the next
+    app release.
 - [ ] Work orders and repairs: staff work orders, tenant repair progress and ratings, owner
   approvals.
 - [ ] Guest reviews, guest ratings and the pre-arrival form for hosts.

@@ -37,7 +37,7 @@ too.
 4. **The app is released by the owner.** Slices don't change version numbers or store
    settings.
 5. **New packages need the owner's yes.** Slice 2 is the only slice expected to ask for one
-   (a QR scanner).
+   (a QR scanner). *Owner said yes on 2026-12-15:* slice 2 adds `mobile_scanner`.
 
 ## Slices
 
@@ -51,8 +51,8 @@ too.
    organisation has photos on). A guard-only account opens straight on the gate screen.
    Today a guard who signs in to the app gets the staff tabs, none of which a guard's
    permissions cover, so the guard has to use the web gate screen instead.
-   *Open for the owner:* QR scanning needs a camera scanner package (suggested:
-   `mobile_scanner`). Without it, the app screen takes typed codes only.
+   QR scanning uses `mobile_scanner` (owner's yes, 2026-12-15).
+   `docs/plans/2026-12-15-mobile-catch-up-slice-2-gate-screen.md`.
 3. **Work orders and repairs.** Staff: work orders on a maintenance request, quotes, and
    progress on site. This also fixes a break: in the app, "Assign vendor" fails with "This job
    has an open work order" once a work order exists. Tenants: repair progress and rating a
@@ -78,4 +78,3 @@ Each slice gets its own brief, and Claude reviews each slice before the next is 
 
 - **Publish a new app build** once slice 1 is done (it also carries the Phase 20 slice 4
   fixes), and again after later slices as you see fit.
-- **Say yes or no to a QR scanner package** before slice 2.
