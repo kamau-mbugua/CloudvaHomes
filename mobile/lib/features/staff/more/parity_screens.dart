@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,6 +15,8 @@ import '../../../core/widgets/step_up_prompt.dart';
 import '../staff_api.dart';
 import '../staff_models.dart';
 import '../staff_widgets.dart';
+import '../work_orders/work_order_api.dart';
+import '../work_orders/work_order_rules.dart';
 import '../../../core/widgets/phone_field.dart';
 
 // ───────────────────────────────────────────── 1. Maintenance Requests
@@ -415,6 +419,50 @@ class _MaintenanceDetailSheetState
   bool _linkBusy = false;
   String? _error;
 
+  List<WorkOrder>? _workOrders;
+  bool _workOrdersLoading = true;
+  String? _workOrdersError;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_loadWorkOrders());
+    });
+  }
+
+  Future<void> _loadWorkOrders({bool showLoader = true}) async {
+    if (showLoader && mounted) {
+      setState(() {
+        _workOrdersLoading = true;
+        _workOrdersError = null;
+      });
+    }
+    try {
+      final list = await ref
+          .read(workOrderApiProvider)
+          .listForRequest(widget.item['id'] as String);
+      if (!mounted) return;
+      setState(() {
+        _workOrders = list;
+        _workOrdersLoading = false;
+        _workOrdersError = null;
+      });
+    } on ApiError catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _workOrdersLoading = false;
+        _workOrdersError = staffErrorMessage(e);
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _workOrdersLoading = false;
+        _workOrdersError = messageOf(e);
+      });
+    }
+  }
+
   @override
   void dispose() {
     _note.dispose();
@@ -443,6 +491,9 @@ class _MaintenanceDetailSheetState
       }
     } on ApiError catch (e) {
       if (mounted) setState(() => _error = staffErrorMessage(e));
+      if (e.code == 'WORK_ORDER_OPEN' && mounted) {
+        unawaited(_loadWorkOrders(showLoader: false));
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -543,8 +594,16 @@ class _MaintenanceDetailSheetState
         (r['vendorPhotoUploadIds'] as List?)?.cast<String>() ??
         const <String>[];
     final closed = r['status'] == 'RESOLVED' || r['status'] == 'CANCELLED';
+    final rowWorkOrders = r['workOrders'] as Map<String, dynamic>?;
+    final rowOpenCount = (rowWorkOrders?['open'] as num?)?.toInt();
+    final openWorkOrder = hasOpenWorkOrder(
+      loadedStatuses: _workOrders?.map((w) => w.status),
+      rowOpenCount: rowOpenCount,
+    );
     // Vendors with the job's trade first, as on the web.
-    final loaded = canUpdate ? ref.watch(vendorsProvider).valueOrNull : null;
+    final loaded = canUpdate && !closed && !openWorkOrder
+        ? ref.watch(vendorsProvider).valueOrNull
+        : null;
     final vendors = loaded == null
         ? null
         : ([...loaded]..sort(
@@ -609,14 +668,20 @@ class _MaintenanceDetailSheetState
             if (canUpdate && !closed) ...[
               const SizedBox(height: 12),
               SectionCard(
-                title: 'Vendor & repair link',
+                title: openWorkOrder ? 'Quick assign' : 'Vendor & repair link',
                 children: [
                   if (vendor != null)
                     Text(
                       'Assigned to ${vendor['name']} (${vendor['phone']})',
                       style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
-                  if (vendors != null && vendors.isNotEmpty) ...[
+                  if (openWorkOrder) ...[
+                    if (vendor != null) const SizedBox(height: 6),
+                    Text(
+                      'This job has work orders',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ] else if (vendors != null && vendors.isNotEmpty) ...[
                     const SizedBox(height: 8),
                     DropdownButtonFormField<String>(
                       isExpanded: true,
@@ -690,6 +755,93 @@ class _MaintenanceDetailSheetState
                 ],
               ),
             ],
+            const SizedBox(height: 12),
+            SectionCard(
+              title: 'Work orders',
+              trailing: canUpdate && !closed
+                  ? OutlinedButton(
+                      key: const Key('new-work-order-btn'),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 36),
+                      ),
+                      onPressed: () async {
+                        await context.push<bool>(
+                          '/staff/more/maintenance/work-orders/new?requestId=${Uri.encodeComponent(r['id'] as String)}',
+                          extra: r['category'] as String?,
+                        );
+                        if (mounted) {
+                          unawaited(_loadWorkOrders(showLoader: false));
+                        }
+                      },
+                      child: const Text('New work order'),
+                    )
+                  : null,
+              children: [
+                if (_workOrdersLoading && _workOrders == null)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 8),
+                    child: Center(child: CircularProgressIndicator()),
+                  )
+                else if (_workOrdersError != null)
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _workOrdersError!,
+                        style: const TextStyle(color: HodiColors.danger),
+                      ),
+                      const SizedBox(height: 8),
+                      OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(0, 36),
+                        ),
+                        onPressed: () => _loadWorkOrders(),
+                        child: const Text('Retry'),
+                      ),
+                    ],
+                  )
+                else if (_workOrders == null || _workOrders!.isEmpty)
+                  Text(
+                    'No work orders yet.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  )
+                else
+                  for (final (idx, wo) in _workOrders!.indexed) ...[
+                    if (idx > 0) const Divider(height: 12),
+                    () {
+                      final meta = workOrderStatusMeta(wo.status);
+                      final amt = workOrderDisplayAmount(
+                        approvedAmount: wo.approvedAmount,
+                        quoteTotal: wo.quoteTotal,
+                        agreedAmount: wo.agreedAmount,
+                      );
+                      final tone = switch (meta.tone) {
+                        'ok' => Tone.good,
+                        'warn' => Tone.warn,
+                        'bad' => Tone.bad,
+                        _ => Tone.neutral,
+                      };
+                      return ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          '${wo.number} · ${wo.vendor.name}',
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: amt != null ? Text(formatKes(amt)) : null,
+                        trailing: StatusChip(meta.label, tone: tone),
+                        onTap: () async {
+                          await context.push<bool>(
+                            '/staff/more/maintenance/work-orders/${Uri.encodeComponent(wo.id)}',
+                          );
+                          if (mounted) {
+                            unawaited(_loadWorkOrders(showLoader: false));
+                          }
+                        },
+                      );
+                    }(),
+                  ],
+              ],
+            ),
             if (canUpdate && canExpense) ...[
               const SizedBox(height: 14),
               KodiHubSegmentedTabs(

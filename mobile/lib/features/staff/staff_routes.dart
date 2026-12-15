@@ -15,6 +15,8 @@ import 'more/viewings_screen.dart';
 import 'tenants/inspection_screen.dart';
 import 'tenants/tenants_screens.dart';
 import 'units/units_screens.dart';
+import 'work_orders/new_work_order_screen.dart';
+import 'work_orders/work_order_screen.dart';
 
 /// Staff mode (`/staff/...`): five tabs, plus full-screen pages outside the shell
 /// (`/staff/gate`). Detail and form screens are routes under their tab but open on the
@@ -132,6 +134,22 @@ List<RouteBase> staffRoutes() => [
                 path: 'maintenance',
                 parentNavigatorKey: rootNavigatorKey,
                 builder: (_, _) => const StaffMaintenanceScreen(),
+                routes: [
+                  GoRoute(
+                    path: 'work-orders/new',
+                    parentNavigatorKey: rootNavigatorKey,
+                    builder: (_, s) => NewWorkOrderScreen(
+                      requestId: s.uri.queryParameters['requestId'] ?? '',
+                      category: s.extra is String ? s.extra! as String : null,
+                    ),
+                  ),
+                  GoRoute(
+                    path: 'work-orders/:id',
+                    parentNavigatorKey: rootNavigatorKey,
+                    builder: (_, s) =>
+                        WorkOrderScreen(workOrderId: s.pathParameters['id']!),
+                  ),
+                ],
               ),
               GoRoute(
                 path: 'viewings',
