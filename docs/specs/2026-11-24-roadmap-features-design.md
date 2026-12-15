@@ -1351,6 +1351,13 @@ Phases 17 to 27 were built for the web only, and the Flutter app has had no new 
   - **Owners:** "Repairs to approve" on the overview, across every landlord account they
     own. They can approve with an optional note or decline with a reason, and see the 5
     latest decisions.
-- [ ] Guest reviews, guest ratings and the pre-arrival form for hosts.
+- [x] Guest reviews, guest ratings and the pre-arrival form for hosts.
+  *Done 2026-12-15 (slice 4):*
+  - **Arrival details on a booking:** arrival time, car and each guest's masked ID. Staff
+    with `guests:update` can show full ID numbers and view ID photos, kept in memory only.
+  - **Rate this guest** after a completed stay or a no-show. A rating of 1 or 2 stars offers
+    "Review before booking".
+  - **Reviews on a listing:** stars, categories, comment, KodiHQ's moderation status, and
+    replying and reporting.
 - [ ] Lease signing and renewal links in the app.
 - [ ] Host setup: calendar feeds, seasons and promo codes.
