@@ -1290,3 +1290,31 @@ depends on one of them, it leaves room for it but does not build it.
 | 6 | Should two-factor be required for money roles from day one (phase 26)? | Yes for staff who release payouts and remittances. Most of the code checks exist already, so it costs little. |
 
 **Phase 26 is smaller than it looks**, because the step-up and admin codes exist (see §13).
+
+---
+
+## 17. Mobile catch-up (added 2026-12-15)
+
+### Why
+Phases 17 to 27 were built for the web only, and the Flutter app has had no new feature since
+3 December. The audit of 2026-12-14 listed what the app is missing. Plan:
+`docs/plans/2026-12-15-mobile-catch-up-plan.md`.
+
+### Progress (2026-12-15)
+- [x] Visitor passes for residents: passes, repeating passes and walk-in answers in the app.
+  *Done 2026-12-15 (slice 1):*
+  - **Visitors screen** in tenant mode, from More when a home has passes switched on. It
+    follows the home switcher, one section per account.
+  - **Passes:** create, including repeating passes, with the web's checks; copy the code or
+    link; resend; cancel after a confirmation.
+  - **"At the gate now":** "Let in" or "Turn away", with the visitor's photo held in memory
+    only. It reloads every 10 seconds while the screen is open.
+  - **Notification taps:** the four visitor notifications open the screen.
+  - **What changes:** the app only, with no backend change. It reaches residents with the
+    next app release.
+- [ ] The gate screen for guards and caretakers in the app.
+- [ ] Work orders and repairs: staff work orders, tenant repair progress and ratings, owner
+  approvals.
+- [ ] Guest reviews, guest ratings and the pre-arrival form for hosts.
+- [ ] Lease signing and renewal links in the app.
+- [ ] Host setup: calendar feeds, seasons and promo codes.
