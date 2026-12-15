@@ -1367,4 +1367,10 @@ Phases 17 to 27 were built for the web only, and the Flutter app has had no new 
   - **Staff tenant screen:** a Lease card per current unit with each signing request and
     renewal offer, and "Resend SMS" for open requests. Sending, counter-signing and the
     PDFs stay on the web.
-- [ ] Host setup: calendar feeds, seasons and promo codes.
+- [x] Host setup: calendar feeds, seasons and promo codes.
+  *Done 2026-12-15 (slice 6):*
+  - **On a listing:** the calendar link to copy, calendars from other sites with their sync
+    status, errors and "Sync now", a link to copy for each site, special date prices and
+    seasons.
+  - **Promo codes:** a read-only screen from More.
+  - **Setting any of them up stays on the web.** The app only, with no backend change.

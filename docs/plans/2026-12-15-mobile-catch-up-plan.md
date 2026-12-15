@@ -70,9 +70,10 @@ too.
    signing requests and renewal offers on the tenant screen, and can resend a signing SMS.
    Signing itself stays on the web page.
    `docs/plans/2026-12-15-mobile-catch-up-slice-5-leases.md`.
-6. **Host setup.** Calendar feeds (status, "Sync now", copy the export link), seasons and promo
-   codes. *Suggested:* read-only in the app, with changes on the web. Decided when this slice
-   is reached.
+6. **Host setup.** On a listing: the calendar link (copy), calendars from other sites (status,
+   "Sync now", copy each site's link), special date prices and seasons. Promo codes get a
+   read-only screen. Setting any of them up stays on the web.
+   `docs/plans/2026-12-15-mobile-catch-up-slice-6-host-setup.md`.
 
 Each slice gets its own brief, and Claude reviews each slice before the next is written.
 
