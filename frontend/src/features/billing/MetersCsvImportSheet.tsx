@@ -1,6 +1,6 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api/client';
-import type { DataEnvelope, PageEnvelope } from '../../lib/api/types';
+import type { DataEnvelope } from '../../lib/api/types';
 import { getCell, normalizePeriodCell } from '../../lib/csv';
 import type { ParsedCsvRow } from '../../lib/csv';
 import { parseAmount } from '../../lib/money';
@@ -14,9 +14,9 @@ import type {
   CsvRowOutcome,
 } from '../../components/CsvImportSheet';
 import {
-  OPTIONS_PAGE_SIZE,
-  keys as portfolioKeys,
-  usePropertyOptions,
+  portfolioErrorMessage,
+  useAllProperties,
+  useAllUnits,
 } from '../portfolio/api';
 import type { Property, Unit } from '../portfolio/types';
 import { billingErrorMessage, keys } from './api';
@@ -134,12 +134,9 @@ export function MetersCsvImportSheet({
   const queryClient = useQueryClient();
   const activePeriod = defaultPeriod || currentPeriod();
 
-  const propertiesQuery = usePropertyOptions(true);
-  const unitsQuery = useQuery({
-    queryKey: [...portfolioKeys.units, 'all-for-meters-csv'],
-    queryFn: () => api.get<PageEnvelope<Unit>>('/units', { pageSize: OPTIONS_PAGE_SIZE }),
-    staleTime: 30_000,
-  });
+  const propertiesQuery = useAllProperties();
+  const unitsQuery = useAllUnits();
+  const contextError = propertiesQuery.error ?? unitsQuery.error;
 
   const allProperties = propertiesQuery.data?.data ?? [];
   const allUnits = unitsQuery.data?.data ?? [];
@@ -482,6 +479,7 @@ export function MetersCsvImportSheet({
       validateRow={validateRow}
       executeImport={executeImport}
       loadingContext={loadingContext}
+      contextError={contextError ? portfolioErrorMessage(contextError) : null}
       onClose={onClose}
     />
   );

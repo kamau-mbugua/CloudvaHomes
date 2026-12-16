@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api/client';
 import type { PageEnvelope } from '../../lib/api/types';
 import { useCan } from '../../lib/auth/useAuth';
@@ -8,6 +8,7 @@ import { todayInNairobi } from '../../lib/dates';
 import { useToast } from '../../lib/useToast';
 import { EmptyState } from '../../components/EmptyState';
 import { TableSkeleton } from '../../components/Loading';
+import { Pager } from '../../components/Pager';
 import { Sheet } from '../../components/Sheet';
 import { usePropertyOptions } from '../portfolio/api';
 import { Badge } from '../portfolio/ui';
@@ -20,6 +21,8 @@ import {
 } from './rules';
 import type { ViewingItem, ViewingStatus } from './types';
 
+const PAGE_SIZE = 25;
+
 export function ViewingsPage() {
   const canUpdate = useCan('applicants:update');
   const queryClient = useQueryClient();
@@ -30,6 +33,7 @@ export function ViewingsPage() {
   const [propertyId, setPropertyId] = useState('');
   const [status, setStatus] = useState<'' | ViewingStatus>('');
   const [showPast, setShowPast] = useState(false);
+  const [page, setPage] = useState(1);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [cancelReason, setCancelReason] = useState('');
 
@@ -39,8 +43,9 @@ export function ViewingsPage() {
   if (status) filters.status = status;
 
   const viewingsQuery = useQuery({
-    queryKey: applicantKeys.viewings(filters),
-    queryFn: () => api.get<PageEnvelope<ViewingItem>>('/viewings', { ...filters, pageSize: 100 }),
+    queryKey: applicantKeys.viewings({ ...filters, page }),
+    queryFn: () => api.get<PageEnvelope<ViewingItem>>('/viewings', { ...filters, page, pageSize: PAGE_SIZE }),
+    placeholderData: keepPreviousData,
   });
 
   const invalidate = async () => {
@@ -86,7 +91,10 @@ export function ViewingsPage() {
           className="ad__select"
           aria-label="Property filter"
           value={propertyId}
-          onChange={(e) => setPropertyId(e.target.value)}
+          onChange={(e) => {
+            setPropertyId(e.target.value);
+            setPage(1);
+          }}
         >
           <option value="">All properties</option>
           {(properties.data?.data ?? []).map((p) => (
@@ -100,7 +108,10 @@ export function ViewingsPage() {
           className="ad__select"
           aria-label="Status filter"
           value={status}
-          onChange={(e) => setStatus(e.target.value as '' | ViewingStatus)}
+          onChange={(e) => {
+            setStatus(e.target.value as '' | ViewingStatus);
+            setPage(1);
+          }}
         >
           <option value="">All statuses</option>
           <option value="BOOKED">Booked</option>
@@ -113,7 +124,10 @@ export function ViewingsPage() {
           <input
             type="checkbox"
             checked={showPast}
-            onChange={(e) => setShowPast(e.target.checked)}
+            onChange={(e) => {
+              setShowPast(e.target.checked);
+              setPage(1);
+            }}
           />
           Include past days
         </label>
@@ -240,6 +254,7 @@ export function ViewingsPage() {
           ))}
         </div>
       )}
+      <Pager meta={viewingsQuery.data?.meta} onPage={setPage} />
 
       {cancellingId ? (
         <Sheet

@@ -377,6 +377,7 @@ function CreateMaintenanceSheet({ onClose }: { onClose: () => void }) {
   const [description, setDescription] = useState('');
   const [attachment, setAttachment] = useState<AttachmentDraft>({ kind: 'keep' });
   const [uploading, setUploading] = useState(false);
+  const [placeMissing, setPlaceMissing] = useState(false);
 
   const unitsQuery = useQuery({
     queryKey: ['units', 'for-maintenance', propertyId],
@@ -408,6 +409,7 @@ function CreateMaintenanceSheet({ onClose }: { onClose: () => void }) {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const target = unitId ? { unitId } : propertyId ? { propertyId } : null;
+    setPlaceMissing(!target);
     if (!target) return;
     create.mutate({
       ...target,
@@ -513,7 +515,11 @@ function CreateMaintenanceSheet({ onClose }: { onClose: () => void }) {
           />
         </div>
 
-        {create.isError ? (
+        {placeMissing && !unitId && !propertyId ? (
+          <p className="ad__error" role="alert">
+            Choose the property or unit the problem is in.
+          </p>
+        ) : create.isError ? (
           <p className="ad__error" role="alert">
             {errorMessage(create.error)}
           </p>
@@ -526,7 +532,7 @@ function CreateMaintenanceSheet({ onClose }: { onClose: () => void }) {
           <button
             type="submit"
             className="nx-btn nx-btn--primary"
-            disabled={create.isPending || uploading || (!unitId && !propertyId)}
+            disabled={create.isPending || uploading}
           >
             {create.isPending ? 'Saving…' : 'Create request'}
           </button>

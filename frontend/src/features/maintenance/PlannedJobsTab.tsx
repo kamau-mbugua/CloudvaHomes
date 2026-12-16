@@ -9,6 +9,7 @@ import { formatKES, minorToInput } from '../../lib/money';
 import { useToast } from '../../lib/useToast';
 import { EmptyState } from '../../components/EmptyState';
 import { TableSkeleton } from '../../components/Loading';
+import { Pager } from '../../components/Pager';
 import { Sheet } from '../../components/Sheet';
 import { PropertySelect } from '../billing/ui';
 import { Field } from '../portfolio/ui';
@@ -31,16 +32,18 @@ export function PlannedJobsTab({ highlightId }: { highlightId?: string | null })
 
   const [propertyId, setPropertyId] = useState('');
   const [status, setStatus] = useState<'' | 'ACTIVE' | 'INACTIVE'>('');
+  const [page, setPage] = useState(1);
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<PlannedJobItem | null>(null);
 
   const list = useQuery({
-    queryKey: [...PLANNED_KEY, { propertyId, status }],
+    queryKey: [...PLANNED_KEY, { propertyId, status, page }],
     queryFn: () =>
       api.get<PageEnvelope<PlannedJobItem>>('/planned-jobs', {
         propertyId: propertyId || undefined,
         status: status || undefined,
-        pageSize: 100,
+        page,
+        pageSize: 25,
       }),
     placeholderData: keepPreviousData,
   });
@@ -89,12 +92,21 @@ export function PlannedJobsTab({ highlightId }: { highlightId?: string | null })
   return (
     <div>
       <div className="ad__filters">
-        <PropertySelect value={propertyId} onChange={setPropertyId} />
+        <PropertySelect
+          value={propertyId}
+          onChange={(id) => {
+            setPropertyId(id);
+            setPage(1);
+          }}
+        />
         <select
           className="ad__select"
           aria-label="Schedule status"
           value={status}
-          onChange={(e) => setStatus(e.target.value as '' | 'ACTIVE' | 'INACTIVE')}
+          onChange={(e) => {
+            setStatus(e.target.value as '' | 'ACTIVE' | 'INACTIVE');
+            setPage(1);
+          }}
         >
           <option value="">All schedules</option>
           <option value="ACTIVE">Active</option>
@@ -270,6 +282,7 @@ export function PlannedJobsTab({ highlightId }: { highlightId?: string | null })
           </table>
         </div>
       ) : null}
+      <Pager meta={list.data?.meta} onPage={setPage} />
 
       {creating ? <PlannedJobSheet onClose={() => setCreating(false)} /> : null}
       {editing ? <PlannedJobSheet initial={editing} onClose={() => setEditing(null)} /> : null}

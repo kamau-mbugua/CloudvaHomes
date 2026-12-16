@@ -20,8 +20,8 @@ import {
   keys,
   portfolioErrorMessage,
   useCatalogue,
-  useLandlordOptions,
-  usePropertyOptions,
+  useAllLandlords,
+  useAllProperties,
 } from './api';
 import { wholeNumber } from './forms';
 import type { CatalogueItem, CodedRef, Property, Unit } from './types';
@@ -225,8 +225,8 @@ export function PortfolioCsvImportSheet({
   const queryClient = useQueryClient();
   const isAgency = session.activeOrganization?.kind === 'AGENCY';
 
-  const propertiesQuery = usePropertyOptions(true);
-  const landlordsQuery = useLandlordOptions(isAgency);
+  const propertiesQuery = useAllProperties();
+  const landlordsQuery = useAllLandlords(isAgency);
   const categoriesQuery = useCatalogue('unit-categories');
   const typesQuery = useCatalogue('unit-types');
   const featuresQuery = useCatalogue('unit-features');
@@ -237,6 +237,10 @@ export function PortfolioCsvImportSheet({
     categoriesQuery.isPending ||
     typesQuery.isPending ||
     featuresQuery.isPending;
+
+  const contextError = [propertiesQuery, landlordsQuery, categoriesQuery, typesQuery, featuresQuery]
+    .map((q) => q.error)
+    .find(Boolean);
 
   const existingProperties = propertiesQuery.data?.data ?? [];
   const existingLandlords = landlordsQuery.data?.data ?? [];
@@ -593,6 +597,7 @@ export function PortfolioCsvImportSheet({
       validateRow={validateRow}
       executeImport={executeImport}
       loadingContext={loadingContext}
+      contextError={contextError ? portfolioErrorMessage(contextError) : null}
       onClose={onClose}
     />
   );

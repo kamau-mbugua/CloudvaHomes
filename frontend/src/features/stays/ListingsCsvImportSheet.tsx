@@ -5,7 +5,7 @@ import { derivePropertyCode } from '../../lib/csv';
 import { formatKES } from '../../lib/money';
 import { CsvImportSheet } from '../../components/CsvImportSheet';
 import type { CsvImportResult, CsvPreviewColumn, CsvRowOutcome } from '../../components/CsvImportSheet';
-import { keys, portfolioErrorMessage, usePropertyOptions } from '../portfolio/api';
+import { keys, portfolioErrorMessage, useAllProperties } from '../portfolio/api';
 import type { Property } from '../portfolio/types';
 import { staysErrorMessage, staysKeys } from './api';
 import {
@@ -32,7 +32,7 @@ const PREVIEW_COLUMNS: CsvPreviewColumn[] = [
  */
 export function ListingsCsvImportSheet({ onClose }: { onClose: () => void }) {
   const queryClient = useQueryClient();
-  const properties = usePropertyOptions();
+  const properties = useAllProperties();
 
   const validateRow = (row: Parameters<typeof validateListingCsvRow>[0], _i: number, all: Parameters<typeof validateListingCsvRow>[1]) => {
     const res = validateListingCsvRow(row, all);
@@ -126,6 +126,7 @@ export function ListingsCsvImportSheet({ onClose }: { onClose: () => void }) {
       validateRow={validateRow}
       executeImport={executeImport}
       loadingContext={properties.isPending}
+      contextError={properties.error ? portfolioErrorMessage(properties.error) : null}
       onClose={onClose}
     />
   );

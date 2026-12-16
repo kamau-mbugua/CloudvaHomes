@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api/client';
 import type { PageEnvelope } from '../../lib/api/types';
 import { useCan } from '../../lib/auth/useAuth';
@@ -8,6 +8,7 @@ import { formatDay } from '../../lib/dates';
 import { useToast } from '../../lib/useToast';
 import { EmptyState } from '../../components/EmptyState';
 import { TableSkeleton } from '../../components/Loading';
+import { Pager } from '../../components/Pager';
 import { usePropertyOptions } from '../portfolio/api';
 import { Badge } from '../portfolio/ui';
 import { vacancyKeys } from '../vacancies/api';
@@ -36,6 +37,8 @@ const TABS: { key: TabKey; label: string }[] = [
   { key: '', label: 'All' },
   { key: 'WAITLIST', label: 'Waitlist' },
 ];
+
+const PAGE_SIZE = 25;
 
 export function ApplicantsPage() {
   const canUpdate = useCan('applicants:update');
@@ -67,6 +70,7 @@ export function ApplicantsPage() {
   const isWaitlistTab = tab === 'WAITLIST';
   const propertyId = params.get('propertyId') ?? '';
   const vacancyId = params.get('vacancyId') ?? '';
+  const page = Math.max(1, Number(params.get('page')) || 1);
   const [q, setQ] = useState('');
 
   const properties = usePropertyOptions();
@@ -87,23 +91,26 @@ export function ApplicantsPage() {
   if (q.trim()) filters.q = q.trim();
 
   const listQuery = useQuery({
-    queryKey: applicantKeys.list(filters),
+    queryKey: applicantKeys.list({ ...filters, page: String(page) }),
     queryFn: () =>
-      api.get<PageEnvelope<ApplicantListItem>>('/applicants', { ...filters, pageSize: 100 }),
+      api.get<PageEnvelope<ApplicantListItem>>('/applicants', { ...filters, page, pageSize: PAGE_SIZE }),
     enabled: !isWaitlistTab,
+    placeholderData: keepPreviousData,
   });
 
   const waitlistFilters: Record<string, string> = { status: waitlistStatus };
   if (propertyId) waitlistFilters.propertyId = propertyId;
 
   const waitlistQuery = useQuery({
-    queryKey: applicantKeys.waitlist(waitlistFilters),
+    queryKey: applicantKeys.waitlist({ ...waitlistFilters, page: String(page) }),
     queryFn: () =>
       api.get<PageEnvelope<WaitlistEntryItem>>('/waitlist', {
         ...waitlistFilters,
-        pageSize: 100,
+        page,
+        pageSize: PAGE_SIZE,
       }),
     enabled: isWaitlistTab,
+    placeholderData: keepPreviousData,
   });
 
   const removeWaitlistMutation = useMutation({
@@ -122,6 +129,7 @@ export function ApplicantsPage() {
         const next = new URLSearchParams(prev);
         if (!value) next.delete(key);
         else next.set(key, value);
+        if (key !== 'page') next.delete('page');
         return next;
       },
       { replace: true },
@@ -186,7 +194,10 @@ export function ApplicantsPage() {
             className="ad__select"
             aria-label="Waitlist status"
             value={waitlistStatus}
-            onChange={(e) => setWaitlistStatus(e.target.value as WaitlistStatus)}
+            onChange={(e) => {
+              setWaitlistStatus(e.target.value as WaitlistStatus);
+              updateParam('page', '');
+            }}
           >
             <option value="ACTIVE">Active</option>
             <option value="REMOVED">Removed</option>
@@ -198,7 +209,10 @@ export function ApplicantsPage() {
             placeholder="Search by name or phone…"
             aria-label="Search applicants"
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            onChange={(e) => {
+              setQ(e.target.value);
+              updateParam('page', '');
+            }}
           />
         )}
         <select
@@ -355,6 +369,10 @@ export function ApplicantsPage() {
           </table>
         </div>
       )}
+      <Pager
+        meta={isWaitlistTab ? waitlistQuery.data?.meta : listQuery.data?.meta}
+        onPage={(next) => updateParam('page', String(next))}
+      />
 
       {adding ? <AddApplicantSheet onClose={() => setAdding(false)} /> : null}
       {addingWaitlist ? <AddToWaitlistSheet onClose={() => setAddingWaitlist(false)} /> : null}

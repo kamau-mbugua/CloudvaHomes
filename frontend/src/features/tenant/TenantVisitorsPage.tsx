@@ -133,6 +133,11 @@ function ResidentPassesSection({ account, heading }: { account: TenantOf; headin
 
   return (
     <section className="tps__section" aria-label={heading ? account.organization.name : undefined}>
+      {walkInsQuery.isError ? (
+        <p className="ad__error" role="alert" style={{ marginTop: 0 }}>
+          Couldn’t check for visitors waiting at the gate. {errorMessage(walkInsQuery.error)}
+        </p>
+      ) : null}
       {walkIns.length > 0 ? (
         <div style={{ marginBottom: '1rem', display: 'grid', gap: '0.6rem' }}>
           <h3 style={{ margin: 0, fontSize: '1rem' }}>At the gate now</h3>

@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api/client';
-import type { DataEnvelope, PageEnvelope } from '../../lib/api/types';
+import type { DataEnvelope } from '../../lib/api/types';
 import { getCell, normalizeDateCell } from '../../lib/csv';
 import type { ParsedCsvRow } from '../../lib/csv';
 import { todayInNairobi } from '../../lib/dates';
@@ -16,10 +16,9 @@ import type {
 import { AFTER_INVOICE_KEYS } from '../billing/api';
 import {
   OCCUPANCY_KEYS,
-  OPTIONS_PAGE_SIZE,
-  keys,
   portfolioErrorMessage,
-  usePropertyOptions,
+  useAllProperties,
+  useAllUnits,
 } from '../portfolio/api';
 import { defaultBillingDay } from '../portfolio/labels';
 import type { Tenancy, Tenant, Unit } from '../portfolio/types';
@@ -215,12 +214,9 @@ export function TenantsCsvImportSheet({ onClose }: { onClose: () => void }) {
   const today = todayInNairobi();
   const [issueMoveInInvoice, setIssueMoveInInvoice] = useState(false);
 
-  const propertiesQuery = usePropertyOptions(true);
-  const unitsQuery = useQuery({
-    queryKey: [...keys.units, 'all-for-csv-import'],
-    queryFn: () => api.get<PageEnvelope<Unit>>('/units', { pageSize: OPTIONS_PAGE_SIZE }),
-    staleTime: 30_000,
-  });
+  const propertiesQuery = useAllProperties();
+  const unitsQuery = useAllUnits();
+  const contextError = propertiesQuery.error ?? unitsQuery.error;
 
   const loadingContext = propertiesQuery.isPending || unitsQuery.isPending;
   const allUnits = unitsQuery.data?.data ?? [];
@@ -522,6 +518,7 @@ export function TenantsCsvImportSheet({ onClose }: { onClose: () => void }) {
       validateRow={validateRow}
       executeImport={executeImport}
       loadingContext={loadingContext}
+      contextError={contextError ? portfolioErrorMessage(contextError) : null}
       extraControls={
         <label className="fld__check">
           <input

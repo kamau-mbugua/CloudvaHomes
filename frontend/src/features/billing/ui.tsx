@@ -71,7 +71,15 @@ export function PropertySelect({
   const rows = properties.data?.data ?? [];
   return (
     <select id={id} className={className} aria-label="Property" value={value} onChange={(e) => onChange(e.target.value)}>
-      <option value="">{properties.isPending ? 'Loading…' : allowAll ? 'All properties' : 'Choose a property…'}</option>
+      <option value="">
+        {properties.isPending
+          ? 'Loading…'
+          : allowAll
+            ? 'All properties'
+            : properties.isSuccess && rows.length === 0
+              ? 'No properties yet. Add one under Properties.'
+              : 'Choose a property…'}
+      </option>
       {rows.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.code})</option>)}
       {properties.isError ? <option disabled>{portfolioErrorMessage(properties.error)}</option> : null}
     </select>

@@ -1,18 +1,21 @@
 import { useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import type { ReactNode } from 'react';
-import { Outlet, useNavigate } from 'react-router-dom';
+import { Outlet, useNavigate, useOutletContext } from 'react-router-dom';
 import { useDialogBehaviour } from '../lib/useDialogBehaviour';
 
 /**
  * Renders a list page and an `<Outlet />` so child detail/form routes open in a
- * right-side slide-over drawer over the list instead of replacing the page.
+ * right-side slide-over drawer over the list instead of replacing the page. The parent
+ * route's outlet context is passed on, so a drawer page can read it like the list does
+ * (the tenant portal's invoice page needs the portal's accounts).
  */
 export function WithRouteDrawer({ children }: { children: ReactNode }) {
+  const context = useOutletContext();
   return (
     <>
       {children}
-      <Outlet />
+      <Outlet context={context} />
     </>
   );
 }

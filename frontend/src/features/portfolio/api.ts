@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { getAllPages } from '../../lib/api/allPages';
 import { ApiError, api } from '../../lib/api/client';
 import type { DataEnvelope, PageEnvelope } from '../../lib/api/types';
 import type {
@@ -9,6 +10,7 @@ import type {
   LevyStatus,
   LevySummary,
   Property,
+  Unit,
 } from './types';
 
 /**
@@ -53,6 +55,37 @@ export function usePropertyOptions(enabled = true) {
   return useQuery({
     queryKey: [...keys.properties, 'options'],
     queryFn: () => api.get<PageEnvelope<Property>>('/properties', { pageSize: OPTIONS_PAGE_SIZE }),
+    enabled,
+    staleTime: 30_000,
+  });
+}
+
+/**
+ * Every property, landlord or unit — not just the first 100 — for CSV imports, which match
+ * the names in the file against what already exists. Pickers keep the *Options hooks.
+ */
+export function useAllProperties(enabled = true) {
+  return useQuery({
+    queryKey: [...keys.properties, 'all'],
+    queryFn: () => getAllPages<Property>('/properties'),
+    enabled,
+    staleTime: 30_000,
+  });
+}
+
+export function useAllLandlords(enabled = true) {
+  return useQuery({
+    queryKey: [...keys.landlords, 'all'],
+    queryFn: () => getAllPages<Landlord>('/landlords'),
+    enabled,
+    staleTime: 30_000,
+  });
+}
+
+export function useAllUnits(enabled = true) {
+  return useQuery({
+    queryKey: [...keys.units, 'all'],
+    queryFn: () => getAllPages<Unit>('/units'),
     enabled,
     staleTime: 30_000,
   });

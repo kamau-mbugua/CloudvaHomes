@@ -679,7 +679,12 @@ function AddendaDialog({
         <div style={{ display: 'grid', gap: '0.5rem' }}>
           <strong>Addenda</strong>
           {addendaQuery.isPending ? <p className="ad__sub">Loading…</p> : null}
-          {!addendaQuery.isPending && addenda.length === 0 ? (
+          {addendaQuery.isError ? (
+            <p className="ad__error" role="alert" style={{ margin: 0 }}>
+              {portfolioErrorMessage(addendaQuery.error)}
+            </p>
+          ) : null}
+          {addendaQuery.isSuccess && addenda.length === 0 ? (
             <p className="ad__muted" style={{ margin: 0 }}>
               No addenda for this tenancy yet.
             </p>
@@ -1310,7 +1315,12 @@ function RenewalOffersDialog({
         <div style={{ display: 'grid', gap: '0.5rem' }}>
           <strong>Offers</strong>
           {offersQuery.isPending ? <p className="ad__sub">Loading…</p> : null}
-          {!offersQuery.isPending && offers.length === 0 ? (
+          {offersQuery.isError ? (
+            <p className="ad__error" role="alert" style={{ margin: 0 }}>
+              {portfolioErrorMessage(offersQuery.error)}
+            </p>
+          ) : null}
+          {offersQuery.isSuccess && offers.length === 0 ? (
             <p className="ad__muted" style={{ margin: 0 }}>
               No renewal offers sent for this tenancy yet.
             </p>
@@ -1599,7 +1609,12 @@ function LeaseSigningDialog({
         <div style={{ display: 'grid', gap: '0.5rem' }}>
           <strong>Signing requests</strong>
           {requestsQuery.isPending ? <p className="ad__sub">Loading…</p> : null}
-          {!requestsQuery.isPending && requests.length === 0 ? (
+          {requestsQuery.isError ? (
+            <p className="ad__error" role="alert" style={{ margin: 0 }}>
+              {portfolioErrorMessage(requestsQuery.error)}
+            </p>
+          ) : null}
+          {requestsQuery.isSuccess && requests.length === 0 ? (
             <p className="ad__muted" style={{ margin: 0 }}>
               No signing requests sent for this tenancy yet.
             </p>
@@ -2004,6 +2019,11 @@ function LeaseTemplateDialog({
               </option>
             ))}
           </select>
+          {templatesQuery.isError ? (
+            <p className="ad__error" role="alert" style={{ margin: 0 }}>
+              Couldn’t load your lease templates. {portfolioErrorMessage(templatesQuery.error)}
+            </p>
+          ) : null}
         </div>
 
         <div>

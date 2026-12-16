@@ -513,6 +513,11 @@ export function GatePage() {
                 </button>
               </form>
 
+              {walkInsQuery.isError ? (
+                <p className="ad__error" role="alert" style={{ margin: 0 }}>
+                  Couldn’t load today’s walk-ins. {errorMessage(walkInsQuery.error)}
+                </p>
+              ) : null}
               {walkInList.filter((w) => !w.entryEventId).map((w) => {
                 const presentation = walkInCardState({
                   status: w.status,
@@ -691,7 +696,11 @@ export function GatePage() {
                 Refresh
               </button>
             </div>
-            {inside.length === 0 ? (
+            {insideQuery.isError ? (
+              <p className="ad__error" role="alert" style={{ margin: 0 }}>
+                Couldn’t load who is inside. {errorMessage(insideQuery.error)}
+              </p>
+            ) : inside.length === 0 ? (
               <p className="ad__muted" style={{ margin: 0 }}>
                 No visitors currently inside.
               </p>

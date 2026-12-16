@@ -129,6 +129,7 @@ export function AgreementSheet({ agreement, landlordId, onClose }: { agreement?:
           {draft.scope === 'SOME' ? (
             !draft.landlordId ? <span className="hint">Choose the landlord first.</span>
               : properties.isPending ? <span className="hint">Loading properties…</span>
+                : properties.isError ? <span className="hint" role="alert">{agencyErrorMessage(properties.error)}</span>
                 : propertyRows.length === 0 ? <span className="hint">This landlord has no properties yet.</span>
                   : (
                     <CheckList name="Properties" value={draft.propertyIds} onChange={(ids) => set('propertyIds', ids)}

@@ -43,6 +43,7 @@ export function AdminReviewsView({
   page,
   pageCount,
   loading = false,
+  error = null,
   busy = false,
   onChangeTab,
   onChangePage,
@@ -55,6 +56,8 @@ export function AdminReviewsView({
   page: number;
   pageCount: number;
   loading?: boolean;
+  /** The list failed to load; shown instead of the empty message. */
+  error?: string | null;
   busy?: boolean;
   onChangeTab?: (next: ReportsTab) => void;
   onChangePage?: (next: number) => void;
@@ -104,6 +107,10 @@ export function AdminReviewsView({
 
       {loading ? (
         <p className="ad__muted">Loading reported reviews…</p>
+      ) : error ? (
+        <p className="ad__error" role="alert">
+          {error}
+        </p>
       ) : items.length === 0 ? (
         <p className="ad__muted">
           {tab === 'OPEN' ? 'No reported reviews waiting to be checked.' : 'No decided review reports yet.'}
@@ -327,6 +334,7 @@ export function AdminReviewsPage() {
       page={page}
       pageCount={pageCount}
       loading={listQuery.isPending}
+      error={listQuery.isError ? platformErrorMessage(listQuery.error) : null}
       busy={removeMutation.isPending || keepMutation.isPending}
       onChangeTab={(next) => {
         setTab(next);

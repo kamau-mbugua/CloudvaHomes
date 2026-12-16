@@ -1,6 +1,6 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api/client';
-import type { DataEnvelope, PageEnvelope } from '../../lib/api/types';
+import type { DataEnvelope } from '../../lib/api/types';
 import { getCell, splitListCell } from '../../lib/csv';
 import type { ParsedCsvRow } from '../../lib/csv';
 import { formatKES, parseAmount } from '../../lib/money';
@@ -12,12 +12,12 @@ import type {
   CsvRowOutcome,
 } from '../../components/CsvImportSheet';
 import {
-  OPTIONS_PAGE_SIZE,
-  keys as portfolioKeys,
-  usePropertyOptions,
+  portfolioErrorMessage,
+  useAllProperties,
+  useAllUnits,
 } from '../portfolio/api';
 import { isEstatePropertyMode } from '../portfolio/estate';
-import type { Property, Unit } from '../portfolio/types';
+import type { Property } from '../portfolio/types';
 import { billingErrorMessage, keys } from './api';
 import type { ChargeBillTo, ChargeKind, ChargeType, MoveInCharge, MoveInKind } from './types';
 
@@ -142,12 +142,9 @@ export function ChargesCsvImportSheet({
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
-  const propertiesQuery = usePropertyOptions(true);
-  const unitsQuery = useQuery({
-    queryKey: [...portfolioKeys.units, 'all-for-charges-csv'],
-    queryFn: () => api.get<PageEnvelope<Unit>>('/units', { pageSize: OPTIONS_PAGE_SIZE }),
-    staleTime: 30_000,
-  });
+  const propertiesQuery = useAllProperties();
+  const unitsQuery = useAllUnits();
+  const contextError = propertiesQuery.error ?? unitsQuery.error;
 
   const loadingContext = propertiesQuery.isPending || unitsQuery.isPending;
   const allProperties = propertiesQuery.data?.data ?? [];
@@ -430,6 +427,7 @@ export function ChargesCsvImportSheet({
       validateRow={validateRow}
       executeImport={executeImport}
       loadingContext={loadingContext}
+      contextError={contextError ? portfolioErrorMessage(contextError) : null}
       onClose={onClose}
     />
   );

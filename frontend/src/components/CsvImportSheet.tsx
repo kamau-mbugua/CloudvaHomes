@@ -64,6 +64,8 @@ interface CsvImportSheetProps<T> {
   ) => Promise<CsvImportResult>;
   extraControls?: ReactNode;
   loadingContext?: boolean;
+  /** The existing records the rows are checked against could not load; blocks the import. */
+  contextError?: string | null;
   onClose: () => void;
 }
 
@@ -81,6 +83,7 @@ export function CsvImportSheet<T>({
   executeImport,
   extraControls,
   loadingContext = false,
+  contextError = null,
   onClose,
 }: CsvImportSheetProps<T>) {
   const toast = useToast();
@@ -98,7 +101,7 @@ export function CsvImportSheet<T>({
   const parsed = useMemo(() => parseCsv(csvText), [csvText]);
 
   const validatedRows: CsvValidatedRow<T>[] = useMemo(() => {
-    if (loadingContext) return [];
+    if (loadingContext || contextError) return [];
     return parsed.rows.map((row, idx) => {
       const checked = validateRow(row, idx, parsed.rows);
       if (checked.ok) {
@@ -116,7 +119,7 @@ export function CsvImportSheet<T>({
         cells: checked.cells,
       };
     });
-  }, [parsed.rows, validateRow, loadingContext]);
+  }, [parsed.rows, validateRow, loadingContext, contextError]);
 
   const validPendingItems = useMemo(
     () =>
@@ -229,7 +232,7 @@ export function CsvImportSheet<T>({
               type="button"
               className="nx-btn nx-btn--primary"
               onClick={() => void handleRunImport()}
-              disabled={busy || loadingContext || validPendingItems.length === 0}
+              disabled={busy || loadingContext || Boolean(contextError) || validPendingItems.length === 0}
             >
               {busy
                 ? progress
@@ -385,7 +388,11 @@ export function CsvImportSheet<T>({
               <p className="nx-sheet__error" role="alert">{generalError}</p>
             ) : null}
 
-            {loadingContext ? (
+            {contextError ? (
+              <p className="nx-sheet__error" role="alert">
+                Couldn’t load your existing records to check the rows against. {contextError}
+              </p>
+            ) : loadingContext ? (
               <p className="ad__muted" role="status">Loading existing records for validation…</p>
             ) : validatedRows.length === 0 ? (
               <div className="ad__tablewrap">

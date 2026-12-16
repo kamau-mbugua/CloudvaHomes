@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { getAllPages } from '../../lib/api/allPages';
 import { ApiError, api } from '../../lib/api/client';
-import type { DataEnvelope, PageEnvelope } from '../../lib/api/types';
+import type { DataEnvelope } from '../../lib/api/types';
+import { useCan } from '../../lib/auth/useAuth';
 import { useToast } from '../../lib/useToast';
 import { Sheet } from '../../components/Sheet';
 import type { VacancyListItem } from '../vacancies/types';
@@ -32,15 +34,21 @@ export function AddApplicantSheet({
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const toast = useToast();
+  const canCreateVacancy = useCan('vacancies:update');
 
+  // Every open vacancy (draft or published), however many closed ones there are.
   const vacancies = useQuery({
     queryKey: vacancyKeys.list({ openOnly: true }),
-    queryFn: () => api.get<PageEnvelope<VacancyListItem>>('/vacancies', { pageSize: 100 }),
+    queryFn: async () => {
+      const [published, drafts] = await Promise.all([
+        getAllPages<VacancyListItem>('/vacancies', { status: 'PUBLISHED' }),
+        getAllPages<VacancyListItem>('/vacancies', { status: 'DRAFT' }),
+      ]);
+      return [...published.data, ...drafts.data];
+    },
   });
 
-  const openVacancies = (vacancies.data?.data ?? []).filter(
-    (v) => v.status === 'DRAFT' || v.status === 'PUBLISHED',
-  );
+  const openVacancies = vacancies.data ?? [];
 
   const [vacancyId, setVacancyId] = useState(defaultVacancyId);
   const [name, setName] = useState('');
@@ -123,7 +131,7 @@ export function AddApplicantSheet({
             type="submit"
             form="add-applicant-form"
             className="nx-btn nx-btn--primary"
-            disabled={createMutation.isPending || openVacancies.length === 0}
+            disabled={createMutation.isPending}
           >
             {createMutation.isPending ? 'Saving…' : 'Save applicant'}
           </button>
@@ -137,10 +145,19 @@ export function AddApplicantSheet({
           </p>
         ) : null}
 
-        {openVacancies.length === 0 && !vacancies.isPending ? (
-          <p className="ad__muted fm__wide">
-            There are no open vacancies yet. Create a vacancy first under Properties → Vacancies.
+        {vacancies.isError ? (
+          <p className="ad__error fm__wide" role="alert">
+            Couldn’t load your open vacancies. {applicantErrorMessage(vacancies.error)}
           </p>
+        ) : vacancies.isSuccess && openVacancies.length === 0 ? (
+          <div className="fm__wide" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.6rem' }}>
+            <span className="ad__muted">An applicant is added to an open vacancy, and there are none yet.</span>
+            {canCreateVacancy ? (
+              <Link className="nx-btn nx-btn--sm" to="/app/vacancies/new" onClick={onClose}>
+                New vacancy
+              </Link>
+            ) : null}
+          </div>
         ) : null}
 
         <label className="fld fm__wide">
@@ -149,8 +166,12 @@ export function AddApplicantSheet({
             className="au__input"
             value={selectedVacancyId}
             onChange={(e) => setVacancyId(e.target.value)}
+            disabled={openVacancies.length === 0}
             required
           >
+            {openVacancies.length === 0 ? (
+              <option value="">{vacancies.isPending ? 'Loading vacancies…' : 'No open vacancies'}</option>
+            ) : null}
             {openVacancies.map((v) => (
               <option key={v.id} value={v.id}>
                 {v.title} (Unit {v.unit.number} · {v.property.name})

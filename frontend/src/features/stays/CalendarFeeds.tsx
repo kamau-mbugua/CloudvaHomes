@@ -415,6 +415,17 @@ export function CalendarFeeds({ listingId, canEdit }: { listingId: string; canEd
     );
   }
 
+  if (feedsQuery.isError) {
+    return (
+      <div style={{ display: 'grid', gap: 6 }}>
+        <h3 style={{ margin: 0, fontSize: '0.95rem' }}>Calendars from other sites</h3>
+        <p className="ad__error" role="alert" style={{ margin: 0 }}>
+          Couldn’t load your linked calendars. {staysErrorMessage(feedsQuery.error)}
+        </p>
+      </div>
+    );
+  }
+
   return (
     <CalendarFeedsView
       feeds={feedsQuery.data?.data ?? []}

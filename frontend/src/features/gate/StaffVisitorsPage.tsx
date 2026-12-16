@@ -8,6 +8,7 @@ import { useCan } from '../../lib/auth/useAuth';
 import { formatDateTime, formatDay, todayInNairobi } from '../../lib/dates';
 import { useToast } from '../../lib/useToast';
 import { EmptyState } from '../../components/EmptyState';
+import { Pager } from '../../components/Pager';
 import { TableSkeleton } from '../../components/Loading';
 import { PrivateFilePreview } from '../uploads/ui';
 import { Sheet } from '../../components/Sheet';
@@ -22,6 +23,8 @@ import type {
 import { passStateMeta, validateResidentPassForm, WEEKDAY_OPTIONS } from './rules';
 import { GateReportsTab } from './GateReportsTab';
 
+const PAGE_SIZE = 25;
+
 export function StaffVisitorsPage() {
   const qc = useQueryClient();
   const toast = useToast();
@@ -33,41 +36,45 @@ export function StaffVisitorsPage() {
   const [propertyId, setPropertyId] = useState('');
   const [status, setStatus] = useState('');
   const [date, setDate] = useState(todayInNairobi());
+  const [page, setPage] = useState(1);
   const [creatingRepeating, setCreatingRepeating] = useState(false);
 
   const passesQuery = useQuery({
-    queryKey: ['staff-visitor-passes', propertyId, status],
+    queryKey: ['staff-visitor-passes', propertyId, status, page],
     enabled: tab === 'passes',
     placeholderData: keepPreviousData,
     queryFn: () =>
       api.get<PageEnvelope<StaffVisitorPass>>('/visitor-passes', {
         propertyId: propertyId || undefined,
         status: status || undefined,
-        pageSize: 50,
+        page,
+        pageSize: PAGE_SIZE,
       }),
   });
 
   const walkInsQuery = useQuery({
-    queryKey: ['staff-walk-ins', propertyId, date],
+    queryKey: ['staff-walk-ins', propertyId, date, page],
     enabled: tab === 'walkins',
     placeholderData: keepPreviousData,
     queryFn: () =>
       api.get<PageEnvelope<StaffWalkInItem>>('/walk-ins', {
         propertyId: propertyId || undefined,
         date: date || undefined,
-        pageSize: 100,
+        page,
+        pageSize: PAGE_SIZE,
       }),
   });
 
   const eventsQuery = useQuery({
-    queryKey: ['staff-gate-events', propertyId, date],
+    queryKey: ['staff-gate-events', propertyId, date, page],
     enabled: tab === 'log',
     placeholderData: keepPreviousData,
     queryFn: () =>
       api.get<PageEnvelope<StaffGateEvent>>('/gate-events', {
         propertyId: propertyId || undefined,
         date: date || undefined,
-        pageSize: 100,
+        page,
+        pageSize: PAGE_SIZE,
       }),
   });
 
@@ -93,7 +100,10 @@ export function StaffVisitorsPage() {
             role="tab"
             aria-selected={tab === 'passes'}
             className="pf__tab"
-            onClick={() => setTab('passes')}
+            onClick={() => {
+              setTab('passes');
+              setPage(1);
+            }}
           >
             Passes
           </button>
@@ -102,7 +112,10 @@ export function StaffVisitorsPage() {
             role="tab"
             aria-selected={tab === 'walkins'}
             className="pf__tab"
-            onClick={() => setTab('walkins')}
+            onClick={() => {
+              setTab('walkins');
+              setPage(1);
+            }}
           >
             Walk-ins
           </button>
@@ -111,7 +124,10 @@ export function StaffVisitorsPage() {
             role="tab"
             aria-selected={tab === 'log'}
             className="pf__tab"
-            onClick={() => setTab('log')}
+            onClick={() => {
+              setTab('log');
+              setPage(1);
+            }}
           >
             Gate log
           </button>
@@ -121,7 +137,10 @@ export function StaffVisitorsPage() {
               role="tab"
               aria-selected={tab === 'reports'}
               className="pf__tab"
-              onClick={() => setTab('reports')}
+              onClick={() => {
+              setTab('reports');
+              setPage(1);
+            }}
             >
               Reports
             </button>
@@ -146,13 +165,22 @@ export function StaffVisitorsPage() {
       </div>
 
       <div className="ad__filters">
-        <PropertySelect value={propertyId} onChange={setPropertyId} />
+        <PropertySelect
+          value={propertyId}
+          onChange={(id) => {
+            setPropertyId(id);
+            setPage(1);
+          }}
+        />
         {tab === 'passes' ? (
           <select
             className="ad__select"
             aria-label="Status"
             value={status}
-            onChange={(e) => setStatus(e.target.value)}
+            onChange={(e) => {
+              setStatus(e.target.value);
+              setPage(1);
+            }}
           >
             <option value="">All statuses</option>
             <option value="ACTIVE">Active</option>
@@ -164,7 +192,10 @@ export function StaffVisitorsPage() {
             className="ad__select"
             aria-label="Date"
             value={date}
-            onChange={(e) => setDate(e.target.value)}
+            onChange={(e) => {
+              setDate(e.target.value);
+              setPage(1);
+            }}
           />
         )}
       </div>
@@ -255,6 +286,7 @@ export function StaffVisitorsPage() {
               </table>
             </div>
           ) : null}
+          <Pager meta={passesQuery.data?.meta} onPage={setPage} />
         </>
       ) : tab === 'walkins' ? (
         <>
@@ -330,6 +362,7 @@ export function StaffVisitorsPage() {
               </table>
             </div>
           ) : null}
+          <Pager meta={walkInsQuery.data?.meta} onPage={setPage} />
         </>
       ) : (
         <>
@@ -396,6 +429,7 @@ export function StaffVisitorsPage() {
               </table>
             </div>
           ) : null}
+          <Pager meta={eventsQuery.data?.meta} onPage={setPage} />
         </>
       )}
 
@@ -611,9 +645,11 @@ function CreateStaffRepeatingPassSheet({
                   ? 'Select unit first…'
                   : residentsQuery.isPending
                     ? 'Loading residents…'
-                    : residents.length === 0
-                      ? 'No current residents'
-                      : 'Select resident…'}
+                    : residentsQuery.isError
+                      ? `Couldn’t load residents: ${errorMessage(residentsQuery.error)}`
+                      : residents.length === 0
+                        ? 'No current residents'
+                        : 'Select resident…'}
               </option>
               {residents.map((r) => (
                 <option key={r.id} value={r.id}>

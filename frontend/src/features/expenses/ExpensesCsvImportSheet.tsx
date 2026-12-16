@@ -11,7 +11,7 @@ import type {
   CsvPreviewColumn,
   CsvRowOutcome,
 } from '../../components/CsvImportSheet';
-import { usePropertyOptions } from '../portfolio/api';
+import { portfolioErrorMessage, useAllProperties } from '../portfolio/api';
 import type { Property } from '../portfolio/types';
 import { expensesErrorMessage, keys, reportKeys } from './api';
 import { CATEGORY_KEYS, EXPENSE_CATEGORY } from './labels';
@@ -126,7 +126,7 @@ export function ExpensesCsvImportSheet({
 }) {
   const queryClient = useQueryClient();
   const today = todayInNairobi();
-  const propertiesQuery = usePropertyOptions(true);
+  const propertiesQuery = useAllProperties();
   const allProperties = propertiesQuery.data?.data ?? [];
   const defaultProperty = allProperties.find((p) => p.id === defaultPropertyId);
 
@@ -287,6 +287,7 @@ export function ExpensesCsvImportSheet({
       validateRow={validateRow}
       executeImport={executeImport}
       loadingContext={propertiesQuery.isPending}
+      contextError={propertiesQuery.error ? portfolioErrorMessage(propertiesQuery.error) : null}
       onClose={onClose}
     />
   );

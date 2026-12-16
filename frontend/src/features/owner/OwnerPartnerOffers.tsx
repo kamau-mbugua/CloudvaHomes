@@ -670,6 +670,15 @@ export function OwnerDashboardPartnerOffers({ landlordId }: { landlordId: string
   const repaymentPlan = offersQuery.data?.repaymentPlan ?? null;
   const consents = consentsQuery.data ?? [];
 
+  const loadError = offersQuery.error ?? consentsQuery.error;
+  if (loadError) {
+    return (
+      <p className="ad__error" role="alert">
+        Couldn’t load your financing offers. {ownerPartnerErrorMessage(loadError)}
+      </p>
+    );
+  }
+
   if (
     offers.length === 0 &&
     requests.length === 0 &&

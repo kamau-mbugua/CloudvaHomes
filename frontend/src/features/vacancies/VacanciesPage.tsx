@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { api } from '../../lib/api/client';
 import type { PageEnvelope } from '../../lib/api/types';
 import { useCan } from '../../lib/auth/useAuth';
 import { formatDay } from '../../lib/dates';
 import { formatKES } from '../../lib/money';
 import { EmptyState } from '../../components/EmptyState';
+import { Pager } from '../../components/Pager';
 import { TableSkeleton } from '../../components/Loading';
 import { usePropertyOptions } from '../portfolio/api';
 import { Badge } from '../portfolio/ui';
@@ -14,19 +15,24 @@ import { vacancyErrorMessage, vacancyKeys } from './api';
 import { daysOpenText, VACANCY_CLOSE_REASON, VACANCY_STATUS } from './rules';
 import type { VacancyListItem, VacancyStatus } from './types';
 
+const PAGE_SIZE = 25;
+
 export function VacanciesPage() {
   const canUpdate = useCan('vacancies:update');
   const properties = usePropertyOptions();
   const [status, setStatus] = useState<'' | VacancyStatus>('');
   const [propertyId, setPropertyId] = useState('');
+  const [page, setPage] = useState(1);
 
   const filters: Record<string, string> = {};
   if (status) filters.status = status;
   if (propertyId) filters.propertyId = propertyId;
 
   const listQuery = useQuery({
-    queryKey: vacancyKeys.list(filters),
-    queryFn: () => api.get<PageEnvelope<VacancyListItem>>('/vacancies', { ...filters, pageSize: 100 }),
+    queryKey: vacancyKeys.list({ ...filters, page }),
+    queryFn: () =>
+      api.get<PageEnvelope<VacancyListItem>>('/vacancies', { ...filters, page, pageSize: PAGE_SIZE }),
+    placeholderData: keepPreviousData,
   });
 
   return (
@@ -51,7 +57,10 @@ export function VacanciesPage() {
           style={{ width: 'auto', minWidth: '10rem' }}
           aria-label="Status filter"
           value={status}
-          onChange={(e) => setStatus(e.target.value as '' | VacancyStatus)}
+          onChange={(e) => {
+            setStatus(e.target.value as '' | VacancyStatus);
+            setPage(1);
+          }}
         >
           <option value="">All statuses</option>
           <option value="DRAFT">Draft</option>
@@ -64,7 +73,10 @@ export function VacanciesPage() {
           style={{ width: 'auto', minWidth: '12rem' }}
           aria-label="Property filter"
           value={propertyId}
-          onChange={(e) => setPropertyId(e.target.value)}
+          onChange={(e) => {
+            setPropertyId(e.target.value);
+            setPage(1);
+          }}
         >
           <option value="">All properties</option>
           {(properties.data?.data ?? []).map((p) => (
@@ -156,6 +168,7 @@ export function VacanciesPage() {
           </table>
         </div>
       )}
+      <Pager meta={listQuery.data?.meta} onPage={setPage} />
     </div>
   );
 }
