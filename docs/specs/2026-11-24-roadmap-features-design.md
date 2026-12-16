@@ -1374,3 +1374,7 @@ Phases 17 to 27 were built for the web only, and the Flutter app has had no new 
     seasons.
   - **Promo codes:** a read-only screen from More.
   - **Setting any of them up stays on the web.** The app only, with no backend change.
+- [x] The iOS app builds with Xcode 27.2.
+  *Done 2026-12-16:* the Podfile raises every pod's minimum iOS version to the app's 15.5,
+  because Xcode 27.2 refuses pods below iOS 15. No app code changes. The release and debug
+  builds both succeed. CI doesn't build iOS.

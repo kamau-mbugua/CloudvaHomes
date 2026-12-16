@@ -77,6 +77,11 @@ too.
 
 Each slice gets its own brief, and Claude reviews each slice before the next is written.
 
+**After the slices.** All six slices were done on 2026-12-15. Before the next iOS release, the
+pods' minimum iOS version has to be raised to the app's 15.5, because Xcode 27.2 refuses older
+ones. This was found in slice 2.
+`docs/plans/2026-12-15-ios-plugin-deployment-target.md`.
+
 ## Out of scope
 
 - **Office features:** accounting, API keys and webhooks, gate reports and CSV exports, gate
