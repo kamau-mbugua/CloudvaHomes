@@ -105,22 +105,20 @@ export function DisconnectedSyncCard({
   onConnect,
 }: DisconnectedSyncCardProps) {
   return (
-    <div className="ad__tablewrap" style={{ padding: '1.25rem', display: 'grid', gap: '1rem' }}>
-      <div>
-        <h3 style={{ margin: '0 0 0.4rem' }}>Accounting sync</h3>
-        <p className="ad__sub" style={{ margin: 0, maxWidth: '42rem' }}>
-          Connect QuickBooks Online or Xero once and KodiHQ will send one daily summary journal
-          entry every night. Only account totals are sent — no tenant, landlord or guest names reach
-          your accounting system.
-        </p>
-      </div>
+    <section className="fm__section">
+      <h2>Accounting sync</h2>
+      <p>
+        Connect QuickBooks Online or Xero once and KodiHQ will send one daily summary journal entry
+        every night. Only account totals are sent — no tenant, landlord or guest names reach your
+        accounting system.
+      </p>
 
       {canManage ? (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'flex-end' }}>
-          <label className="ad__field" style={{ margin: 0 }}>
+        <div className="ad__filters pg-gap">
+          <label className="py__daterange">
             <span>Send from</span>
             <select
-              className="inp"
+              className="ad__select"
               value={syncFrom}
               onChange={(e) => onSyncFromChange(e.target.value)}
               disabled={pendingProvider !== null}
@@ -135,7 +133,7 @@ export function DisconnectedSyncCard({
           {providers.QUICKBOOKS.available ? (
             <button
               type="button"
-              className="btn btn--pri"
+              className="nx-btn nx-btn--primary"
               onClick={() => onConnect('QUICKBOOKS')}
               disabled={pendingProvider !== null}
             >
@@ -145,7 +143,7 @@ export function DisconnectedSyncCard({
           {providers.XERO.available ? (
             <button
               type="button"
-              className="btn btn--pri"
+              className="nx-btn nx-btn--primary"
               onClick={() => onConnect('XERO')}
               disabled={pendingProvider !== null}
             >
@@ -154,11 +152,9 @@ export function DisconnectedSyncCard({
           ) : null}
         </div>
       ) : (
-        <p className="ad__sub" style={{ margin: 0 }}>
-          Not connected to QuickBooks Online or Xero.
-        </p>
+        <p className="ad__sub pg-gap">Not connected to QuickBooks Online or Xero.</p>
       )}
-    </div>
+    </section>
   );
 }
 
@@ -261,55 +257,32 @@ function ConnectedView({ data }: { data: LedgerStatusResponse }) {
   }
 
   return (
-    <div style={{ display: 'grid', gap: '1.25rem' }}>
-      {/* Connection status card */}
-      <div className="ad__tablewrap" style={{ padding: '1.25rem', display: 'grid', gap: '0.85rem' }}>
-        {reconnectMsg ? (
-          <div
-            className="ad__warn"
-            role="alert"
-            style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: '0.75rem',
-            }}
-          >
-            <span>{reconnectMsg}</span>
-            {canManage ? (
-              <button
-                type="button"
-                className="btn btn--pri"
-                onClick={onReconnect}
-                disabled={connectMut.isPending}
-              >
-                {connectMut.isPending ? 'Connecting…' : 'Reconnect'}
-              </button>
-            ) : null}
-          </div>
-        ) : null}
+    <div className="fm__main">
+      {reconnectMsg ? (
+        <div className="ad__callout ad__callout--warn" role="alert">
+          <p>{reconnectMsg}</p>
+          {canManage ? (
+            <button
+              type="button"
+              className="nx-btn nx-btn--primary"
+              onClick={onReconnect}
+              disabled={connectMut.isPending}
+            >
+              {connectMut.isPending ? 'Connecting…' : 'Reconnect'}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
 
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            justifyContent: 'space-between',
-            alignItems: 'flex-start',
-            gap: '1rem',
-          }}
-        >
-          <div style={{ display: 'grid', gap: '0.35rem' }}>
-            <h3 style={{ margin: 0 }}>
+      <section className="fm__section">
+        <div className="fm__head">
+          <div>
+            <h2>
               {conn.companyName}{' '}
-              <span className="pill" style={{ verticalAlign: 'middle', marginLeft: '0.35rem' }}>
-                {providerName}
-              </span>
-            </h3>
-            <p className="ad__sub" style={{ margin: 0 }}>
-              Sending from {formatMonthFullLabel(conn.syncFrom)}
-            </p>
-            <p className="ad__sub" style={{ margin: 0 }}>
+              <span className="ad__badge ad__badge--neutral">{providerName}</span>
+            </h2>
+            <p className="ad__sub">Sending from {formatMonthFullLabel(conn.syncFrom)}</p>
+            <p className="ad__sub">
               {conn.running
                 ? 'Sync running…'
                 : conn.syncRequestedAt
@@ -317,17 +290,17 @@ function ConnectedView({ data }: { data: LedgerStatusResponse }) {
                   : lastRunSentence(latestRun, formatDateTime)}
             </p>
             {conn.lastError && !reconnectMsg ? (
-              <p className="ad__warn" style={{ margin: '0.25rem 0 0' }}>
+              <p className="ad__error" role="alert">
                 {conn.lastError}
               </p>
             ) : null}
           </div>
 
           {canManage ? (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+            <div className="bl__headbtns">
               <button
                 type="button"
-                className="btn btn--pri"
+                className="nx-btn nx-btn--primary"
                 onClick={() => onSyncNow()}
                 disabled={syncMut.isPending || conn.running || conn.status !== 'CONNECTED'}
               >
@@ -335,7 +308,7 @@ function ConnectedView({ data }: { data: LedgerStatusResponse }) {
               </button>
               <button
                 type="button"
-                className="btn btn--ghost"
+                className="nx-btn"
                 onClick={() => setConfirmDisconnect(true)}
                 disabled={disconnectMut.isPending}
               >
@@ -346,20 +319,11 @@ function ConnectedView({ data }: { data: LedgerStatusResponse }) {
         </div>
 
         {canManage ? (
-          <div
-            style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              gap: '0.5rem',
-              alignItems: 'flex-end',
-              paddingTop: '0.5rem',
-              borderTop: '1px solid var(--bd)',
-            }}
-          >
-            <label className="ad__field" style={{ margin: 0 }}>
+          <div className="ad__filters pg-gap">
+            <label className="py__daterange">
               <span>Send from</span>
               <select
-                className="inp"
+                className="ad__select"
                 value={syncFromDraft}
                 onChange={(e) => setSyncFromDraft(e.target.value)}
                 disabled={settingsMut.isPending}
@@ -376,7 +340,7 @@ function ConnectedView({ data }: { data: LedgerStatusResponse }) {
             </label>
             <button
               type="button"
-              className="btn btn--ghost"
+              className="nx-btn"
               onClick={onSaveSyncFrom}
               disabled={settingsMut.isPending || syncFromDraft === conn.syncFrom}
             >
@@ -386,24 +350,15 @@ function ConnectedView({ data }: { data: LedgerStatusResponse }) {
         ) : null}
 
         {confirmDisconnect ? (
-          <div
-            className="ad__warn"
-            style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: '0.75rem',
-            }}
-          >
-            <span>
+          <div className="ad__callout ad__callout--warn pg-gap">
+            <p>
               Disconnect {conn.companyName}? Entries already sent stay in {providerName}, and KodiHQ
               will stop sending new ones.
-            </span>
-            <div style={{ display: 'flex', gap: '0.5rem' }}>
+            </p>
+            <div className="bl__headbtns">
               <button
                 type="button"
-                className="btn btn--ghost"
+                className="nx-btn"
                 onClick={() => setConfirmDisconnect(false)}
                 disabled={disconnectMut.isPending}
               >
@@ -411,7 +366,7 @@ function ConnectedView({ data }: { data: LedgerStatusResponse }) {
               </button>
               <button
                 type="button"
-                className="btn btn--danger"
+                className="nx-btn nx-btn--danger-solid"
                 onClick={onDisconnect}
                 disabled={disconnectMut.isPending}
               >
@@ -420,7 +375,7 @@ function ConnectedView({ data }: { data: LedgerStatusResponse }) {
             </div>
           </div>
         ) : null}
-      </div>
+      </section>
 
       {/* Accounts mapping section */}
       <AccountsSection
@@ -432,86 +387,90 @@ function ConnectedView({ data }: { data: LedgerStatusResponse }) {
       />
 
       {/* Months section */}
-      <div className="ad__tablewrap" style={{ padding: '1.25rem', display: 'grid', gap: '0.75rem' }}>
-        <h4 style={{ margin: 0 }}>Months</h4>
-        <table className="tbl">
-          <thead>
-            <tr>
-              <th>Month</th>
-              <th>Status</th>
-              <th style={{ textAlign: 'right' }}>Action</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data.months.map((m) => (
-              <tr key={m.period}>
-                <td>{formatMonthFullLabel(m.period)}</td>
-                <td>
-                  {monthSyncStatusLabel(m, currentPeriod)}
-                  {m.locked ? ' (locked)' : ''}
-                </td>
-                <td style={{ textAlign: 'right' }}>
-                  {canManage && conn.status === 'CONNECTED' ? (
-                    <button
-                      type="button"
-                      className="btn btn--ghost btn--sm"
-                      onClick={() => onSyncNow(m.period)}
-                      disabled={syncMut.isPending || conn.running}
-                    >
-                      Send again
-                    </button>
-                  ) : (
-                    '—'
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
-      {/* Sync log section */}
-      <div className="ad__tablewrap" style={{ padding: '1.25rem', display: 'grid', gap: '0.75rem' }}>
-        <h4 style={{ margin: 0 }}>Sync log</h4>
-        {data.runs.length === 0 ? (
-          <p className="ad__sub" style={{ margin: 0 }}>
-            No sync runs yet.
-          </p>
-        ) : (
-          <table className="tbl">
+      <section>
+        <h3 className="ad__h2">Months</h3>
+        <div className="ad__tablewrap">
+          <table className="ad__table">
             <thead>
               <tr>
-                <th>When</th>
-                <th>Trigger</th>
-                <th>Changes</th>
+                <th>Month</th>
                 <th>Status</th>
+                <th className="ad__rowactions"><span className="nx-sr">Actions</span></th>
               </tr>
             </thead>
             <tbody>
-              {data.runs.map((r) => {
-                const isOpen = selectedRunId === r.id;
-                return (
-                  <tr
-                    key={r.id}
-                    onClick={() => setSelectedRunId(isOpen ? null : r.id)}
-                    style={{ cursor: 'pointer' }}
-                  >
-                    <td>{formatDateTime(r.startedAt)}</td>
-                    <td>{r.trigger === 'MANUAL' ? 'Manual' : 'Scheduled'}</td>
-                    <td>
-                      {r.created} created, {r.updated} updated, {r.deleted} deleted
-                      {r.failed > 0 ? `, ${r.failed} failed` : ''}
-                    </td>
-                    <td>{r.error ? r.error : r.finishedAt ? 'Done' : 'Running'}</td>
-                  </tr>
-                );
-              })}
+              {data.months.map((m) => (
+                <tr key={m.period}>
+                  <td>{formatMonthFullLabel(m.period)}</td>
+                  <td>
+                    {monthSyncStatusLabel(m, currentPeriod)}
+                    {m.locked ? ' (locked)' : ''}
+                  </td>
+                  <td className="ad__rowactions">
+                    {canManage && conn.status === 'CONNECTED' ? (
+                      <button
+                        type="button"
+                        className="nx-btn nx-btn--sm"
+                        onClick={() => onSyncNow(m.period)}
+                        disabled={syncMut.isPending || conn.running}
+                      >
+                        Send again
+                      </button>
+                    ) : null}
+                  </td>
+                </tr>
+              ))}
             </tbody>
           </table>
+        </div>
+      </section>
+
+      <section>
+        <h3 className="ad__h2">Sync log</h3>
+        {data.runs.length === 0 ? (
+          <div className="ad__tablewrap">
+            <EmptyState
+              title="No sync runs yet"
+              detail="Each nightly or manual sync will appear here."
+            />
+          </div>
+        ) : (
+          <div className="ad__tablewrap">
+            <table className="ad__table">
+              <thead>
+                <tr>
+                  <th>When</th>
+                  <th>Trigger</th>
+                  <th>Changes</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.runs.map((r) => {
+                  const isOpen = selectedRunId === r.id;
+                  return (
+                    <tr
+                      key={r.id}
+                      onClick={() => setSelectedRunId(isOpen ? null : r.id)}
+                      style={{ cursor: 'pointer' }}
+                    >
+                      <td>{formatDateTime(r.startedAt)}</td>
+                      <td>{r.trigger === 'MANUAL' ? 'Manual' : 'Scheduled'}</td>
+                      <td>
+                        {r.created} created, {r.updated} updated, {r.deleted} deleted
+                        {r.failed > 0 ? `, ${r.failed} failed` : ''}
+                      </td>
+                      <td>{r.error ? r.error : r.finishedAt ? 'Done' : 'Running'}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         )}
 
         {selectedRunId ? <RunEventsPanel runId={selectedRunId} /> : null}
-      </div>
+      </section>
     </div>
   );
 }
@@ -560,29 +519,21 @@ export function LedgerAccountsPanel({
   const unmappedCount = accounts.filter((a) => !codeValue(a)).length;
 
   return (
-    <div className="ad__tablewrap" style={{ padding: '1.25rem', display: 'grid', gap: '0.75rem' }}>
-      <div
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          gap: '0.75rem',
-        }}
-      >
+    <section className="fm__section">
+      <div className="fm__head">
         <div>
-          <h4 style={{ margin: 0 }}>Accounts</h4>
-          <p className="ad__sub" style={{ margin: '0.2rem 0 0', maxWidth: '46rem' }}>
+          <h2>Accounts</h2>
+          <p className="ad__sub">
             {provider === 'XERO'
               ? XERO_CLEARING_ACCOUNT_SENTENCE
               : 'Match each KodiHQ account to a QuickBooks Online account. Accounts Receivable and Accounts Payable are excluded because QuickBooks requires a customer or vendor on every line.'}
           </p>
         </div>
         {canManage ? (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+          <div className="bl__headbtns">
             <button
               type="button"
-              className="btn btn--ghost btn--sm"
+              className="nx-btn nx-btn--sm"
               onClick={onMatchAgain}
               disabled={isMatching || unmappedCount === 0}
             >
@@ -590,7 +541,7 @@ export function LedgerAccountsPanel({
             </button>
             <button
               type="button"
-              className="btn btn--ghost btn--sm"
+              className="nx-btn nx-btn--sm"
               onClick={onCreateMissing}
               disabled={isCreating || unmappedCount === 0}
             >
@@ -601,7 +552,7 @@ export function LedgerAccountsPanel({
             {dirtyCount > 0 ? (
               <button
                 type="button"
-                className="btn btn--pri btn--sm"
+                className="nx-btn nx-btn--sm nx-btn--primary"
                 onClick={onSave}
                 disabled={isSaving}
               >
@@ -612,68 +563,70 @@ export function LedgerAccountsPanel({
         ) : null}
       </div>
 
-      <table className="tbl">
-        <thead>
-          <tr>
-            <th>Code</th>
-            <th>KodiHQ account</th>
-            <th>{providerName} account</th>
-          </tr>
-        </thead>
-        <tbody>
-          {accounts.map((a) => {
-            const val = codeValue(a);
-            const fallbackLabel =
-              provider === 'XERO' && a.externalCode && a.externalName
-                ? `${a.externalCode} ${a.externalName}`
-                : (a.externalName ?? a.externalId ?? '');
-            return (
-              <tr key={a.code}>
-                <td>
-                  <code>{a.code}</code>
-                </td>
-                <td>{a.name}</td>
-                <td>
-                  {canManage ? (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                      <select
-                        className="inp"
-                        aria-label={`${providerName} account for ${a.code} ${a.name}`}
-                        value={val}
-                        disabled={externalAccountsLoading || isSaving}
-                        onChange={(e) =>
-                          onSelectChange(a.code, e.target.value ? e.target.value : null)
-                        }
-                      >
-                        <option value="">Not mapped</option>
-                        {a.externalId &&
-                        !usableExternal.some((ext) => ext.id === a.externalId) ? (
-                          <option value={a.externalId}>{fallbackLabel}</option>
+      <div className="ad__tablewrap pg-gap">
+        <table className="ad__table">
+          <thead>
+            <tr>
+              <th>Code</th>
+              <th>KodiHQ account</th>
+              <th>{providerName} account</th>
+            </tr>
+          </thead>
+          <tbody>
+            {accounts.map((a) => {
+              const val = codeValue(a);
+              const fallbackLabel =
+                provider === 'XERO' && a.externalCode && a.externalName
+                  ? `${a.externalCode} ${a.externalName}`
+                  : (a.externalName ?? a.externalId ?? '');
+              return (
+                <tr key={a.code}>
+                  <td>
+                    <code>{a.code}</code>
+                  </td>
+                  <td>{a.name}</td>
+                  <td>
+                    {canManage ? (
+                      <div className="bl__headbtns">
+                        <select
+                          className="ad__select"
+                          aria-label={`${providerName} account for ${a.code} ${a.name}`}
+                          value={val}
+                          disabled={externalAccountsLoading || isSaving}
+                          onChange={(e) =>
+                            onSelectChange(a.code, e.target.value ? e.target.value : null)
+                          }
+                        >
+                          <option value="">Not mapped</option>
+                          {a.externalId &&
+                          !usableExternal.some((ext) => ext.id === a.externalId) ? (
+                            <option value={a.externalId}>{fallbackLabel}</option>
+                          ) : null}
+                          {usableExternal.map((ext) => (
+                            <option key={ext.id} value={ext.id}>
+                              {formatExternalAccountOption(provider, ext)}
+                            </option>
+                          ))}
+                        </select>
+                        {!val ? (
+                          <span className="ad__badge ad__badge--warn">
+                            Not mapped
+                          </span>
                         ) : null}
-                        {usableExternal.map((ext) => (
-                          <option key={ext.id} value={ext.id}>
-                            {formatExternalAccountOption(provider, ext)}
-                          </option>
-                        ))}
-                      </select>
-                      {!val ? (
-                        <span className="pill pill--warn" style={{ whiteSpace: 'nowrap' }}>
-                          Not mapped
-                        </span>
-                      ) : null}
-                    </div>
-                  ) : a.externalName ? (
-                    fallbackLabel
-                  ) : (
-                    <span className="pill pill--warn">Not mapped</span>
-                  )}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
+                      </div>
+                    ) : a.externalName ? (
+                      fallbackLabel
+                    ) : (
+                      <span className="ad__badge ad__badge--warn">Not mapped</span>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }
 
@@ -776,39 +729,37 @@ function RunEventsPanel({ runId }: { runId: string }) {
     return <p className="ad__sub">Loading run details…</p>;
   }
   if (eventsQ.error) {
-    return <p className="ad__warn">{accountingErrorMessage(eventsQ.error)}</p>;
+    return <p className="ad__error" role="alert">{accountingErrorMessage(eventsQ.error)}</p>;
   }
 
   const events = eventsQ.data?.data.events ?? [];
   if (events.length === 0) {
-    return (
-      <p className="ad__sub" style={{ margin: 0 }}>
-        No days changed in this run.
-      </p>
-    );
+    return <p className="ad__sub pg-gap">No days changed in this run.</p>;
   }
 
   return (
-    <div style={{ borderTop: '1px solid var(--bd)', paddingTop: '0.75rem' }}>
-      <h5 style={{ margin: '0 0 0.5rem' }}>Run events</h5>
-      <table className="tbl">
-        <thead>
-          <tr>
-            <th>Day</th>
-            <th>Action</th>
-            <th>Details</th>
-          </tr>
-        </thead>
-        <tbody>
-          {events.map((ev) => (
-            <tr key={ev.id}>
-              <td>{formatDay(ev.day)}</td>
-              <td>{ev.action}</td>
-              <td>{ev.message ?? '—'}</td>
+    <div className="ad__section">
+      <h3 className="ad__h2">Run events</h3>
+      <div className="ad__tablewrap">
+        <table className="ad__table">
+          <thead>
+            <tr>
+              <th>Day</th>
+              <th>Action</th>
+              <th>Details</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {events.map((ev) => (
+              <tr key={ev.id}>
+                <td>{formatDay(ev.day)}</td>
+                <td>{ev.action}</td>
+                <td>{ev.message ?? '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

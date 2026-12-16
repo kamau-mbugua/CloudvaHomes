@@ -387,7 +387,7 @@ function SecurityTwoFactorForm({ settings }: { settings: PlatformSettings }) {
       </p>
 
       <div className="fm__grid">
-        <div className="fld fld--wide">
+        <div className="fld fm__wide">
           <label className="fld__check">
             <input
               type="checkbox"
@@ -573,7 +573,7 @@ function AppAndMaintenanceForm({ settings }: { settings: PlatformSettings }) {
       <p>Control self-service organisation registration, enforce a minimum mobile app version, or display a maintenance notice.</p>
 
       <div className="fm__grid">
-        <div className="fld fld--wide">
+        <div className="fld fm__wide">
           <label className="fld__check">
             <input type="checkbox" checked={allowPublicSignup} onChange={(e) => setAllowPublicSignup(e.target.checked)} />
             Allow public organisation sign-up (when unchecked, only platform operators can create organisations)
@@ -593,7 +593,7 @@ function AppAndMaintenanceForm({ settings }: { settings: PlatformSettings }) {
           <input id="am-upmsg" value={appUpdateMessage} onChange={(e) => setAppUpdateMessage(e.target.value)} />
         </Field>
 
-        <div className="fld fld--wide">
+        <div className="fld fm__wide">
           <label className="fld__check">
             <input type="checkbox" checked={maintenanceMode} onChange={(e) => setMaintenanceMode(e.target.checked)} />
             Enable maintenance mode banner across KodiHQ

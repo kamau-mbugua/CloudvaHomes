@@ -265,7 +265,7 @@ export function LeaseSigningPage() {
             <>
               {!isPaused ? (
                 <>
-                  <label className="chk">
+                  <label className="fld__check">
                     <input
                       type="checkbox"
                       checked={consent}
@@ -372,7 +372,7 @@ export function LeaseSigningPage() {
                       onChange={(e) => setDeclineReason(e.target.value)}
                     />
                   </div>
-                  <div className="ad__rowbtns">
+                  <div className="bl__headbtns">
                     <button
                       type="button"
                       className="nx-btn nx-btn--sm"

@@ -4,7 +4,7 @@ import { TableSkeleton } from '../../components/Loading';
 import { useCan, useSession } from '../../lib/auth/useAuth';
 import { formatDateTime, formatDay } from '../../lib/dates';
 import { formatKES } from '../../lib/money';
-import { formatPeriod, isPeriod } from '../../lib/periods';
+import { currentPeriod, formatPeriod, isPeriod } from '../../lib/periods';
 import { useToast } from '../../lib/useToast';
 import { MonthPicker } from '../billing/ui';
 import { useListFilters } from '../portfolio/hooks';
@@ -70,7 +70,8 @@ export function AccountingPage() {
   const filters = useListFilters();
   const rawTab = readAccountingTab(filters.get('tab'));
   const rawPeriod = filters.get('period');
-  const period = isPeriod(rawPeriod) ? rawPeriod : defaultAccountingPeriod();
+  const period =
+    isPeriod(rawPeriod) && rawPeriod <= currentPeriod() ? rawPeriod : defaultAccountingPeriod();
   const ledgerStatusQ = useLedgerStatus(true);
   const showSyncTab = anyLedgerProviderAvailable(ledgerStatusQ.data?.data.providers);
   const visibleTabs = showSyncTab ? [...TABS, { id: 'sync' as const, label: 'Sync' }] : TABS;
@@ -101,6 +102,7 @@ export function AccountingPage() {
           <div className="ad__filters" style={{ margin: 0 }}>
             <MonthPicker
               value={period}
+              max={currentPeriod()}
               onChange={(next) => filters.setFilter({ period: next })}
               label="Month"
             />
@@ -125,7 +127,7 @@ function LockStatusBanner({ lock }: { lock: JournalLockStatus | null }) {
         Locked on {formatDay(lock.lockedAt.slice(0, 10))} by {lock.lockedBy.name || 'staff'}.
       </p>
       {lock.changedSinceLocked ? (
-        <p className="ad__warn" role="status" style={{ margin: 0 }}>
+        <p className="ad__callout ad__callout--note" role="status">
           This month&apos;s journal has changed since it was locked: the chart, a charge, an
           agreement or a channel was edited. Export it again if your accounting system needs to
           match.
@@ -248,23 +250,12 @@ export function JournalExportPanel({
     isJournalLoading || entryCount === 0 || isDownloading || pastelInvalid;
 
   return (
-    <section
-      className="ad__tablewrap"
-      style={{ padding: '1rem', display: 'grid', gap: '0.85rem' }}
-      aria-label="Export journal"
-    >
-      <div
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          gap: '0.75rem',
-          alignItems: 'flex-end',
-        }}
-      >
-        <label style={{ display: 'grid', gap: '0.25rem' }}>
-          <span className="ad__sub">Format</span>
+    <section aria-label="Export journal">
+      <div className="ad__filters">
+        <label className="py__daterange">
+          <span>Format</span>
           <select
-            className="nx-input"
+            className="ad__select"
             aria-label="Export format"
             value={format}
             onChange={(e) => onFormatChange(e.target.value as ExportFormatOption)}
@@ -277,13 +268,12 @@ export function JournalExportPanel({
         </label>
 
         {format === 'pastel' ? (
-          <label style={{ display: 'grid', gap: '0.25rem' }}>
-            <span className="ad__sub">Pastel period (1–13)</span>
+          <label className="py__daterange">
+            <span>Pastel period (1–13)</span>
             <input
               type="text"
               inputMode="numeric"
-              className="nx-input"
-              style={{ width: '8rem' }}
+              className="ad__select"
               aria-label="Pastel period (1–13)"
               value={pastelPeriod}
               onChange={(e) => onPastelPeriodChange(e.target.value)}
@@ -292,10 +282,10 @@ export function JournalExportPanel({
         ) : null}
 
         {format === 'iif' ? (
-          <label style={{ display: 'grid', gap: '0.25rem' }}>
-            <span className="ad__sub">Date order</span>
+          <label className="py__daterange">
+            <span>Date order</span>
             <select
-              className="nx-input"
+              className="ad__select"
               aria-label="Date order"
               value={dateOrder}
               onChange={(e) => onDateOrderChange(e.target.value as IifDateOrder)}
@@ -317,55 +307,55 @@ export function JournalExportPanel({
       </div>
 
       {format === 'pastel' ? (
-        <p className="ad__sub" style={{ margin: 0 }}>
-          The number of this month in your Pastel financial year.
-        </p>
+        <p className="hint">The number of this month in your Pastel financial year.</p>
       ) : null}
 
       {errorMessage ? (
-        <p className="ad__error" role="alert" style={{ margin: 0 }}>
+        <p className="ad__error" role="alert">
           {errorMessage}
         </p>
       ) : null}
 
       {exportRows.length > 0 ? (
-        <div style={{ display: 'grid', gap: '0.5rem' }}>
-          <h3 style={{ margin: 0, fontSize: '0.95rem' }}>Exports of {formatPeriod(period)}</h3>
-          <table className="ad__table">
-            <thead>
-              <tr>
-                <th>When</th>
-                <th>Who</th>
-                <th>Format</th>
-                <th className="num">Entries</th>
-                <th className="num">Total</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {exportRows.map((row) => (
-                <tr key={row.id}>
-                  <td>{formatDateTime(row.createdAt)}</td>
-                  <td>{row.actor.name || '—'}</td>
-                  <td>{EXPORT_FORMAT_LABELS[row.format]}</td>
-                  <td className="num">{row.entryCount}</td>
-                  <td className="num">{formatKES(row.totalDebit)}</td>
-                  <td>
-                    {row.changedSince ? (
-                      <span
-                        title="Records in this month changed after this export. Export again and replace it in your accounting system."
-                        style={{ color: 'var(--destructive)' }}
-                      >
-                        Changed since
-                      </span>
-                    ) : (
-                      <span>Up to date</span>
-                    )}
-                  </td>
+        <div className="ad__section">
+          <h3 className="ad__h2">Exports of {formatPeriod(period)}</h3>
+          <div className="ad__tablewrap">
+            <table className="ad__table">
+              <thead>
+                <tr>
+                  <th>When</th>
+                  <th>Who</th>
+                  <th>Format</th>
+                  <th className="num">Entries</th>
+                  <th className="num">Total</th>
+                  <th>Status</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {exportRows.map((row) => (
+                  <tr key={row.id}>
+                    <td>{formatDateTime(row.createdAt)}</td>
+                    <td>{row.actor.name || '—'}</td>
+                    <td>{EXPORT_FORMAT_LABELS[row.format]}</td>
+                    <td className="num">{row.entryCount}</td>
+                    <td className="num">{formatKES(row.totalDebit)}</td>
+                    <td>
+                      {row.changedSince ? (
+                        <span
+                          title="Records in this month changed after this export. Export again and replace it in your accounting system."
+                          style={{ color: 'var(--destructive)' }}
+                        >
+                          Changed since
+                        </span>
+                      ) : (
+                        <span>Up to date</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       ) : null}
     </section>
@@ -540,7 +530,7 @@ function ChartTab() {
   return (
     <div style={{ display: 'grid', gap: '1rem' }}>
       {hasLocks ? (
-        <p className="ad__warn" role="status" style={{ margin: 0 }}>
+        <p className="ad__callout ad__callout--note" role="status">
           Locked months are rebuilt with the current chart. Changing a code or a mapping changes
           their journals, and they will show as changed since locked.
         </p>
@@ -697,7 +687,7 @@ function ChartEditor({
                       {canManage ? (
                         <input
                           type="text"
-                          className="nx-input"
+                          className="ad__select"
                           value={a.name}
                           aria-label={`Account ${a.code} name`}
                           onChange={(e) =>
@@ -744,26 +734,26 @@ function ChartEditor({
         </div>
 
         {canManage ? (
-          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+          <div className="ad__filters">
             <input
               type="text"
-              className="nx-input"
-              style={{ width: '9rem' }}
+              className="ad__select"
+              aria-label="New account code"
               placeholder="Code (e.g. 4110)"
               value={newCode}
               onChange={(e) => setNewCode(e.target.value)}
             />
             <input
               type="text"
-              className="nx-input"
-              style={{ flex: '1 1 14rem' }}
+              className="ad__search"
+              aria-label="New account name"
               placeholder="Account name (e.g. Water income)"
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
             />
             <select
-              className="nx-input"
-              style={{ width: '10rem' }}
+              className="ad__select"
+              aria-label="New account type"
               value={newType}
               onChange={(e) => setNewType(e.target.value as AccountType)}
             >
@@ -806,7 +796,7 @@ function ChartEditor({
                         <td>
                           {canManage ? (
                             <select
-                              className="nx-input"
+                              className="ad__select"
                               aria-label={m.label}
                               value={m.code}
                               onChange={(e) =>
@@ -919,37 +909,31 @@ export function LocksPanel({
   const isRequester = Boolean(pending && currentUserId && pending.requestedBy.id === currentUserId);
 
   return (
-    <div style={{ display: 'grid', gap: '1.25rem' }}>
-      <section className="ad__tablewrap" style={{ padding: '1rem', display: 'grid', gap: '0.5rem' }}>
-        <h2 style={{ margin: 0, fontSize: '1.05rem' }}>{lockStatusSentence(data.throughPeriod)}</h2>
-        <p className="ad__sub" style={{ margin: 0 }}>
+    <div className="fm__main">
+      <section className="fm__section">
+        <h2>{lockStatusSentence(data.throughPeriod)}</h2>
+        <p>
           Locked months keep their journal entries fixed. Backdated records added later are booked
           on the first day of the first open month.
         </p>
       </section>
 
       {errorMessage ? (
-        <p className="ad__error" role="alert" style={{ margin: 0 }}>
+        <p className="ad__error" role="alert">
           {errorMessage}
         </p>
       ) : null}
 
       {pending ? (
-        <section
-          className="ad__tablewrap"
-          style={{ padding: '1rem', display: 'grid', gap: '0.65rem' }}
-          aria-label="Pending unlock request"
-        >
-          <h3 style={{ margin: 0, fontSize: '0.98rem' }}>
-            Pending unlock: {lockEventSummary(pending)}
-          </h3>
-          <p className="ad__sub" style={{ margin: 0 }}>
+        <section className="fm__section" aria-label="Pending unlock request">
+          <h2>Pending unlock: {lockEventSummary(pending)}</h2>
+          <p>
             Asked by <strong>{pending.requestedBy.name || 'staff'}</strong> on{' '}
             {formatDateTime(pending.createdAt)}
+            {pending.reason ? ` · ${pending.reason}` : ''}
           </p>
-          {pending.reason ? <p style={{ margin: 0 }}>{pending.reason}</p> : null}
           {canManage ? (
-            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <div className="bl__headbtns pg-gap">
               {isRequester ? (
                 <button
                   type="button"
@@ -984,85 +968,74 @@ export function LocksPanel({
         </section>
       ) : null}
 
-      {canManage ? (
-        <div style={{ display: 'grid', gap: '1rem', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))' }}>
-          {lockOptions.length > 0 ? (
-            <section className="ad__tablewrap" style={{ padding: '1rem', display: 'grid', gap: '0.75rem' }}>
-              <h3 style={{ margin: 0, fontSize: '0.98rem' }}>Lock books</h3>
-              <label style={{ display: 'grid', gap: '0.25rem' }}>
-                <span className="ad__sub">Lock through month</span>
-                <select
-                  className="nx-input"
-                  aria-label="Lock through month"
-                  value={selectedLockMonth}
-                  onChange={(e) => onSelectLockMonth(e.target.value)}
-                >
-                  {lockOptions.map((m) => (
-                    <option key={m} value={m}>
-                      {formatPeriod(m)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <div>
-                <button
-                  type="button"
-                  className="nx-btn nx-btn--primary"
-                  disabled={busy || !selectedLockMonth}
-                  onClick={onLock}
-                >
-                  Lock
-                </button>
-              </div>
-            </section>
-          ) : null}
-
-          {data.throughPeriod !== null && !pending ? (
-            <section className="ad__tablewrap" style={{ padding: '1rem', display: 'grid', gap: '0.75rem' }}>
-              <h3 style={{ margin: 0, fontSize: '0.98rem' }}>Unlock books</h3>
-              <label style={{ display: 'grid', gap: '0.25rem' }}>
-                <span className="ad__sub">Unlock to</span>
-                <select
-                  className="nx-input"
-                  aria-label="Unlock to"
-                  value={selectedUnlockTarget}
-                  onChange={(e) => onSelectUnlockTarget(e.target.value)}
-                >
-                  {unlockOptions.map((opt) => (
-                    <option key={opt ?? '__all__'} value={opt ?? ''}>
-                      {opt ? formatPeriod(opt) : 'Unlock everything'}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label style={{ display: 'grid', gap: '0.25rem' }}>
-                <span className="ad__sub">Reason (required)</span>
-                <input
-                  type="text"
-                  className="nx-input"
-                  aria-label="Unlock reason"
-                  placeholder="Why are these months being unlocked?"
-                  value={unlockReason}
-                  onChange={(e) => onUnlockReasonChange(e.target.value)}
-                />
-              </label>
-              <div>
-                <button
-                  type="button"
-                  className="nx-btn"
-                  disabled={busy || !isValidUnlockReason(unlockReason)}
-                  onClick={onUnlock}
-                >
-                  {unlockRuleOn ? 'Ask to unlock' : 'Unlock'}
-                </button>
-              </div>
-            </section>
-          ) : null}
-        </div>
+      {canManage && lockOptions.length > 0 ? (
+        <section className="fm__section">
+          <h2>Lock books</h2>
+          <p>Lock every month up to and including the one you choose.</p>
+          <div className="ad__filters pg-gap">
+            <select
+              className="ad__select"
+              aria-label="Lock through month"
+              value={selectedLockMonth}
+              onChange={(e) => onSelectLockMonth(e.target.value)}
+            >
+              {lockOptions.map((m) => (
+                <option key={m} value={m}>
+                  {formatPeriod(m)}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="nx-btn nx-btn--primary"
+              disabled={busy || !selectedLockMonth}
+              onClick={onLock}
+            >
+              Lock
+            </button>
+          </div>
+        </section>
       ) : null}
 
-      <section style={{ display: 'grid', gap: '0.5rem' }}>
-        <h3 style={{ margin: 0, fontSize: '0.98rem' }}>History</h3>
+      {canManage && data.throughPeriod !== null && !pending ? (
+        <section className="fm__section">
+          <h2>Unlock books</h2>
+          <p>Say why, so the history shows it.</p>
+          <div className="ad__filters pg-gap">
+            <select
+              className="ad__select"
+              aria-label="Unlock to"
+              value={selectedUnlockTarget}
+              onChange={(e) => onSelectUnlockTarget(e.target.value)}
+            >
+              {unlockOptions.map((opt) => (
+                <option key={opt ?? '__all__'} value={opt ?? ''}>
+                  {opt ? formatPeriod(opt) : 'Unlock everything'}
+                </option>
+              ))}
+            </select>
+            <input
+              type="text"
+              className="ad__search"
+              aria-label="Unlock reason"
+              placeholder="Why are these months being unlocked?"
+              value={unlockReason}
+              onChange={(e) => onUnlockReasonChange(e.target.value)}
+            />
+            <button
+              type="button"
+              className="nx-btn"
+              disabled={busy || !isValidUnlockReason(unlockReason)}
+              onClick={onUnlock}
+            >
+              {unlockRuleOn ? 'Ask to unlock' : 'Unlock'}
+            </button>
+          </div>
+        </section>
+      ) : null}
+
+      <section>
+        <h3 className="ad__h2">History</h3>
         {data.events.length === 0 ? (
           <div className="ad__tablewrap">
             <EmptyState title="No lock history yet" detail="Lock and unlock events will appear here." />

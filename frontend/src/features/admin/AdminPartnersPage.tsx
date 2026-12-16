@@ -1,9 +1,12 @@
 import { useState } from 'react';
 import { EmptyState } from '../../components/EmptyState';
 import { TableSkeleton } from '../../components/Loading';
+import { Sheet } from '../../components/Sheet';
 import { formatDateTime, formatDay } from '../../lib/dates';
 import { formatKES } from '../../lib/money';
 import { useToast } from '../../lib/useToast';
+import { optionsOf, type Label } from '../portfolio/labels';
+import { Badge } from '../portfolio/ui';
 import {
   downloadPartnerCommissionCsv,
   partnerErrorMessage,
@@ -27,7 +30,26 @@ import {
   type LandlordRepaymentMode,
   type PartnerConnectionKind,
   type PartnerLicenceAuthority,
+  type ReferralStatus,
 } from './partnersApi';
+
+const REFERRAL_STATUS: Record<ReferralStatus, Label> = {
+  PENDING: { label: 'Pending', tone: 'ad__badge--neutral' },
+  SENT: { label: 'Sent', tone: 'ad__badge--info' },
+  APPROVED: { label: 'Approved', tone: 'ad__badge--ok' },
+  PAID: { label: 'Paid', tone: 'ad__badge--ok' },
+  ISSUED: { label: 'Issued', tone: 'ad__badge--ok' },
+  DECLINED: { label: 'Declined', tone: 'ad__badge--bad' },
+  EXPIRED: { label: 'Expired', tone: 'ad__badge--off' },
+  FAILED: { label: 'Failed', tone: 'ad__badge--bad' },
+  WITHDRAWN: { label: 'Withdrawn', tone: 'ad__badge--off' },
+};
+
+const CONNECTION_LABEL: Record<PartnerConnectionKind, string> = {
+  API: 'API',
+  MANUAL: 'Manual',
+  SIMULATED: 'Simulated',
+};
 
 function adminProductLabel(product: FinancialProduct): string {
   if (product === 'LANDLORD_FINANCING') return 'Landlord financing';
@@ -48,18 +70,16 @@ export interface OneTimeSecretBannerProps {
 
 export function OneTimeSecretBanner({ label, value, onDismiss }: OneTimeSecretBannerProps) {
   return (
-    <div
-      className="ad__warn"
-      role="status"
-      style={{ display: 'grid', gap: '0.5rem', padding: '1rem' }}
-    >
-      <strong>{label} — shown once</strong>
-      <p style={{ margin: 0 }}>
+    <div className="ad__secret" role="status">
+      <p>
+        <strong>{label} — shown once</strong>
+      </p>
+      <p className="ad__muted">
         Copy this value now and share it securely with the partner. KodiHQ cannot show it again.
       </p>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
-        <code style={{ userSelect: 'all', wordBreak: 'break-all' }}>{value}</code>
-        <button type="button" className="btn btn--ghost btn--sm" onClick={onDismiss}>
+      <div className="ad__secretrow">
+        <code className="ad__secretvalue">{value}</code>
+        <button type="button" className="nx-btn nx-btn--sm" onClick={onDismiss}>
           Dismiss
         </button>
       </div>
@@ -91,7 +111,7 @@ export function AdminReferralsTable({
   }
 
   return (
-    <table className="tbl">
+    <table className="ad__table">
       <thead>
         <tr>
           <th>Created</th>
@@ -101,7 +121,7 @@ export function AdminReferralsTable({
           <th>Reference</th>
           <th>Payment / Policy</th>
           <th>Commission</th>
-          <th style={{ textAlign: 'right' }}>Actions</th>
+          <th className="ad__rowactions"><span className="nx-sr">Actions</span></th>
         </tr>
       </thead>
       <tbody>
@@ -109,12 +129,12 @@ export function AdminReferralsTable({
           <tr key={r.id}>
             <td>{formatDateTime(r.createdAt)}</td>
             <td>
-              {r.partnerName}{' '}
-              <span className="ad__sub">({r.partnerConnection})</span>
+              {r.partnerName}
+              <span className="ad__sub">{CONNECTION_LABEL[r.partnerConnection]}</span>
             </td>
             <td>{adminProductLabel(r.product)}</td>
             <td>
-              <span className="pill">{r.status}</span>
+              <Badge table={REFERRAL_STATUS} value={r.status} />
               {r.partnerConnection === 'MANUAL' && r.consentWithdrawnAt ? (
                 <div className="ad__sub">
                   Consent withdrawn {formatDay(r.consentWithdrawnAt.slice(0, 10))}
@@ -180,12 +200,12 @@ export function AdminReferralsTable({
                 '—'
               )}
             </td>
-            <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-              <div style={{ display: 'inline-flex', gap: '0.4rem' }}>
+            <td className="ad__rowactions">
+              <div>
                 {r.partnerConnection === 'MANUAL' ? (
                   <button
                     type="button"
-                    className="btn btn--ghost btn--sm"
+                    className="nx-btn nx-btn--sm"
                     disabled={busyId === r.id}
                     onClick={() => onDownload(r.id)}
                   >
@@ -195,7 +215,7 @@ export function AdminReferralsTable({
                 {r.status === 'SENT' || r.status === 'APPROVED' ? (
                   <button
                     type="button"
-                    className="btn btn--ghost btn--sm"
+                    className="nx-btn nx-btn--sm"
                     disabled={busyId === r.id}
                     onClick={() => onOpenOutcome(r)}
                   >
@@ -208,7 +228,7 @@ export function AdminReferralsTable({
                 onOpenPayment ? (
                   <button
                     type="button"
-                    className="btn btn--ghost btn--sm"
+                    className="nx-btn nx-btn--sm"
                     disabled={busyId === r.id}
                     onClick={() => onOpenPayment(r)}
                   >
@@ -221,7 +241,7 @@ export function AdminReferralsTable({
                 onOpenPolicy ? (
                   <button
                     type="button"
-                    className="btn btn--ghost btn--sm"
+                    className="nx-btn nx-btn--sm"
                     disabled={busyId === r.id}
                     onClick={() => onOpenPolicy(r)}
                   >
@@ -236,7 +256,7 @@ export function AdminReferralsTable({
                 onOpenCancelPolicy ? (
                   <button
                     type="button"
-                    className="btn btn--ghost btn--sm"
+                    className="nx-btn nx-btn--sm"
                     disabled={busyId === r.id}
                     onClick={() => onOpenCancelPolicy(r)}
                   >
@@ -263,17 +283,17 @@ export function AdminCommissionTable({ report }: { report: CommissionReportView 
   }
 
   return (
-    <table className="tbl">
+    <table className="ad__table">
       <thead>
         <tr>
           <th>Month</th>
           <th>Partner</th>
-          <th style={{ textAlign: 'right' }}>Referrals paid or issued</th>
-          <th style={{ textAlign: 'right' }}>Amount reported</th>
-          <th style={{ textAlign: 'right' }}>Amount received</th>
-          <th style={{ textAlign: 'right' }}>Commission (reported)</th>
-          <th style={{ textAlign: 'right' }}>Commission (rev. share)</th>
-          <th style={{ textAlign: 'right' }}>Total commission</th>
+          <th className="num">Referrals paid or issued</th>
+          <th className="num">Amount reported</th>
+          <th className="num">Amount received</th>
+          <th className="num">Commission (reported)</th>
+          <th className="num">Commission (rev. share)</th>
+          <th className="num">Total commission</th>
         </tr>
       </thead>
       <tbody>
@@ -281,12 +301,12 @@ export function AdminCommissionTable({ report }: { report: CommissionReportView 
           <tr key={`${r.partnerId}-${r.month}`}>
             <td>{r.month}</td>
             <td>{r.partnerName}</td>
-            <td className="num" style={{ textAlign: 'right' }}>{r.referralsPaid}</td>
-            <td className="num" style={{ textAlign: 'right' }}>{formatKES(r.amountReported)}</td>
-            <td className="num" style={{ textAlign: 'right' }}>{formatKES(r.amountReceived)}</td>
-            <td className="num" style={{ textAlign: 'right' }}>{formatKES(r.commissionReported)}</td>
-            <td className="num" style={{ textAlign: 'right' }}>{formatKES(r.commissionRevenueShare)}</td>
-            <td className="num" style={{ textAlign: 'right' }}>
+            <td className="num">{r.referralsPaid}</td>
+            <td className="num">{formatKES(r.amountReported)}</td>
+            <td className="num">{formatKES(r.amountReceived)}</td>
+            <td className="num">{formatKES(r.commissionReported)}</td>
+            <td className="num">{formatKES(r.commissionRevenueShare)}</td>
+            <td className="num">
               <strong>{formatKES(r.commissionTotal)}</strong>
             </td>
           </tr>
@@ -384,7 +404,7 @@ export function AdminPartnersPage() {
   const partners = partnersQ.data?.data ?? [];
 
   return (
-    <div className="pg" style={{ display: 'grid', gap: '1rem' }}>
+    <div className="pg">
       <div className="pf__tabsrow">
         <div className="pf__tabs" role="tablist" aria-label="Financial partners">
           <button
@@ -416,9 +436,11 @@ export function AdminPartnersPage() {
           </button>
         </div>
         {tab === 'partners' ? (
-          <button type="button" className="btn btn--pri" onClick={() => setEditing('new')}>
-            Add partner
-          </button>
+          <div className="bl__headbtns pg-push">
+            <button type="button" className="nx-btn nx-btn--primary" onClick={() => setEditing('new')}>
+              Add partner
+            </button>
+          </div>
         ) : null}
       </div>
 
@@ -431,7 +453,7 @@ export function AdminPartnersPage() {
       ) : null}
 
       {editing ? (
-        <PartnerEditorCard
+        <PartnerEditorSheet
           partner={editing === 'new' ? null : editing}
           onClose={() => setEditing(null)}
         />
@@ -445,9 +467,14 @@ export function AdminPartnersPage() {
             <EmptyState
               title="No financial partners yet"
               detail="Add a licensed partner for Rent Advance to begin configuring offers."
+              action={
+                <button type="button" className="nx-btn nx-btn--sm nx-btn--primary" onClick={() => setEditing('new')}>
+                  Add partner
+                </button>
+              }
             />
           ) : (
-            <table className="tbl">
+            <table className="ad__table">
               <thead>
                 <tr>
                   <th>Partner</th>
@@ -455,7 +482,7 @@ export function AdminPartnersPage() {
                   <th>Licence</th>
                   <th>Range</th>
                   <th>Status</th>
-                  <th style={{ textAlign: 'right' }}>Actions</th>
+                  <th className="ad__rowactions"><span className="nx-sr">Actions</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -463,12 +490,12 @@ export function AdminPartnersPage() {
                   <tr key={p.id}>
                     <td>
                       <strong>{p.name}</strong>
-                      <div className="ad__sub">{adminProductLabel(p.product)}</div>
+                      <span className="ad__sub">{adminProductLabel(p.product)}</span>
                     </td>
                     <td>
-                      {p.connection}
+                      {CONNECTION_LABEL[p.connection]}
                       {p.inboundKeyPrefix ? (
-                        <div className="ad__sub">Key: {p.inboundKeyPrefix}…</div>
+                        <span className="ad__sub">Key: {p.inboundKeyPrefix}…</span>
                       ) : null}
                     </td>
                     <td>
@@ -480,22 +507,22 @@ export function AdminPartnersPage() {
                       {formatKES(p.minAmount)} – {formatKES(p.maxAmount)}
                     </td>
                     <td>
-                      <span className={`pill ${p.enabled ? 'pill--ok' : ''}`}>
+                      <span className={`ad__badge ${p.enabled ? 'ad__badge--ok' : 'ad__badge--off'}`}>
                         {p.enabled ? 'Enabled' : 'Disabled'}
                       </span>
                     </td>
-                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                      <div style={{ display: 'inline-flex', flexWrap: 'wrap', gap: '0.35rem' }}>
+                    <td className="ad__rowactions">
+                      <div>
                         <button
                           type="button"
-                          className="btn btn--ghost btn--sm"
+                          className="nx-btn nx-btn--sm"
                           onClick={() => setEditing(p)}
                         >
                           Edit
                         </button>
                         <button
                           type="button"
-                          className="btn btn--ghost btn--sm"
+                          className="nx-btn nx-btn--sm"
                           disabled={toggleMut.isPending}
                           onClick={() => onToggle(p)}
                         >
@@ -505,7 +532,7 @@ export function AdminPartnersPage() {
                           <>
                             <button
                               type="button"
-                              className="btn btn--ghost btn--sm"
+                              className="nx-btn nx-btn--sm"
                               disabled={secretMut.isPending}
                               onClick={() => onRotateSecret(p)}
                             >
@@ -513,7 +540,7 @@ export function AdminPartnersPage() {
                             </button>
                             <button
                               type="button"
-                              className="btn btn--ghost btn--sm"
+                              className="nx-btn nx-btn--sm"
                               disabled={keyMut.isPending}
                               onClick={() => onRotateKey(p)}
                             >
@@ -530,10 +557,10 @@ export function AdminPartnersPage() {
           )}
         </div>
       ) : tab === 'referrals' ? (
-        <div className="ad__tablewrap" style={{ display: 'grid', gap: '0.75rem', padding: '1rem' }}>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
+        <>
+          <div className="ad__filters">
             <select
-              className="inp"
+              className="ad__select"
               aria-label="Filter by partner"
               value={filterPartnerId}
               onChange={(e) => setFilterPartnerId(e.target.value)}
@@ -546,7 +573,7 @@ export function AdminPartnersPage() {
               ))}
             </select>
             <select
-              className="inp"
+              className="ad__select"
               aria-label="Filter by product"
               value={filterProduct}
               onChange={(e) => setFilterProduct(e.target.value)}
@@ -559,102 +586,102 @@ export function AdminPartnersPage() {
               <option value="LANDLORD_FINANCING">Landlord financing</option>
             </select>
             <select
-              className="inp"
+              className="ad__select"
               aria-label="Filter by status"
               value={filterStatus}
               onChange={(e) => setFilterStatus(e.target.value)}
             >
               <option value="">All statuses</option>
-              {[
-                'PENDING',
-                'SENT',
-                'APPROVED',
-                'PAID',
-                'ISSUED',
-                'DECLINED',
-                'EXPIRED',
-                'FAILED',
-                'WITHDRAWN',
-              ].map((st) => (
-                <option key={st} value={st}>
-                  {st}
+              {optionsOf(REFERRAL_STATUS).map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
                 </option>
               ))}
             </select>
           </div>
 
-          {referralsQ.isLoading ? (
-            <TableSkeleton rows={4} label="Loading referrals" />
-          ) : (
-            <AdminReferralsTable
-              referrals={referralsQ.data?.data ?? []}
-              busyId={downloadMut.isPending ? 'busy' : null}
-              onDownload={onDownloadReferral}
-              onOpenOutcome={setOutcomeTarget}
-              onOpenPayment={setPaymentTarget}
-              onOpenPolicy={setPolicyTarget}
-              onOpenCancelPolicy={setCancelPolicyTarget}
-            />
-          )}
-        </div>
+          <div className="ad__tablewrap">
+            {referralsQ.isLoading ? (
+              <TableSkeleton rows={4} label="Loading referrals" />
+            ) : (
+              <AdminReferralsTable
+                referrals={referralsQ.data?.data ?? []}
+                busyId={downloadMut.isPending ? 'busy' : null}
+                onDownload={onDownloadReferral}
+                onOpenOutcome={setOutcomeTarget}
+                onOpenPayment={setPaymentTarget}
+                onOpenPolicy={setPolicyTarget}
+                onOpenCancelPolicy={setCancelPolicyTarget}
+              />
+            )}
+          </div>
+        </>
       ) : (
-        <div className="ad__tablewrap" style={{ display: 'grid', gap: '0.75rem', padding: '1rem' }}>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'center' }}>
-            <label className="fld" style={{ margin: 0 }}>
-              <span>From</span>
+        <>
+          <div className="ad__filters">
+            <div className="ad__filter">
+              <label htmlFor="comm-from">From</label>
               <input
+                id="comm-from"
                 type="month"
-                className="inp"
+                className="ad__select"
                 value={commFrom}
                 onChange={(e) => setCommFrom(e.target.value)}
               />
-            </label>
-            <label className="fld" style={{ margin: 0 }}>
-              <span>To</span>
+            </div>
+            <div className="ad__filter">
+              <label htmlFor="comm-to">To</label>
               <input
+                id="comm-to"
                 type="month"
-                className="inp"
+                className="ad__select"
                 value={commTo}
                 onChange={(e) => setCommTo(e.target.value)}
               />
-            </label>
-            <button
-              type="button"
-              className="btn btn--ghost btn--sm"
-              onClick={async () => {
-                try {
-                  await downloadPartnerCommissionCsv(commFrom, commTo);
-                } catch (err) {
-                  toast.failed(partnerErrorMessage(err));
-                }
-              }}
-            >
-              Download CSV
-            </button>
+            </div>
+            <div className="bl__headbtns pg-push">
+              <button
+                type="button"
+                className="nx-btn"
+                onClick={async () => {
+                  try {
+                    await downloadPartnerCommissionCsv(commFrom, commTo);
+                  } catch (err) {
+                    toast.failed(partnerErrorMessage(err));
+                  }
+                }}
+              >
+                Download CSV
+              </button>
+            </div>
           </div>
-          {commissionQ.isLoading ? (
-            <TableSkeleton rows={4} label="Loading commission report" />
-          ) : commissionQ.isError ? (
+          {commissionQ.isError ? (
             <p className="ad__error" role="alert">
               {partnerErrorMessage(commissionQ.error)}
             </p>
-          ) : commissionQ.data?.data ? (
-            <AdminCommissionTable report={commissionQ.data.data} />
-          ) : null}
-        </div>
+          ) : (
+            <div className="ad__tablewrap">
+              {commissionQ.isLoading ? (
+                <TableSkeleton rows={4} label="Loading commission report" />
+              ) : commissionQ.data?.data ? (
+                <AdminCommissionTable report={commissionQ.data.data} />
+              ) : null}
+            </div>
+          )}
+        </>
       )}
 
       {outcomeTarget ? (
-        <RecordOutcomeCard referral={outcomeTarget} onClose={() => setOutcomeTarget(null)} />
+        <RecordOutcomeSheet referral={outcomeTarget} onClose={() => setOutcomeTarget(null)} />
       ) : null}
       {paymentTarget ? (
-        <RecordManualPaymentCard referral={paymentTarget} onClose={() => setPaymentTarget(null)} />
+        <RecordManualPaymentSheet referral={paymentTarget} onClose={() => setPaymentTarget(null)} />
       ) : null}
       {policyTarget ? (
-        <RecordManualPolicyCard referral={policyTarget} onClose={() => setPolicyTarget(null)} />
+        <RecordManualPolicySheet referral={policyTarget} onClose={() => setPolicyTarget(null)} />
       ) : null}
       {cancelPolicyTarget ? (
-        <CancelManualPolicyCard
+        <CancelManualPolicySheet
           referral={cancelPolicyTarget}
           onClose={() => setCancelPolicyTarget(null)}
         />
@@ -663,7 +690,7 @@ export function AdminPartnersPage() {
   );
 }
 
-function RecordManualPolicyCard({
+function RecordManualPolicySheet({
   referral,
   onClose,
 }: {
@@ -704,86 +731,85 @@ function RecordManualPolicyCard({
   }
 
   return (
-    <form className="ag__card" onSubmit={onSubmit} style={{ display: 'grid', gap: '0.75rem', padding: '1rem' }}>
-      <h3>Record policy — {referral.partnerName}</h3>
-      <div className="fm__grid">
+    <Sheet
+      title={`Record policy — ${referral.partnerName}`}
+      busy={mut.isPending}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="nx-btn" onClick={onClose} disabled={mut.isPending}>
+            Cancel
+          </button>
+          <button type="submit" form="record-policy-form" className="nx-btn nx-btn--primary" disabled={mut.isPending}>
+            {mut.isPending ? 'Recording…' : 'Record policy'}
+          </button>
+        </>
+      }
+    >
+      <form id="record-policy-form" className="fm__grid sheet-grid" onSubmit={onSubmit}>
         <label className="fld">
-          <span>Policy number</span>
+          <span className="fld__label">Policy number</span>
           <input
-            className="inp"
             required
             value={policyNumber}
             onChange={(e) => setPolicyNumber(e.target.value)}
           />
         </label>
         <label className="fld">
-          <span>Cover start</span>
+          <span className="fld__label">Cover start</span>
           <input
             type="date"
-            className="inp"
             required
             value={coverStart}
             onChange={(e) => setCoverStart(e.target.value)}
           />
         </label>
         <label className="fld">
-          <span>Cover end</span>
+          <span className="fld__label">Cover end</span>
           <input
             type="date"
-            className="inp"
             required
             value={coverEnd}
             onChange={(e) => setCoverEnd(e.target.value)}
           />
         </label>
         <label className="fld">
-          <span>Premium (KES)</span>
+          <span className="fld__label">Premium (KES)</span>
           <input
             type="number"
             min="1"
             step="0.01"
-            className="inp"
             required
             value={premiumKes}
             onChange={(e) => setPremiumKes(e.target.value)}
           />
         </label>
         <label className="fld">
-          <span>Sum insured (KES, optional)</span>
+          <span className="fld__label">Sum insured (KES, optional)</span>
           <input
             type="number"
             min="1"
             step="0.01"
-            className="inp"
             value={sumInsuredKes}
             onChange={(e) => setSumInsuredKes(e.target.value)}
           />
         </label>
         <label className="fld">
-          <span>Commission (KES, optional)</span>
+          <span className="fld__label">Commission (KES, optional)</span>
           <input
             type="number"
             min="0"
             step="0.01"
-            className="inp"
             value={commissionKes}
             onChange={(e) => setCommissionKes(e.target.value)}
           />
         </label>
-      </div>
-      <div style={{ display: 'flex', gap: '0.5rem' }}>
-        <button type="submit" className="btn btn--pri" disabled={mut.isPending}>
-          {mut.isPending ? 'Recording…' : 'Record policy'}
-        </button>
-        <button type="button" className="btn btn--ghost" onClick={onClose}>
-          Cancel
-        </button>
-      </div>
-    </form>
+      </form>
+    </Sheet>
   );
 }
 
-function CancelManualPolicyCard({
+function CancelManualPolicySheet({
   referral,
   onClose,
 }: {
@@ -806,31 +832,37 @@ function CancelManualPolicyCard({
   }
 
   return (
-    <form className="ag__card" onSubmit={onSubmit} style={{ display: 'grid', gap: '0.75rem', padding: '1rem' }}>
-      <h3>Cancel policy — {referral.policy?.policyNumber ?? referral.partnerName}</h3>
-      <label className="fld">
-        <span>Cancellation date</span>
-        <input
-          type="date"
-          className="inp"
-          required
-          value={cancelledOn}
-          onChange={(e) => setCancelledOn(e.target.value)}
-        />
-      </label>
-      <div style={{ display: 'flex', gap: '0.5rem' }}>
-        <button type="submit" className="btn btn--pri" disabled={mut.isPending}>
-          {mut.isPending ? 'Cancelling…' : 'Cancel policy'}
-        </button>
-        <button type="button" className="btn btn--ghost" onClick={onClose}>
-          Cancel
-        </button>
-      </div>
-    </form>
+    <Sheet
+      title={`Cancel policy — ${referral.policy?.policyNumber ?? referral.partnerName}`}
+      busy={mut.isPending}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="nx-btn" onClick={onClose} disabled={mut.isPending}>
+            Cancel
+          </button>
+          <button type="submit" form="cancel-policy-form" className="nx-btn nx-btn--danger" disabled={mut.isPending}>
+            {mut.isPending ? 'Cancelling…' : 'Cancel policy'}
+          </button>
+        </>
+      }
+    >
+      <form id="cancel-policy-form" className="sheet-form" onSubmit={onSubmit}>
+        <label className="fld">
+          <span className="fld__label">Cancellation date</span>
+          <input
+            type="date"
+            required
+            value={cancelledOn}
+            onChange={(e) => setCancelledOn(e.target.value)}
+          />
+        </label>
+      </form>
+    </Sheet>
   );
 }
 
-function RecordManualPaymentCard({
+function RecordManualPaymentSheet({
   referral,
   onClose,
 }: {
@@ -865,13 +897,25 @@ function RecordManualPaymentCard({
   }
 
   return (
-    <form className="ag__card" onSubmit={onSubmit} style={{ display: 'grid', gap: '0.75rem', padding: '1rem' }}>
-      <h3>Record payment — {referral.partnerName}</h3>
-      <div className="fm__grid">
+    <Sheet
+      title={`Record payment — ${referral.partnerName}`}
+      busy={mut.isPending}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="nx-btn" onClick={onClose} disabled={mut.isPending}>
+            Cancel
+          </button>
+          <button type="submit" form="record-payment-form" className="nx-btn nx-btn--primary" disabled={mut.isPending}>
+            {mut.isPending ? 'Recording…' : 'Record payment'}
+          </button>
+        </>
+      }
+    >
+      <form id="record-payment-form" className="fm__grid sheet-grid" onSubmit={onSubmit}>
         <label className="fld">
-          <span>Amount paid (KES)</span>
+          <span className="fld__label">Amount paid (KES)</span>
           <input
-            className="inp"
             type="number"
             min="1"
             step="0.01"
@@ -881,9 +925,8 @@ function RecordManualPaymentCard({
           />
         </label>
         <label className="fld">
-          <span>Payment reference (M-Pesa / bank code)</span>
+          <span className="fld__label">Payment reference (M-Pesa / bank code)</span>
           <input
-            className="inp"
             required
             minLength={6}
             maxLength={40}
@@ -892,9 +935,8 @@ function RecordManualPaymentCard({
           />
         </label>
         <label className="fld">
-          <span>Date paid</span>
+          <span className="fld__label">Date paid</span>
           <input
-            className="inp"
             type="date"
             required
             value={paidAt}
@@ -902,9 +944,8 @@ function RecordManualPaymentCard({
           />
         </label>
         <label className="fld">
-          <span>Commission (KES, optional — defaults to revenue share)</span>
+          <span className="fld__label">Commission (KES, optional — defaults to revenue share)</span>
           <input
-            className="inp"
             type="number"
             min="0"
             step="0.01"
@@ -912,16 +953,8 @@ function RecordManualPaymentCard({
             onChange={(e) => setCommissionKes(e.target.value)}
           />
         </label>
-      </div>
-      <div style={{ display: 'flex', gap: '0.5rem' }}>
-        <button type="submit" className="btn btn--pri" disabled={mut.isPending}>
-          {mut.isPending ? 'Recording…' : 'Record payment'}
-        </button>
-        <button type="button" className="btn btn--ghost" onClick={onClose}>
-          Cancel
-        </button>
-      </div>
-    </form>
+      </form>
+    </Sheet>
   );
 }
 
@@ -935,10 +968,9 @@ export function PartnerProductSelect({
   onChange: (product: FinancialProduct) => void;
 }) {
   return (
-    <label className="ad__field">
-      <span>Product</span>
+    <label className="fld">
+      <span className="fld__label">Product</span>
       <select
-        className="inp"
         value={value}
         disabled={disabled}
         onChange={(e) => onChange(e.target.value as FinancialProduct)}
@@ -1041,135 +1073,113 @@ export function PartnerEditorFields({
   const isInsurance = isInsuranceProduct(product);
   return (
     <>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem' }}>
-        <label className="ad__field">
-          <span>Partner name</span>
-          <input className="inp" required value={name} onChange={(e) => onName(e.target.value)} />
-        </label>
-        <PartnerProductSelect value={product} disabled={!isNew} onChange={onProduct} />
-        <label className="ad__field">
-          <span>Connection</span>
-          <select
-            className="inp"
-            value={connection}
-            onChange={(e) => onConnection(e.target.value as PartnerConnectionKind)}
-          >
-            <option value="API">API</option>
-            <option value="MANUAL">Manual</option>
-            <option value="SIMULATED">Simulated</option>
-          </select>
-        </label>
-        <label className="ad__field">
-          <span>Licence authority</span>
-          <select
-            className="inp"
-            value={licenceAuthority}
-            onChange={(e) => onLicenceAuthority(e.target.value as PartnerLicenceAuthority)}
-          >
-            <option value="CBK">CBK</option>
-            <option value="IRA">IRA</option>
-          </select>
-        </label>
-        <label className="ad__field">
-          <span>Licence number</span>
-          <input
-            className="inp"
-            value={licenceNumber}
-            onChange={(e) => onLicenceNumber(e.target.value)}
-          />
-        </label>
-        <label className="ad__field">
-          <span>{isInsurance ? 'Insurer or agent' : 'Lender name (shown to tenants)'}</span>
-          <input
-            className="inp"
-            value={lenderName}
-            onChange={(e) => onLenderName(e.target.value)}
-          />
-        </label>
-        <label className="ad__field">
-          <span>Privacy policy URL (HTTPS)</span>
-          <input
-            className="inp"
-            value={privacyPolicyUrl}
-            onChange={(e) => onPrivacyPolicyUrl(e.target.value)}
-          />
-        </label>
-        {!isInsurance ? (
-          <>
-            <label className="ad__field">
-              <span>Min amount (KES)</span>
-              <input
-                className="inp"
-                type="number"
-                min={0}
-                value={minShillings}
-                onChange={(e) => onMinShillings(e.target.value)}
-              />
-            </label>
-            <label className="ad__field">
-              <span>Max amount (KES)</span>
-              <input
-                className="inp"
-                type="number"
-                min={0}
-                value={maxShillings}
-                onChange={(e) => onMaxShillings(e.target.value)}
-              />
-            </label>
-          </>
-        ) : null}
-        <label className="ad__field">
-          <span>Revenue share (bps)</span>
-          <input
-            className="inp"
-            type="number"
-            min={0}
-            max={10000}
-            value={revenueShareBps}
-            onChange={(e) => onRevenueShareBps(e.target.value)}
-          />
-        </label>
-        {connection === 'API' ? (
-          <label className="ad__field">
-            <span>Webhook endpoint URL (HTTPS)</span>
+      <label className="fld">
+        <span className="fld__label">Partner name</span>
+        <input required value={name} onChange={(e) => onName(e.target.value)} />
+      </label>
+      <PartnerProductSelect value={product} disabled={!isNew} onChange={onProduct} />
+      <label className="fld">
+        <span className="fld__label">Connection</span>
+        <select
+          value={connection}
+          onChange={(e) => onConnection(e.target.value as PartnerConnectionKind)}
+        >
+          <option value="API">API</option>
+          <option value="MANUAL">Manual</option>
+          <option value="SIMULATED">Simulated</option>
+        </select>
+      </label>
+      <label className="fld">
+        <span className="fld__label">Licence authority</span>
+        <select
+          value={licenceAuthority}
+          onChange={(e) => onLicenceAuthority(e.target.value as PartnerLicenceAuthority)}
+        >
+          <option value="CBK">CBK</option>
+          <option value="IRA">IRA</option>
+        </select>
+      </label>
+      <label className="fld">
+        <span className="fld__label">Licence number</span>
+        <input
+          value={licenceNumber}
+          onChange={(e) => onLicenceNumber(e.target.value)}
+        />
+      </label>
+      <label className="fld">
+        <span className="fld__label">{isInsurance ? 'Insurer or agent' : 'Lender name (shown to tenants)'}</span>
+        <input
+          value={lenderName}
+          onChange={(e) => onLenderName(e.target.value)}
+        />
+      </label>
+      <label className="fld">
+        <span className="fld__label">Privacy policy URL (HTTPS)</span>
+        <input
+          value={privacyPolicyUrl}
+          onChange={(e) => onPrivacyPolicyUrl(e.target.value)}
+        />
+      </label>
+      {!isInsurance ? (
+        <>
+          <label className="fld">
+            <span className="fld__label">Min amount (KES)</span>
             <input
-              className="inp"
-              value={endpointUrl}
-              onChange={(e) => onEndpointUrl(e.target.value)}
+              type="number"
+              min={0}
+              value={minShillings}
+              onChange={(e) => onMinShillings(e.target.value)}
             />
           </label>
-        ) : null}
-      </div>
-      <label className="ad__field">
-        <span>{isInsurance ? 'Premium summary' : 'Cost summary'}</span>
+          <label className="fld">
+            <span className="fld__label">Max amount (KES)</span>
+            <input
+              type="number"
+              min={0}
+              value={maxShillings}
+              onChange={(e) => onMaxShillings(e.target.value)}
+            />
+          </label>
+        </>
+      ) : null}
+      <label className="fld">
+        <span className="fld__label">Revenue share (bps)</span>
         <input
-          className="inp"
+          type="number"
+          min={0}
+          max={10000}
+          value={revenueShareBps}
+          onChange={(e) => onRevenueShareBps(e.target.value)}
+        />
+      </label>
+      {connection === 'API' ? (
+        <label className="fld">
+          <span className="fld__label">Webhook endpoint URL (HTTPS)</span>
+          <input
+            value={endpointUrl}
+            onChange={(e) => onEndpointUrl(e.target.value)}
+          />
+        </label>
+      ) : null}
+      <label className="fld fm__wide">
+        <span className="fld__label">{isInsurance ? 'Premium summary' : 'Cost summary'}</span>
+        <input
           value={costSummary}
           onChange={(e) => onCostSummary(e.target.value)}
         />
       </label>
-      <label className="ad__field">
-        <span>{isInsurance ? "What's covered" : 'Repayment terms'}</span>
+      <label className="fld fm__wide">
+        <span className="fld__label">{isInsurance ? "What's covered" : 'Repayment terms'}</span>
         <input
-          className="inp"
           value={repaymentTerms}
           onChange={(e) => onRepaymentTerms(e.target.value)}
         />
       </label>
       {product === 'LANDLORD_FINANCING' ? (
-        <div
-          style={{
-            border: '1px solid var(--nx-border, #e2e8f0)',
-            borderRadius: 6,
-            padding: '0.75rem',
-            display: 'grid',
-            gap: '0.75rem',
-          }}
-        >
-          <label className="ad__field">
-            <span>Landlord repayment</span>
+        <>
+          <label className="fld fm__wide">
+            <span className="fld__label">Landlord repayment</span>
             <select
-              className="inp"
               value={landlordRepayment}
               onChange={(e) => onLandlordRepayment?.(e.target.value as LandlordRepaymentMode)}
             >
@@ -1184,7 +1194,7 @@ export function PartnerEditorFields({
           </label>
           {landlordRepayment === 'FROM_REMITTANCES' ? (
             <>
-              <label className="tm__toggle">
+              <label className="tm__toggle fm__wide">
                 <input
                   type="checkbox"
                   checked={withdrawalStopsDeductions}
@@ -1198,63 +1208,50 @@ export function PartnerEditorFields({
                   </span>
                 </span>
               </label>
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
-                  gap: '0.75rem',
-                }}
-              >
-                <label className="ad__field">
-                  <span>M-Pesa paybill shortcode</span>
-                  <input
-                    className="inp"
-                    value={paybillShortcode}
-                    onChange={(e) => onPaybillShortcode?.(e.target.value)}
-                  />
-                </label>
-                <label className="ad__field">
-                  <span>M-Pesa paybill account</span>
-                  <input
-                    className="inp"
-                    value={paybillAccount}
-                    onChange={(e) => onPaybillAccount?.(e.target.value)}
-                  />
-                </label>
-                <label className="ad__field">
-                  <span>Bank name</span>
-                  <input
-                    className="inp"
-                    value={bankName}
-                    onChange={(e) => onBankName?.(e.target.value)}
-                  />
-                </label>
-                <label className="ad__field">
-                  <span>Bank account number</span>
-                  <input
-                    className="inp"
-                    value={bankAccountNumber}
-                    onChange={(e) => onBankAccountNumber?.(e.target.value)}
-                  />
-                </label>
-                <label className="ad__field">
-                  <span>Bank account name</span>
-                  <input
-                    className="inp"
-                    value={bankAccountName}
-                    onChange={(e) => onBankAccountName?.(e.target.value)}
-                  />
-                </label>
-              </div>
+              <label className="fld">
+                <span className="fld__label">M-Pesa paybill shortcode</span>
+                <input
+                  value={paybillShortcode}
+                  onChange={(e) => onPaybillShortcode?.(e.target.value)}
+                />
+              </label>
+              <label className="fld">
+                <span className="fld__label">M-Pesa paybill account</span>
+                <input
+                  value={paybillAccount}
+                  onChange={(e) => onPaybillAccount?.(e.target.value)}
+                />
+              </label>
+              <label className="fld">
+                <span className="fld__label">Bank name</span>
+                <input
+                  value={bankName}
+                  onChange={(e) => onBankName?.(e.target.value)}
+                />
+              </label>
+              <label className="fld">
+                <span className="fld__label">Bank account number</span>
+                <input
+                  value={bankAccountNumber}
+                  onChange={(e) => onBankAccountNumber?.(e.target.value)}
+                />
+              </label>
+              <label className="fld">
+                <span className="fld__label">Bank account name</span>
+                <input
+                  value={bankAccountName}
+                  onChange={(e) => onBankAccountName?.(e.target.value)}
+                />
+              </label>
             </>
           ) : null}
-        </div>
+        </>
       ) : null}
     </>
   );
 }
 
-function PartnerEditorCard({
+function PartnerEditorSheet({
   partner,
   onClose,
 }: {
@@ -1347,73 +1344,76 @@ function PartnerEditorCard({
   const busy = createMut.isPending || updateMut.isPending;
 
   return (
-    <form
-      onSubmit={onSubmit}
-      className="ad__tablewrap"
-      style={{ padding: '1.25rem', display: 'grid', gap: '0.75rem' }}
+    <Sheet
+      title={partner ? `Edit ${partner.name}` : 'New financial partner'}
+      busy={busy}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="nx-btn" onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+          <button type="submit" form="partner-form" className="nx-btn nx-btn--primary" disabled={busy}>
+            {busy ? 'Saving…' : 'Save partner'}
+          </button>
+        </>
+      }
     >
-      <h3 style={{ margin: 0 }}>{partner ? `Edit ${partner.name}` : 'New financial partner'}</h3>
-      <PartnerEditorFields
-        product={product}
-        isNew={!partner}
-        name={name}
-        connection={connection}
-        licenceAuthority={licenceAuthority}
-        licenceNumber={licenceNumber}
-        lenderName={lenderName}
-        privacyPolicyUrl={privacyPolicyUrl}
-        minShillings={minShillings}
-        maxShillings={maxShillings}
-        revenueShareBps={revenueShareBps}
-        endpointUrl={endpointUrl}
-        costSummary={costSummary}
-        repaymentTerms={repaymentTerms}
-        landlordRepayment={landlordRepayment}
-        withdrawalStopsDeductions={withdrawalStopsDeductions}
-        paybillShortcode={paybillShortcode}
-        paybillAccount={paybillAccount}
-        bankName={bankName}
-        bankAccountNumber={bankAccountNumber}
-        bankAccountName={bankAccountName}
-        onName={setName}
-        onLandlordRepayment={setLandlordRepayment}
-        onWithdrawalStopsDeductions={setWithdrawalStopsDeductions}
-        onPaybillShortcode={setPaybillShortcode}
-        onPaybillAccount={setPaybillAccount}
-        onBankName={setBankName}
-        onBankAccountNumber={setBankAccountNumber}
-        onBankAccountName={setBankAccountName}
-        onProduct={(next) => {
-          setProduct(next);
-          if (!partner) {
-            setLicenceAuthority(isInsuranceProduct(next) ? 'IRA' : 'CBK');
-          }
-        }}
-        onConnection={setConnection}
-        onLicenceAuthority={setLicenceAuthority}
-        onLicenceNumber={setLicenceNumber}
-        onLenderName={setLenderName}
-        onPrivacyPolicyUrl={setPrivacyPolicyUrl}
-        onMinShillings={setMinShillings}
-        onMaxShillings={setMaxShillings}
-        onRevenueShareBps={setRevenueShareBps}
-        onEndpointUrl={setEndpointUrl}
-        onCostSummary={setCostSummary}
-        onRepaymentTerms={setRepaymentTerms}
-      />
-      <div style={{ display: 'flex', gap: '0.5rem' }}>
-        <button type="submit" className="btn btn--pri" disabled={busy}>
-          {busy ? 'Saving…' : 'Save partner'}
-        </button>
-        <button type="button" className="btn btn--ghost" onClick={onClose} disabled={busy}>
-          Cancel
-        </button>
-      </div>
-    </form>
+      <form id="partner-form" className="fm__grid sheet-grid" onSubmit={onSubmit}>
+        <PartnerEditorFields
+          product={product}
+          isNew={!partner}
+          name={name}
+          connection={connection}
+          licenceAuthority={licenceAuthority}
+          licenceNumber={licenceNumber}
+          lenderName={lenderName}
+          privacyPolicyUrl={privacyPolicyUrl}
+          minShillings={minShillings}
+          maxShillings={maxShillings}
+          revenueShareBps={revenueShareBps}
+          endpointUrl={endpointUrl}
+          costSummary={costSummary}
+          repaymentTerms={repaymentTerms}
+          landlordRepayment={landlordRepayment}
+          withdrawalStopsDeductions={withdrawalStopsDeductions}
+          paybillShortcode={paybillShortcode}
+          paybillAccount={paybillAccount}
+          bankName={bankName}
+          bankAccountNumber={bankAccountNumber}
+          bankAccountName={bankAccountName}
+          onName={setName}
+          onLandlordRepayment={setLandlordRepayment}
+          onWithdrawalStopsDeductions={setWithdrawalStopsDeductions}
+          onPaybillShortcode={setPaybillShortcode}
+          onPaybillAccount={setPaybillAccount}
+          onBankName={setBankName}
+          onBankAccountNumber={setBankAccountNumber}
+          onBankAccountName={setBankAccountName}
+          onProduct={(next) => {
+            setProduct(next);
+            if (!partner) {
+              setLicenceAuthority(isInsuranceProduct(next) ? 'IRA' : 'CBK');
+            }
+          }}
+          onConnection={setConnection}
+          onLicenceAuthority={setLicenceAuthority}
+          onLicenceNumber={setLicenceNumber}
+          onLenderName={setLenderName}
+          onPrivacyPolicyUrl={setPrivacyPolicyUrl}
+          onMinShillings={setMinShillings}
+          onMaxShillings={setMaxShillings}
+          onRevenueShareBps={setRevenueShareBps}
+          onEndpointUrl={setEndpointUrl}
+          onCostSummary={setCostSummary}
+          onRepaymentTerms={setRepaymentTerms}
+        />
+      </form>
+    </Sheet>
   );
 }
 
-function RecordOutcomeCard({
+function RecordOutcomeSheet({
   referral,
   onClose,
 }: {
@@ -1445,51 +1445,50 @@ function RecordOutcomeCard({
   }
 
   return (
-    <form
-      onSubmit={onSubmit}
-      className="ad__tablewrap"
-      style={{ padding: '1.25rem', display: 'grid', gap: '0.75rem' }}
+    <Sheet
+      title={`Record outcome — ${referral.partnerName}`}
+      busy={mut.isPending}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="nx-btn" onClick={onClose} disabled={mut.isPending}>
+            Cancel
+          </button>
+          <button type="submit" form="referral-outcome-form" className="nx-btn nx-btn--primary" disabled={mut.isPending}>
+            {mut.isPending ? 'Saving…' : 'Save outcome'}
+          </button>
+        </>
+      }
     >
-      <h4 style={{ margin: 0 }}>Record outcome for referral</h4>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem' }}>
-        <label className="ad__field">
-          <span>Outcome</span>
-          <select
-            className="inp"
-            value={status}
-            onChange={(e) => setStatus(e.target.value as 'APPROVED' | 'DECLINED' | 'EXPIRED')}
-          >
-            <option value="APPROVED">Approved</option>
-            <option value="DECLINED">Declined</option>
-            <option value="EXPIRED">Expired</option>
-          </select>
+      <form id="referral-outcome-form" className="fm__grid sheet-grid" onSubmit={onSubmit}>
+          <label className="fld">
+            <span className="fld__label">Outcome</span>
+            <select
+              value={status}
+              onChange={(e) => setStatus(e.target.value as 'APPROVED' | 'DECLINED' | 'EXPIRED')}
+            >
+              <option value="APPROVED">Approved</option>
+              <option value="DECLINED">Declined</option>
+              <option value="EXPIRED">Expired</option>
+            </select>
+          </label>
+          <label className="fld">
+            <span className="fld__label">Partner reference</span>
+            <input value={reference} onChange={(e) => setReference(e.target.value)} />
+          </label>
+          <label className="fld">
+            <span className="fld__label">Partner acceptance link (HTTPS)</span>
+            <input value={link} onChange={(e) => setLink(e.target.value)} />
+          </label>
+        <label className="fld fm__wide">
+          <span className="fld__label">Message to tenant (optional, max 280 chars)</span>
+          <input
+            maxLength={280}
+            value={message}
+            onChange={(e) => setMessage(e.target.value)}
+          />
         </label>
-        <label className="ad__field">
-          <span>Partner reference</span>
-          <input className="inp" value={reference} onChange={(e) => setReference(e.target.value)} />
-        </label>
-        <label className="ad__field">
-          <span>Partner acceptance link (HTTPS)</span>
-          <input className="inp" value={link} onChange={(e) => setLink(e.target.value)} />
-        </label>
-      </div>
-      <label className="ad__field">
-        <span>Message to tenant (optional, max 280 chars)</span>
-        <input
-          className="inp"
-          maxLength={280}
-          value={message}
-          onChange={(e) => setMessage(e.target.value)}
-        />
-      </label>
-      <div style={{ display: 'flex', gap: '0.5rem' }}>
-        <button type="submit" className="btn btn--pri" disabled={mut.isPending}>
-          {mut.isPending ? 'Saving…' : 'Save outcome'}
-        </button>
-        <button type="button" className="btn btn--ghost" onClick={onClose} disabled={mut.isPending}>
-          Cancel
-        </button>
-      </div>
-    </form>
+      </form>
+    </Sheet>
   );
 }

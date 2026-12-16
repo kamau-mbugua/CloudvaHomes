@@ -7,7 +7,9 @@
 .ad__badge--info { background: var(--info-soft); color: var(--info-text); }
 
 /* ---- textarea in a field -------------------------------------------------- */
-.fld > textarea {
+.fld > textarea,
+textarea.nx-input,
+textarea.nx-textarea {
   min-height: 84px;
   padding: 10px 12px;
   border-radius: var(--radius);
@@ -18,7 +20,7 @@
   resize: vertical;
   width: 100%;
 }
-.fld > textarea:focus { border-color: var(--ring); outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 14%, transparent); }
+.fld > textarea:focus, textarea.nx-input:focus, textarea.nx-textarea:focus { border-color: var(--ring); outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 14%, transparent); }
 .fld.is-bad > textarea { border-color: var(--destructive); }
 
 /* ---- segmented tabs (unit setup, one/several units, existing/new tenant) --- */

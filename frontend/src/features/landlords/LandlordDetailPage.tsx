@@ -96,7 +96,7 @@ export function LandlordFinancingLine({
               <span className="num">{formatKES(repaymentPlan.collectedMinor)}</span> of{' '}
               <span className="num">{formatKES(repaymentPlan.totalMinor)}</span> repaid
             </span>
-            <span className="nx-badge">{repaymentPlanStatusLabel(repaymentPlan.status)}</span>
+            <span className="ad__badge ad__badge--neutral">{repaymentPlanStatusLabel(repaymentPlan.status)}</span>
           </div>
         ) : null}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>

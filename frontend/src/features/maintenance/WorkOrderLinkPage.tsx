@@ -359,18 +359,18 @@ export function WorkOrderLinkPage() {
                   <thead>
                     <tr>
                       <th>Item</th>
-                      <th className="ad__right">Qty</th>
-                      <th className="ad__right">Unit</th>
-                      <th className="ad__right">Amount</th>
+                      <th className="num">Qty</th>
+                      <th className="num">Unit</th>
+                      <th className="num">Amount</th>
                     </tr>
                   </thead>
                   <tbody>
                     {wo.quote.lines.map((line) => (
                       <tr key={line.position}>
                         <td>{line.description}</td>
-                        <td className="ad__right num">{line.quantity}</td>
-                        <td className="ad__right num">{formatWorkOrderKES(line.unitAmount)}</td>
-                        <td className="ad__right num">{formatWorkOrderKES(line.amount)}</td>
+                        <td className="num">{line.quantity}</td>
+                        <td className="num">{formatWorkOrderKES(line.unitAmount)}</td>
+                        <td className="num">{formatWorkOrderKES(line.amount)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -430,20 +430,21 @@ export function WorkOrderLinkPage() {
               ) : null}
 
               {wo.canDecline && declining ? (
-                <form className="fm" onSubmit={submitDecline}>
-                  <label className="fm__label" htmlFor="wo-decline-reason">
-                    Reason for declining
-                  </label>
-                  <textarea
-                    id="wo-decline-reason"
-                    className="nx-textarea"
-                    rows={2}
-                    maxLength={500}
-                    placeholder="Let the manager know why you cannot take this job…"
-                    value={declineReason}
-                    onChange={(e) => setDeclineReason(e.target.value)}
-                    required
-                  />
+                <form className="sheet-form" onSubmit={submitDecline}>
+                  <div className="fld">
+                    <label className="fld__label" htmlFor="wo-decline-reason">
+                      Reason for declining
+                    </label>
+                    <textarea
+                      id="wo-decline-reason"
+                      rows={2}
+                      maxLength={500}
+                      placeholder="Let the manager know why you cannot take this job…"
+                      value={declineReason}
+                      onChange={(e) => setDeclineReason(e.target.value)}
+                      required
+                    />
+                  </div>
                   {declineMut.isError ? (
                     <p className="ad__error" role="alert" style={{ marginTop: '0.5rem' }}>
                       {errorMessage(declineMut.error)}
@@ -473,7 +474,7 @@ export function WorkOrderLinkPage() {
           {wo.canQuote ? (
             <div className="ag__card" style={{ padding: '1rem' }}>
               <strong>{wo.quote ? 'Update quote' : 'Send quote'}</strong>
-              <form className="fm" onSubmit={submitQuote} style={{ marginTop: '0.75rem', display: 'grid', gap: '0.75rem' }}>
+              <form className="sheet-form" onSubmit={submitQuote} style={{ marginTop: '0.75rem', display: 'grid', gap: '0.75rem' }}>
                 {activeQuoteLines.map((line, idx) => {
                   const lineMinor = quoteEval.lineAmounts[idx] ?? null;
                   return (
@@ -563,17 +564,18 @@ export function WorkOrderLinkPage() {
                 </div>
 
                 <div>
-                  <label className="fm__label" htmlFor="wo-quote-note">
-                    Quote note (optional)
-                  </label>
-                  <textarea
-                    id="wo-quote-note"
-                    className="nx-textarea"
-                    rows={2}
-                    placeholder="Parts, warranty or timing details…"
-                    value={activeQuoteNote}
-                    onChange={(e) => setQuoteNote(e.target.value)}
-                  />
+                  <div className="fld">
+                    <label className="fld__label" htmlFor="wo-quote-note">
+                      Quote note (optional)
+                    </label>
+                    <textarea
+                      id="wo-quote-note"
+                      rows={2}
+                      placeholder="Parts, warranty or timing details…"
+                      value={activeQuoteNote}
+                      onChange={(e) => setQuoteNote(e.target.value)}
+                    />
+                  </div>
                 </div>
 
                 {activeQuotePhotos.length > 0 ? (
@@ -635,14 +637,15 @@ export function WorkOrderLinkPage() {
           {wo.canUpdate ? (
             <div className="ag__card" style={{ padding: '1rem' }}>
               <strong>Post progress update</strong>
-              <form className="fm" onSubmit={submitUpdate} style={{ marginTop: '0.75rem', display: 'grid', gap: '0.75rem' }}>
-                <textarea
-                  className="nx-textarea"
-                  rows={2}
-                  placeholder="Share progress or parts status…"
-                  value={updateNote}
-                  onChange={(e) => setUpdateNote(e.target.value)}
-                />
+              <form className="sheet-form" onSubmit={submitUpdate} style={{ marginTop: '0.75rem', display: 'grid', gap: '0.75rem' }}>
+                <div className="fld">
+                  <textarea
+                    rows={2}
+                    placeholder="Share progress or parts status…"
+                    value={updateNote}
+                    onChange={(e) => setUpdateNote(e.target.value)}
+                  />
+                </div>
                 {updatePhotos.length > 0 ? (
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     {updatePhotos.map((pid) => (
@@ -698,14 +701,15 @@ export function WorkOrderLinkPage() {
           {wo.canDone ? (
             <div className="ag__card" style={{ padding: '1rem' }}>
               <strong>Mark job done</strong>
-              <form className="fm" onSubmit={submitDone} style={{ marginTop: '0.75rem', display: 'grid', gap: '0.75rem' }}>
-                <textarea
-                  className="nx-textarea"
-                  rows={3}
-                  placeholder="Describe the completed work and parts used…"
-                  value={doneNote}
-                  onChange={(e) => setDoneNote(e.target.value)}
-                />
+              <form className="sheet-form" onSubmit={submitDone} style={{ marginTop: '0.75rem', display: 'grid', gap: '0.75rem' }}>
+                <div className="fld">
+                  <textarea
+                    rows={3}
+                    placeholder="Describe the completed work and parts used…"
+                    value={doneNote}
+                    onChange={(e) => setDoneNote(e.target.value)}
+                  />
+                </div>
                 {donePhotos.length > 0 ? (
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     {donePhotos.map((pid) => (

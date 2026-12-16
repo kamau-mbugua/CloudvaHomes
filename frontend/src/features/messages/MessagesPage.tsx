@@ -216,7 +216,6 @@ function BroadcastSheet({ onClose }: { onClose: () => void }) {
               <span>Send to</span>
               <select
                 id="bc-audience"
-                className="nx-select"
                 value={effectiveAudience}
                 onChange={(e) => setAudience(e.target.value as BroadcastAudience)}
               >

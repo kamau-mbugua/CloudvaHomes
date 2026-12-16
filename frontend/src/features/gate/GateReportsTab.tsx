@@ -267,9 +267,9 @@ export function GateReportsTab({ propertyId }: { propertyId: string }) {
           </p>
         </div>
 
-        <div className="pf__bar" style={{ flexWrap: 'wrap' }}>
+        <div className="ad__filters" style={{ flexWrap: 'wrap' }}>
           <select
-            className="nx-select"
+            className="ad__select"
             aria-label="Property for inside-at report"
             value={effectiveInsidePropId}
             onChange={(e) => setInsidePropId(e.target.value)}
@@ -384,7 +384,7 @@ export function GateReportsTab({ propertyId }: { propertyId: string }) {
           </p>
         </div>
 
-        <div className="pf__bar" style={{ flexWrap: 'wrap' }}>
+        <div className="ad__filters" style={{ flexWrap: 'wrap' }}>
           <input
             type="date"
             className="nx-input"
@@ -491,7 +491,7 @@ export function GateReportsTab({ propertyId }: { propertyId: string }) {
           </p>
         </div>
 
-        <div className="pf__bar" style={{ flexWrap: 'wrap' }}>
+        <div className="ad__filters" style={{ flexWrap: 'wrap' }}>
           <input
             type="date"
             className="nx-input"

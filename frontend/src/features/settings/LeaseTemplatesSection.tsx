@@ -75,7 +75,7 @@ export function LeaseTemplatesSection({ canEdit }: { canEdit: boolean }) {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         <h2 style={{ margin: 0 }}>Lease templates</h2>
         {canEdit ? (
-          <div className="ad__rowbtns">
+          <div className="bl__headbtns">
             <button
               type="button"
               className="nx-btn nx-btn--sm"
@@ -100,7 +100,7 @@ export function LeaseTemplatesSection({ canEdit }: { canEdit: boolean }) {
         when no default is set.
       </p>
 
-      <label className="chk" style={{ marginBottom: '0.6rem' }}>
+      <label className="fld__check" style={{ marginBottom: '0.6rem' }}>
         <input
           type="checkbox"
           checked={showArchived}
@@ -150,7 +150,7 @@ export function LeaseTemplatesSection({ canEdit }: { canEdit: boolean }) {
                 </span>
               </div>
               {canEdit && !tpl.archivedAt ? (
-                <div className="ad__rowbtns">
+                <div className="bl__headbtns">
                   <button
                     type="button"
                     className="nx-btn nx-btn--sm"
@@ -282,7 +282,7 @@ function LeaseTemplateEditorSheet({
           disabled={save.isPending}
         />
 
-        <div className="sh__foot">
+        <div className="nx-sheet__actions">
           <button type="button" className="nx-btn" onClick={onClose}>
             Cancel
           </button>

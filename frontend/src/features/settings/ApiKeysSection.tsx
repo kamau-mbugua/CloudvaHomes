@@ -143,7 +143,7 @@ function OwnerApiKeysPanel() {
                       {revoked ? (
                         <>
                           {' '}
-                          <span className="ad__badge ad__badge--muted">Revoked</span>
+                          <span className="ad__badge ad__badge--off">Revoked</span>
                         </>
                       ) : null}
                     </td>
@@ -330,7 +330,7 @@ function ApiKeyFormDialog({
         </>
       }
     >
-      <form id="api-key-form" onSubmit={submit} noValidate className="fm__stack">
+      <form id="api-key-form" onSubmit={submit} noValidate className="sheet-form">
         <div className={`fld ${errors.name ? 'is-bad' : ''}`}>
           <label htmlFor="api-key-name">Name</label>
           <input
@@ -508,7 +508,7 @@ function SecretRevealDialog({
         </>
       }
     >
-      <div className="fm__stack">
+      <div className="sheet-form">
         <p className="ad__callout ad__callout--warn" role="status">
           Copy this API key now and store it safely. <strong>You won’t see this again.</strong>
         </p>

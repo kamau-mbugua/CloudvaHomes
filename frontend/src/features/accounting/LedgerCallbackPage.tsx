@@ -55,28 +55,24 @@ export function LedgerCallbackPage({ provider }: { provider: AccountingProvider 
 
   return (
     <div className="pg">
-      <div className="ad__tablewrap" style={{ padding: '1.5rem', maxWidth: '36rem' }}>
+      <section className="fm__section pg-half">
         {errorMsg ? (
-          <div style={{ display: 'grid', gap: '1rem' }}>
-            <h3 style={{ margin: 0 }}>Couldn&apos;t connect to {label}</h3>
-            <p className="ad__warn" role="alert" style={{ margin: 0 }}>
+          <>
+            <h2>Couldn&apos;t connect to {label}</h2>
+            <p className="ad__error pg-gap" role="alert">
               {errorMsg}
             </p>
-            <div>
-              <Link to="/app/accounting?tab=sync" className="btn btn--pri">
-                Back to Accounting
-              </Link>
-            </div>
-          </div>
+            <Link to="/app/accounting?tab=sync" className="nx-btn nx-btn--primary">
+              Back to Accounting
+            </Link>
+          </>
         ) : (
-          <div style={{ display: 'grid', gap: '0.5rem' }}>
-            <h3 style={{ margin: 0 }}>Connecting to {label}…</h3>
-            <p className="ad__sub" style={{ margin: 0 }}>
-              Verifying your {displayName} company and matching accounts.
-            </p>
-          </div>
+          <>
+            <h2>Connecting to {label}…</h2>
+            <p>Verifying your {displayName} company and matching accounts.</p>
+          </>
         )}
-      </div>
+      </section>
     </div>
   );
 }

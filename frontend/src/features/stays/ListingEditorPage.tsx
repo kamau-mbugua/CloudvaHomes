@@ -585,7 +585,7 @@ function ListingEditorForm({
         </div>
 
         <div className="au__field">
-          <label className="chk">
+          <label className="fld__check">
             <input
               type="checkbox"
               checked={fillGapNights}

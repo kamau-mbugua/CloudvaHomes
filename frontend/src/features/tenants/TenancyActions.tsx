@@ -608,7 +608,7 @@ function AddendaDialog({
                 </p>
               ) : null}
 
-              <div className="ad__rowbtns">
+              <div className="bl__headbtns">
                 <button
                   type="button"
                   className="nx-btn nx-btn--sm"
@@ -720,7 +720,7 @@ function AddendaDialog({
                       {formatDateTime(a.withdrawnAt)}
                     </div>
                   ) : null}
-                  <div className="ad__rowbtns" style={{ marginTop: '0.25rem' }}>
+                  <div className="bl__headbtns" style={{ marginTop: '0.25rem' }}>
                     {a.hasDocument ? (
                       <button
                         type="button"
@@ -812,7 +812,7 @@ function AddendaDialog({
                 {rowPaused ? (
                   <div className="ad__sub">Paused: e-signing is switched off.</div>
                 ) : null}
-                <div className="ad__rowbtns" style={{ marginTop: '0.25rem' }}>
+                <div className="bl__headbtns" style={{ marginTop: '0.25rem' }}>
                   {req ? (
                     <button
                       type="button"
@@ -888,7 +888,7 @@ function AddendaDialog({
           })}
         </div>
 
-        <div className="sh__foot">
+        <div className="nx-sheet__actions">
           <button type="button" className="nx-btn" onClick={onClose}>
             Close
           </button>
@@ -1218,7 +1218,7 @@ function RenewalOffersDialog({
                 />
               </Field>
 
-              <label className="chk">
+              <label className="fld__check">
                 <input
                   type="checkbox"
                   checked={changeRent}
@@ -1355,7 +1355,7 @@ function RenewalOffersDialog({
                   </div>
                 ) : null}
                 {canWithdraw ? (
-                  <div className="ad__rowbtns" style={{ marginTop: '0.25rem' }}>
+                  <div className="bl__headbtns" style={{ marginTop: '0.25rem' }}>
                     <button
                       type="button"
                       className="nx-btn nx-btn--sm"
@@ -1371,7 +1371,7 @@ function RenewalOffersDialog({
           })}
         </div>
 
-        <div className="sh__foot">
+        <div className="nx-sheet__actions">
           <button type="button" className="nx-btn" onClick={onClose}>
             Close
           </button>
@@ -1565,7 +1565,7 @@ function LeaseSigningDialog({
             <div className="ad__sub">
               Template to be used: <strong>{effectiveTemplateLabel}</strong>
             </div>
-            <div className="ad__rowbtns">
+            <div className="bl__headbtns">
               <button
                 type="button"
                 className="nx-btn nx-btn--sm"
@@ -1645,7 +1645,7 @@ function LeaseSigningDialog({
                 {rowPaused ? (
                   <div className="ad__sub">Paused: e-signing is switched off.</div>
                 ) : null}
-                <div className="ad__rowbtns" style={{ marginTop: '0.25rem' }}>
+                <div className="bl__headbtns" style={{ marginTop: '0.25rem' }}>
                   <button
                     type="button"
                     className="nx-btn nx-btn--sm"
@@ -1710,7 +1710,7 @@ function LeaseSigningDialog({
           })}
         </div>
 
-        <div className="sh__foot">
+        <div className="nx-sheet__actions">
           <button type="button" className="nx-btn" onClick={onClose}>
             Close
           </button>
@@ -1864,7 +1864,7 @@ function CountersignLeaseDialog({
           </div>
         ) : null}
 
-        <label className="chk">
+        <label className="fld__check">
           <input
             type="checkbox"
             checked={consent}
@@ -1981,7 +1981,7 @@ function LeaseTemplateDialog({
           <label htmlFor="tenancy-lease-template">Lease template</label>
           <select
             id="tenancy-lease-template"
-            className="nx-select"
+            className="ad__select"
             value={selectedId}
             disabled={!canUpdate || save.isPending || templatesQuery.isPending}
             onChange={(e) => setSelectedId(e.target.value)}
@@ -2017,7 +2017,7 @@ function LeaseTemplateDialog({
           </button>
         </div>
 
-        <div className="sh__foot">
+        <div className="nx-sheet__actions">
           <button type="button" className="nx-btn" onClick={onClose}>
             Close
           </button>

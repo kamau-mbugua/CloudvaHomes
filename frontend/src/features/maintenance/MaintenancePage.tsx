@@ -99,21 +99,34 @@ export function MaintenancePage() {
 
   return (
     <div className="pg">
-      <div className="ad__rowbtns" style={{ marginBottom: '0.85rem' }}>
-        <button
-          type="button"
-          className={`nx-btn nx-btn--sm ${tab === 'requests' ? 'nx-btn--primary' : ''}`}
-          onClick={() => filters.setFilter({ tab: '', planId: '' })}
-        >
-          Requests
-        </button>
-        <button
-          type="button"
-          className={`nx-btn nx-btn--sm ${tab === 'planned' ? 'nx-btn--primary' : ''}`}
-          onClick={() => openPlannedTab()}
-        >
-          Planned
-        </button>
+      <div className="pf__tabsrow">
+        <div className="pf__tabs" role="tablist" aria-label="Maintenance">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'requests'}
+            className="pf__tab"
+            onClick={() => filters.setFilter({ tab: '', planId: '' })}
+          >
+            Requests
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'planned'}
+            className="pf__tab"
+            onClick={() => openPlannedTab()}
+          >
+            Planned
+          </button>
+        </div>
+        {tab === 'requests' && canCreate ? (
+          <div className="bl__headbtns pg-push">
+            <button type="button" className="nx-btn nx-btn--primary" onClick={() => setCreating(true)}>
+              New request
+            </button>
+          </div>
+        ) : null}
       </div>
 
       {tab === 'planned' ? (
@@ -121,53 +134,34 @@ export function MaintenancePage() {
       ) : (
         <>
       {counts ? (
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
-            gap: '0.75rem',
-            marginBottom: '1rem',
-          }}
-        >
-          <div className="ag__card" style={{ padding: '0.85rem 1rem' }}>
-            <span className="ad__sub">Open</span>
-            <strong className="num" style={{ display: 'block', fontSize: '1.35rem' }}>
-              {counts.open}
-            </strong>
+        <div className="ad__stats">
+          <div className="ad__stat">
+            <span className="ad__stat__label">Open</span>
+            <strong className="ad__stat__value num">{counts.open}</strong>
           </div>
-          <div className="ag__card" style={{ padding: '0.85rem 1rem' }}>
-            <span className="ad__sub">In progress</span>
-            <strong className="num" style={{ display: 'block', fontSize: '1.35rem' }}>
-              {counts.inProgress}
-            </strong>
+          <div className="ad__stat">
+            <span className="ad__stat__label">In progress</span>
+            <strong className="ad__stat__value num">{counts.inProgress}</strong>
           </div>
-          <div className="ag__card" style={{ padding: '0.85rem 1rem' }}>
-            <span className="ad__sub">Urgent open</span>
-            <strong
-              className="num"
-              style={{
-                display: 'block',
-                fontSize: '1.35rem',
-                color: counts.urgentOpen > 0 ? '#c92a2a' : undefined,
-              }}
-            >
+          <div className="ad__stat">
+            <span className="ad__stat__label">Urgent open</span>
+            <strong className={`ad__stat__value num ${counts.urgentOpen > 0 ? 'ad__owed' : ''}`}>
               {counts.urgentOpen}
             </strong>
           </div>
-          <div className="ag__card" style={{ padding: '0.85rem 1rem' }}>
-            <span className="ad__sub">Resolved</span>
-            <strong className="num" style={{ display: 'block', fontSize: '1.35rem' }}>
-              {counts.resolved}
-            </strong>
+          <div className="ad__stat">
+            <span className="ad__stat__label">Resolved</span>
+            <strong className="ad__stat__value num">{counts.resolved}</strong>
           </div>
         </div>
       ) : null}
 
-      <div className="pf__bar">
+      <div className="ad__filters">
         <input
-          className="nx-input pf__search"
+          className="ad__search"
           type="search"
           placeholder="Search by code, title, unit or tenant"
+          aria-label="Search maintenance requests"
           value={q}
           onChange={(e) => filters.setSearch(e.target.value)}
         />
@@ -176,7 +170,7 @@ export function MaintenancePage() {
           onChange={(id) => filters.setFilter({ propertyId: id })}
         />
         <select
-          className="nx-select"
+          className="ad__select"
           aria-label="Status"
           value={status}
           onChange={(e) => filters.setFilter({ status: e.target.value })}
@@ -189,7 +183,7 @@ export function MaintenancePage() {
           ))}
         </select>
         <select
-          className="nx-select"
+          className="ad__select"
           aria-label="Priority"
           value={priority}
           onChange={(e) => filters.setFilter({ priority: e.target.value })}
@@ -201,46 +195,37 @@ export function MaintenancePage() {
             </option>
           ))}
         </select>
-        <label className="py__daterange" title="Open longer than urgent 1 day, high 3, medium 7, low 14">
+        <label className="fld__check" title="Open longer than urgent 1 day, high 3, medium 7, low 14">
           <input type="checkbox" checked={late === 'true'} onChange={(e) => filters.setFilter({ late: e.target.checked ? 'true' : '' })} />
-          <span>Late only</span>
+          Late only
         </label>
-        <div className="pf__actions">
-          {canCreate ? (
-            <button
-              type="button"
-              className="nx-btn nx-btn--primary"
-              onClick={() => setCreating(true)}
-            >
-              New request
-            </button>
-          ) : null}
-        </div>
       </div>
 
-      {list.isPending ? <TableSkeleton /> : null}
       {list.isError ? <p className="ad__error" role="alert">{errorMessage(list.error)}</p> : null}
+      {list.isPending ? <TableSkeleton /> : null}
 
       {!list.isPending && !list.isError && rows.length === 0 ? (
-        <EmptyState
-          title={filtered ? 'No matching maintenance requests' : 'No maintenance requests yet'}
-          detail={
-            filtered
-              ? 'Try clearing one of the filters above.'
-              : 'Repair requests submitted by tenants or logged by your team will appear here.'
-          }
-          action={
-            canCreate && !filtered ? (
-              <button
-                type="button"
-                className="nx-btn nx-btn--primary"
-                onClick={() => setCreating(true)}
-              >
-                New request
-              </button>
-            ) : null
-          }
-        />
+        <div className="ad__tablewrap">
+          {filtered ? (
+            <EmptyState
+              title="No matching maintenance requests"
+              detail="Try a different search, or clear the filters."
+              onClear={() => filters.clear()}
+            />
+          ) : (
+            <EmptyState
+              title="No maintenance requests yet"
+              detail="Repair requests submitted by tenants or logged by your team will appear here."
+              action={
+                canCreate ? (
+                  <button type="button" className="nx-btn nx-btn--sm nx-btn--primary" onClick={() => setCreating(true)}>
+                    New request
+                  </button>
+                ) : undefined
+              }
+            />
+          )}
+        </div>
       ) : null}
 
       {rows.length > 0 ? (
@@ -254,12 +239,12 @@ export function MaintenancePage() {
                 <th>Priority</th>
                 <th>Status</th>
                 <th>Expense</th>
-                <th className="ad__right">Actions</th>
+                <th className="ad__rowactions"><span className="nx-sr">Actions</span></th>
               </tr>
             </thead>
             <tbody>
               {rows.map((r) => (
-                <tr key={r.id} className="pf__row" onClick={() => setSelected(r)}>
+                <tr key={r.id} onClick={() => setSelected(r)}>
                   <td>
                     <strong className="code">{r.number}</strong>
                     {r.plannedJob ? (
@@ -330,8 +315,8 @@ export function MaintenancePage() {
                       <span className="ad__muted">—</span>
                     )}
                   </td>
-                  <td className="ad__right" onClick={(e) => e.stopPropagation()}>
-                    <div className="ad__rowbtns">
+                  <td className="ad__rowactions" onClick={(e) => e.stopPropagation()}>
+                    <div>
                       {r.canConvertToExpense ? (
                         <button
                           type="button"
@@ -436,11 +421,12 @@ function CreateMaintenanceSheet({ onClose }: { onClose: () => void }) {
 
   return (
     <Sheet title="New maintenance request" onClose={onClose}>
-      <form className="fm" onSubmit={submit}>
+      <form className="sheet-form" onSubmit={submit}>
         <div className="fm__grid">
           <Field id="maint-prop" label="Property">
             <PropertySelect
               id="maint-prop"
+              className=""
               value={propertyId}
               onChange={(id) => {
                 setPropertyId(id);
@@ -452,7 +438,6 @@ function CreateMaintenanceSheet({ onClose }: { onClose: () => void }) {
           <Field id="maint-unit" label="Unit">
             <select
               id="maint-unit"
-              className="nx-select"
               value={unitId}
               onChange={(e) => setUnitId(e.target.value)}
             >
@@ -468,7 +453,6 @@ function CreateMaintenanceSheet({ onClose }: { onClose: () => void }) {
           <Field id="maint-cat" label="Category">
             <select
               id="maint-cat"
-              className="nx-select"
               value={category}
               onChange={(e) => setCategory(e.target.value)}
             >
@@ -483,7 +467,6 @@ function CreateMaintenanceSheet({ onClose }: { onClose: () => void }) {
           <Field id="maint-prio" label="Priority">
             <select
               id="maint-prio"
-              className="nx-select"
               value={priority}
               onChange={(e) => setPriority(e.target.value)}
             >
@@ -510,7 +493,6 @@ function CreateMaintenanceSheet({ onClose }: { onClose: () => void }) {
           <Field id="maint-desc" label="Details" wide>
             <textarea
               id="maint-desc"
-              className="nx-textarea"
               rows={3}
               placeholder="Describe the issue and access instructions…"
               value={description}
@@ -537,7 +519,7 @@ function CreateMaintenanceSheet({ onClose }: { onClose: () => void }) {
           </p>
         ) : null}
 
-        <div className="sh__foot">
+        <div className="nx-sheet__actions">
           <button type="button" className="nx-btn" onClick={onClose}>
             Cancel
           </button>
@@ -722,13 +704,12 @@ function MaintenanceDetailSheet({
         ) : null}
       </div>
 
-      <form className="fm" onSubmit={submit}>
+      <form className="sheet-form" onSubmit={submit}>
 
         <div className="fm__grid">
           <Field id="upd-status" label="Status">
             <select
               id="upd-status"
-              className="nx-select"
               value={status}
               onChange={(e) => setStatus(e.target.value as MaintenanceRequestItem['status'])}
               disabled={!canUpdate}
@@ -744,7 +725,6 @@ function MaintenanceDetailSheet({
           <Field id="upd-priority" label="Priority">
             <select
               id="upd-priority"
-              className="nx-select"
               value={priority}
               onChange={(e) => setPriority(e.target.value as MaintenanceRequestItem['priority'])}
               disabled={!canUpdate}
@@ -760,7 +740,6 @@ function MaintenanceDetailSheet({
           <Field id="upd-cat" label="Category" wide>
             <select
               id="upd-cat"
-              className="nx-select"
               value={category}
               onChange={(e) => setCategory(e.target.value)}
               disabled={!canUpdate}
@@ -776,7 +755,6 @@ function MaintenanceDetailSheet({
           <Field id="upd-note" label="Resolution / progress note" wide>
             <textarea
               id="upd-note"
-              className="nx-textarea"
               rows={3}
               placeholder="Note work done, technician details or resolution…"
               value={resolutionNote}
@@ -792,7 +770,7 @@ function MaintenanceDetailSheet({
           </p>
         ) : null}
 
-        <div className="sh__foot">
+        <div className="nx-sheet__actions">
           {request.canConvertToExpense ? (
             <button type="button" className="nx-btn" onClick={onConvert}>
               Record repair expense
@@ -860,7 +838,7 @@ function ConvertToExpenseSheet({
 
   return (
     <Sheet title={`Record repair expense — ${request.number}`} onClose={onClose}>
-      <form className="fm" onSubmit={submit}>
+      <form className="sheet-form" onSubmit={submit}>
         <div className="fm__grid">
           <Field id="exp-amount" label="Amount (KES)">
             <input
@@ -916,7 +894,7 @@ function ConvertToExpenseSheet({
           </p>
         ) : null}
 
-        <div className="sh__foot">
+        <div className="nx-sheet__actions">
           <button type="button" className="nx-btn" onClick={onClose}>
             Cancel
           </button>
@@ -1022,7 +1000,7 @@ function VendorCard({
       ) : <span className="ad__muted">Not assigned.</span>}
       {canUpdate && !closed ? (
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <select className="nx-select" aria-label="Vendor" value={vendorId} onChange={(e) => setVendorId(e.target.value)}>
+          <select className="ad__select" aria-label="Vendor" value={vendorId} onChange={(e) => setVendorId(e.target.value)}>
             <option value="">Choose a vendor…</option>
             {options.map((o) => (
               <option key={o.vendor.id} value={o.vendor.id}>
@@ -1245,7 +1223,6 @@ function WorkOrdersSection({
 
       {creating && !request.vendor ? (
         <form
-          className="fm"
           onSubmit={submitCreate}
           style={{
             borderTop: '1px solid var(--nx-border, #e2e8f0)',
@@ -1257,7 +1234,6 @@ function WorkOrdersSection({
           <Field id="wo-vendor" label="Vendor">
             <select
               id="wo-vendor"
-              className="nx-select"
               value={vendorId}
               onChange={(e) => setVendorId(e.target.value)}
               required
@@ -1274,7 +1250,6 @@ function WorkOrdersSection({
           <Field id="wo-instructions" label="Instructions (optional)">
             <textarea
               id="wo-instructions"
-              className="nx-textarea"
               rows={2}
               maxLength={2000}
               placeholder="Scope of work, access hours or materials…"
@@ -1624,18 +1599,18 @@ function WorkOrderDetailPanel({
             <thead>
               <tr>
                 <th>Item</th>
-                <th className="ad__right">Qty</th>
-                <th className="ad__right">Unit</th>
-                <th className="ad__right">Amount</th>
+                <th className="num">Qty</th>
+                <th className="num">Unit</th>
+                <th className="num">Amount</th>
               </tr>
             </thead>
             <tbody>
               {wo.quoteLines.map((line) => (
                 <tr key={line.id ?? line.position}>
                   <td>{line.description}</td>
-                  <td className="ad__right num">{line.quantity}</td>
-                  <td className="ad__right num">{formatKES(line.unitAmount)}</td>
-                  <td className="ad__right num">{formatKES(line.amount)}</td>
+                  <td className="num">{line.quantity}</td>
+                  <td className="num">{formatKES(line.unitAmount)}</td>
+                  <td className="num">{formatKES(line.amount)}</td>
                 </tr>
               ))}
             </tbody>
@@ -1696,7 +1671,7 @@ function WorkOrderDetailPanel({
             border: '1px solid var(--nx-border, #e2e8f0)',
           }}
         >
-          <span className="nx-badge nx-badge--amber">Waiting for the landlord</span>
+          <span className="ad__badge ad__badge--warn">Waiting for the landlord</span>
           {limitUi.landlordBadge.requestedAt ? (
             <span className="ad__sub" style={{ marginLeft: 8 }}>
               Asked {formatDateTime(limitUi.landlordBadge.requestedAt)}
@@ -1712,7 +1687,7 @@ function WorkOrderDetailPanel({
             border: '1px solid var(--nx-border, #e2e8f0)',
           }}
         >
-          <span className="nx-badge nx-badge--red">Landlord declined</span>
+          <span className="ad__badge ad__badge--bad">Landlord declined</span>
           {limitUi.landlordBadge.note ? (
             <p style={{ margin: '0.35rem 0 0', whiteSpace: 'pre-wrap' }}>
               {limitUi.landlordBadge.note}
@@ -1753,7 +1728,7 @@ function WorkOrderDetailPanel({
           </button>
         ) : null}
         {limitUi.primaryAction.kind === 'NEEDS_MANAGER' ? (
-          <span className="nx-badge nx-badge--amber">Needs a manager to approve</span>
+          <span className="ad__badge ad__badge--warn">Needs a manager to approve</span>
         ) : null}
         {limitUi.showRecordLandlordAnswer ? (
           <button
@@ -1845,13 +1820,15 @@ function WorkOrderDetailPanel({
               Declined
             </label>
           </div>
-          <textarea
-            className="nx-textarea"
-            rows={2}
-            placeholder="e.g. Approved by phone with J. Kamau, 4 Dec"
-            value={landlordNote}
-            onChange={(e) => setLandlordNote(e.target.value)}
-          />
+          <div className="fld">
+            <textarea
+              rows={2}
+              aria-label="The landlord’s answer"
+              placeholder="e.g. Approved by phone with J. Kamau, 4 Dec"
+              value={landlordNote}
+              onChange={(e) => setLandlordNote(e.target.value)}
+            />
+          </div>
           <div style={{ display: 'flex', gap: 8 }}>
             <button
               type="button"
@@ -1876,9 +1853,8 @@ function WorkOrderDetailPanel({
       ) : null}
 
       {promptMode ? (
-        <div style={{ display: 'grid', gap: 6 }}>
+        <div className="fld">
           <textarea
-            className="nx-textarea"
             rows={2}
             placeholder={
               promptMode === 'cancel'
@@ -2289,7 +2265,6 @@ function WorkOrderDetailPanel({
                   <Field id={`wo-paid-method-${wo.id}`} label="Method">
                     <select
                       id={`wo-paid-method-${wo.id}`}
-                      className="nx-select"
                       value={paidMethod}
                       onChange={(e) => setPaidMethod(e.target.value as VendorBillPaidMethod)}
                     >
@@ -2334,9 +2309,8 @@ function WorkOrderDetailPanel({
             ) : null}
 
             {voidingBill && showManualVoid ? (
-              <div style={{ display: 'grid', gap: 6, borderTop: '1px solid var(--nx-border, #e2e8f0)', paddingTop: 8 }}>
+              <div className="fld" style={{ borderTop: '1px solid var(--nx-border, #e2e8f0)', paddingTop: 8 }}>
                 <textarea
-                  className="nx-textarea"
                   rows={2}
                   placeholder="Reason for voiding this bill…"
                   value={voidReason}
@@ -2512,7 +2486,6 @@ function VerifyWorkOrderForm({
       <Field id={`ver-payer-${wo.id}`} label="Who pays">
         <select
           id={`ver-payer-${wo.id}`}
-          className="nx-select"
           value={payer}
           onChange={(e) => setPayer(e.target.value as WorkOrderPayer)}
         >
@@ -2548,7 +2521,6 @@ function VerifyWorkOrderForm({
         <Field id={`ver-fund-${wo.id}`} label="Estate fund">
           <select
             id={`ver-fund-${wo.id}`}
-            className="nx-select"
             value={fundId}
             onChange={(e) => setFundId(e.target.value)}
           >
@@ -2583,7 +2555,6 @@ function VerifyWorkOrderForm({
       <Field id={`ver-note-${wo.id}`} label="Verification note (optional)">
         <textarea
           id={`ver-note-${wo.id}`}
-          className="nx-textarea"
           rows={2}
           value={note}
           onChange={(e) => setNote(e.target.value)}

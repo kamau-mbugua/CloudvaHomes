@@ -756,7 +756,7 @@ function LeaseSettingsSection({ org, canEdit }: { org: Organization; canEdit: bo
   return (
     <section className="fm__section" aria-label="Leases settings">
       <h2>Leases</h2>
-      <label className="chk">
+      <label className="fld__check">
         <input
           type="checkbox"
           checked={eSignEnabled}
@@ -782,7 +782,7 @@ function LeaseSettingsSection({ org, canEdit }: { org: Organization; canEdit: bo
         </p>
       ) : null}
       {canEdit && dirty ? (
-        <div className="ad__rowbtns" style={{ marginTop: '0.75rem' }}>
+        <div className="bl__headbtns" style={{ marginTop: '0.75rem' }}>
           <button
             type="button"
             className="nx-btn nx-btn--sm"
@@ -917,7 +917,7 @@ function GateSettingsSection({ org, canEdit }: { org: Organization; canEdit: boo
             ))}
           </select>
         </div>
-        <div className="fld fld--wide">
+        <div className="fld fm__wide">
           <label htmlFor="gate-privacy-url">Privacy policy URL (https://, optional)</label>
           <input
             id="gate-privacy-url"
@@ -937,7 +937,7 @@ function GateSettingsSection({ org, canEdit }: { org: Organization; canEdit: boo
           {shortenWarning}
         </p>
       ) : null}
-      <label className="chk" style={{ marginTop: '0.5rem' }}>
+      <label className="fld__check" style={{ marginTop: '0.5rem' }}>
         <input
           type="checkbox"
           checked={exportReasonRequired}
@@ -949,7 +949,7 @@ function GateSettingsSection({ org, canEdit }: { org: Organization; canEdit: boo
         />
         <span>Require a reason before downloading gate report CSVs</span>
       </label>
-      <label className="chk" style={{ marginTop: '0.5rem' }}>
+      <label className="fld__check" style={{ marginTop: '0.5rem' }}>
         <input
           type="checkbox"
           checked={arrearsPausesNewPasses}
@@ -965,7 +965,7 @@ function GateSettingsSection({ org, canEdit }: { org: Organization; canEdit: boo
         Uses each property&apos;s arrears threshold. Passes already made, walk-ins and passes the
         office makes are not affected.
       </p>
-      <div className="fld fld--wide" style={{ marginTop: '0.5rem' }}>
+      <div className="fld fm__wide" style={{ marginTop: '0.5rem' }}>
         <label htmlFor="gate-paused-message">Message residents see</label>
         <input
           id="gate-paused-message"
@@ -980,7 +980,7 @@ function GateSettingsSection({ org, canEdit }: { org: Organization; canEdit: boo
         />
         <span className="ad__sub">Leave blank to use the default message (max 200 characters).</span>
       </div>
-      <label className="chk" style={{ marginTop: '0.75rem' }}>
+      <label className="fld__check" style={{ marginTop: '0.75rem' }}>
         <input
           type="checkbox"
           checked={visitorPhotos}
@@ -1020,7 +1020,7 @@ function GateSettingsSection({ org, canEdit }: { org: Organization; canEdit: boo
         </p>
       ) : null}
       {canEdit && dirty ? (
-        <div className="ad__rowbtns" style={{ marginTop: '0.75rem' }}>
+        <div className="bl__headbtns" style={{ marginTop: '0.75rem' }}>
           <button
             type="button"
             className="nx-btn nx-btn--sm"

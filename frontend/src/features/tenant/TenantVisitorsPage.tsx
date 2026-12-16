@@ -167,7 +167,7 @@ function ResidentPassesSection({ account, heading }: { account: TenantOf; headin
                   />
                 ) : null}
                 {wording.canAnswer ? (
-                  <div className="ad__rowbtns">
+                  <div className="bl__headbtns">
                     <button
                       type="button"
                       className="nx-btn nx-btn--primary nx-btn--sm"
@@ -192,8 +192,8 @@ function ResidentPassesSection({ account, heading }: { account: TenantOf; headin
         </div>
       ) : null}
 
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: '0.6rem' }}>
-        {heading ? <h2 className="ad__h2" style={{ margin: 0 }}>{account.organization.name}</h2> : <span />}
+      <div className="tp__cardhead">
+        {heading ? <h2 className="ad__h2">{account.organization.name}</h2> : <span />}
         <button type="button" className="nx-btn nx-btn--primary" onClick={() => setCreating(true)}>
           Invite visitor
         </button>
@@ -242,7 +242,7 @@ function ResidentPassesSection({ account, heading }: { account: TenantOf; headin
                   · Code <strong className="code">{p.code}</strong>
                 </div>
 
-                <div className="ad__rowbtns" style={{ flexWrap: 'wrap' }}>
+                <div className="bl__headbtns">
                   <button
                     type="button"
                     className="nx-btn nx-btn--sm"
@@ -383,13 +383,12 @@ function CreateVisitorPassSheet({
 
   return (
     <Sheet title="Invite a visitor" onClose={onClose}>
-      <form className="fm" onSubmit={submit}>
+      <form className="sheet-form" onSubmit={submit}>
         <div className="fm__grid">
           {eligibleUnits.length > 1 ? (
             <Field id="vp-unit" label="Unit" wide>
               <select
                 id="vp-unit"
-                className="nx-select"
                 value={unitId}
                 onChange={(e) => setUnitId(e.target.value)}
                 required
@@ -428,7 +427,7 @@ function CreateVisitorPassSheet({
             />
           </Field>
 
-          <p className="ad__sub fm__field fm__field--wide" style={{ margin: 0 }}>
+          <p className="ad__sub fm__wide">
             Your visitor&apos;s name and phone are shared with the gate and the estate office.
           </p>
 
@@ -473,7 +472,7 @@ function CreateVisitorPassSheet({
             />
           </Field>
 
-          <div className="fm__field fm__field--wide">
+          <div className="fld fm__wide">
             <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
               <input
                 type="checkbox"
@@ -486,8 +485,8 @@ function CreateVisitorPassSheet({
 
           {isRepeating ? (
             <>
-              <div className="fm__field fm__field--wide">
-                <span className="fm__label">Days of the week</span>
+              <div className="fld fm__wide">
+                <span className="fld__label">Days of the week</span>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', marginTop: '0.25rem' }}>
                   {WEEKDAY_OPTIONS.map((opt) => {
                     const active = repeatDays.includes(opt.day);
@@ -559,7 +558,7 @@ function CreateVisitorPassSheet({
           </p>
         ) : null}
 
-        <div className="sh__foot">
+        <div className="nx-sheet__actions">
           <button type="button" className="nx-btn" onClick={onClose}>
             Cancel
           </button>

@@ -338,8 +338,26 @@ export function LenderPaymentsSection({ canPay }: { canPay: boolean }) {
       )}
 
       {paying ? (
-        <Sheet title={`Record payment to ${paying.lenderName}`} onClose={() => setPaying(null)}>
-          <form onSubmit={submit} className="fm__form">
+        <Sheet
+          title={`Record payment to ${paying.lenderName}`}
+          onClose={() => setPaying(null)}
+          footer={
+            <>
+              <button type="button" className="nx-btn" onClick={() => setPaying(null)}>
+                Cancel
+              </button>
+              <button
+                type="submit"
+                form="lp-pay-form"
+                className="nx-btn nx-btn--primary"
+                disabled={payMutation.isPending || !reference.trim()}
+              >
+                {payMutation.isPending ? 'Saving…' : 'Record payment'}
+              </button>
+            </>
+          }
+        >
+          <form id="lp-pay-form" onSubmit={submit} className="sheet-form">
             <p>
               Amount: <strong className="num">{formatKES(paying.amountMinor)}</strong> ·{' '}
               {paying.landlord.name} ({paying.remittance.number})
@@ -348,7 +366,6 @@ export function LenderPaymentsSection({ canPay }: { canPay: boolean }) {
             <Field label="Method" id="lp-method">
               <select
                 id="lp-method"
-                className="inp"
                 value={method}
                 onChange={(e) => setMethod(e.target.value as PayoutMethod)}
               >
@@ -362,7 +379,6 @@ export function LenderPaymentsSection({ canPay }: { canPay: boolean }) {
             <Field label="Reference (M-Pesa code or bank ref)" id="lp-ref">
               <input
                 id="lp-ref"
-                className="inp"
                 required
                 value={reference}
                 onChange={(e) => setReference(e.target.value)}
@@ -372,24 +388,11 @@ export function LenderPaymentsSection({ canPay }: { canPay: boolean }) {
               <input
                 id="lp-date"
                 type="date"
-                className="inp"
                 max={todayInNairobi()}
                 value={paidAt}
                 onChange={(e) => setPaidAt(e.target.value)}
               />
             </Field>
-            <div className="fm__actions">
-              <button
-                type="submit"
-                className="nx-btn nx-btn--primary"
-                disabled={payMutation.isPending || !reference.trim()}
-              >
-                {payMutation.isPending ? 'Saving…' : 'Record payment'}
-              </button>
-              <button type="button" className="nx-btn" onClick={() => setPaying(null)}>
-                Cancel
-              </button>
-            </div>
           </form>
         </Sheet>
       ) : null}
@@ -398,8 +401,27 @@ export function LenderPaymentsSection({ canPay }: { canPay: boolean }) {
         <Sheet
           title={`Confirm payment to ${resolving.lenderName}`}
           onClose={() => setResolving(null)}
+          footer={
+            <>
+              <button type="button" className="nx-btn" onClick={() => setResolving(null)}>
+                Cancel
+              </button>
+              <button
+                type="submit"
+                form="lp-resolve-form"
+                className="nx-btn nx-btn--primary"
+                disabled={
+                  resolveMutation.isPending ||
+                  !resolveNote.trim() ||
+                  (resolveOutcome === 'PAID' && !resolveReceipt.trim())
+                }
+              >
+                {resolveMutation.isPending ? 'Saving…' : 'Confirm'}
+              </button>
+            </>
+          }
         >
-          <form onSubmit={submitResolve} className="fm__form">
+          <form id="lp-resolve-form" onSubmit={submitResolve} className="sheet-form">
             <p>
               Amount: <strong className="num">{formatKES(resolving.amountMinor)}</strong> ·{' '}
               {resolving.landlord.name} ({resolving.remittance.number})
@@ -410,7 +432,6 @@ export function LenderPaymentsSection({ canPay }: { canPay: boolean }) {
             <Field label="What does the M-Pesa statement show?" id="lp-resolve-outcome">
               <select
                 id="lp-resolve-outcome"
-                className="inp"
                 value={resolveOutcome}
                 onChange={(e) => setResolveOutcome(e.target.value as 'PAID' | 'NOT_PAID')}
               >
@@ -422,8 +443,7 @@ export function LenderPaymentsSection({ canPay }: { canPay: boolean }) {
               <Field label="M-Pesa receipt" id="lp-resolve-receipt">
                 <input
                   id="lp-resolve-receipt"
-                  className="inp"
-                  required
+                    required
                   value={resolveReceipt}
                   onChange={(e) => setResolveReceipt(e.target.value)}
                 />
@@ -432,29 +452,12 @@ export function LenderPaymentsSection({ canPay }: { canPay: boolean }) {
             <Field label="Note" id="lp-resolve-note">
               <input
                 id="lp-resolve-note"
-                className="inp"
                 required
                 placeholder="Checked M-Pesa B2B statement"
                 value={resolveNote}
                 onChange={(e) => setResolveNote(e.target.value)}
               />
             </Field>
-            <div className="fm__actions">
-              <button
-                type="submit"
-                className="nx-btn nx-btn--primary"
-                disabled={
-                  resolveMutation.isPending ||
-                  !resolveNote.trim() ||
-                  (resolveOutcome === 'PAID' && !resolveReceipt.trim())
-                }
-              >
-                {resolveMutation.isPending ? 'Saving…' : 'Confirm'}
-              </button>
-              <button type="button" className="nx-btn" onClick={() => setResolving(null)}>
-                Cancel
-              </button>
-            </div>
           </form>
         </Sheet>
       ) : null}

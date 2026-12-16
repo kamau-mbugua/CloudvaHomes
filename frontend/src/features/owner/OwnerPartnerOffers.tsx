@@ -245,12 +245,11 @@ export function LandlordFinancingConsentContent({
     <section className="ag__card" aria-label="Review advance request">
       <h3>Review what will be shared</h3>
 
-      <label style={{ display: 'grid', gap: 4, marginBottom: '0.75rem' }}>
-        <span>Amount you are asking for (KES, whole shillings)</span>
+      <label className="fld">
+        <span className="fld__label">Amount you are asking for (KES, whole shillings)</span>
         <input
           type="text"
           inputMode="numeric"
-          className="inp"
           value={amountShillings}
           onChange={(e) => onAmountChange(e.target.value)}
           placeholder={`${Math.round(minMinor / 100)}`}
@@ -411,7 +410,7 @@ export function LandlordReferralStatusCard({
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
               <strong>{r.lenderName}</strong>
-              <span className="nx-badge">{referralStatusLabel(r.status)}</span>
+              <span className="ad__badge ad__badge--neutral">{referralStatusLabel(r.status)}</span>
             </div>
             {r.partnerMessage ? <p style={{ margin: '0.25rem 0 0' }}>{r.partnerMessage}</p> : null}
             {r.status === 'APPROVED' && r.partnerLink ? (
@@ -468,7 +467,7 @@ export function LandlordRepaymentPlanCard({ plan }: { plan: OwnerRepaymentPlanVi
     <section className="ag__card" aria-label="Advance repayment plan">
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
         <h3 style={{ margin: 0 }}>Repayment plan · {plan.lenderName}</h3>
-        <span className="nx-badge">{statusLabel}</span>
+        <span className="ad__badge ad__badge--neutral">{statusLabel}</span>
       </div>
       <dl className="pf__facts" style={{ marginTop: '0.5rem' }}>
         <div>

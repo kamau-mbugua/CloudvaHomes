@@ -86,25 +86,31 @@ export function StaffVisitorsPage() {
 
   return (
     <div className="pg">
-      <div className="pf__bar" style={{ justifyContent: 'space-between' }}>
-        <div className="ad__rowbtns">
+      <div className="pf__tabsrow">
+        <div className="pf__tabs" role="tablist" aria-label="Visitors">
           <button
             type="button"
-            className={`nx-btn nx-btn--sm ${tab === 'passes' ? 'nx-btn--primary' : ''}`}
+            role="tab"
+            aria-selected={tab === 'passes'}
+            className="pf__tab"
             onClick={() => setTab('passes')}
           >
             Passes
           </button>
           <button
             type="button"
-            className={`nx-btn nx-btn--sm ${tab === 'walkins' ? 'nx-btn--primary' : ''}`}
+            role="tab"
+            aria-selected={tab === 'walkins'}
+            className="pf__tab"
             onClick={() => setTab('walkins')}
           >
             Walk-ins
           </button>
           <button
             type="button"
-            className={`nx-btn nx-btn--sm ${tab === 'log' ? 'nx-btn--primary' : ''}`}
+            role="tab"
+            aria-selected={tab === 'log'}
+            className="pf__tab"
             onClick={() => setTab('log')}
           >
             Gate log
@@ -112,14 +118,16 @@ export function StaffVisitorsPage() {
           {canReports ? (
             <button
               type="button"
-              className={`nx-btn nx-btn--sm ${tab === 'reports' ? 'nx-btn--primary' : ''}`}
+              role="tab"
+              aria-selected={tab === 'reports'}
+              className="pf__tab"
               onClick={() => setTab('reports')}
             >
               Reports
             </button>
           ) : null}
         </div>
-        <div className="ad__rowbtns">
+        <div className="bl__headbtns pg-push">
           {canManage ? (
             <button
               type="button"
@@ -137,11 +145,11 @@ export function StaffVisitorsPage() {
         </div>
       </div>
 
-      <div className="pf__bar">
+      <div className="ad__filters">
         <PropertySelect value={propertyId} onChange={setPropertyId} />
         {tab === 'passes' ? (
           <select
-            className="nx-select"
+            className="ad__select"
             aria-label="Status"
             value={status}
             onChange={(e) => setStatus(e.target.value)}
@@ -153,7 +161,7 @@ export function StaffVisitorsPage() {
         ) : tab === 'reports' ? null : (
           <input
             type="date"
-            className="nx-input"
+            className="ad__select"
             aria-label="Date"
             value={date}
             onChange={(e) => setDate(e.target.value)}
@@ -172,10 +180,12 @@ export function StaffVisitorsPage() {
             </p>
           ) : null}
           {!passesQuery.isPending && !passesQuery.isError && passes.length === 0 ? (
-            <EmptyState
-              title="No visitor passes yet"
-              detail="Visitor passes created by residents for properties with visitor passes switched on will appear here."
-            />
+            <div className="ad__tablewrap">
+              <EmptyState
+                title="No visitor passes yet"
+                detail="Visitor passes created by residents for properties with visitor passes switched on will appear here."
+              />
+            </div>
           ) : null}
           {passes.length > 0 ? (
             <div className="ad__tablewrap">
@@ -188,7 +198,7 @@ export function StaffVisitorsPage() {
                     <th>Dates</th>
                     <th>Entries</th>
                     <th>Status</th>
-                    <th className="ad__right">Actions</th>
+                    <th className="ad__rowactions"><span className="nx-sr">Actions</span></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -226,7 +236,7 @@ export function StaffVisitorsPage() {
                         <td>
                           <span className={meta.badgeClass}>{meta.label}</span>
                         </td>
-                        <td className="ad__right">
+                        <td className="ad__rowactions">
                           {canRecord && p.canCancel ? (
                             <button
                               type="button"
@@ -255,10 +265,12 @@ export function StaffVisitorsPage() {
             </p>
           ) : null}
           {!walkInsQuery.isPending && !walkInsQuery.isError && walkIns.length === 0 ? (
-            <EmptyState
-              title="No walk-in visitors for this day"
-              detail="Walk-in visitors recorded by guards at the gate will appear here."
-            />
+            <div className="ad__tablewrap">
+              <EmptyState
+                title="No walk-in visitors for this day"
+                detail="Walk-in visitors recorded by guards at the gate will appear here."
+              />
+            </div>
           ) : null}
           {walkIns.length > 0 ? (
             <div className="ad__tablewrap">
@@ -328,10 +340,12 @@ export function StaffVisitorsPage() {
             </p>
           ) : null}
           {!eventsQuery.isPending && !eventsQuery.isError && events.length === 0 ? (
-            <EmptyState
-              title="No gate activity for this day"
-              detail="Entries and exits recorded by guards at the gate will appear here."
-            />
+            <div className="ad__tablewrap">
+              <EmptyState
+                title="No gate activity for this day"
+                detail="Entries and exits recorded by guards at the gate will appear here."
+              />
+            </div>
           ) : null}
           {events.length > 0 ? (
             <div className="ad__tablewrap">
@@ -542,12 +556,11 @@ function CreateStaffRepeatingPassSheet({
 
   return (
     <Sheet title="New repeating pass" onClose={onClose}>
-      <form className="fm" onSubmit={submit}>
+      <form className="sheet-form" onSubmit={submit}>
         <div className="fm__grid">
           <Field id="srp-prop" label="Property" wide>
             <select
               id="srp-prop"
-              className="nx-select"
               value={selectedPropertyId}
               onChange={(e) => {
                 setSelectedPropertyId(e.target.value);
@@ -568,7 +581,6 @@ function CreateStaffRepeatingPassSheet({
           <Field id="srp-unit" label="Unit">
             <select
               id="srp-unit"
-              className="nx-select"
               value={unitId}
               disabled={!selectedPropertyId}
               onChange={(e) => {
@@ -589,7 +601,6 @@ function CreateStaffRepeatingPassSheet({
           <Field id="srp-resident" label="Resident">
             <select
               id="srp-resident"
-              className="nx-select"
               value={tenantId}
               disabled={!unitId || residentsQuery.isPending}
               onChange={(e) => setTenantId(e.target.value)}
@@ -674,8 +685,8 @@ function CreateStaffRepeatingPassSheet({
             />
           </Field>
 
-          <div className="fm__field fm__field--wide">
-            <span className="fm__label">Days of the week</span>
+          <div className="fld fm__wide">
+            <span className="fld__label">Days of the week</span>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', marginTop: '0.25rem' }}>
               {WEEKDAY_OPTIONS.map((opt) => {
                 const active = repeatDays.includes(opt.day);
@@ -745,7 +756,7 @@ function CreateStaffRepeatingPassSheet({
           </p>
         ) : null}
 
-        <div className="sh__foot">
+        <div className="nx-sheet__actions">
           <button type="button" className="nx-btn" onClick={onClose}>
             Cancel
           </button>

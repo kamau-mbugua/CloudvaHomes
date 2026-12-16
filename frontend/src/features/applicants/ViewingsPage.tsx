@@ -267,12 +267,12 @@ export function ViewingsPage() {
             </>
           }
         >
-          <div className="nx-sheet__body fm__grid">
+          <div className="fm__grid sheet-grid">
             <p className="ad__muted fm__wide" style={{ margin: 0 }}>
               The applicant will receive an SMS letting them know the viewing was cancelled.
             </p>
-            <label className="fm__field fm__wide">
-              <span>Reason (optional, included in SMS)</span>
+            <label className="fld fm__wide">
+              <span className="fld__label">Reason (optional, included in SMS)</span>
               <input
                 className="au__input"
                 maxLength={200}

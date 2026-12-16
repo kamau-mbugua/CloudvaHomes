@@ -667,7 +667,7 @@ export function ApplicantDetailDrawer() {
               onSubmit={submitCustomViewing}
               style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'flex-end' }}
             >
-              <label className="fm__field" style={{ minWidth: '9.5rem' }}>
+              <label className="fld" style={{ minWidth: '9.5rem' }}>
                 <span>Or pick any date</span>
                 <input
                   className="au__input"
@@ -677,7 +677,7 @@ export function ApplicantDetailDrawer() {
                   onChange={(e) => setCustomDay(e.target.value)}
                 />
               </label>
-              <label className="fm__field" style={{ minWidth: '7rem' }}>
+              <label className="fld" style={{ minWidth: '7rem' }}>
                 <span>Time (Nairobi)</span>
                 <select
                   className="au__input"
@@ -901,12 +901,12 @@ export function ApplicantDetailDrawer() {
             </>
           }
         >
-          <div className="nx-sheet__body fm__grid">
+          <div className="fm__grid sheet-grid">
             <p className="ad__muted fm__wide" style={{ margin: 0 }}>
               The applicant will receive an SMS letting them know the viewing was cancelled.
             </p>
-            <label className="fm__field fm__wide">
-              <span>Reason (optional, included in SMS)</span>
+            <label className="fld fm__wide">
+              <span className="fld__label">Reason (optional, included in SMS)</span>
               <input
                 className="au__input"
                 maxLength={200}
@@ -951,13 +951,13 @@ export function ApplicantDetailDrawer() {
             </>
           }
         >
-          <div className="nx-sheet__body fm__grid">
+          <div className="fm__grid sheet-grid">
             <p className="ad__muted fm__wide" style={{ margin: 0 }}>
               Any booked viewing will be cancelled. No automatic SMS is sent when closing an
               applicant.
             </p>
-            <label className="fm__field fm__wide">
-              <span>Reason (optional, internal only)</span>
+            <label className="fld fm__wide">
+              <span className="fld__label">Reason (optional, internal only)</span>
               <input
                 className="au__input"
                 maxLength={200}

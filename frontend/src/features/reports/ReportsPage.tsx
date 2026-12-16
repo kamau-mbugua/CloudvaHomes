@@ -614,8 +614,8 @@ function VacanciesTab({ propertyId }: { propertyId: string }) {
   return (
     <section>
       <div className="ad__filters">
-        <label className="ad__filterlabel">
-          <span className="ad__muted">From</span>
+        <label className="py__daterange">
+          <span>From</span>
           <input
             type="date"
             className="ad__select"
@@ -625,8 +625,8 @@ function VacanciesTab({ propertyId }: { propertyId: string }) {
             onChange={(e) => filters.setFilter({ vfrom: e.target.value })}
           />
         </label>
-        <label className="ad__filterlabel">
-          <span className="ad__muted">to</span>
+        <label className="py__daterange">
+          <span>to</span>
           <input
             type="date"
             className="ad__select"

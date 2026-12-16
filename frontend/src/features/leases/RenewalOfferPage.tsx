@@ -271,7 +271,7 @@ export function RenewalOfferPage() {
                 </button>
               ) : (
                 <div style={{ display: 'grid', gap: '0.75rem' }}>
-                  <label className="chk">
+                  <label className="fld__check">
                     <input
                       type="checkbox"
                       checked={consent}
@@ -348,7 +348,7 @@ export function RenewalOfferPage() {
                     value={talkNote}
                     onChange={(e) => setTalkNote(e.target.value)}
                   />
-                  <div className="ad__rowbtns">
+                  <div className="bl__headbtns">
                     <button
                       type="button"
                       className="nx-btn nx-btn--sm nx-btn--primary"
@@ -373,7 +373,7 @@ export function RenewalOfferPage() {
                     value={declineReason}
                     onChange={(e) => setDeclineReason(e.target.value)}
                   />
-                  <div className="ad__rowbtns">
+                  <div className="bl__headbtns">
                     <button
                       type="button"
                       className="nx-btn nx-btn--sm nx-btn--danger"

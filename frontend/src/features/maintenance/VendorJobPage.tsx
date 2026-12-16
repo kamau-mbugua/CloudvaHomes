@@ -205,18 +205,19 @@ export function VendorJobPage() {
                 {job.vendorNote || 'This job has been closed by the property manager.'}
               </p>
             ) : (
-              <form className="fm" onSubmit={submit} style={{ marginTop: '0.75rem' }}>
-                <label className="fm__label" htmlFor="vendor-note">
-                  Work done / parts used
-                </label>
-                <textarea
-                  id="vendor-note"
-                  className="nx-textarea"
-                  rows={3}
-                  placeholder="Describe what was repaired or replaced…"
-                  value={currentNote}
-                  onChange={(e) => setNote(e.target.value)}
-                />
+              <form className="sheet-form" onSubmit={submit} style={{ marginTop: '0.75rem' }}>
+                <div className="fld">
+                  <label className="fld__label" htmlFor="vendor-note">
+                    Work done / parts used
+                  </label>
+                  <textarea
+                    id="vendor-note"
+                    rows={3}
+                    placeholder="Describe what was repaired or replaced…"
+                    value={currentNote}
+                    onChange={(e) => setNote(e.target.value)}
+                  />
+                </div>
 
                 {allVendorPhotos.length < 10 ? (
                   <div style={{ marginTop: '0.75rem' }}>

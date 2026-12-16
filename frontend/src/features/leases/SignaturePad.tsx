@@ -83,7 +83,7 @@ export function SignaturePad({
   return (
     <div style={{ display: 'grid', gap: '0.35rem' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <span className="fm__label">Draw signature (optional)</span>
+        <span className="fld__label">Draw signature (optional)</span>
         {hasInk ? (
           <button
             type="button"

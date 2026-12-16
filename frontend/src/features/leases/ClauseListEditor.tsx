@@ -56,7 +56,7 @@ export function ClauseListEditor({
   return (
     <>
       <div>
-        <span className="fm__label">Insert merge field (into clause {safeActive + 1})</span>
+        <span className="fld__label">Insert merge field (into clause {safeActive + 1})</span>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginTop: '0.3rem' }}>
           {LEASE_MERGE_FIELD_OPTIONS.map((opt) => (
             <button
@@ -75,7 +75,7 @@ export function ClauseListEditor({
 
       <div style={{ display: 'grid', gap: '0.65rem' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span className="fm__label">
+          <span className="fld__label">
             Clauses ({clauses.length}/{LEASE_TEMPLATE_MAX_CLAUSES})
           </span>
           <button
@@ -96,7 +96,7 @@ export function ClauseListEditor({
           <div key={idx} className="fld">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
               <label htmlFor={`${idPrefix}-clause-${idx}`}>Clause {idx + 1}</label>
-              <div className="ad__rowbtns">
+              <div className="bl__headbtns">
                 <button
                   type="button"
                   className="nx-btn nx-btn--sm"

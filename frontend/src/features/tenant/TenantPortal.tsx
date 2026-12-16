@@ -504,40 +504,109 @@ function PaymentRow({ payment: p, tenantId, orgName }: { payment: Payment; tenan
 
 // ---------------------------------------------------------------- maintenance requests
 
+/**
+ * Repair requests, one tab per home the person lives in (no tabs with one home), with one
+ * "Report an issue" for the selected home. With no current home, past requests show per
+ * landlord account and nothing new can be reported.
+ */
 export function TenantRequestsPage() {
   const sections = useScopedAccounts();
+  const { overview } = useTenantContext();
+  const [picked, setPicked] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const homes = sections.flatMap((sec) =>
+    currentTenancies(
+      overview.tenancies.filter((t) => t.tenantId === sec.account.tenantId && t.kind !== 'OWNERSHIP'),
+    )
+      .filter((t) => !sec.tenancyId || t.id === sec.tenancyId)
+      .map((tenancy) => ({ tenancy, account: sec.account })),
+  );
+  const home = homes.find((h) => h.tenancy.id === picked) ?? homes[0];
+
+  if (!home) {
+    return (
+      <div className="ow__stack">
+        <h1 className="ow__h1">Maintenance</h1>
+        {sections.map((sec) => (
+          <RequestsSection key={sec.account.tenantId} account={sec.account} heading={sec.heading} onReport={null} />
+        ))}
+      </div>
+    );
+  }
+
+  const report = (
+    <button type="button" className="nx-btn nx-btn--primary" onClick={() => setCreating(true)}>Report an issue</button>
+  );
   return (
     <div className="ow__stack">
-      <h1 className="ow__h1">Maintenance</h1>
-      {sections.map((sec) => <RequestsSection key={sec.account.tenantId} account={sec.account} heading={sec.heading} tenancyId={sec.tenancyId} />)}
+      {homes.length > 1 ? (
+        <>
+          <h1 className="ow__h1">Maintenance</h1>
+          <div className="pf__tabsrow">
+            <div className="pf__tabs" role="tablist" aria-label="Homes">
+              {homes.map((h) => (
+                <button
+                  key={h.tenancy.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={h.tenancy.id === home.tenancy.id}
+                  className="pf__tab"
+                  onClick={() => setPicked(h.tenancy.id)}
+                >
+                  {homeText(h.tenancy)}
+                </button>
+              ))}
+            </div>
+            <div className="bl__headbtns pg-push">{report}</div>
+          </div>
+        </>
+      ) : (
+        <div className="tp__cardhead">
+          <h1 className="ow__h1">Maintenance</h1>
+          {report}
+        </div>
+      )}
+      <RequestsSection
+        key={home.tenancy.id}
+        account={home.account}
+        heading={false}
+        tenancy={home.tenancy}
+        onReport={() => setCreating(true)}
+      />
+      {creating ? (
+        <TenantCreateRequestSheet
+          tenantId={home.account.tenantId}
+          orgName={home.account.organization.name}
+          homes={[home.tenancy]}
+          onClose={() => setCreating(false)}
+        />
+      ) : null}
     </div>
   );
 }
 
-/** One landlord account's repair requests — only the selected home's when one is selected. */
-function RequestsSection({ account, heading, tenancyId }: { account: TenantOf; heading: boolean; tenancyId?: string }) {
-  const { overview } = useTenantContext();
+/** One landlord account's repair requests — only one home's when a home is given. */
+function RequestsSection({
+  account,
+  heading,
+  tenancy,
+  onReport,
+}: {
+  account: TenantOf;
+  heading: boolean;
+  tenancy?: ConsolidatedTenancy;
+  onReport: (() => void) | null;
+}) {
   const [page, setPage] = useState(1);
-  const [creating, setCreating] = useState(false);
   const [ratingRequest, setRatingRequest] = useState<TenantMaintenanceRequestItem | null>(null);
   const list = useTenantRequests(account.tenantId, page);
   const orgName = account.organization.name;
-  const all = currentTenancies(
-    overview.tenancies.filter((t) => t.tenantId === account.tenantId && t.kind !== 'OWNERSHIP'),
-  );
-  const homes = tenancyId ? all.filter((t) => t.id === tenancyId) : all;
-  const unitIds = new Set(homes.map((t) => (typeof t.unit === 'string' ? '' : t.unit.id ?? '')));
-  const rows = (list.data?.rows ?? []).filter((r) => !tenancyId || unitIds.has(r.unit.id));
-  const report = homes.length > 0 ? (
-    <button type="button" className="nx-btn nx-btn--primary" onClick={() => setCreating(true)}>Report an issue</button>
-  ) : null;
+  const unitId = tenancy && typeof tenancy.unit !== 'string' ? tenancy.unit.id ?? '' : null;
+  const rows = (list.data?.rows ?? []).filter((r) => unitId === null || r.unit.id === unitId);
 
   return (
     <section className="tps__section" aria-label={heading ? orgName : undefined}>
-      <div className="tp__cardhead">
-        {heading ? <h2 className="ad__h2">{orgName}</h2> : <span />}
-        {report}
-      </div>
+      {heading ? <h2 className="ad__h2">{orgName}</h2> : null}
       {list.isError ? (
         <p className="ad__error" role="alert">{tenantErrorMessage(list.error, orgName)}</p>
       ) : list.isPending ? (
@@ -547,7 +616,9 @@ function RequestsSection({ account, heading, tenancyId }: { account: TenantOf; h
           <EmptyState
             title="No maintenance requests"
             detail="Need a repair in your unit? Report an issue and track its progress here."
-            action={report}
+            action={onReport ? (
+              <button type="button" className="nx-btn nx-btn--sm nx-btn--primary" onClick={onReport}>Report an issue</button>
+            ) : null}
           />
         </div>
       ) : (
@@ -643,15 +714,6 @@ function RequestsSection({ account, heading, tenancyId }: { account: TenantOf; h
       )}
       <Pager meta={list.data?.meta} onPage={setPage} />
 
-      {creating ? (
-        <TenantCreateRequestSheet
-          tenantId={account.tenantId}
-          orgName={orgName}
-          homes={homes}
-          onClose={() => setCreating(false)}
-        />
-      ) : null}
-
       {ratingRequest ? (
         <TenantRateRequestSheet
           tenantId={account.tenantId}
@@ -700,7 +762,7 @@ function TenantRateRequestSheet({
 
   return (
     <Sheet title={`Rate repair — ${request.number}`} onClose={onClose}>
-      <form className="fm" onSubmit={submit}>
+      <form className="sheet-form" onSubmit={submit}>
         <div className="fm__grid">
           <Field id="t-rate-stars" label="How was the repair?" wide>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -719,7 +781,6 @@ function TenantRateRequestSheet({
           <Field id="t-rate-comment" label="Comment (optional)" wide>
             <textarea
               id="t-rate-comment"
-              className="nx-textarea"
               rows={3}
               maxLength={500}
               placeholder="Share anything that went well or could be better…"
@@ -735,7 +796,7 @@ function TenantRateRequestSheet({
           </p>
         ) : null}
 
-        <div className="sh__foot">
+        <div className="nx-sheet__actions">
           <button type="button" className="nx-btn" onClick={onClose}>
             Cancel
           </button>
@@ -803,14 +864,31 @@ function TenantCreateRequestSheet({
   };
 
   return (
-    <Sheet title="Report a maintenance issue" onClose={onClose}>
-      <form className="fm" onSubmit={submit}>
-        <div className="fm__grid">
+    <Sheet
+      title="Report a maintenance issue"
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="nx-btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            type="submit"
+            form="t-req-form"
+            className="nx-btn nx-btn--primary"
+            disabled={submitMutation.isPending}
+          >
+            {submitMutation.isPending ? 'Sending…' : 'Send request'}
+          </button>
+        </>
+      }
+    >
+      <form id="t-req-form" className="sheet-form" onSubmit={submit}>
+        <div className="fm__grid sheet-grid">
           {homes.length > 1 ? (
             <Field id="t-req-unit" label="Unit" wide>
               <select
                 id="t-req-unit"
-                className="nx-select"
                 value={unitId}
                 onChange={(e) => setUnitId(e.target.value)}
               >
@@ -829,7 +907,6 @@ function TenantCreateRequestSheet({
           <Field id="t-req-cat" label="Category">
             <select
               id="t-req-cat"
-              className="nx-select"
               value={category}
               onChange={(e) => setCategory(e.target.value)}
             >
@@ -844,7 +921,6 @@ function TenantCreateRequestSheet({
           <Field id="t-req-prio" label="Urgency">
             <select
               id="t-req-prio"
-              className="nx-select"
               value={priority}
               onChange={(e) => setPriority(e.target.value)}
             >
@@ -859,7 +935,6 @@ function TenantCreateRequestSheet({
           <Field id="t-req-title" label="Short summary" wide>
             <input
               id="t-req-title"
-              className="nx-input"
               type="text"
               placeholder="e.g. Kitchen sink leaking"
               value={title}
@@ -871,7 +946,6 @@ function TenantCreateRequestSheet({
           <Field id="t-req-desc" label="What happened?" wide>
             <textarea
               id="t-req-desc"
-              className="nx-textarea"
               rows={3}
               placeholder="Describe the issue and best time for a technician to visit…"
               value={description}
@@ -883,7 +957,6 @@ function TenantCreateRequestSheet({
           <Field id="t-req-photo" label="Photo (optional)" wide>
             <input
               id="t-req-photo"
-              className="nx-input"
               type="file"
               accept="image/jpeg,image/png,image/webp"
               onChange={(e) => setPhotoFile(e.target.files?.[0] ?? null)}
@@ -896,19 +969,6 @@ function TenantCreateRequestSheet({
             {tenantErrorMessage(submitMutation.error, orgName)}
           </p>
         ) : null}
-
-        <div className="sh__foot">
-          <button type="button" className="nx-btn" onClick={onClose}>
-            Cancel
-          </button>
-          <button
-            type="submit"
-            className="nx-btn nx-btn--primary"
-            disabled={submitMutation.isPending}
-          >
-            {submitMutation.isPending ? 'Sending…' : 'Send request'}
-          </button>
-        </div>
       </form>
     </Sheet>
   );

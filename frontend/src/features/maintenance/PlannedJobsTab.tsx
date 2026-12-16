@@ -88,10 +88,10 @@ export function PlannedJobsTab({ highlightId }: { highlightId?: string | null })
 
   return (
     <div>
-      <div className="pf__bar">
+      <div className="ad__filters">
         <PropertySelect value={propertyId} onChange={setPropertyId} />
         <select
-          className="nx-select"
+          className="ad__select"
           aria-label="Schedule status"
           value={status}
           onChange={(e) => setStatus(e.target.value as '' | 'ACTIVE' | 'INACTIVE')}
@@ -100,7 +100,7 @@ export function PlannedJobsTab({ highlightId }: { highlightId?: string | null })
           <option value="ACTIVE">Active</option>
           <option value="INACTIVE">Paused</option>
         </select>
-        <div className="pf__actions">
+        <div className="bl__headbtns pg-push">
           {canUpdate ? (
             <>
               <button
@@ -131,25 +131,27 @@ export function PlannedJobsTab({ highlightId }: { highlightId?: string | null })
       ) : null}
 
       {!list.isPending && !list.isError && rows.length === 0 ? (
-        <EmptyState
-          title={filtered ? 'No matching planned jobs' : 'No planned maintenance yet'}
-          detail={
-            filtered
-              ? 'Try clearing one of the filters above.'
-              : 'Schedule recurring jobs like water-tank cleaning, fumigation, or lift servicing.'
-          }
-          action={
-            canUpdate && !filtered ? (
-              <button
-                type="button"
-                className="nx-btn nx-btn--primary"
-                onClick={() => setCreating(true)}
-              >
-                New planned job
-              </button>
-            ) : null
-          }
-        />
+        <div className="ad__tablewrap">
+          <EmptyState
+            title={filtered ? 'No matching planned jobs' : 'No planned maintenance yet'}
+            detail={
+              filtered
+                ? 'Try clearing one of the filters above.'
+                : 'Schedule recurring jobs like water-tank cleaning, fumigation, or lift servicing.'
+            }
+            action={
+              canUpdate && !filtered ? (
+                <button
+                  type="button"
+                  className="nx-btn nx-btn--sm nx-btn--primary"
+                  onClick={() => setCreating(true)}
+                >
+                  New planned job
+                </button>
+              ) : null
+            }
+          />
+        </div>
       ) : null}
 
       {rows.length > 0 ? (
@@ -162,7 +164,7 @@ export function PlannedJobsTab({ highlightId }: { highlightId?: string | null })
                 <th>Vendor & work order</th>
                 <th>Status</th>
                 <th>Last run</th>
-                <th className="ad__right">Actions</th>
+                <th className="ad__rowactions"><span className="nx-sr">Actions</span></th>
               </tr>
             </thead>
             <tbody>
@@ -231,9 +233,9 @@ export function PlannedJobsTab({ highlightId }: { highlightId?: string | null })
                       <span className="ad__muted">Never run</span>
                     )}
                   </td>
-                  <td className="ad__right">
+                  <td className="ad__rowactions">
                     {canUpdate ? (
-                      <div className="ad__rowbtns">
+                      <div>
                         <button
                           type="button"
                           className="nx-btn nx-btn--sm"
@@ -375,7 +377,7 @@ function PlannedJobSheet({
 
   return (
     <Sheet title={isEdit ? `Edit planned job — ${initial!.title}` : 'New planned job'} onClose={onClose}>
-      <form className="fm" onSubmit={submit}>
+      <form className="sheet-form" onSubmit={submit}>
         <div className="fm__grid">
           <Field id="pj-prop" label="Property">
             {isEdit ? (
@@ -383,6 +385,7 @@ function PlannedJobSheet({
             ) : (
               <PropertySelect
                 id="pj-prop"
+                className=""
                 value={propertyId}
                 onChange={(id) => {
                   setPropertyId(id);
@@ -395,7 +398,6 @@ function PlannedJobSheet({
           <Field id="pj-unit" label="Unit (optional)">
             <select
               id="pj-unit"
-              className="nx-select"
               value={unitId}
               onChange={(e) => setUnitId(e.target.value)}
               disabled={!propertyId}
@@ -424,7 +426,6 @@ function PlannedJobSheet({
           <Field id="pj-desc" label="Description" wide>
             <textarea
               id="pj-desc"
-              className="nx-textarea"
               rows={3}
               placeholder="Scope of work for each scheduled visit…"
               value={description}
@@ -436,7 +437,6 @@ function PlannedJobSheet({
           <Field id="pj-cat" label="Category">
             <select
               id="pj-cat"
-              className="nx-select"
               value={category}
               onChange={(e) => setCategory(e.target.value)}
             >
@@ -451,7 +451,6 @@ function PlannedJobSheet({
           <Field id="pj-prio" label="Priority">
             <select
               id="pj-prio"
-              className="nx-select"
               value={priority}
               onChange={(e) => setPriority(e.target.value as PlannedJobItem['priority'])}
             >
@@ -500,7 +499,6 @@ function PlannedJobSheet({
           <Field id="pj-vendor" label="Vendor (optional)">
             <select
               id="pj-vendor"
-              className="nx-select"
               value={vendorId}
               onChange={(e) => setVendorId(e.target.value)}
             >
@@ -518,7 +516,6 @@ function PlannedJobSheet({
               <Field id="pj-quote" label="Pricing">
                 <select
                   id="pj-quote"
-                  className="nx-select"
                   value={quoteRequired ? 'quote' : 'agreed'}
                   onChange={(e) => setQuoteRequired(e.target.value === 'quote')}
                 >
@@ -545,7 +542,6 @@ function PlannedJobSheet({
               <Field id="pj-instr" label="Vendor instructions (optional)" wide>
                 <textarea
                   id="pj-instr"
-                  className="nx-textarea"
                   rows={2}
                   value={instructions}
                   onChange={(e) => setInstructions(e.target.value)}
@@ -575,7 +571,7 @@ function PlannedJobSheet({
           </p>
         ) : null}
 
-        <div className="sh__foot">
+        <div className="nx-sheet__actions">
           <button type="button" className="nx-btn" onClick={onClose}>
             Cancel
           </button>

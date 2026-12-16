@@ -131,8 +131,11 @@
   color: var(--text-secondary);
 }
 
+/* .nx-input / .nx-select: the same control outside a .fld (a row beside a button). */
 .fld > input,
-.fld > select {
+.fld > select,
+input.nx-input,
+select.nx-select {
   height: 40px;
   padding: 0 12px;
   border-radius: var(--radius);
@@ -146,7 +149,9 @@
 }
 
 .fld > input:focus,
-.fld > select:focus {
+.fld > select:focus,
+input.nx-input:focus,
+select.nx-select:focus {
   border-color: var(--ring);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 25%, transparent);
 }

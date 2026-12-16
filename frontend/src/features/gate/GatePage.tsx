@@ -255,7 +255,7 @@ export function GatePage() {
           <strong style={{ fontSize: '1.15rem' }}>KodiHQ Gate</strong>
           <div className="ad__sub">{session.activeOrganization?.name}</div>
         </div>
-        <div className="ad__rowbtns">
+        <div className="bl__headbtns">
           {!isGuardOnly ? (
             <Link to="/app/visitors" className="nx-btn nx-btn--sm">
               Staff app
@@ -285,7 +285,7 @@ export function GatePage() {
               </label>
               <select
                 id="gate-prop"
-                className="nx-select"
+                className="ad__select"
                 style={{ width: '100%' }}
                 value={propertyId}
                 onChange={(e) => selectProperty(e.target.value)}
@@ -303,7 +303,7 @@ export function GatePage() {
             </div>
           )}
 
-          <div className="ad__rowbtns" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
             <button
               type="button"
               className={`nx-btn ${mode === 'pass' ? 'nx-btn--primary' : ''}`}
@@ -381,7 +381,7 @@ export function GatePage() {
               >
                 <strong>Record walk-in visitor</strong>
                 <select
-                  className="nx-select"
+                  className="ad__select"
                   aria-label="Unit"
                   value={walkInUnitId}
                   onChange={(e) => setWalkInUnitId(e.target.value)}
@@ -473,7 +473,7 @@ export function GatePage() {
                             borderRadius: 6,
                           }}
                         />
-                        <div className="ad__rowbtns">
+                        <div className="bl__headbtns">
                           <button
                             type="button"
                             className="nx-btn nx-btn--sm"

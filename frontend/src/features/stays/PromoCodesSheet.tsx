@@ -243,7 +243,7 @@ export function PromoCodesSheet({ onClose }: { onClose: () => void }) {
             </Field>
           </div>
 
-          <label className="chk">
+          <label className="fld__check">
             <input
               type="checkbox"
               checked={draft.active}

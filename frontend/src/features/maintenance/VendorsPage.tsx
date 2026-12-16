@@ -178,7 +178,6 @@ function VendorsListTab() {
               {rows.map((v) => (
                 <tr
                   key={v.id}
-                  className="pf__row"
                   onClick={() => (canEdit || canEditPayout) && setEditing(v)}
                 >
                   <td>
@@ -290,7 +289,7 @@ function VendorBillsTab() {
                 <th>Payer</th>
                 <th className="num">Amount</th>
                 <th>Status</th>
-                <th className="ad__right">Actions</th>
+                <th className="ad__rowactions"><span className="nx-sr">Actions</span></th>
               </tr>
             </thead>
             <tbody>
@@ -361,8 +360,8 @@ function VendorBillsTab() {
                         </span>
                       ) : null}
                     </td>
-                    <td className="ad__right">
-                      <div style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                    <td className="ad__rowactions">
+                      <div>
                         {payoutUi.showSendMpesa ? (
                           <button
                             type="button"
@@ -537,7 +536,7 @@ function ResolveBillPayoutSheet({ bill, onClose }: { bill: VendorBillItem; onClo
       <p className="ad__muted" style={{ marginTop: 0 }}>
         Check the M-Pesa statement first, then record whether the transfer went through.
       </p>
-      <form id="resolve-bill-payout-form" className="fm" onSubmit={submit}>
+      <form id="resolve-bill-payout-form" className="sheet-form" onSubmit={submit}>
         <div style={{ display: 'flex', gap: 16, marginBottom: '0.75rem' }}>
           <label>
             <input
@@ -691,7 +690,7 @@ function RecordBillPaidSheet({ bill, onClose }: { bill: VendorBillItem; onClose:
         ) : null}
       </div>
 
-      <form id="pay-bill-form" className="fm" onSubmit={submit}>
+      <form id="pay-bill-form" className="sheet-form" onSubmit={submit}>
         <div className="fm__grid">
           <Field id="bp-date" label="Paid on">
             <input
@@ -707,7 +706,6 @@ function RecordBillPaidSheet({ bill, onClose }: { bill: VendorBillItem; onClose:
           <Field id="bp-method" label="Method">
             <select
               id="bp-method"
-              className="nx-select"
               value={method}
               onChange={(e) => setMethod(e.target.value as VendorBillPaidMethod)}
             >
@@ -1007,7 +1005,6 @@ function VendorSheet({ vendor, onClose }: { vendor: Vendor | null; onClose: () =
               <Field id="vp-method" label="Method">
                 <select
                   id="vp-method"
-                  className="nx-select"
                   value={payoutMethod}
                   onChange={(e) => setPayoutMethod(e.target.value as VendorPayoutMethod)}
                 >

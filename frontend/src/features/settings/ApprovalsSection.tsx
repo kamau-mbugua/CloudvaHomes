@@ -45,7 +45,7 @@ export function ApprovalsSection({ org, canEdit }: { org: Organization; canEdit:
       {rulesQuery.isPending ? (
         <p className="ad__muted">Loading approval rules…</p>
       ) : (
-        <div className="fm__stack">
+        <div className="sheet-form">
           {kinds.map((kind) => {
             const summary = byKind.get(kind) ?? {
               kind,
@@ -192,7 +192,7 @@ function ApprovalRuleRow({
       ) : null}
 
       {warning ? (
-        <p className="ad__warn" role="status" style={{ marginTop: '0.5rem' }}>
+        <p className="ad__callout ad__callout--warn pg-gap" role="status">
           {warning}
         </p>
       ) : null}

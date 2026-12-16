@@ -31,7 +31,7 @@ function isStepUpCancelled(error: unknown): boolean {
 function badgeClass(tone: 'ok' | 'warn' | 'muted'): string {
   if (tone === 'ok') return 'ad__badge ad__badge--ok';
   if (tone === 'warn') return 'ad__badge ad__badge--warn';
-  return 'ad__badge ad__badge--muted';
+  return 'ad__badge ad__badge--off';
 }
 
 export function WebhooksSection({ isOwner }: { isOwner: boolean }) {
@@ -476,7 +476,7 @@ function WebhookFormDialog({
         </>
       }
     >
-      <form id="webhook-endpoint-form" onSubmit={submit} noValidate className="fm__stack">
+      <form id="webhook-endpoint-form" onSubmit={submit} noValidate className="sheet-form">
         <div className={`fld ${errors.url ? 'is-bad' : ''}`}>
           <label htmlFor="webhook-url">HTTPS URL</label>
           <input
@@ -637,7 +637,7 @@ function WebhookDeliveriesDialog({
         </button>
       }
     >
-      <div className="fm__stack">
+      <div className="sheet-form">
         <div className="fld">
           <label htmlFor="webhook-delivery-status">Filter by status</label>
           <select
@@ -779,7 +779,7 @@ function WebhookSecretDialog({
         </>
       }
     >
-      <div className="fm__stack">
+      <div className="sheet-form">
         <p className="ad__callout ad__callout--warn" role="status">
           Copy this signing secret now and store it safely. <strong>You won’t see this again.</strong>
         </p>

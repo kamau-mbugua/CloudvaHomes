@@ -130,7 +130,7 @@ export function AddApplicantSheet({
         </>
       }
     >
-      <form id="add-applicant-form" className="nx-sheet__body fm__grid" onSubmit={submit}>
+      <form id="add-applicant-form" className="fm__grid sheet-grid" onSubmit={submit}>
         {localError ? (
           <p className="ad__error fm__wide" role="alert">
             {localError}
@@ -143,8 +143,8 @@ export function AddApplicantSheet({
           </p>
         ) : null}
 
-        <label className="fm__field fm__wide">
-          <span>Vacancy</span>
+        <label className="fld fm__wide">
+          <span className="fld__label">Vacancy</span>
           <select
             className="au__input"
             value={selectedVacancyId}
@@ -159,7 +159,7 @@ export function AddApplicantSheet({
           </select>
         </label>
 
-        <label className="fm__field">
+        <label className="fld">
           <span>Full name</span>
           <input
             className="au__input"
@@ -170,7 +170,7 @@ export function AddApplicantSheet({
           />
         </label>
 
-        <label className="fm__field">
+        <label className="fld">
           <span>Phone number</span>
           <input
             className="au__input"
@@ -182,7 +182,7 @@ export function AddApplicantSheet({
           />
         </label>
 
-        <label className="fm__field">
+        <label className="fld">
           <span>How they reached out</span>
           <select
             className="au__input"
@@ -197,7 +197,7 @@ export function AddApplicantSheet({
           </select>
         </label>
 
-        <label className="fm__field">
+        <label className="fld">
           <span>Preferred move-in date (optional)</span>
           <input
             className="au__input"
@@ -207,8 +207,8 @@ export function AddApplicantSheet({
           />
         </label>
 
-        <label className="fm__field fm__wide">
-          <span>Email (optional)</span>
+        <label className="fld fm__wide">
+          <span className="fld__label">Email (optional)</span>
           <input
             className="au__input"
             type="email"
@@ -217,8 +217,8 @@ export function AddApplicantSheet({
           />
         </label>
 
-        <label className="fm__field fm__wide">
-          <span>Notes / message (optional)</span>
+        <label className="fld fm__wide">
+          <span className="fld__label">Notes / message (optional)</span>
           <textarea
             className="au__input"
             rows={3}

@@ -187,7 +187,7 @@ function OwnerRepairsSection({ landlordId, agencyName }: { landlordId: string; a
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
                   <strong>{item.number} · {item.jobTitle}</strong>
-                  <span className={`nx-badge ${item.decision === 'APPROVED' ? 'nx-badge--green' : 'nx-badge--red'}`}>
+                  <span className={`ad__badge ${item.decision === 'APPROVED' ? 'ad__badge--ok' : 'ad__badge--bad'}`}>
                     {item.decision === 'APPROVED' ? 'Approved' : 'Declined'}
                   </span>
                 </div>
@@ -271,18 +271,18 @@ function OwnerPendingRepairCard({ landlordId, item }: { landlordId: string; item
             <thead>
               <tr>
                 <th>Item</th>
-                <th className="ad__right">Qty</th>
-                <th className="ad__right">Unit</th>
-                <th className="ad__right">Amount</th>
+                <th className="num">Qty</th>
+                <th className="num">Unit</th>
+                <th className="num">Amount</th>
               </tr>
             </thead>
             <tbody>
               {item.quoteLines.map((l) => (
                 <tr key={l.id}>
                   <td>{l.description}</td>
-                  <td className="ad__right num">{l.quantity}</td>
-                  <td className="ad__right num">{formatKES(l.unitAmount)}</td>
-                  <td className="ad__right num">{formatKES(l.amount)}</td>
+                  <td className="num">{l.quantity}</td>
+                  <td className="num">{formatKES(l.unitAmount)}</td>
+                  <td className="num">{formatKES(l.amount)}</td>
                 </tr>
               ))}
             </tbody>
@@ -290,10 +290,9 @@ function OwnerPendingRepairCard({ landlordId, item }: { landlordId: string; item
         </div>
       ) : null}
 
-      <label className="ad__field">
-        <span>{declining ? 'Reason for declining (required)' : 'Note (optional)'}</span>
+      <label className="fld">
+        <span className="fld__label">{declining ? 'Reason for declining (required)' : 'Note (optional)'}</span>
         <textarea
-          className="ad__input"
           rows={2}
           value={note}
           onChange={(e) => setNote(e.target.value)}
@@ -301,7 +300,7 @@ function OwnerPendingRepairCard({ landlordId, item }: { landlordId: string; item
         />
       </label>
 
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      <div className="bl__headbtns">
         {!declining ? (
           <>
             <button

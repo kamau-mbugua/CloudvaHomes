@@ -180,7 +180,7 @@ export function MakeTenantSheet({
         </>
       }
     >
-      <form id="make-tenant-form" onSubmit={submit} className="nx-sheet__body fm__grid" noValidate>
+      <form id="make-tenant-form" onSubmit={submit} className="fm__grid sheet-grid" noValidate>
         {form.general ? (
           <p className="ad__error fm__wide" role="alert">
             {form.general}

@@ -382,7 +382,7 @@ function AuthenticatorSetupSheet({
 
         <div className="fld">
           <label htmlFor="totp-secret-key">Setup key (if you cannot scan the QR code)</label>
-          <div className="pf__actions">
+          <div className="bl__headbtns pg-push">
             <input
               id="totp-secret-key"
               className="code"
@@ -475,7 +475,7 @@ function RecoveryCodesSheet({
           ))}
         </ul>
 
-        <div className="pf__actions">
+        <div className="bl__headbtns pg-push">
           <button type="button" className="nx-btn nx-btn--sm" onClick={() => void copyAll()}>
             Copy
           </button>

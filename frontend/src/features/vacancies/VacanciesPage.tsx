@@ -98,8 +98,8 @@ export function VacanciesPage() {
           }
         />
       ) : (
-        <div className="pf__tablewrap">
-          <table className="pf__table">
+        <div className="ad__tablewrap">
+          <table className="ad__table">
             <thead>
               <tr>
                 <th>Unit</th>

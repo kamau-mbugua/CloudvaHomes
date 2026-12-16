@@ -141,7 +141,7 @@ function HomeDocuments({ home }: { home: ConsolidatedTenancy }) {
         </>
       ) : (
         <>
-          <div className="pf__actions">
+          <div className="bl__headbtns pg-push">
             <button type="button" className="nx-btn nx-btn--sm" disabled={busy !== null} onClick={() => void run('lease', () => downloadTenantLeasePdf(home.tenantId, home))}>
               {busy === 'lease' ? 'Preparing…' : 'Lease agreement PDF'}
             </button>

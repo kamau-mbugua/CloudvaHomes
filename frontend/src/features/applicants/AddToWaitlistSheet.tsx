@@ -133,14 +133,14 @@ export function AddToWaitlistSheet({
         </>
       }
     >
-      <form id="add-waitlist-form" onSubmit={submit} className="nx-sheet__body fm__grid">
+      <form id="add-waitlist-form" onSubmit={submit} className="fm__grid sheet-grid">
         {localError ? (
           <p className="ad__error fm__wide" role="alert" style={{ margin: 0 }}>
             {localError}
           </p>
         ) : null}
 
-        <label className="fm__field">
+        <label className="fld">
           <span>Name</span>
           <input
             className="au__input"
@@ -151,7 +151,7 @@ export function AddToWaitlistSheet({
           />
         </label>
 
-        <label className="fm__field">
+        <label className="fld">
           <span>Phone number</span>
           <input
             className="au__input"
@@ -164,7 +164,7 @@ export function AddToWaitlistSheet({
           />
         </label>
 
-        <label className="fm__field">
+        <label className="fld">
           <span>Property (optional)</span>
           <select
             className="au__input"
@@ -180,7 +180,7 @@ export function AddToWaitlistSheet({
           </select>
         </label>
 
-        <label className="fm__field">
+        <label className="fld">
           <span>Minimum bedrooms (optional)</span>
           <select
             className="au__input"
@@ -197,7 +197,7 @@ export function AddToWaitlistSheet({
           </select>
         </label>
 
-        <label className="fm__field">
+        <label className="fld">
           <span>Maximum monthly rent (KES, optional)</span>
           <input
             className="au__input"
@@ -209,7 +209,7 @@ export function AddToWaitlistSheet({
           />
         </label>
 
-        <label className="fm__field">
+        <label className="fld">
           <span>How they asked</span>
           <select
             className="au__input"

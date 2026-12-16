@@ -57,7 +57,7 @@ export function TenantInspections({ tenantId, tenancyId }: { tenantId: string; t
                 </li>
               ))}
             </ul>
-            <div className="pf__actions">
+            <div className="bl__headbtns pg-push">
               <button type="button" className="nx-btn nx-btn--sm" onClick={() => void pdf(i.kind)}>PDF</button>
               {sigLabels.tenantSignedText ? (
                 <span className="ad__muted">{sigLabels.tenantSignedText}</span>
