@@ -405,40 +405,32 @@ class _CreateTenantRequestSheetState
               ),
             ),
             const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: DropdownButtonFormField<String>(
-                    initialValue: _category,
-                    isExpanded: true,
-                    decoration: const InputDecoration(labelText: 'Category'),
-                    items: [
-                      for (final e in expenseCategoryLabel.entries)
-                        DropdownMenuItem(value: e.key, child: Text(e.value)),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) setState(() => _category = v);
-                    },
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: DropdownButtonFormField<String>(
-                    initialValue: _priority,
-                    isExpanded: true,
-                    decoration: const InputDecoration(labelText: 'Priority'),
-                    items: const [
-                      DropdownMenuItem(value: 'LOW', child: Text('Low')),
-                      DropdownMenuItem(value: 'MEDIUM', child: Text('Medium')),
-                      DropdownMenuItem(value: 'HIGH', child: Text('High')),
-                      DropdownMenuItem(value: 'URGENT', child: Text('Urgent')),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) setState(() => _priority = v);
-                    },
-                  ),
-                ),
+            DropdownButtonFormField<String>(
+              initialValue: _category,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Category'),
+              items: [
+                for (final e in expenseCategoryLabel.entries)
+                  DropdownMenuItem(value: e.key, child: Text(e.value)),
               ],
+              onChanged: (v) {
+                if (v != null) setState(() => _category = v);
+              },
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              initialValue: _priority,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Priority'),
+              items: const [
+                DropdownMenuItem(value: 'LOW', child: Text('Low')),
+                DropdownMenuItem(value: 'MEDIUM', child: Text('Medium')),
+                DropdownMenuItem(value: 'HIGH', child: Text('High')),
+                DropdownMenuItem(value: 'URGENT', child: Text('Urgent')),
+              ],
+              onChanged: (v) {
+                if (v != null) setState(() => _priority = v);
+              },
             ),
             const SizedBox(height: 12),
             TextField(

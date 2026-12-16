@@ -314,6 +314,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.byType(DocumentPreviewScreen), findsOneWidget);
       expect(find.byKey(const Key('doc-checked')), findsOneWidget);
+      // Let the thumbnail renderer's 8 s timeout run out (the tile falls back to an icon).
+      await tester.pump(const Duration(seconds: 9));
     });
 
     testWidgets(
@@ -359,6 +361,8 @@ void main() {
           findsOneWidget,
         );
         expect(find.text('Lease agreement'), findsOneWidget);
+        // Let the thumbnail renderer's 8 s timeout run out (the tile falls back to an icon).
+        await tester.pump(const Duration(seconds: 9));
       },
     );
 

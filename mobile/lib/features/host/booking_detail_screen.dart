@@ -282,7 +282,7 @@ class _BookingDetailScreenState extends ConsumerState<BookingDetailScreen> {
     return bookingAsync.when(
       loading: () => const Scaffold(
         appBar: KodiHubAppBar(title: Text('Booking')),
-        body: Center(child: CircularProgressIndicator()),
+        body: Center(child: KodiHubSpinner()),
       ),
       error: (e, _) => Scaffold(
         appBar: const KodiHubAppBar(title: Text('Booking')),

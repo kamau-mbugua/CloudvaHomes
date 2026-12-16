@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/api/api_error.dart';
 import '../../../core/dates.dart';
+import '../../../core/theme.dart';
 import '../../../core/widgets/common.dart';
 import '../inspections.dart';
 import '../staff_api.dart';
@@ -429,7 +430,7 @@ class _InspectionSignScreenState extends ConsumerState<InspectionSignScreen> {
 
 void _paintStrokes(Canvas canvas, List<List<Offset>> strokes) {
   final paint = Paint()
-    ..color = const Color(0xFF0A2540)
+    ..color = HodiColors.ink
     ..strokeWidth = 2.5
     ..strokeCap = StrokeCap.round
     ..strokeJoin = StrokeJoin.round
@@ -438,11 +439,7 @@ void _paintStrokes(Canvas canvas, List<List<Offset>> strokes) {
   for (final stroke in strokes) {
     if (stroke.isEmpty) continue;
     if (stroke.length == 1) {
-      canvas.drawCircle(
-        stroke.first,
-        1.5,
-        Paint()..color = const Color(0xFF0A2540),
-      );
+      canvas.drawCircle(stroke.first, 1.5, Paint()..color = HodiColors.ink);
       continue;
     }
     final path = Path()..moveTo(stroke.first.dx, stroke.first.dy);

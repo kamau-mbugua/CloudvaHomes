@@ -77,7 +77,7 @@ class _GuestDetailScreenState extends ConsumerState<GuestDetailScreen> {
         .when(
           loading: () => const Scaffold(
             appBar: KodiHubAppBar(title: Text('Guest')),
-            body: Center(child: CircularProgressIndicator()),
+            body: Center(child: KodiHubSpinner()),
           ),
           error: (e, _) => Scaffold(
             appBar: const KodiHubAppBar(title: Text('Guest')),

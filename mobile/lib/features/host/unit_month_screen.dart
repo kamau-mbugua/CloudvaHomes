@@ -230,7 +230,7 @@ class _UnitMonthScreenState extends ConsumerState<UnitMonthScreen> {
           ),
           body: switch (snap) {
             AsyncSnapshot(connectionState: ConnectionState.waiting) =>
-              const Center(child: CircularProgressIndicator()),
+              const Center(child: KodiHubSpinner()),
             AsyncSnapshot(:final error?) => ErrorState(
               message: messageOf(error),
               onRetry: _refresh,

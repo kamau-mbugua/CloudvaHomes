@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_error.dart';
+import '../../core/dates.dart';
 import '../../core/widgets/common.dart';
 import 'host_api.dart';
 import 'host_models.dart';
@@ -25,8 +26,8 @@ class BookingFormScreen extends ConsumerStatefulWidget {
 
 class _BookingFormScreenState extends ConsumerState<BookingFormScreen> {
   String? _listingId;
-  late final TextEditingController _checkInCtrl;
-  late final TextEditingController _checkOutCtrl;
+  late DateTime _checkIn;
+  late DateTime _checkOut;
   final _guestsCtrl = TextEditingController(text: '1');
   final _nameCtrl = TextEditingController();
   final _phoneCtrl = TextEditingController();
@@ -40,20 +41,55 @@ class _BookingFormScreenState extends ConsumerState<BookingFormScreen> {
   void initState() {
     super.initState();
     _listingId = widget.initialListingId;
-    final today = DateTime.now();
-    final defIn =
-        widget.initialCheckIn ?? today.toIso8601String().substring(0, 10);
-    final defOut =
-        widget.initialCheckOut ??
-        today.add(const Duration(days: 2)).toIso8601String().substring(0, 10);
-    _checkInCtrl = TextEditingController(text: defIn);
-    _checkOutCtrl = TextEditingController(text: defOut);
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    _checkIn = parseDay(widget.initialCheckIn) ?? today;
+    _checkOut =
+        parseDay(widget.initialCheckOut) ??
+        _checkIn.add(const Duration(days: 2));
   }
+
+  Future<void> _pickCheckIn() async {
+    final d = await showDatePicker(
+      context: context,
+      initialDate: _checkIn,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+      helpText: 'Check-in',
+    );
+    if (d == null) return;
+    setState(() {
+      _checkIn = d;
+      if (!_checkOut.isAfter(d)) _checkOut = d.add(const Duration(days: 1));
+    });
+  }
+
+  Future<void> _pickCheckOut() async {
+    final first = _checkIn.add(const Duration(days: 1));
+    final d = await showDatePicker(
+      context: context,
+      initialDate: _checkOut.isBefore(first) ? first : _checkOut,
+      firstDate: first,
+      lastDate: DateTime(2100),
+      helpText: 'Check-out',
+    );
+    if (d != null) setState(() => _checkOut = d);
+  }
+
+  Widget _dateField(String label, DateTime value, VoidCallback onTap) =>
+      InkWell(
+        onTap: onTap,
+        child: InputDecorator(
+          decoration: InputDecoration(
+            labelText: label,
+            suffixIcon: const Icon(Icons.calendar_today_outlined),
+          ),
+          child: Text(formatDay(toDay(value))),
+        ),
+      );
 
   @override
   void dispose() {
-    _checkInCtrl.dispose();
-    _checkOutCtrl.dispose();
     _guestsCtrl.dispose();
     _nameCtrl.dispose();
     _phoneCtrl.dispose();
@@ -79,8 +115,8 @@ class _BookingFormScreenState extends ConsumerState<BookingFormScreen> {
     try {
       await ref.read(hostApiProvider).createBooking({
         'listingId': lid,
-        'checkIn': _checkInCtrl.text.trim(),
-        'checkOut': _checkOutCtrl.text.trim(),
+        'checkIn': toDay(_checkIn),
+        'checkOut': toDay(_checkOut),
         'guests': int.tryParse(_guestsCtrl.text.trim()) ?? 1,
         'source': _source,
         'guest': {
@@ -105,7 +141,7 @@ class _BookingFormScreenState extends ConsumerState<BookingFormScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('New booking')),
       body: listingsAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
+        loading: () => const Center(child: KodiHubSpinner()),
         error: (e, _) => ErrorState(
           message: messageOf(e),
           onRetry: () => ref.invalidate(hostListingsProvider),
@@ -116,13 +152,6 @@ class _BookingFormScreenState extends ConsumerState<BookingFormScreen> {
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              if (_error != null) ...[
-                Text(
-                  _error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-                const SizedBox(height: 12),
-              ],
               if (listings.isNotEmpty)
                 DropdownButtonFormField<String>(
                   initialValue: selectedId,
@@ -137,19 +166,9 @@ class _BookingFormScreenState extends ConsumerState<BookingFormScreen> {
                   onChanged: (v) => setState(() => _listingId = v),
                 ),
               const SizedBox(height: 12),
-              TextField(
-                controller: _checkInCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Check-in (YYYY-MM-DD)',
-                ),
-              ),
+              _dateField('Check-in', _checkIn, _pickCheckIn),
               const SizedBox(height: 12),
-              TextField(
-                controller: _checkOutCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Check-out (YYYY-MM-DD)',
-                ),
-              ),
+              _dateField('Check-out', _checkOut, _pickCheckOut),
               const SizedBox(height: 12),
               TextField(
                 controller: _guestsCtrl,
@@ -193,9 +212,18 @@ class _BookingFormScreenState extends ConsumerState<BookingFormScreen> {
                 decoration: const InputDecoration(labelText: 'Note (optional)'),
               ),
               const SizedBox(height: 20),
+              if (_error != null) ...[
+                ErrorBox(_error!),
+                const SizedBox(height: 12),
+              ],
               FilledButton(
                 onPressed: _saving ? null : () => _save(listings),
-                child: const Text('Create booking'),
+                child: KodiHubButtonChild(
+                  loading: _saving,
+                  label: 'Create booking',
+                  loadingLabel: 'Creating booking…',
+                  tone: SpinnerTone.navy,
+                ),
               ),
             ],
           );

@@ -309,7 +309,7 @@ class _CalendarFeedsCardState extends ConsumerState<CalendarFeedsCard> {
             const Center(
               child: Padding(
                 padding: EdgeInsets.symmetric(vertical: 12),
-                child: CircularProgressIndicator(),
+                child: KodiHubSpinner(),
               ),
             )
         else if (feeds.isEmpty)
@@ -533,13 +533,11 @@ class PromoCodesScreen extends ConsumerWidget {
             padding: const EdgeInsets.all(16),
             children: [
               if (codes.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.only(bottom: 12),
-                  child: Text(
-                    'No promo codes yet. Create a code like KARIBU10 for guests to enter on '
-                    'your booking site.',
-                    style: TextStyle(color: HodiColors.inkMuted),
-                  ),
+                const EmptyState(
+                  icon: Icons.local_offer_outlined,
+                  title: 'No promo codes yet',
+                  body:
+                      'Create a code like KARIBU10 for guests to enter on your booking site.',
                 )
               else
                 for (final p in codes) _promoCard(p),

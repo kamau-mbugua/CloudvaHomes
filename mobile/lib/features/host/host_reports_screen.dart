@@ -120,7 +120,7 @@ class _HostReportsScreenState extends ConsumerState<HostReportsScreen> {
               future: _future,
               builder: (context, snap) {
                 if (snap.connectionState == ConnectionState.waiting) {
-                  return const Center(child: CircularProgressIndicator());
+                  return const Center(child: KodiHubSpinner());
                 }
                 if (snap.hasError) {
                   return ErrorState(

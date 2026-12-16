@@ -6,6 +6,7 @@ import '../../core/api/api_error.dart';
 import '../../core/auth/session_controller.dart';
 import '../../core/dates.dart';
 import '../../core/theme.dart';
+import '../../core/widgets/common.dart';
 import 'detail_ui.dart';
 import 'host_reviews_api.dart';
 import 'review_rules.dart';
@@ -51,7 +52,7 @@ class ListingReviewsCard extends ConsumerWidget {
           Center(
             child: Padding(
               padding: EdgeInsets.symmetric(vertical: 12),
-              child: CircularProgressIndicator(),
+              child: KodiHubSpinner(),
             ),
           ),
         ],

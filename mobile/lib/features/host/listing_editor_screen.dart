@@ -866,7 +866,7 @@ class _ListingEditorScreenState extends ConsumerState<ListingEditorScreen> {
                   borderRadius: BorderRadius.circular(10),
                   child: Container(
                     decoration: BoxDecoration(
-                      color: const Color(0xFFFAFAF7),
+                      color: HodiColors.paper,
                       border: Border.all(
                         color: const Color(0xFF9AA8B8),
                         width: 1.5,

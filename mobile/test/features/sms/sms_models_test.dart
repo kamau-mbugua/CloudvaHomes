@@ -80,5 +80,9 @@ void main() {
   test('labels usage rows', () {
     expect(smsStatusLabel('SENT'), 'Sent');
     expect(smsStatusLabel('NO_UNITS'), 'Not sent — no SMS units');
+    expect(smsTypeLabel('rent_reminder'), 'Rent reminder');
+    expect(smsTypeLabel('login_otp'), 'Login code');
+    expect(smsTypeLabel('sms_test'), 'SMS test');
+    expect(smsTypeLabel(''), '');
   });
 }

@@ -128,7 +128,7 @@ class TenantDocumentsScreen extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('Documents')),
       body: all.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
+        loading: () => const Center(child: KodiHubSpinner()),
         error: (e, _) => Center(child: Text(messageOf(e))),
         data: (o) {
           final homes = [
@@ -356,7 +356,7 @@ class _Page extends StatelessWidget {
                       ? const SizedBox(
                           width: 18,
                           height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
+                          child: KodiHubSpinner(size: 18),
                         )
                       : const Icon(
                           Icons.picture_as_pdf_outlined,
@@ -418,7 +418,7 @@ class _DocumentPreviewScreenState extends ConsumerState<DocumentPreviewScreen> {
         ),
       ),
       body: pdf.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
+        loading: () => const Center(child: KodiHubSpinner()),
         error: (e, _) => _Empty(
           icon: Icons.cloud_off_outlined,
           text: messageOf(e),
@@ -437,7 +437,7 @@ class _DocumentPreviewScreenState extends ConsumerState<DocumentPreviewScreen> {
           canDebug: false,
           useActions: true,
           scrollViewDecoration: const BoxDecoration(color: Color(0xFFEEF2F7)),
-          loadingWidget: const CircularProgressIndicator(),
+          loadingWidget: const KodiHubSpinner(),
           onError: (_, _) => const _Empty(
             icon: Icons.picture_as_pdf_outlined,
             text: 'This phone can’t show the preview. Use share to open it.',
@@ -626,7 +626,7 @@ class _TenantNoticesScreenState extends ConsumerState<TenantNoticesScreen> {
         ],
       ),
       body: notices.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
+        loading: () => const Center(child: KodiHubSpinner()),
         error: (e, _) => Center(child: Text(messageOf(e))),
         data: (page) {
           if (page.rows.isEmpty) {

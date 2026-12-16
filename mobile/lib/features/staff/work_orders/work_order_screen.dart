@@ -373,7 +373,7 @@ class _WorkOrderScreenState extends ConsumerState<WorkOrderScreen> {
   }
 
   Widget _buildBody(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_loading) return const Center(child: KodiHubSpinner());
     if (_error != null) {
       return ErrorState(message: _error!, onRetry: _load);
     }

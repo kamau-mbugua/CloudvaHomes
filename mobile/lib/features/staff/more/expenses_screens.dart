@@ -8,6 +8,7 @@ import '../../../core/api/api_error.dart';
 import '../../../core/auth/session_controller.dart';
 import '../../../core/dates.dart';
 import '../../../core/money.dart';
+import '../../../core/theme.dart';
 import '../../../core/widgets/common.dart';
 import '../../../core/widgets/paged_list.dart';
 import '../../host/host_api.dart';
@@ -118,7 +119,21 @@ class _ExpensesScreenState extends ConsumerState<ExpensesScreen> {
                       title: 'No expenses yet',
                     ),
                     itemBuilder: (context, e) => ListTile(
-                      title: Text('${e.name} · ${formatKes(e.amount)}'),
+                      leading: Container(
+                        width: 38,
+                        height: 38,
+                        decoration: BoxDecoration(
+                          color: Theme.of(context).brightness == Brightness.dark
+                              ? HodiColors.nightCard
+                              : HodiColors.paper2,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: const Icon(Icons.receipt_outlined, size: 18),
+                      ),
+                      title: Text(
+                        '${e.name} · ${formatKes(e.amount)}',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
                       subtitle: Text(
                         '${formatDay(e.incurredOn)} · ${expenseCategoryLabel[e.category] ?? e.category} · ${e.propertyName}',
                         maxLines: 1,

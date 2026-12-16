@@ -127,7 +127,7 @@ class _StaffViewingsScreenState extends ConsumerState<StaffViewingsScreen> {
 
     Widget body;
     if (_loading && _rows == null) {
-      body = const Center(child: CircularProgressIndicator());
+      body = const Center(child: KodiHubSpinner());
     } else if (_error != null && _rows == null) {
       body = ErrorState(message: messageOf(_error!), onRetry: _load);
     } else {

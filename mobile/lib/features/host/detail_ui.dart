@@ -56,6 +56,8 @@ class DetailScaffold extends StatelessWidget {
           backgroundColor: HodiColors.navy,
           foregroundColor: Colors.white,
           surfaceTintColor: Colors.transparent,
+          // The lime stripe sits under the navy header below, not under the title.
+          shape: const Border(),
           titleSpacing: 0,
           title: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

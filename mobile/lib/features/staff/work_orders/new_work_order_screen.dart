@@ -112,7 +112,7 @@ class _NewWorkOrderScreenState extends ConsumerState<NewWorkOrderScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('New work order')),
       body: vendorsAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
+        loading: () => const Center(child: KodiHubSpinner()),
         error: (e, _) => ErrorState(
           message: messageOf(e),
           onRetry: () => ref.invalidate(vendorsProvider),

@@ -234,10 +234,10 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(adapter.sent('GET', '/host/promo-codes'), hasLength(2));
+      expect(find.text('No promo codes yet'), findsOneWidget);
       expect(
         find.text(
-          'No promo codes yet. Create a code like KARIBU10 for guests to enter on '
-          'your booking site.',
+          'Create a code like KARIBU10 for guests to enter on your booking site.',
         ),
         findsOneWidget,
       );

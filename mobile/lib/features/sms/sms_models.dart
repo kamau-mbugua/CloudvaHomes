@@ -106,7 +106,7 @@ class SmsUsageRow {
   factory SmsUsageRow.fromJson(Map<String, dynamic> j) => SmsUsageRow(
     id: j['id'] as String,
     at: j['at'] as String? ?? '',
-    type: (j['type'] as String? ?? '').replaceAll('_', ' '),
+    type: smsTypeLabel(j['type'] as String? ?? ''),
     to: j['to'] as String? ?? '',
     units: (j['units'] as num?)?.toInt() ?? 0,
     status: j['status'] as String? ?? 'SENT',
@@ -213,6 +213,20 @@ String smsModeLabel(SmsAccount a) {
 /// Cents for `units` at `unitPrice` cents, rounded up to whole shillings (as the server does).
 int smsBundleAmount(int units, int unitPrice) =>
     ((units * unitPrice + 99) ~/ 100) * 100;
+
+/// `login_otp` → "Login code", `sms_test` → "SMS test": the server's message type in words.
+String smsTypeLabel(String type) {
+  final words = [
+    for (final w in type.split('_'))
+      if (w.isNotEmpty)
+        switch (w) {
+          'otp' => 'code',
+          'sms' => 'SMS',
+          _ => w,
+        },
+  ].join(' ');
+  return words.isEmpty ? words : words[0].toUpperCase() + words.substring(1);
+}
 
 String smsStatusLabel(String status) => switch (status) {
   'SENT' => 'Sent',

@@ -172,7 +172,7 @@ class _SignInChooserScreenState extends ConsumerState<SignInChooserScreen> {
                       _restoring
                           ? const Padding(
                               padding: EdgeInsets.all(12),
-                              child: Center(child: CircularProgressIndicator()),
+                              child: Center(child: KodiHubSpinner()),
                             )
                           : SavedLoginsBar(
                               count: _saved.length,

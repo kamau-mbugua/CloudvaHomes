@@ -85,7 +85,7 @@ class TenantDashboardScreen extends ConsumerWidget {
     final all = ref.watch(allHomesProvider);
     final scope = ref.watch(homeScopeProvider);
     return all.when(
-      loading: () => const Center(child: CircularProgressIndicator()),
+      loading: () => const Center(child: KodiHubSpinner()),
       error: (e, _) => Center(
         child: Padding(
           padding: const EdgeInsets.all(24),

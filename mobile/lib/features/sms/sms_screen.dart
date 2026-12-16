@@ -21,8 +21,13 @@ class SmsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final account = ref.watch(smsAccountProvider);
+    final org = ref
+        .watch(sessionProvider)
+        .valueOrNull
+        ?.activeOrganization
+        ?.name;
     return Scaffold(
-      appBar: const KodiHubAppBar(title: Text('SMS')),
+      appBar: KodiHubAppBar(title: const Text('SMS'), subtitle: org),
       body: AsyncBody(
         value: account,
         onRetry: () => ref.invalidate(smsAccountProvider),
@@ -164,9 +169,9 @@ class _SmsBody extends ConsumerWidget {
                       ),
                       subtitle: Text(
                         '${formatTimestamp(t.at)} · '
-                        '${t.kind == 'PURCHASE' ? 'M-Pesa${t.mpesaReceipt != null ? ' ${t.mpesaReceipt}' : ''}' : t.reason ?? 'Added by KodiHQ'}',
+                        '${t.kind == 'PURCHASE' ? 'M-Pesa${t.mpesaReceipt != null ? ' ${t.mpesaReceipt}' : ''}' : t.reason ?? 'Added by KodiHQ'}'
+                        ' · ${t.balanceAfter} left',
                       ),
-                      trailing: Text('${t.balanceAfter}'),
                     ),
                 ],
                 AsyncError() => [const Text('Couldn’t load top-ups.')],
@@ -236,6 +241,7 @@ class _WarningsCardState extends ConsumerState<_WarningsCard> {
         decoration: const InputDecoration(
           labelText: 'Warn me below (units)',
           helperText: 'Owners get a notice and an email, at most once a day.',
+          helperMaxLines: 2,
         ),
       ),
       if (widget.account.own)

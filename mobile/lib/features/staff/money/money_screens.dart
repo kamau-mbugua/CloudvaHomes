@@ -100,8 +100,8 @@ class _PaymentsListState extends ConsumerState<_PaymentsList> {
                 height: 38,
                 decoration: BoxDecoration(
                   color: p.isReversal
-                      ? const Color(0xFFFDECEC)
-                      : const Color(0xFFE6F4EC),
+                      ? HodiColors.dangerSoft
+                      : HodiColors.successSoft,
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: Icon(

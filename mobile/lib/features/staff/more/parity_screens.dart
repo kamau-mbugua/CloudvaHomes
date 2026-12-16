@@ -780,7 +780,7 @@ class _MaintenanceDetailSheetState
                 if (_workOrdersLoading && _workOrders == null)
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 8),
-                    child: Center(child: CircularProgressIndicator()),
+                    child: Center(child: KodiHubSpinner()),
                   )
                 else if (_workOrdersError != null)
                   Column(
@@ -1886,7 +1886,7 @@ class _StaffChargesScreenState extends ConsumerState<StaffChargesScreen> {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
             child: KodiHubSegmentedTabs(
-              tabs: const ['Recurring & Metered', 'Move-in charges'],
+              tabs: const ['Recurring & metered', 'Move-in charges'],
               index: _tab,
               onChanged: (i) => setState(() => _tab = i),
             ),

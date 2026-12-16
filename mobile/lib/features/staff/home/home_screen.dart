@@ -270,7 +270,7 @@ class _PortfolioSwitcherBarState extends ConsumerState<_PortfolioSwitcherBar> {
                   const SizedBox(
                     width: 18,
                     height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+                    child: KodiHubSpinner(size: 18),
                   )
                 else ...[
                   if (activePropertyId != null)

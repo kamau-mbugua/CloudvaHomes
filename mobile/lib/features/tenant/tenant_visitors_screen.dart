@@ -397,7 +397,7 @@ class _TenantVisitorsScreenState extends ConsumerState<TenantVisitorsScreen> {
     if (session == null && sessionAsync.isLoading) {
       return const Scaffold(
         appBar: KodiHubAppBar(title: Text('Visitors')),
-        body: Center(child: CircularProgressIndicator()),
+        body: Center(child: KodiHubSpinner()),
       );
     }
 
@@ -498,7 +498,7 @@ class _TenantVisitorsScreenState extends ConsumerState<TenantVisitorsScreen> {
       out.add(
         const Padding(
           padding: EdgeInsets.symmetric(vertical: 24),
-          child: Center(child: CircularProgressIndicator()),
+          child: Center(child: KodiHubSpinner()),
         ),
       );
     } else if (data.passesError != null) {

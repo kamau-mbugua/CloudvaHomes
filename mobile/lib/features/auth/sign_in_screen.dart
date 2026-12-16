@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/api/api_error.dart';
 import '../../core/auth/session_controller.dart';
 import '../../core/auth/token_store.dart';
+import '../../core/theme.dart';
 import '../../core/widgets/common.dart';
 import 'auth_scaffold.dart';
 import 'saved_logins.dart';
@@ -362,9 +363,9 @@ class NoticeBox extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.all(12),
     decoration: BoxDecoration(
-      color: const Color(0xFFEEF6DB),
+      color: HodiColors.limeSoft,
       borderRadius: BorderRadius.circular(12),
-      border: Border.all(color: const Color(0xFF84BD00)),
+      border: Border.all(color: HodiColors.lime),
     ),
     child: Text(text, style: const TextStyle(color: Color(0xFF3D5509))),
   );

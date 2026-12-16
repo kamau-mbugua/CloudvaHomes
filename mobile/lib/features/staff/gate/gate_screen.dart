@@ -575,7 +575,7 @@ class _GateScreenState extends ConsumerState<GateScreen> {
 
   Widget _buildBody(BuildContext context) {
     if (_loadingProperties) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(child: KodiHubSpinner());
     }
     if (_propertiesError != null) {
       return ErrorState(message: _propertiesError!, onRetry: _loadProperties);

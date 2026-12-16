@@ -286,7 +286,7 @@ class _LeaseStatusCardState extends ConsumerState<LeaseStatusCard> {
           Center(
             child: Padding(
               padding: EdgeInsets.symmetric(vertical: 12),
-              child: CircularProgressIndicator(),
+              child: KodiHubSpinner(),
             ),
           ),
         ],
