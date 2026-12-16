@@ -462,7 +462,7 @@ function CreateStaffRepeatingPassSheet({
       api
         .get<PageEnvelope<PropertyUnitOption>>('/units', {
           propertyId: selectedPropertyId,
-          pageSize: 200,
+          pageSize: 100,
         })
         .then((r) => r.data),
   });

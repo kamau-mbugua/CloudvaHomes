@@ -312,7 +312,7 @@ function PlannedJobSheet({
     queryFn: () =>
       api.get<PageEnvelope<{ id: string; number: string }>>('/units', {
         propertyId,
-        pageSize: 200,
+        pageSize: 100,
       }),
   });
   const units = unitsQuery.data?.data ?? [];

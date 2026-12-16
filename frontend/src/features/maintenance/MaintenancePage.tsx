@@ -383,7 +383,7 @@ function CreateMaintenanceSheet({ onClose }: { onClose: () => void }) {
     queryFn: () =>
       api.get<PageEnvelope<{ id: string; number: string; property: { id: string; name: string } }>>(
         '/units',
-        { propertyId: propertyId || undefined, pageSize: 200 },
+        { propertyId: propertyId || undefined, pageSize: 100 },
       ),
   });
   const units = unitsQuery.data?.data ?? [];

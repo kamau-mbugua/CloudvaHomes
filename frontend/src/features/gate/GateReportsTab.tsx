@@ -55,7 +55,7 @@ export function GateReportsTab({ propertyId }: { propertyId: string }) {
   const propertiesQuery = useQuery({
     queryKey: ['gate-report-properties'],
     queryFn: () =>
-      api.get<PageEnvelope<PropertyOption>>('/properties', { pageSize: 200 }).then((r) => r.data),
+      api.get<PageEnvelope<PropertyOption>>('/properties', { pageSize: 100 }).then((r) => r.data),
   });
   const properties = propertiesQuery.data ?? [];
   const propertyCodeById = new Map(properties.map((p) => [p.id, p.code]));

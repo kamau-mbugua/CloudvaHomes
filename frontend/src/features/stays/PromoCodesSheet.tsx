@@ -44,7 +44,7 @@ export function PromoCodesSheet({ onClose }: { onClose: () => void }) {
 
   const listings = useQuery({
     queryKey: [...staysKeys.listings, { promoSelector: true }],
-    queryFn: () => api.get<PageEnvelope<Listing>>('/host/listings', { page: 1, pageSize: 200 }),
+    queryFn: () => api.get<PageEnvelope<Listing>>('/host/listings', { page: 1, pageSize: 100 }),
   });
 
   const save = useMutation({

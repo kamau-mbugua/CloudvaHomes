@@ -92,7 +92,7 @@ function VendorsListTab() {
     queryKey: ['properties', 'vendor-service-areas'],
     queryFn: () =>
       api
-        .get<PageEnvelope<{ id: string; name: string }>>('/properties', { pageSize: 200 })
+        .get<PageEnvelope<{ id: string; name: string }>>('/properties', { pageSize: 100 })
         .then((r) => r.data),
     staleTime: 60_000,
   });
@@ -745,7 +745,7 @@ function VendorSheet({ vendor, onClose }: { vendor: Vendor | null; onClose: () =
     queryKey: ['properties', 'vendor-service-areas'],
     queryFn: () =>
       api
-        .get<PageEnvelope<{ id: string; name: string }>>('/properties', { pageSize: 200 })
+        .get<PageEnvelope<{ id: string; name: string }>>('/properties', { pageSize: 100 })
         .then((r) => r.data),
     staleTime: 60_000,
   });

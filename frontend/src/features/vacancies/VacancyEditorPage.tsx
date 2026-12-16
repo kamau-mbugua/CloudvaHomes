@@ -12,7 +12,8 @@ import { useToast } from '../../lib/useToast';
 import { ConfirmDialog } from '../../components/ConfirmDelete';
 import { EmptyState } from '../../components/EmptyState';
 import { CardSkeleton } from '../../components/Loading';
-import type { Unit } from '../portfolio/types';
+import { keys } from '../portfolio/api';
+import type { Property, Unit } from '../portfolio/types';
 import { Badge } from '../portfolio/ui';
 import { resizeImage } from '../stays/resizeImage';
 import { uploadFile, useAuthedBlobUrl } from '../uploads/api';
@@ -35,6 +36,8 @@ const sectionStyle = {
   display: 'grid',
   gap: '0.9rem',
 } as const;
+
+const nextStepStyle = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.6rem' } as const;
 
 function VacancyPhotoTile({
   photo,
@@ -221,6 +224,17 @@ function ShareBox({ vacancyId }: { vacancyId: string }) {
   );
 }
 
+function isAdvertisable(u: Unit): boolean {
+  return u.status === 'ACTIVE' && (u.occupancy === 'VACANT' || u.occupancy === 'NOTICE');
+}
+
+function freeUnitsLabel(p: Property): string {
+  if (p.vacantCount + p.noticeCount === 0) return 'all occupied';
+  return [p.vacantCount ? `${p.vacantCount} vacant` : '', p.noticeCount ? `${p.noticeCount} on notice` : '']
+    .filter(Boolean)
+    .join(', ');
+}
+
 function defaultAvailableForUnit(u: Unit | undefined): string {
   if (u?.occupancy === 'NOTICE' && u.currentTenancy?.endDate) {
     return addOneDayIso(u.currentTenancy.endDate);
@@ -230,12 +244,12 @@ function defaultAvailableForUnit(u: Unit | undefined): string {
 
 function VacancyForm({
   existing,
-  eligibleUnits,
-  initialUnitId,
+  properties,
+  initialUnit,
 }: {
   existing: VacancyDetail | null;
-  eligibleUnits: Unit[];
-  initialUnitId: string;
+  properties: Property[];
+  initialUnit: Unit | null;
 }) {
   const isNew = !existing;
   const navigate = useNavigate();
@@ -246,7 +260,22 @@ function VacancyForm({
   const canEdit = canUpdate && existing?.status !== 'CLOSED';
   const fileRef = useRef<HTMLInputElement | null>(null);
 
-  const defaultUnit = eligibleUnits.find((u) => u.id === initialUnitId) ?? eligibleUnits[0];
+  const defaultUnit = initialUnit && isAdvertisable(initialUnit) ? initialUnit : undefined;
+
+  const [propertyId, setPropertyId] = useState(
+    initialUnit?.property.id ?? properties.find((p) => p.vacantCount + p.noticeCount > 0)?.id ?? properties[0]?.id ?? '',
+  );
+  const property = properties.find((p) => p.id === propertyId);
+  const propertyUnitsQuery = useQuery({
+    queryKey: [...keys.units, 'for-vacancy', propertyId],
+    queryFn: () =>
+      api
+        .get<PageEnvelope<Unit>>('/units', { propertyId, status: 'ACTIVE', pageSize: 100 })
+        .then((r) => r.data),
+    enabled: isNew && Boolean(propertyId),
+  });
+  const propertyUnits = propertyUnitsQuery.data ?? [];
+  const freeUnitCount = propertyUnits.filter(isAdvertisable).length;
 
   const [unitId, setUnitId] = useState(existing?.unit.id ?? defaultUnit?.id ?? '');
   const [title, setTitle] = useState(
@@ -290,7 +319,7 @@ function VacancyForm({
 
   const onPickUnit = (nextId: string) => {
     setUnitId(nextId);
-    const picked = eligibleUnits.find((u) => u.id === nextId);
+    const picked = propertyUnits.find((u) => u.id === nextId);
     if (picked) {
       setRentMajor(String(picked.rentAmount / 100));
       setAvailableFrom(defaultAvailableForUnit(picked));
@@ -432,7 +461,7 @@ function VacancyForm({
     e.preventDefault();
     setLocalError(null);
     if (isNew && !unitId) {
-      setLocalError('Choose a vacant or on-notice unit.');
+      setLocalError('Choose the property and the vacant or on-notice unit to advertise.');
       return;
     }
     if (title.trim().length < 3) {
@@ -592,31 +621,84 @@ function VacancyForm({
         <section style={sectionStyle}>
           <h3 style={{ margin: 0, fontSize: '1rem' }}>Vacancy details</h3>
 
-          {isNew ? (
-            <div className="au__field">
-              <div className="au__labelrow">
-                <label htmlFor="vac-unit">Unit (vacant or on notice)</label>
-              </div>
-              {eligibleUnits.length === 0 ? (
-                <p className="ad__muted" style={{ margin: 0 }}>
-                  All active units are currently occupied. Give notice on a tenancy or add a vacant unit first.
-                </p>
-              ) : (
-                <select
-                  id="vac-unit"
-                  className="au__input"
-                  value={unitId}
-                  disabled={!canEdit}
-                  onChange={(e) => onPickUnit(e.target.value)}
-                >
-                  {eligibleUnits.map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.property.name} — Unit {u.number} ({u.occupancy === 'NOTICE' ? 'On notice' : 'Vacant'} ·{' '}
-                      {formatKES(u.rentAmount)}/mo)
+          {isNew && properties.length === 0 ? (
+            <div style={nextStepStyle}>
+              <span className="ad__muted">Add a property and its units before advertising a vacancy.</span>
+              <Link className="nx-btn nx-btn--sm" to="/app/properties">
+                Go to properties
+              </Link>
+            </div>
+          ) : null}
+
+          {isNew && properties.length > 0 ? (
+            <div style={{ display: 'grid', gap: '0.6rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.9rem' }}>
+                <div className="au__field">
+                  <div className="au__labelrow">
+                    <label htmlFor="vac-property">Property</label>
+                  </div>
+                  <select
+                    id="vac-property"
+                    className="au__input"
+                    value={propertyId}
+                    disabled={!canEdit}
+                    onChange={(e) => {
+                      setPropertyId(e.target.value);
+                      setUnitId('');
+                    }}
+                  >
+                    {properties.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({freeUnitsLabel(p)})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="au__field">
+                  <div className="au__labelrow">
+                    <label htmlFor="vac-unit">Unit</label>
+                  </div>
+                  <select
+                    id="vac-unit"
+                    className="au__input"
+                    value={unitId}
+                    disabled={!canEdit || propertyUnitsQuery.isPending || freeUnitCount === 0}
+                    onChange={(e) => onPickUnit(e.target.value)}
+                  >
+                    <option value="">
+                      {propertyUnitsQuery.isPending
+                        ? 'Loading units…'
+                        : freeUnitCount === 0
+                          ? 'No vacant units'
+                          : 'Choose a unit'}
                     </option>
-                  ))}
-                </select>
-              )}
+                    {propertyUnits.map((u) => (
+                      <option key={u.id} value={u.id} disabled={!isAdvertisable(u)}>
+                        Unit {u.number} · {u.occupancy === 'VACANT' ? 'Vacant' : u.occupancy === 'NOTICE' ? 'On notice' : 'Occupied'}{' '}
+                        · {formatKES(u.rentAmount)}/mo
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {propertyUnitsQuery.isError ? (
+                <p className="au__error" role="alert" style={{ margin: 0 }}>
+                  Couldn’t load this property’s units. {vacancyErrorMessage(propertyUnitsQuery.error)}
+                </p>
+              ) : propertyUnitsQuery.isSuccess && freeUnitCount === 0 && property ? (
+                <div style={nextStepStyle}>
+                  <span className="ad__muted">
+                    {propertyUnits.length === 0
+                      ? `${property.name} has no units yet. Add one on the property page.`
+                      : `Every unit in ${property.name} is occupied. Give notice on a tenancy, or add a unit, on the property page.`}
+                  </span>
+                  <Link className="nx-btn nx-btn--sm" to={`/app/properties/${property.id}`}>
+                    Open {property.name}
+                  </Link>
+                </div>
+              ) : null}
             </div>
           ) : null}
 
@@ -809,7 +891,7 @@ function VacancyForm({
             <button
               type="submit"
               className="nx-btn nx-btn--primary"
-              disabled={saveMutation.isPending || (isNew && eligibleUnits.length === 0)}
+              disabled={saveMutation.isPending}
             >
               {saveMutation.isPending
                 ? 'Saving…'
@@ -964,14 +1046,23 @@ export function VacancyEditorPage() {
     enabled: !isNew,
   });
 
-  const unitsQuery = useQuery({
-    queryKey: ['units', 'for-vacancy'],
-    queryFn: () => api.get<PageEnvelope<Unit>>('/units', { pageSize: 200 }),
+  const propertiesQuery = useQuery({
+    queryKey: ['properties', 'for-vacancy'],
+    queryFn: () =>
+      api.get<PageEnvelope<Property>>('/properties', { status: 'ACTIVE', pageSize: 100 }).then((r) => r.data),
     enabled: isNew,
   });
 
+  const initialUnitQuery = useQuery({
+    queryKey: [...keys.units, initialUnitId],
+    queryFn: () => api.get<DataEnvelope<Unit>>(`/units/${initialUnitId}`).then((r) => r.data),
+    enabled: isNew && Boolean(initialUnitId),
+  });
+
   if (!isNew && detailQuery.isPending) return <CardSkeleton count={2} />;
-  if (isNew && unitsQuery.isPending) return <CardSkeleton count={1} />;
+  if (isNew && (propertiesQuery.isPending || (initialUnitId && initialUnitQuery.isPending))) {
+    return <CardSkeleton count={1} />;
+  }
 
   if (!isNew && (detailQuery.isError || !detailQuery.data)) {
     return (
@@ -987,16 +1078,26 @@ export function VacancyEditorPage() {
     );
   }
 
-  const eligibleUnits = (unitsQuery.data?.data ?? []).filter(
-    (u) => u.status === 'ACTIVE' && (u.occupancy === 'VACANT' || u.occupancy === 'NOTICE'),
-  );
+  if (isNew && propertiesQuery.isError) {
+    return (
+      <EmptyState
+        title="Couldn’t load your properties"
+        detail={vacancyErrorMessage(propertiesQuery.error)}
+        action={
+          <button type="button" className="nx-btn nx-btn--sm" onClick={() => void propertiesQuery.refetch()}>
+            Try again
+          </button>
+        }
+      />
+    );
+  }
 
   return (
     <VacancyForm
       key={detailQuery.data?.id ?? `new:${initialUnitId}`}
       existing={isNew ? null : (detailQuery.data ?? null)}
-      eligibleUnits={eligibleUnits}
-      initialUnitId={initialUnitId}
+      properties={propertiesQuery.data ?? []}
+      initialUnit={initialUnitQuery.data ?? null}
     />
   );
 }
