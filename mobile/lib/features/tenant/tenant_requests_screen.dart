@@ -41,15 +41,9 @@ class TenantRequestsScreen extends ConsumerWidget {
     }
 
     return Scaffold(
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'fab-tenant-requests',
-        icon: const Icon(Icons.build_outlined),
-        label: const Text('Report issue'),
-        onPressed: () => _CreateTenantRequestSheet.show(context, tenantId),
-      ),
       body: PagedList<TenantMaintenanceRequest>(
         resetKey: (tenantId, version, home?.id),
-        padding: const EdgeInsets.only(bottom: 88),
+        padding: const EdgeInsets.only(bottom: 24),
         header: Column(
           children: [
             const LedgerScopeHeader(),
