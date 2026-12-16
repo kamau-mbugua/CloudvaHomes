@@ -105,7 +105,7 @@
 
 @media (max-width: 560px) {
   .ms__top { gap: 8px; padding: 0 12px; }
-  .ms__right { min-width: 0; gap: 6px; }
+  .ms__right { flex-shrink: 0; gap: 6px; }
   .ms__actions { display: none; }
   .ms__pagebar {
     position: sticky;
