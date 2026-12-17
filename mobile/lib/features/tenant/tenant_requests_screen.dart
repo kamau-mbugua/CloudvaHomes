@@ -239,7 +239,7 @@ class TenantRequestsScreen extends ConsumerWidget {
                   Text(
                     [
                       r.number,
-                      expenseCategoryLabel[r.category] ?? r.category,
+                      maintenanceCategoryLabel[r.category] ?? r.category,
                       r.priority,
                       if (r.unitNumber != null) 'Unit ${r.unitNumber}',
                       if (r.createdAt.isNotEmpty) formatDay(r.createdAt),
@@ -326,7 +326,7 @@ class _CreateTenantRequestSheetState
     extends ConsumerState<_CreateTenantRequestSheet> {
   final _title = TextEditingController();
   final _description = TextEditingController();
-  String _category = 'REPAIRS';
+  String _category = 'PLUMBING';
   String _priority = 'MEDIUM';
   Uint8List? _photo;
   bool _saving = false;
@@ -404,7 +404,7 @@ class _CreateTenantRequestSheetState
               isExpanded: true,
               decoration: const InputDecoration(labelText: 'Category'),
               items: [
-                for (final e in expenseCategoryLabel.entries)
+                for (final e in maintenanceCategoryLabel.entries)
                   DropdownMenuItem(value: e.key, child: Text(e.value)),
               ],
               onChanged: (v) {

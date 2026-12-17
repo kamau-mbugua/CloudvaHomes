@@ -62,6 +62,18 @@ const statementTypeLabel = {
   'DEPOSIT_APPLIED': 'Deposit applied',
 };
 
+/// Maintenance request categories: the API's MAINTENANCE_CATEGORIES (not the expense ones).
+const maintenanceCategoryLabel = {
+  'PLUMBING': 'Plumbing',
+  'ELECTRICAL': 'Electrical',
+  'APPLIANCE': 'Appliances',
+  'CARPENTRY': 'Carpentry & doors',
+  'PAINTING': 'Painting & walls',
+  'PEST_CONTROL': 'Pest control',
+  'STRUCTURAL': 'Structural / roof',
+  'OTHER': 'Other repair',
+};
+
 const expenseCategoryLabel = {
   'REPAIRS': 'Repairs & maintenance',
   'UTILITIES': 'Utilities',

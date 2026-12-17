@@ -21,17 +21,6 @@ import '../../../core/widgets/phone_field.dart';
 
 // ───────────────────────────────────────────── 1. Maintenance Requests
 
-const _maintenanceCategories = {
-  'PLUMBING': 'Plumbing',
-  'ELECTRICAL': 'Electrical',
-  'APPLIANCE': 'Appliances',
-  'CARPENTRY': 'Carpentry & doors',
-  'PAINTING': 'Painting & walls',
-  'PEST_CONTROL': 'Pest control',
-  'STRUCTURAL': 'Structural / roof',
-  'OTHER': 'Other repair',
-};
-
 class StaffMaintenanceScreen extends ConsumerStatefulWidget {
   const StaffMaintenanceScreen({super.key});
   @override
@@ -142,7 +131,7 @@ class _StaffMaintenanceScreenState
                               [
                                 if (unit != null) 'Unit $unit',
                                 if (prop.isNotEmpty) prop,
-                                _maintenanceCategories[catKey] ??
+                                maintenanceCategoryLabel[catKey] ??
                                     expenseCategoryLabel[catKey] ??
                                     catKey,
                                 priority,
@@ -332,7 +321,7 @@ class _CreateMaintenanceSheetState
                     isExpanded: true,
                     decoration: const InputDecoration(labelText: 'Category'),
                     items: [
-                      for (final e in _maintenanceCategories.entries)
+                      for (final e in maintenanceCategoryLabel.entries)
                         DropdownMenuItem(value: e.key, child: Text(e.value)),
                     ],
                     onChanged: (v) {
